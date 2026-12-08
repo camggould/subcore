@@ -611,6 +611,7 @@ pub struct ChatReply {
     pub text: String,
     pub state: StateVector,
     pub policy: ModulationPolicy,
+    pub silent_closure: bool,
 }
 
 #[tauri::command]
@@ -908,8 +909,13 @@ impl AppState {
         let policy = self.current_policy.lock().await.clone();
 
         // Update continuous StyleLearner from user's cadence & score previous assistant engagement
-        let style_policy = {
+        let (style_policy, had_recent_assistant) = {
             let mut sl = self.style_learner.lock().await;
+            let recent_asst = sl
+                .state
+                .last_assistant_at
+                .map(|t| (Utc::now() - t).num_minutes().abs() <= 30)
+                .unwrap_or(false);
             let engagement =
                 sl.observe_user_turn(user_text, &policy.mode, Utc::now(), state.plasticity_locked);
             if engagement.abs() >= 0.2 {
@@ -918,8 +924,28 @@ impl AppState {
             if let Ok(json) = serde_json::to_string(&sl.state) {
                 let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
             }
-            sl.compute_policy(&policy.mode, &state)
+            (sl.compute_policy(&policy.mode, &state), recent_asst)
         };
+
+        // Zero-token Conversational Closure Gate: let the user naturally have the last word
+        // on terminal acknowledgments/sign-offs instead of waking the LLM to force a reply.
+        let closure_start = Instant::now();
+        if StyleLearner::is_terminal_closure(user_text, had_recent_assistant) {
+            let _ = self.db.insert_chat_message("user", user_text, None, false);
+            EnergyMeter::record_blocked_wakeup(
+                &self.db,
+                &self.settings,
+                "conversational_closure_gate",
+                closure_start.elapsed().as_micros() as u64,
+            );
+            info!("Conversational Closure Gate: terminal ack detected — letting user have the last word (0 tokens).");
+            return Ok(ChatReply {
+                text: String::new(),
+                state,
+                policy,
+                silent_closure: true,
+            });
+        }
 
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
         let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
@@ -1032,6 +1058,7 @@ impl AppState {
             text: reply_text,
             state,
             policy,
+            silent_closure: false,
         })
     }
 

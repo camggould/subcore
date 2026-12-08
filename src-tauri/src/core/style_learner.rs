@@ -151,6 +151,90 @@ impl StyleLearner {
         false
     }
 
+    /// Zero-token Conversational Closure Gate:
+    /// Detects natural terminal acknowledgments / sign-offs right after an assistant reply
+    /// (e.g. "lol you're funny! Of course I will", "sounds good", "got it thanks", "night!")
+    /// so Subcore lets the user have the last word instead of forcing a robotic reply.
+    pub fn is_terminal_closure(text: &str, had_recent_assistant_reply: bool) -> bool {
+        if !had_recent_assistant_reply {
+            return false;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains('?') {
+            return false;
+        }
+        let words: Vec<&str> = trimmed.split_whitespace().collect();
+        if words.is_empty() || words.len() > 10 {
+            return false;
+        }
+        let lower = trimmed
+            .to_ascii_lowercase()
+            .replace('’', "'");
+
+        // Never swallow requests, questions, or substantive new topics
+        let needs_reply_cues = [
+            "what ", "how ", "why ", "when ", "where ", "who ", "which ",
+            "can you", "could you", "would you", "should i", "do you",
+            "tell me", "remind", "schedule", "check ", "help", "fix",
+            "find ", "show ", "think ", "plan", "order", "set ", "turn ",
+            "actually", "wait", "but ", "though", "also ", "btw",
+            "tired", "exhausted", "stressed", "hurt", "sore", "sick",
+        ];
+        if needs_reply_cues.iter().any(|c| lower.contains(c)) {
+            return false;
+        }
+
+        let closure_phrases = [
+            "of course i will",
+            "will do",
+            "sounds good",
+            "sounds great",
+            "got it",
+            "gotcha",
+            "makes sense",
+            "fair enough",
+            "for sure",
+            "all good",
+            "no worries",
+            "appreciate it",
+            "thanks",
+            "thank you",
+            "thx",
+            "ty",
+            "goodnight",
+            "good night",
+            "night!",
+            "ttyl",
+            "talk later",
+            "see ya",
+            "catch you later",
+            "haha yeah",
+            "lol yeah",
+            "you're funny",
+            "youre funny",
+            "bet",
+            "word",
+            "cool",
+            "nice",
+            "awesome",
+            "sweet",
+            "ok",
+            "okay",
+            "k",
+            "yup",
+            "yep",
+            "alright",
+            "aight",
+            "bye",
+        ];
+
+        // Exact short ack or contains a clear closing phrase
+        if closure_phrases.iter().any(|p| lower == *p || lower.contains(p)) {
+            return true;
+        }
+        false
+    }
+
     /// Observe a user message, update continuous cadence/register dials, and return an
     /// implicit engagement score (`-1.0 .. +1.0`) for the immediately preceding assistant turn.
     pub fn observe_user_turn(
@@ -323,5 +407,21 @@ mod tests {
             false,
         );
         assert!(eng > 0.5);
+    }
+
+    #[test]
+    fn conversational_closure_gate_handles_terminal_acks_without_swallowing_requests() {
+        assert!(StyleLearner::is_terminal_closure(
+            "lol you’re funny! Of course I will",
+            true
+        ));
+        assert!(StyleLearner::is_terminal_closure("sounds good, thanks!", true));
+        assert!(StyleLearner::is_terminal_closure("gotcha", true));
+        // Must NOT swallow without a recent assistant turn
+        assert!(!StyleLearner::is_terminal_closure("sounds good", false));
+        // Must NOT swallow questions, requests, or new context
+        assert!(!StyleLearner::is_terminal_closure("thanks, can you remind me at 8?", true));
+        assert!(!StyleLearner::is_terminal_closure("cool, how's my recovery?", true));
+        assert!(!StyleLearner::is_terminal_closure("yeah I'm exhausted today", true));
     }
 }

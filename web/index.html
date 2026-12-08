@@ -1258,10 +1258,14 @@
         const reply = await invoke("send_message", { text });
         workingEl.remove();
         activeWorkingEl = null;
-        appendMessage("assistant", reply.text, reply.policy?.mode);
-        lastRenderedMsgCount += 1;
-        speak(reply.text);
-        showIsland("done", reply.policy?.mode || "Replied");
+        if (reply.silent_closure || !reply.text?.trim()) {
+          showIsland("done", "Seen · 0 tokens");
+        } else {
+          appendMessage("assistant", reply.text, reply.policy?.mode);
+          lastRenderedMsgCount += 1;
+          speak(reply.text);
+          showIsland("done", reply.policy?.mode || "Replied");
+        }
         refreshSnapshot();
       } catch (err) {
         workingEl.remove();
