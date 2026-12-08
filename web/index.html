@@ -854,6 +854,17 @@
     const drawerOpenBtn = document.getElementById("drawerOpenBtn");
     const drawerCloseBtn = document.getElementById("drawerCloseBtn");
     let activeDrawerPath = null;
+    let activeDrawerUrl = null;
+
+    function resolveHubAssetUrl(path) {
+      if (!path) return "";
+      if (/^https?:\/\//i.test(path)) return path;
+      // In native Tauri desktop webview, served assets live on the local companion HTTP server
+      if (window.__TAURI__?.core?.invoke) {
+        return `http://127.0.0.1:8080${path.startsWith("/") ? path : "/" + path}`;
+      }
+      return path;
+    }
 
     function escapeHtml(str) {
       return String(str ?? "")
@@ -864,8 +875,13 @@
         .replaceAll("'", "&#39;");
     }
 
+    function isSandboxPreviewHref(href) {
+      return Boolean(href && /^\/sandbox\/.+\.(html|svg)$/i.test(href.split("#")[0]));
+    }
+
     function isLocalFileHref(href) {
       if (!href) return false;
+      if (href.startsWith("/sandbox/") || href.startsWith("/gallery/")) return false;
       if (href.startsWith("subcore-file://") || href.startsWith("file://")) return true;
       if (/^https?:\/\//i.test(href) || href.startsWith("mailto:")) return false;
       return /\.(md|markdown|txt|json|jsonl|rs|toml|html|css|js|ts|py|sh|yml|yaml|log)$/i.test(
@@ -901,7 +917,13 @@
     function wireFileLinks(container) {
       container.querySelectorAll("a[href]").forEach((a) => {
         const href = a.getAttribute("href") || "";
-        if (isLocalFileHref(href)) {
+        if (isSandboxPreviewHref(href)) {
+          a.classList.add("file-chip");
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            openSandboxDrawer(href);
+          });
+        } else if (isLocalFileHref(href)) {
           const cleanPath = href.replace(/^subcore-file:\/\//, "").replace(/^file:\/\//, "");
           a.classList.add("file-chip");
           a.addEventListener("click", (e) => {
@@ -909,16 +931,34 @@
             openFileDrawer(cleanPath);
           });
         } else {
+          if (href.startsWith("/sandbox/") || href.startsWith("/gallery/")) {
+            a.setAttribute("href", resolveHubAssetUrl(href));
+          }
           a.setAttribute("target", "_blank");
           a.setAttribute("rel", "noopener noreferrer");
         }
       });
     }
 
+    function openSandboxDrawer(sandboxHref) {
+      const fullUrl = resolveHubAssetUrl(sandboxHref);
+      activeDrawerPath = `./data${sandboxHref}`;
+      activeDrawerUrl = fullUrl;
+      drawerFileName.textContent = sandboxHref.split("/").pop() || "Sandbox";
+      drawerFilePath.textContent = sandboxHref;
+      drawerBody.classList.remove("p-5");
+      drawerBody.classList.add("p-0");
+      drawerBody.innerHTML = `<iframe src="${escapeHtml(fullUrl)}" title="Subcore Sandbox" class="w-full h-full border-0 bg-[#0a0a0d]" sandbox="allow-scripts allow-same-origin"></iframe>`;
+      fileDrawer.classList.remove("hidden");
+    }
+
     async function openFileDrawer(filePath) {
       activeDrawerPath = filePath;
+      activeDrawerUrl = null;
       drawerFileName.textContent = filePath.split("/").pop() || filePath;
       drawerFilePath.textContent = filePath;
+      drawerBody.classList.remove("p-0");
+      drawerBody.classList.add("p-5");
       drawerBody.innerHTML = `<div class="text-[12.5px] text-[#7a7a85]">Loading…</div>`;
       fileDrawer.classList.remove("hidden");
 
@@ -944,10 +984,17 @@
 
     drawerCloseBtn.addEventListener("click", () => {
       fileDrawer.classList.add("hidden");
+      if (activeDrawerUrl) {
+        // Stop any running WebAudio / animation loops when closing sandbox drawer
+        drawerBody.innerHTML = "";
+        activeDrawerUrl = null;
+      }
     });
 
     drawerOpenBtn.addEventListener("click", () => {
-      if (activeDrawerPath) {
+      if (activeDrawerUrl) {
+        window.open(activeDrawerUrl, "_blank", "noopener,noreferrer");
+      } else if (activeDrawerPath) {
         invoke("open_workspace_file", { path: activeDrawerPath }).catch(() => {});
       }
     });
@@ -1197,13 +1244,15 @@
             const titleHtml = ex.url
               ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="text-[#d8e3ff] hover:underline font-medium">${escapeHtml(ex.title)}</a>`
               : `<span class="text-[#e4e4e7] font-medium">${escapeHtml(ex.title)}</span>`;
-            const imgHtml = ex.image_url
-              ? `<a href="${escapeHtml(ex.url || ex.image_url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(ex.image_url)}" alt="${escapeHtml(ex.title)}" class="w-full h-24 object-cover rounded-md border border-white/[0.06]" loading="lazy" /></a>`
+            const imgSrc = ex.image_url ? resolveHubAssetUrl(ex.image_url) : "";
+            const imgHtml = imgSrc
+              ? `<a href="${escapeHtml(ex.url || imgSrc)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ex.title)}" class="w-full h-24 object-cover rounded-md border border-white/[0.06]" loading="lazy" /></a>`
               : "";
             const playBit = ex.mode === "sandbox_tinker" && ex.url
-              ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/20 hover:bg-emerald-500/25">Open sandbox ↗</a>`
+              ? `<a href="${escapeHtml(ex.url)}" class="inline-block text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/20 hover:bg-emerald-500/25">Open sandbox ↗</a>`
               : "";
             card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[9.5px] font-mono text-[#7a7a85] uppercase">${escapeHtml(modeTag)}</span><span class="text-[9.5px] font-mono ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div>${imgHtml}<div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>${playBit}`;
+            wireFileLinks(card);
             expEl.appendChild(card);
           }
         }
