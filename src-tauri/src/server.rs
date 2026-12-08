@@ -56,6 +56,11 @@ struct FeedbackPayload {
 }
 
 #[derive(Deserialize)]
+struct VibeCorrectPayload {
+    vibe: String,
+}
+
+#[derive(Deserialize)]
 struct WizPayload {
     brightness: i64,
     colortemp: i64,
@@ -311,6 +316,17 @@ async fn api_feedback(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+async fn api_vibe_correct(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VibeCorrectPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    state
+        .correct_vibe(&body.vibe)
+        .await
+        .map(|(msg, snap)| Json(serde_json::json!({ "message": msg, "snapshot": snap })))
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/snapshot", get(api_snapshot))
@@ -335,6 +351,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/memory/topics", get(api_memory_topics))
         .route("/api/memory/skills", get(api_memory_skills))
         .route("/api/feedback", post(api_feedback))
+        .route("/api/vibe/correct", post(api_vibe_correct))
         .fallback_service(ServeDir::new("./web"))
         .with_state(app_state)
 }

@@ -349,6 +349,10 @@
               <span class="text-[#7a7a85]">Arousal (LIF)</span>
               <span id="valArousal" class="tabular text-[#e4e4e7]">--</span>
             </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Style policy</span>
+              <span id="valStyle" class="tabular text-[#e4e4e7]">--</span>
+            </div>
           </div>
 
           <div id="salienceSection" class="hidden space-y-1.5">
@@ -666,6 +670,16 @@
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
+      if (cmd === "correct_vibe") {
+        const r = await fetch("/api/vibe/correct", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ vibe: args.vibe }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const j = await r.json();
+        return j.snapshot || j;
+      }
       throw new Error(`Unsupported command in web mode: ${cmd}`);
     }
 
@@ -965,7 +979,7 @@
           showIsland("rest", `${p.mode}${hrPart}`);
         }
 
-        // Render 5-vibe mix rows with bespoke mini-emblems
+        // Render 5-vibe mix rows with bespoke mini-emblems (click any row to teach VibeLearner!)
         const vibeList = document.getElementById("vibeList");
         const vibes = p.vibes || [];
         if (vibes.length > 0) {
@@ -973,8 +987,10 @@
           vibes.forEach((v, idx) => {
             const isTop = idx === 0;
             const vm = VIBE_META[v.name] || VIBE_META["Clear"];
-            const row = document.createElement("div");
-            row.className = "flex items-center gap-2.5";
+            const row = document.createElement("button");
+            row.type = "button";
+            row.title = `Click to teach Subcore: I'm "${v.name}" right now`;
+            row.className = "w-full text-left flex items-center gap-2.5 rounded-lg px-1 py-0.5 -mx-1 hover:bg-white/[0.04] transition-colors cursor-pointer";
             row.innerHTML = `
               <img src="${vm.img}" alt="${v.name}" class="w-6 h-6 rounded-md object-cover border border-white/[0.08] shrink-0 ${isTop ? "opacity-100" : "opacity-65"}" />
               <div class="flex-1 min-w-0 space-y-1">
@@ -987,6 +1003,16 @@
                 </div>
               </div>
             `;
+            row.addEventListener("click", async () => {
+              showIsland("busy", `Learning ${v.name}…`);
+              try {
+                const updated = await invoke("correct_vibe", { vibe: v.name });
+                renderSnapshot(updated);
+                showIsland("done", `Trained · ${v.name}`);
+              } catch (_) {
+                showIsland("rest", p.mode);
+              }
+            });
             vibeList.appendChild(row);
           });
         }
@@ -1057,6 +1083,12 @@
       const arEl = document.getElementById("valArousal");
       if (lc && arEl) {
         arEl.textContent = `${Math.round(lc.arousal * 100)}% · ${lc.recommended_poll_sec}s`;
+      }
+      const sty = snap.style;
+      const styEl = document.getElementById("valStyle");
+      if (sty && styEl) {
+        const dir = sty.directness >= 0 ? `+${sty.directness.toFixed(1)}` : sty.directness.toFixed(1);
+        styEl.textContent = `~${sty.target_words}w · dir ${dir} · Q ${Math.round(sty.question_rate * 100)}%`;
       }
 
       if (th) {

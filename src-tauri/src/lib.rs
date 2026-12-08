@@ -24,7 +24,9 @@ use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusSt
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
+use crate::core::vibe_learner::{VibeLearner, VibeLearnerState};
 use crate::cortex::agy::{generate_with_agy, generate_with_agy_streaming};
 use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_policy};
@@ -44,6 +46,8 @@ const RECENT_WORKOUTS_KV_KEY: &str = "coros_recent_workouts_v1";
 const THALAMUS_STATE_KV_KEY: &str = "thalamus_state_v1";
 const LOCUS_COERULEUS_KV_KEY: &str = "locus_coeruleus_v1";
 const BASAL_GANGLIA_KV_KEY: &str = "basal_ganglia_v1";
+const VIBE_LEARNER_KV_KEY: &str = "vibe_learner_v1";
+const STYLE_LEARNER_KV_KEY: &str = "style_learner_v1";
 
 fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
     let open_prefix = "<schedule_checkin";
@@ -111,6 +115,8 @@ pub struct AppState {
     pub thalamus: Mutex<Thalamus>,
     pub locus_coeruleus: Mutex<LocusCoeruleus>,
     pub basal_ganglia: Mutex<BasalGanglia>,
+    pub vibe_learner: Mutex<VibeLearner>,
+    pub style_learner: Mutex<StyleLearner>,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
     pub current_policy: Mutex<ModulationPolicy>,
@@ -139,6 +145,12 @@ impl AppState {
         let persisted_bg: Option<BasalGangliaState> = db
             .get_kv(BASAL_GANGLIA_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_vibe: Option<VibeLearnerState> = db
+            .get_kv(VIBE_LEARNER_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_style: Option<StyleLearnerState> = db
+            .get_kv(STYLE_LEARNER_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
         if let Ok(last_wid) = db.get_last_known_workout_id() {
@@ -151,9 +163,14 @@ impl AppState {
         let initial_lc = lc.snapshot(None);
         let bg = BasalGanglia::new(persisted_bg);
         let initial_bg = bg.snapshot();
+        let vibe_learner = VibeLearner::new(persisted_vibe);
+        let style_learner = StyleLearner::new(persisted_style);
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
+        let init_style = style_learner.compute_policy("Clear", &initial_state);
         let initial_policy = compute_modulation_policy(
+            &vibe_learner,
+            &init_style,
             &initial_state,
             initial_tick.as_ref(),
             Some(&initial_thalamus),
@@ -178,6 +195,8 @@ impl AppState {
             thalamus: Mutex::new(thalamus),
             locus_coeruleus: Mutex::new(lc),
             basal_ganglia: Mutex::new(bg),
+            vibe_learner: Mutex::new(vibe_learner),
+            style_learner: Mutex::new(style_learner),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
             current_policy: Mutex::new(initial_policy),
@@ -277,15 +296,35 @@ impl AppState {
             (snap, json)
         };
 
-        let policy = compute_modulation_policy(
-            &next_state,
-            Some(&composite),
-            Some(&thalamus_snap),
-            hrv_delta,
-            streak,
-            switches_10m,
-            learned_hours,
-        );
+        let policy = {
+            let vl = self.vibe_learner.lock().await;
+            let sl = self.style_learner.lock().await;
+            let prelim_x = VibeLearner::encode_features(
+                &next_state,
+                Some(&composite),
+                Some(&thalamus_snap),
+                hrv_delta,
+                streak,
+                switches_10m,
+            );
+            let top_name = vl
+                .score(&prelim_x)
+                .first()
+                .map(|v| v.name.clone())
+                .unwrap_or_else(|| "Clear".to_string());
+            let style_pol = sl.compute_policy(&top_name, &next_state);
+            compute_modulation_policy(
+                &vl,
+                &style_pol,
+                &next_state,
+                Some(&composite),
+                Some(&thalamus_snap),
+                hrv_delta,
+                streak,
+                switches_10m,
+                learned_hours,
+            )
+        };
 
         let now_utc = Utc::now();
         let (lc_snap, serialized_lc) = {
@@ -620,6 +659,12 @@ impl AppState {
         let chat_history = self.db.get_recent_messages(30).unwrap_or_default();
         let recent_actions = self.db.get_recent_actuator_actions(8).unwrap_or_default();
         let coros_status = self.coros_status.lock().await.clone();
+        let style = self
+            .style_learner
+            .lock()
+            .await
+            .compute_policy(&policy.mode, &state);
+        let vibe_corrections = self.vibe_learner.lock().await.state.total_corrections;
         Ok(LiveSnapshot {
             state,
             policy,
@@ -632,12 +677,71 @@ impl AppState {
             locus_coeruleus,
             basal_ganglia,
             energy,
+            style,
+            vibe_corrections,
         })
+    }
+
+    /// Online LVQ Vibe correction: teaches the VibeLearner what `target_vibe` feels like
+    /// on your real current biometric + phone + Mac signals.
+    pub async fn correct_vibe(&self, target_vibe: &str) -> Result<(String, LiveSnapshot), String> {
+        let state = self.current_state.lock().await.clone();
+        let thalamus_snap = self.current_thalamus.lock().await.clone();
+        let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
+        let locked = self.plasticity_gate.is_locked();
+
+        let (hrv_delta, streak, switches_10m, learned_hours) = {
+            let core = self.predictive_core.lock().await;
+            (
+                latest_tick.as_ref().and_then(|t| core.hrv_delta_pct(t)),
+                core.focus_streak_minutes(self.settings.tick_interval_sec),
+                core.context_switches_last_10m(),
+                core.learned_hours_count(),
+            )
+        };
+
+        let x = VibeLearner::encode_features(
+            &state,
+            latest_tick.as_ref(),
+            Some(&thalamus_snap),
+            hrv_delta,
+            streak,
+            switches_10m,
+        );
+
+        let msg = {
+            let mut vl = self.vibe_learner.lock().await;
+            let res = vl.adapt_to_label(target_vibe, &x, locked)?;
+            if let Ok(json) = serde_json::to_string(&vl.state) {
+                let _ = self.db.set_kv(VIBE_LEARNER_KV_KEY, &json);
+            }
+            let sl = self.style_learner.lock().await;
+            let style_pol = sl.compute_policy(target_vibe, &state);
+            let pol = compute_modulation_policy(
+                &vl,
+                &style_pol,
+                &state,
+                latest_tick.as_ref(),
+                Some(&thalamus_snap),
+                hrv_delta,
+                streak,
+                switches_10m,
+                learned_hours,
+            );
+            *self.current_policy.lock().await = pol;
+            res
+        };
+
+        let snap = self.build_snapshot().await?;
+        Ok((msg, snap))
     }
 
     pub async fn record_user_feedback(&self, positive: bool) -> Result<BasalGangliaSnapshot, String> {
         let locked = self.plasticity_gate.is_locked();
         let reward = if positive { 1.0 } else { -1.0 };
+        let active_vibe = self.current_policy.lock().await.mode.clone();
+
+        // 1. Update Basal Ganglia Go/No-Go bandit
         let snap = {
             let mut bg = self.basal_ganglia.lock().await;
             bg.record_reward(None, reward, locked);
@@ -647,6 +751,21 @@ impl AppState {
             bg.snapshot()
         };
         *self.current_bg.lock().await = snap.clone();
+
+        // 2. Update StyleLearner continuous dials
+        {
+            let mut sl = self.style_learner.lock().await;
+            sl.observe_feedback(positive, &active_vibe, locked);
+            if let Ok(json) = serde_json::to_string(&sl.state) {
+                let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
+            }
+        }
+
+        // 3. Score latest assistant turn for Voice Anchor selection
+        let _ = self
+            .db
+            .adjust_latest_assistant_engagement(if positive { 1.2 } else { -1.2 });
+
         Ok(snap)
     }
 
@@ -713,14 +832,36 @@ impl AppState {
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
         let policy = {
             let core = self.predictive_core.lock().await;
-            let pol = compute_modulation_policy(
+            let vl = self.vibe_learner.lock().await;
+            let sl = self.style_learner.lock().await;
+            let hrv_delta = latest_tick.as_ref().and_then(|t| core.hrv_delta_pct(t));
+            let streak = core.focus_streak_minutes(self.settings.tick_interval_sec);
+            let sw = core.context_switches_last_10m();
+            let lh = core.learned_hours_count();
+            let prelim_x = VibeLearner::encode_features(
                 &state,
                 latest_tick.as_ref(),
                 Some(&thalamus_snap),
-                latest_tick.as_ref().and_then(|t| core.hrv_delta_pct(t)),
-                core.focus_streak_minutes(self.settings.tick_interval_sec),
-                core.context_switches_last_10m(),
-                core.learned_hours_count(),
+                hrv_delta,
+                streak,
+                sw,
+            );
+            let top = vl
+                .score(&prelim_x)
+                .first()
+                .map(|v| v.name.clone())
+                .unwrap_or_else(|| "Clear".to_string());
+            let style_pol = sl.compute_policy(&top, &state);
+            let pol = compute_modulation_policy(
+                &vl,
+                &style_pol,
+                &state,
+                latest_tick.as_ref(),
+                Some(&thalamus_snap),
+                hrv_delta,
+                streak,
+                sw,
+                lh,
             );
             *self.current_policy.lock().await = pol.clone();
             pol
@@ -757,11 +898,32 @@ impl AppState {
 
         let mut state = self.current_state.lock().await.clone();
         state.plasticity_locked = self.plasticity_gate.is_locked();
-        let policy = self.current_policy.lock().await.clone();
         let thalamus = self.current_thalamus.lock().await.clone();
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
+
+        // Zero-token natural-language vibe correction ("actually I'm locked in", "I'm fried", etc.)
+        if let Some(reported_vibe) = VibeLearner::detect_self_reported_vibe(user_text) {
+            let _ = self.correct_vibe(reported_vibe).await;
+        }
+        let policy = self.current_policy.lock().await.clone();
+
+        // Update continuous StyleLearner from user's cadence & score previous assistant engagement
+        let style_policy = {
+            let mut sl = self.style_learner.lock().await;
+            let engagement =
+                sl.observe_user_turn(user_text, &policy.mode, Utc::now(), state.plasticity_locked);
+            if engagement.abs() >= 0.2 {
+                let _ = self.db.adjust_latest_assistant_engagement(engagement);
+            }
+            if let Ok(json) = serde_json::to_string(&sl.state) {
+                let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
+            }
+            sl.compute_policy(&policy.mode, &state)
+        };
+
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
         let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
+        let voice_anchors = self.db.get_top_voice_anchors(2).unwrap_or_default();
         let recent_workouts: Vec<String> = self
             .db
             .get_kv(RECENT_WORKOUTS_KV_KEY)
@@ -798,8 +960,10 @@ impl AppState {
             user_text,
             &state,
             &policy,
+            &style_policy,
             &thalamus,
             &retrieved,
+            &voice_anchors,
             latest_tick.as_ref(),
             &recent_workouts,
             &recent_events,
@@ -855,6 +1019,14 @@ impl AppState {
         let _ = self
             .db
             .insert_chat_message("assistant", &reply_text, Some(&policy.mode), false);
+
+        {
+            let mut sl = self.style_learner.lock().await;
+            sl.observe_assistant_turn(&reply_text, &policy.mode, Utc::now());
+            if let Ok(json) = serde_json::to_string(&sl.state) {
+                let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
+            }
+        }
 
         Ok(ChatReply {
             text: reply_text,
@@ -1025,6 +1197,15 @@ async fn record_feedback(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<BasalGangliaSnapshot, String> {
     app_state.record_user_feedback(positive).await
+}
+
+#[tauri::command]
+async fn correct_vibe(
+    vibe: String,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<LiveSnapshot, String> {
+    let (_, snap) = app_state.correct_vibe(&vibe).await?;
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -1201,6 +1382,7 @@ pub fn run() {
             list_memory_topics,
             list_skills,
             record_feedback,
+            correct_vibe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Subcore desktop app");

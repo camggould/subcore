@@ -163,7 +163,30 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
         .unwrap();
     assert_eq!(bg_resp["positive_rewards"], 1);
 
-    // /api/snapshot exposes locus_coeruleus, basal_ganglia, and energy
+    // /api/vibe/correct trains online LVQ VibeLearner & persists correction count
+    let vibe_resp: serde_json::Value = client
+        .post(format!("{base}/api/vibe/correct"))
+        .json(&serde_json::json!({ "vibe": "Locked In" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(vibe_resp["message"].as_str().unwrap().contains("Locked In"));
+    assert_eq!(vibe_resp["snapshot"]["vibe_corrections"], 1);
+
+    // Voice Anchor retrieval after positive engagement on assistant turn
+    let _ = app
+        .db
+        .insert_chat_message("assistant", "Skip the track work tonight, protect that calf.", Some("Worn Thin"), false)
+        .unwrap();
+    let _ = app.db.adjust_latest_assistant_engagement(1.5).unwrap();
+    let anchors = app.db.get_top_voice_anchors(2).unwrap();
+    assert!(!anchors.is_empty());
+    assert!(anchors[0].assistant_text.contains("protect that calf"));
+
+    // /api/snapshot exposes locus_coeruleus, basal_ganglia, energy, style, and vibe_corrections
     let live: serde_json::Value = client
         .get(format!("{base}/api/snapshot"))
         .send()
@@ -175,6 +198,8 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
     assert!(live["locus_coeruleus"]["arousal"].is_number());
     assert!(live["basal_ganglia"]["decisions_total"].as_u64().unwrap() >= 1);
     assert!(live["energy"]["avg_total_mw"].is_number());
+    assert!(live["style"]["target_words"].as_u64().unwrap() >= 14);
+    assert_eq!(live["vibe_corrections"], 1);
 
     server.abort();
     let _ = std::fs::remove_dir_all(dir);

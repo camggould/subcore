@@ -104,20 +104,24 @@ async fn stage1_ios_arrival_reflex_and_travel_plasticity_lock() {
         Some(9420)
     );
 
-    // 3. Verify modulation prompt includes Thalamus salience + iPhone edge + Behavioral Core
+    // 3. Verify modulation prompt includes Thalamus salience + iPhone edge + Behavioral Core + Learned Style
     let retrieved = retrieve_selective_context(&app.settings, &app.db, "I'm beat today", &snap.thalamus);
     let prompt = build_modulated_prompt(
         "I'm beat today",
         &snap.state,
         &snap.policy,
+        &snap.style,
         &snap.thalamus,
         &retrieved,
+        &[],
         snap.latest_tick.as_ref(),
         &[],
         &snap.recent_events,
         &[],
         true,
     );
+    assert!(prompt.contains("ANTI-BLANDNESS CONTRACT"));
+    assert!(prompt.contains("LEARNED INTERACTION POLICY"));
     assert!(prompt.contains("Thalamus Top Salience Deltas:"));
     assert!(prompt.contains("iPhone Edge (arriving_home):"));
     assert!(prompt.contains("Solar Phase:"));

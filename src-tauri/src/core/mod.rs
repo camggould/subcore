@@ -5,4 +5,6 @@ pub mod locus_coeruleus;
 pub mod memory;
 pub mod plasticity;
 pub mod predictive;
+pub mod style_learner;
 pub mod thalamus;
+pub mod vibe_learner;

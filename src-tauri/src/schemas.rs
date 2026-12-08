@@ -324,6 +324,29 @@ pub struct EnergySummary {
     pub battery_system_watts: Option<f64>,
 }
 
+/// Continuous learned interaction style dials computed by pure-Rust StyleLearner (0 LLM tokens).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StylePolicySnapshot {
+    pub target_words: usize,
+    /// -1.0 (soft/protective) .. +1.0 (blunt/challenging, zero fluff).
+    pub directness: f64,
+    /// 0.0 (formal) .. 1.0 (casual texting cadence).
+    pub casual_register: f64,
+    pub question_rate: f64,
+    pub allow_question: bool,
+    pub turns_observed: u64,
+}
+
+/// A real past (User -> Subcore) exchange with high implicit/explicit engagement,
+/// injected as an in-context Voice Anchor instead of bland adjective-salad instructions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceAnchor {
+    pub user_text: String,
+    pub assistant_text: String,
+    pub mode: Option<String>,
+    pub engagement_score: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
@@ -337,4 +360,6 @@ pub struct LiveSnapshot {
     pub locus_coeruleus: LocusCoeruleusSnapshot,
     pub basal_ganglia: BasalGangliaSnapshot,
     pub energy: EnergySummary,
+    pub style: StylePolicySnapshot,
+    pub vibe_corrections: u64,
 }

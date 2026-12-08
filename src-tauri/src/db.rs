@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::schemas::{
     ActuatorActionLog, BeliefRecord, ChatMessage, CompiledSkill, EnergySummary, EpisodicEvent,
     FtsHit, IosSignalPayload, MemoryTopic, ScheduledCheckin, StateVector, TelemetryTick,
+    VoiceAnchor,
 };
 
 pub struct EpisodicDb {
@@ -193,6 +194,7 @@ impl EpisodicDb {
             "ALTER TABLE telemetry_ticks ADD COLUMN recovery_pct REAL",
             "ALTER TABLE telemetry_ticks ADD COLUMN training_load REAL",
             "ALTER TABLE telemetry_ticks ADD COLUMN focus_streak_min REAL",
+            "ALTER TABLE chat_messages ADD COLUMN engagement_score REAL NOT NULL DEFAULT 0.0",
         ] {
             let _ = conn.execute(col_sql, []);
         }
@@ -526,6 +528,59 @@ impl EpisodicDb {
             out.push(item.map_err(|e| e.to_string())?);
         }
         out.reverse();
+        Ok(out)
+    }
+
+    pub fn adjust_latest_assistant_engagement(&self, delta: f64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE chat_messages
+             SET engagement_score = MAX(-3.0, MIN(5.0, engagement_score + ?1))
+             WHERE id = (SELECT id FROM chat_messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 1)",
+            params![delta],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Retrieves real past (User -> Subcore) pairs with high implicit/explicit engagement
+    /// to serve as grounded in-context Voice Anchors instead of bland persona adjectives.
+    pub fn get_top_voice_anchors(&self, limit: usize) -> Result<Vec<VoiceAnchor>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    (SELECT content FROM chat_messages u
+                     WHERE u.role = 'user' AND u.id < a.id
+                     ORDER BY u.id DESC LIMIT 1) AS user_text,
+                    a.content,
+                    a.mode,
+                    a.engagement_score
+                 FROM chat_messages a
+                 WHERE a.role = 'assistant'
+                   AND a.engagement_score >= 0.5
+                   AND length(a.content) BETWEEN 12 AND 360
+                 ORDER BY a.engagement_score DESC, a.id DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                let user_opt: Option<String> = row.get(0)?;
+                Ok(user_opt.map(|u| VoiceAnchor {
+                    user_text: u,
+                    assistant_text: row.get(1).unwrap_or_default(),
+                    mode: row.get(2).ok(),
+                    engagement_score: row.get(3).unwrap_or(0.0),
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            if let Some(anchor) = item.map_err(|e| e.to_string())? {
+                out.push(anchor);
+            }
+        }
         Ok(out)
     }
 
