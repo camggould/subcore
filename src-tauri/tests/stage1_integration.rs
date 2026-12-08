@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use subcore_lib::actuators::{ActuatorRequest, MotorCortex};
 use subcore_lib::config::Settings;
+use subcore_lib::core::memory::retrieve_selective_context;
 use subcore_lib::cortex::modulation::build_modulated_prompt;
 use subcore_lib::schemas::IosSignalPayload;
 use subcore_lib::server::build_companion_router;
@@ -22,6 +23,8 @@ fn temp_test_settings(name: &str, ios_token: Option<&str>) -> (Settings, PathBuf
         db_path: dir.join("subcortical.db"),
         dreams_path: dir.join("dreams.md"),
         scratchpad_path: dir.join("scratchpad.md"),
+        persona_memory_path: dir.join("persona_memory.md"),
+        local_cpu_watts: 0.6,
         api_port: 0,
         tick_interval_sec: 30,
         coros_poll_interval_min: 15,
@@ -101,23 +104,24 @@ async fn stage1_ios_arrival_reflex_and_travel_plasticity_lock() {
         Some(9420)
     );
 
-    // 3. Verify modulation prompt includes Thalamus salience + iPhone edge context
+    // 3. Verify modulation prompt includes Thalamus salience + iPhone edge + Behavioral Core
+    let retrieved = retrieve_selective_context(&app.settings, &app.db, "I'm beat today", &snap.thalamus);
     let prompt = build_modulated_prompt(
         "I'm beat today",
         &snap.state,
         &snap.policy,
         &snap.thalamus,
+        &retrieved,
         snap.latest_tick.as_ref(),
         &[],
         &snap.recent_events,
         &[],
-        &app.settings.dreams_path,
-        &app.settings.scratchpad_path,
         true,
     );
     assert!(prompt.contains("Thalamus Top Salience Deltas:"));
     assert!(prompt.contains("iPhone Edge (arriving_home):"));
     assert!(prompt.contains("Solar Phase:"));
+    assert!(prompt.contains("IN-CONTEXT BEHAVIORAL CORE"));
 
     // 4. Travel location auto-locks the Plasticity Gate
     assert!(!app.plasticity_gate.is_locked());

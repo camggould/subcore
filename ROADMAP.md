@@ -58,28 +58,27 @@ Each stage builds directly on the previous stage so every milestone ships real, 
   - **Tier 1:** macOS→iPhone Focus/DND via iCloud-synced Apple Shortcuts (`shortcuts run`) + real iPhone push notifications via `ntfy`.
   - **Tier 2:** Staged proposal pipeline (never auto-executes financial/external actions without explicit approval).
 
-### Stage 2 — Locus Coeruleus (Arousal & Dynamic Compute Routing)
-- **Leaky Integrate-and-Fire (LIF) Arousal Accumulator**: Integrates salience/strain spikes over time and decays smoothly when baselines settle.
+### Stage 2 — Locus Coeruleus (Arousal & Dynamic Compute Routing) *(Implemented)*
+- **Leaky Integrate-and-Fire (LIF) Arousal Accumulator (`core/locus_coeruleus.rs`)**: Integrates Thalamus salience/strain spikes over time and decays exponentially when baselines settle.
 - **Compute Tier Router**: Routes every tick and event across four power tiers:
-  - **Tier 0 (Reflex, <1 ms, 0 tokens):** Cerebellum / deterministic ambient adjustments.
-  - **Tier 1 (Subcortical micro-check, <20 ms):** Basal Ganglia gating and native telemetry responses.
-  - **Tier 2 (Light Cortex, `agy --effort low` or local small model):** Brief check-ins and casual banter.
+  - **Tier 0 (Reflex, <1 ms, 0 tokens):** Deterministic / Cerebellum ambient adjustments & graduated skills.
+  - **Tier 1 (Subcortical micro-check, <20 ms, 0 tokens):** Basal Ganglia gating, FTS5 recall, and native telemetry responses.
+  - **Tier 2 (Light Cortex, `agy --effort low`):** Brief check-ins and casual banter.
   - **Tier 3 (Full Prefrontal, `agy --effort medium/high` + MCP tools):** Deep analysis, multi-step planning, and nightly consolidation.
-- **Adaptive Polling & Metrics**: Slows sensor ticks during deep idle/sleep; tracks *"Cortical wakeups saved"* in the UI.
-- **Additional Sensors**: Calendar horizon (minutes to next meeting, meeting density) and macOS mic-active / Focus awareness.
+- **Energy Metering Ledger (`core/energy.rs`, `GET /api/energy`)**: Tracks measured local CPU Joules/mW, estimated cortical inference Joules, live MacBook pack wattage (`AppleSmartBattery`), offload %, and cortical wakeups saved vs. the ~20W human brain baseline.
 
-### Stage 3 — Basal Ganglia (Go / No-Go Action & Interruption Gate)
-- **Contextual Bandit (Thompson Sampling / LinUCB)** persisted in SQLite (~200–400 floats).
-- Scores **Expected Value of Interruption** before waking `agy` or firing a Tier 1 actuator, using `[StateVector, hour, solar_phase, focus_streak, mins_since_last_nudge, focus_mode, location_context]`.
-- **Implicit + Explicit Reward Loop**: Positive reward when you engage with a check-in or accept a suggestion; negative reward when ignored, dismissed, or manually reverted (e.g., turning WiZ lights back up within 5 minutes).
+### Stage 3 — Basal Ganglia (Go / No-Go Action & Interruption Gate) *(Implemented)*
+- **Contextual LinUCB Bandit (`core/basal_ganglia.rs`)** persisted in SQLite (`basal_ganglia_v1`).
+- Scores **Expected Value of Interruption** before waking `agy` on any proactive anomaly/check-in, using `[bias, energy, friction, surprise, is_evening, focus_streak, mins_since_nudge, dnd_active]`.
+- **Implicit + Explicit Reward Loop (`POST /api/feedback`)**: Positive reward when you engage quickly or tap helpful; negative reward when ignored or dismissed (respects `plasticity_locked`). Blocked wakeups are logged directly into the Energy Ledger as Joules saved.
 
-### Stage 4 — Hippocampus (Selective Recall, Decay & Thought-Pattern Engine)
-- **Structured Episodic + Semantic Memory**: Replaces wholesale `scratchpad.md` dumping with indexed memory atoms scored by **ACT-R activation** (`recency × frequency × emotional_surprise`) + local vector similarity (lightweight local embeddings via `ort`/`candle` or hybrid BM25).
-- **Cognitive Pattern & Well-Being Model ("Lazy vs. Too Hard on Yourself")**:
-  - Cross-references **physiological ground truth** (HRV, sleep, recovery, training load, meeting load) against **behavioral patterns** (avoidance, scrolling, self-critical language, overcommitting):
-    - *High physiological strain + self-criticism* → **Protect & Reframe** (lower the bar, stage recovery actions).
-    - *Green physiological readiness + avoidance/coasting* → **Warm Challenge** (call it out directly like a close friend).
-  - Maintains a decaying **Thought-Pattern Ledger** + preference graph (favorite healthy meals, couple movie tastes, wind-down cues).
+### Stage 4 — Non-Note Memory & 3-Output Sleep Compiler *(Foundation Implemented)*
+- **Zero Daytime Note-Jotting**: Replaces append-only `scratchpad.md` note logs with **SQLite FTS5** instant search over raw past experience (`chat_messages`, `episodic_events`, `ios_signals`, `actuator_actions`).
+- **3-Output Nightly Sleep Compiler (`core/memory.rs`, `cortex/sleep_cycle.rs`)**:
+  1. **In-Context Behavioral Core (`./data/persona_memory.md`)** — Fixed-budget (~1,400 chars), rewritten & pruned nightly (never blind-appended).
+  2. **External Topic Dossiers (`memory_topics` table)** — Sleep-time synthesis caches (`thought_patterns`, `training_recovery`, `home_and_evening`, etc.) retrieved selectively in pure Rust before waking the LLM.
+  3. **Graduating Skills (`skills` table)** — Reusable playbooks that graduate into 0-token Tier 0/1 Rust reflexes once proven reliable.
+- **Future Stage 4B**: Local vector embeddings (`ort`/`candle`) + ACT-R activation decay + full Cognitive Pattern ("lazy vs. too hard on yourself") tracker.
 
 ### Stage 5 — Cerebellum (Habit Imitation & Full Home/Life Actuators)
 - **Online Imitation Policy**: Tiny Rust MLP / ridge policy trained on your manual overrides (lights, audio, DND, bedtime wind-down) to run smooth, zero-token ambient routines automatically.

@@ -7,6 +7,8 @@ pub struct Settings {
     pub db_path: PathBuf,
     pub dreams_path: PathBuf,
     pub scratchpad_path: PathBuf,
+    pub persona_memory_path: PathBuf,
+    pub local_cpu_watts: f64,
     pub api_port: u16,
     pub tick_interval_sec: u64,
     pub coros_poll_interval_min: u64,
@@ -52,6 +54,15 @@ impl Settings {
         let scratchpad_path = PathBuf::from(
             env::var("SCRATCHPAD_PATH").unwrap_or_else(|_| "./data/scratchpad.md".to_string()),
         );
+        let persona_memory_path = PathBuf::from(
+            env::var("PERSONA_MEMORY_PATH")
+                .unwrap_or_else(|_| "./data/persona_memory.md".to_string()),
+        );
+        let local_cpu_watts = env::var("LOCAL_CPU_WATTS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|&v| v > 0.05 && v < 100.0)
+            .unwrap_or(0.6);
         let api_port = env::var("API_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
@@ -120,6 +131,8 @@ impl Settings {
             db_path,
             dreams_path,
             scratchpad_path,
+            persona_memory_path,
+            local_cpu_watts,
             api_port,
             tick_interval_sec,
             coros_poll_interval_min,

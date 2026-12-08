@@ -1,0 +1,181 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use subcore_lib::config::Settings;
+use subcore_lib::core::energy::EnergyMeter;
+use subcore_lib::core::memory::retrieve_selective_context;
+use subcore_lib::server::build_companion_router;
+use subcore_lib::AppState;
+
+fn temp_settings(name: &str) -> (Settings, PathBuf) {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("subcore_brain_{name}_{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let settings = Settings {
+        mock_hardware: true,
+        db_path: dir.join("subcortical.db"),
+        dreams_path: dir.join("dreams.md"),
+        scratchpad_path: dir.join("scratchpad.md"),
+        persona_memory_path: dir.join("persona_memory.md"),
+        local_cpu_watts: 0.6,
+        api_port: 0,
+        tick_interval_sec: 30,
+        coros_poll_interval_min: 15,
+        wiz_bulb_ips: vec![],
+        agy_bin: "agy".to_string(),
+        agy_model: String::new(),
+        agy_effort: "low".to_string(),
+        agy_timeout_sec: 30,
+        ema_alpha: 0.2,
+        ios_ingest_token: None,
+        ntfy_topic_url: None,
+        ntfy_token: None,
+        focus_shortcut_on: "Subcore Evening DND".to_string(),
+        focus_shortcut_off: "Subcore Focus Off".to_string(),
+        home_arrival_wiz_brightness: 120,
+        home_arrival_wiz_temp: 2700,
+        latitude: Some(30.2672),
+        longitude: Some(-97.7431),
+    };
+    (settings, dir)
+}
+
+#[tokio::test]
+async fn non_note_memory_fts5_topics_skills_and_energy_api() {
+    let (settings, dir) = temp_settings("fts_energy");
+    let app = Arc::new(AppState::new(settings).unwrap());
+
+    // 1. Seed raw experience (automatically indexed into SQLite FTS5)
+    let _ = app
+        .db
+        .insert_chat_message("user", "My left calf felt tight after Tuesday hill repeats", None, false)
+        .unwrap();
+    let _ = app
+        .db
+        .insert_episodic_event("user_note", r#"{"text":"Wife wants to watch cozy sci-fi tonight"}"#)
+        .unwrap();
+
+    // 2. Selective 0-token retrieval should pull matching Topic Dossiers + FTS5 hit
+    let snap = app.build_snapshot().await.unwrap();
+    let retrieved = retrieve_selective_context(
+        &app.settings,
+        &app.db,
+        "How should I train with my tight calf after Tuesday hills?",
+        &snap.thalamus,
+    );
+    assert!(retrieved.topics.iter().any(|t| t.slug == "training_recovery"));
+    assert!(retrieved
+        .fts_hits
+        .iter()
+        .any(|h| h.snippet.to_ascii_lowercase().contains("calf")));
+
+    // 3. Exercise Energy Metering (subcortical op + blocked wakeup + cortical call)
+    EnergyMeter::record_subcortical_op(&app.db, &app.settings, "subcortical_tick", "tier0_reflex", 500);
+    EnergyMeter::record_blocked_wakeup(&app.db, &app.settings, "basal_ganglia_nogo", 150);
+    EnergyMeter::record_cortical_call(
+        &app.db,
+        &app.settings,
+        "user_chat",
+        "tier2_light_cortex",
+        1_200_000,
+        1200,
+        400,
+        "low",
+    );
+
+    // 4. Spin up live Axum companion router and exercise new endpoints
+    let router = build_companion_router(Arc::clone(&app));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // /api/energy
+    let en: serde_json::Value = client
+        .get(format!("{base}/api/energy"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(en["wakeups_saved_24h"], 1);
+    assert!(en["est_joules_saved_24h"].as_f64().unwrap() >= 200.0);
+    assert!(en["subcortical_ops_24h"].as_u64().unwrap() >= 2);
+    assert_eq!(en["cortical_calls_24h"], 1);
+    assert!(en["offload_ratio_pct"].as_f64().unwrap() > 50.0);
+
+    // /api/memory/search (0-token FTS5)
+    let hits: Vec<serde_json::Value> = client
+        .get(format!("{base}/api/memory/search?q=calf"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!hits.is_empty());
+
+    // /api/memory/topics & /api/memory/skills
+    let topics: Vec<serde_json::Value> = client
+        .get(format!("{base}/api/memory/topics"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(topics.len() >= 3);
+
+    let skills: Vec<serde_json::Value> = client
+        .get(format!("{base}/api/memory/skills"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(skills.len() >= 2);
+
+    // /api/feedback (Basal Ganglia reward)
+    // Simulate one Go decision first so last_nudge_context exists
+    {
+        let mut bg = app.basal_ganglia.lock().await;
+        bg.decide_proactive_wake("workout_completed", &snap.state, &snap.thalamus, 5.0, chrono::Utc::now());
+    }
+    let bg_resp: serde_json::Value = client
+        .post(format!("{base}/api/feedback"))
+        .json(&serde_json::json!({ "positive": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bg_resp["positive_rewards"], 1);
+
+    // /api/snapshot exposes locus_coeruleus, basal_ganglia, and energy
+    let live: serde_json::Value = client
+        .get(format!("{base}/api/snapshot"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(live["locus_coeruleus"]["arousal"].is_number());
+    assert!(live["basal_ganglia"]["decisions_total"].as_u64().unwrap() >= 1);
+    assert!(live["energy"]["avg_total_mw"].is_number());
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}

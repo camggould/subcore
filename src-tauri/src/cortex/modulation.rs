@@ -1,17 +1,16 @@
-use std::fs;
-use std::path::Path;
-
+use crate::core::memory::RetrievedMemoryContext;
 use crate::schemas::{
     ChatMessage, EpisodicEvent, ModulationPolicy, StateVector, TelemetryTick, ThalamusSnapshot,
     VibeScore,
 };
 
-/// Distills real COROS baselines, circadian rhythms, focus streaks, and context-switching
-/// into 5 human vibes (`Locked In`, `Worn Thin`, `Scattered`, `Off-Beat`, `Clear`) that
-/// directly steer `agy`'s tone, length, effort, and behavioral directives.
+/// Distills real COROS baselines, iPhone edge context (Focus/Work), circadian rhythms,
+/// focus streaks, and context-switching into 5 human vibes (`Locked In`, `Worn Thin`,
+/// `Scattered`, `Off-Beat`, `Clear`) that steer tone, length, effort, and compute routing.
 pub fn compute_modulation_policy(
     state: &StateVector,
     tick: Option<&TelemetryTick>,
+    thalamus: Option<&ThalamusSnapshot>,
     hrv_delta_pct: Option<f64>,
     focus_streak_min: f64,
     context_switches_10m: usize,
@@ -21,11 +20,16 @@ pub fn compute_modulation_policy(
     let sleep = tick.and_then(|t| t.sleep_score);
     let sleep_hours = tick.and_then(|t| t.sleep_hours);
     let stress = tick.and_then(|t| t.stress_score);
+    let hr_bpm = tick.and_then(|t| t.hr_bpm);
     let app = tick
         .and_then(|t| t.mac_app_category.as_deref())
         .unwrap_or("other");
+    let ios = thalamus.and_then(|t| t.ios_state.as_ref());
+    let solar_phase = thalamus
+        .map(|t| t.solar_phase.as_str())
+        .unwrap_or("midday");
 
-    // 1. Score each of the 5 vibes from grounded physiology + behavior
+    // 1. Score each of the 5 vibes from grounded physiology + phone/Mac behavior
     let hrv_strain = hrv_delta_pct
         .map(|d| if d < 0.0 { (-d / 28.0).clamp(0.0, 1.4) } else { 0.0 })
         .unwrap_or(0.0);
@@ -40,27 +44,54 @@ pub fn compute_modulation_policy(
         (0.55 * hrv_strain + 0.30 * sleep_strain + 0.25 * rec_strain + (1.0 - state.energy) * 0.30)
             .clamp(0.05, 1.6);
 
-    let flow_app_bonus = if matches!(app, "coding" | "reading") {
-        0.25
+    // Locked In works BOTH on Mac AND phone-first when your Mac sits idle at home as a hub:
+    // A. Mac desktop focus flow
+    let mac_flow = if matches!(app, "coding" | "reading") {
+        0.25 + 0.55 * (focus_streak_min / 25.0).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let streak_score = (focus_streak_min / 30.0).clamp(0.0, 1.0);
-    let locked_in_raw = (flow_app_bonus
-        + 0.65 * streak_score
-        + 0.25 * state.familiarity
-        - (context_switches_10m as f64 * 0.08))
-        .clamp(0.05, 1.4);
+    // B. Phone-first work/focus signals (iPhone Focus Mode + Work location)
+    let ios_focus_bonus = match ios.and_then(|i| i.focus_mode.as_deref()) {
+        Some("work") | Some("dnd") | Some("deep_work") => 0.45,
+        _ => 0.0,
+    };
+    let ios_work_loc_bonus = match ios.and_then(|i| i.location_context.as_deref()) {
+        Some("work") | Some("office") => 0.32,
+        _ => 0.0,
+    };
+    // C. COROS daytime cognitive flow band: good readiness + engaged daytime stress (25..=58)
+    //    or mildly elevated alert HR (>= 60 bpm) without burnout strain
+    let is_daytime = matches!(solar_phase, "morning" | "midday" | "afternoon");
+    let physio_flow_bonus = if is_daytime && state.energy >= 0.62 && worn_thin_raw < 0.45 {
+        let engaged_stress: f64 = stress
+            .map(|s| if (25.0..=58.0).contains(&s) { 0.32 } else { 0.0 })
+            .unwrap_or(0.0);
+        let alert_hr: f64 = hr_bpm
+            .map(|hr| if (60.0..=95.0).contains(&hr) { 0.24 } else { 0.0 })
+            .unwrap_or(0.0);
+        (engaged_stress + alert_hr).min(0.48)
+    } else {
+        0.0
+    };
 
-    let stress_norm = stress.map(|s| ((s - 30.0) / 55.0).clamp(0.0, 1.0)).unwrap_or(0.2);
+    let locked_in_raw = (mac_flow.max(ios_focus_bonus + ios_work_loc_bonus)
+        + physio_flow_bonus
+        + 0.18 * state.familiarity
+        - (context_switches_10m as f64 * 0.08))
+        .clamp(0.05, 1.45);
+
+    let stress_norm = stress.map(|s| ((s - 35.0) / 50.0).clamp(0.0, 1.0)).unwrap_or(0.15);
     let switch_norm = (context_switches_10m as f64 / 6.0).clamp(0.0, 1.0);
     let scattered_raw =
         (0.45 * stress_norm + 0.45 * switch_norm + 0.30 * state.friction).clamp(0.05, 1.4);
 
     let off_beat_raw = (state.surprise * 1.15).clamp(0.05, 1.3);
 
+    // Clear = genuinely calm, open, neutral baseline (no longer an overpowered 0.85 default!)
     let strain_load = (worn_thin_raw + scattered_raw + off_beat_raw) / 3.0;
-    let clear_raw = (0.85 - strain_load * 0.75 + state.energy * 0.25).clamp(0.08, 1.2);
+    let flow_pull = (locked_in_raw - 0.35).max(0.0) * 0.45;
+    let clear_raw = (0.52 - strain_load * 0.55 - flow_pull + state.energy * 0.22).clamp(0.08, 1.05);
 
     let raw_pairs = [
         ("Worn Thin", worn_thin_raw),
@@ -131,8 +162,12 @@ pub fn compute_modulation_policy(
         "Locked In" => {
             let whisper = if focus_streak_min >= 5.0 {
                 format!("Steady {app} flow for {:.0}m—staying out of your way.", focus_streak_min)
+            } else if ios.and_then(|i| i.focus_mode.as_deref()) == Some("work")
+                || ios.and_then(|i| i.location_context.as_deref()) == Some("work")
+            {
+                "Locked into work with steady biometrics—keeping noise low.".to_string()
             } else {
-                format!("Focused in {app} with steady baselines.")
+                "Engaged daytime flow with strong readiness.".to_string()
             };
             ModulationPolicy {
                 mode: "Locked In".to_string(),
@@ -218,20 +253,21 @@ pub fn compute_modulation_policy(
     }
 }
 
-/// Builds a strongly modulated prompt combining the active Vibe, Thalamus top-K salience deltas,
-/// iPhone edge state, live COROS & Mac baselines, recent episodic anomalies, dream takeaways,
-/// and conversation history.
+/// Builds a strongly modulated, lean prompt combining:
+/// - Active Vibe + Thalamus top-K salience deltas + iPhone edge & solar phase
+/// - Fixed-budget In-Context Behavioral Core (`persona_memory.md`)
+/// - Selectively retrieved Topic Dossiers (<=2), Compiled Skill (<=1), and FTS5 hits (<=3)
+///   (zero wholesale append-only note dumps!)
 pub fn build_modulated_prompt(
     user_text: &str,
     state: &StateVector,
     policy: &ModulationPolicy,
     thalamus: &ThalamusSnapshot,
+    memory: &RetrievedMemoryContext,
     tick: Option<&TelemetryTick>,
     recent_workouts: &[String],
     recent_events: &[EpisodicEvent],
     recent_messages: &[ChatMessage],
-    dreams_path: &Path,
-    scratchpad_path: &Path,
     mock_hardware: bool,
 ) -> String {
     let mut sections: Vec<String> = Vec::new();
@@ -251,9 +287,9 @@ pub fn build_modulated_prompt(
          - NEVER recite metrics like a spreadsheet (e.g. avoid 'Given your 100% recovery score alongside a 23.7% HRV dip...'). Translate signals into human intuition ('you seem a little run down today', 'looks like you slept great') unless they specifically ask for the numbers.\n\
          - Let your emotional posture shift genuinely with the Active Vibe below.\n\
          TOOLS & MEMORY:\n\
-         - Do NOT inspect local workspace files. You already have the user's live COROS snapshot, recent workouts, and personal scratchpad below; if they ask for deeper workout splits, training plans, or older COROS history not shown below, you may call the `coros` MCP tools directly.\n\
-         - Whenever the user tells you durable personal facts, goals, preferences, injuries, schedule constraints, or ongoing context worth remembering, append concise Markdown bullet(s) using `<scratchpad_append>- fact here</scratchpad_append>` at the very end of your reply (only when they share genuinely new personal info).\n\
-         - If the user asks you to schedule a recurring daily check-in at a specific time, include `<schedule_checkin label=\"Short Title\" time=\"HH:MM\">What to check in about</schedule_checkin>` at the end of your reply (24-hour HH:MM local time) and Subcore will register it in their Settings.\n\n\
+         - Do NOT inspect local workspace files or jot down redundant diary notes—all raw experience is already indexed in SQLite FTS5 and consolidated during Sleep.\n\
+         - If the user asks for deeper workout splits, training plans, or older COROS history not shown below, you may call the `coros` MCP tools directly.\n\
+         - If the user asks you to schedule a recurring daily check-in at a specific time, include `<schedule_checkin label=\"Short Title\" time=\"HH:MM\">What to check in about</schedule_checkin>` at the end of your reply (24-hour HH:MM local time).\n\n\
          === ACTIVE VIBE ===\n\
          Primary Vibe: {}\n\
          Vibe Mix: {}\n\
@@ -396,32 +432,42 @@ pub fn build_modulated_prompt(
         ));
     }
 
-    if let Ok(raw_scratchpad) = fs::read_to_string(scratchpad_path) {
-        let trimmed = raw_scratchpad.trim();
-        if !trimmed.is_empty() {
-            let excerpt: String = trimmed.chars().take(3000).collect();
-            sections.push(format!(
-                "=== PERSONAL SCRATCHPAD (./data/scratchpad.md) ===\n{}",
-                excerpt
-            ));
-        }
+    if !memory.persona_memory.trim().is_empty() {
+        sections.push(format!(
+            "=== IN-CONTEXT BEHAVIORAL CORE (./data/persona_memory.md) ===\n{}",
+            memory.persona_memory.trim()
+        ));
     }
 
-    if let Ok(raw_dreams) = fs::read_to_string(dreams_path) {
-        let tail: String = raw_dreams
-            .chars()
-            .rev()
-            .take(500)
-            .collect::<String>()
-            .chars()
-            .rev()
+    if !memory.topics.is_empty() {
+        let topic_lines: Vec<String> = memory
+            .topics
+            .iter()
+            .map(|t| format!("### {}\n{}", t.title, t.summary_md))
             .collect();
-        if !tail.trim().is_empty() {
-            sections.push(format!(
-                "=== RECENT NIGHTLY CONSOLIDATION ===\n{}",
-                tail.trim()
-            ));
-        }
+        sections.push(format!(
+            "=== RETRIEVED TOPIC DOSSIERS (SLEEP-COMPILED) ===\n{}",
+            topic_lines.join("\n\n")
+        ));
+    }
+
+    if let Some(skill) = &memory.matched_skill {
+        sections.push(format!(
+            "=== MATCHED SKILL ({} · {}) ===\n{}",
+            skill.title, skill.trust_tier, skill.instructions_md
+        ));
+    }
+
+    if !memory.fts_hits.is_empty() {
+        let hits: Vec<String> = memory
+            .fts_hits
+            .iter()
+            .map(|h| format!("- [{}] {}", h.source_table, h.snippet))
+            .collect();
+        sections.push(format!(
+            "=== RELEVANT PAST EXPERIENCE (FTS5) ===\n{}",
+            hits.join("\n")
+        ));
     }
 
     if !recent_messages.is_empty() {
@@ -437,4 +483,81 @@ pub fn build_modulated_prompt(
 
     sections.push(format!("User: {user_text}\nSubcore:"));
     sections.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::thalamus::Thalamus;
+    use crate::schemas::IosSignalPayload;
+
+    #[test]
+    fn phone_first_work_and_watch_flow_scores_locked_in_even_when_mac_idle() {
+        let mut st = StateVector::default();
+        st.energy = 0.84;
+        st.familiarity = 0.86;
+        st.friction = 0.18;
+        st.surprise = 0.14;
+
+        let mut tick = TelemetryTick::empty("composite");
+        tick.hr_bpm = Some(68.0);
+        tick.hrv_ms = Some(72.0);
+        tick.recovery_pct = Some(88.0);
+        tick.sleep_score = Some(85.0);
+        tick.stress_score = Some(38.0);
+        tick.mac_app_category = Some("idle".to_string()); // Mac sitting at home as hub!
+
+        let mut th = Thalamus::new(None, None, None);
+        let mut snap = th.ingest_ios(&IosSignalPayload {
+            event_type: "focus_change".to_string(),
+            location_context: Some("work".to_string()),
+            focus_mode: Some("work".to_string()),
+            ..Default::default()
+        });
+        snap.solar_phase = "midday".to_string();
+
+        let pol = compute_modulation_policy(&st, Some(&tick), Some(&snap), Some(4.0), 0.0, 0, 14);
+        assert_eq!(
+            pol.mode, "Locked In",
+            "expected Locked In on focused workday away from Mac, got {} ({:?})",
+            pol.mode, pol.vibes
+        );
+    }
+
+    #[test]
+    fn watch_only_daytime_engagement_can_reach_locked_in_while_rest_stays_clear() {
+        let mut st = StateVector::default();
+        st.energy = 0.86;
+        st.familiarity = 0.88;
+        st.friction = 0.15;
+        st.surprise = 0.12;
+
+        let th = Thalamus::new(None, None, None);
+        let mut midday = th.snapshot(chrono::Utc::now());
+        midday.solar_phase = "midday".to_string();
+
+        // Watch-only engaged daytime state
+        let mut active_tick = TelemetryTick::empty("composite");
+        active_tick.hr_bpm = Some(70.0);
+        active_tick.stress_score = Some(40.0);
+        active_tick.recovery_pct = Some(90.0);
+        active_tick.sleep_score = Some(86.0);
+        active_tick.mac_app_category = Some("idle".to_string());
+        let active_pol =
+            compute_modulation_policy(&st, Some(&active_tick), Some(&midday), Some(3.0), 0.0, 0, 10);
+        assert_eq!(active_pol.mode, "Locked In");
+
+        // Calm evening rest -> Clear
+        let mut evening = th.snapshot(chrono::Utc::now());
+        evening.solar_phase = "night".to_string();
+        let mut rest_tick = TelemetryTick::empty("composite");
+        rest_tick.hr_bpm = Some(54.0);
+        rest_tick.stress_score = Some(16.0);
+        rest_tick.recovery_pct = Some(90.0);
+        rest_tick.sleep_score = Some(86.0);
+        rest_tick.mac_app_category = Some("idle".to_string());
+        let rest_pol =
+            compute_modulation_policy(&st, Some(&rest_tick), Some(&evening), Some(3.0), 0.0, 0, 10);
+        assert_eq!(rest_pol.mode, "Clear");
+    }
 }

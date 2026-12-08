@@ -8,7 +8,7 @@ pub mod sensors;
 pub mod server;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::Serialize;
@@ -18,15 +18,21 @@ use tracing::{info, warn};
 
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
+use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
+use crate::core::energy::EnergyMeter;
+use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
+use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
 use crate::core::thalamus::{Thalamus, ThalamusState};
 use crate::cortex::agy::{generate_with_agy, generate_with_agy_streaming};
+use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_policy};
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    ActuatorActionLog, HealthResponse, IosIngestResponse, IosSignalPayload, LiveSnapshot,
+    ActuatorActionLog, BasalGangliaSnapshot, CompiledSkill, EnergySummary, FtsHit, HealthResponse,
+    IosIngestResponse, IosSignalPayload, LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic,
     ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
@@ -36,59 +42,8 @@ use crate::sensors::wiz_udp::{read_wiz_state, set_wiz_scene, WizSceneResult};
 const LEARNED_STATE_KV_KEY: &str = "learned_pattern_state_v1";
 const RECENT_WORKOUTS_KV_KEY: &str = "coros_recent_workouts_v1";
 const THALAMUS_STATE_KV_KEY: &str = "thalamus_state_v1";
-
-fn ensure_scratchpad_exists(path: &std::path::Path) {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-    }
-    if !path.exists() {
-        let _ = std::fs::write(
-            path,
-            "# Personal Scratchpad\n\nDurable facts, preferences, goals, and context you share with Subcore.\n",
-        );
-    }
-}
-
-fn extract_and_apply_scratchpad(reply: &str, path: &std::path::Path) -> (String, bool) {
-    let start_tag = "<scratchpad_append>";
-    let end_tag = "</scratchpad_append>";
-    let Some(start) = reply.find(start_tag) else {
-        return (reply.to_string(), false);
-    };
-    let after_start = start + start_tag.len();
-    let Some(rel_end) = reply[after_start..].find(end_tag) else {
-        return (reply.to_string(), false);
-    };
-    let end = after_start + rel_end;
-    let note_block = reply[after_start..end].trim();
-    let mut cleaned = format!(
-        "{}{}",
-        reply[..start].trim_end(),
-        reply[end + end_tag.len()..].trim_start()
-    )
-    .trim()
-    .to_string();
-
-    if note_block.is_empty() {
-        return (cleaned, false);
-    }
-
-    ensure_scratchpad_exists(path);
-    let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let entry = format!("\n<!-- {} -->\n{}\n", stamp, note_block);
-    if let Ok(mut fh) = std::fs::OpenOptions::new().append(true).open(path) {
-        use std::io::Write;
-        let _ = fh.write_all(entry.as_bytes());
-        if !cleaned.is_empty() {
-            cleaned.push_str("\n\n");
-        }
-        cleaned.push_str("_Saved to [./data/scratchpad.md](subcore-file://./data/scratchpad.md)_");
-        return (cleaned, true);
-    }
-    (cleaned, false)
-}
+const LOCUS_COERULEUS_KV_KEY: &str = "locus_coeruleus_v1";
+const BASAL_GANGLIA_KV_KEY: &str = "basal_ganglia_v1";
 
 fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
     let open_prefix = "<schedule_checkin";
@@ -154,10 +109,15 @@ pub struct AppState {
     pub db: EpisodicDb,
     pub predictive_core: Mutex<PredictiveCore>,
     pub thalamus: Mutex<Thalamus>,
+    pub locus_coeruleus: Mutex<LocusCoeruleus>,
+    pub basal_ganglia: Mutex<BasalGanglia>,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
     pub current_policy: Mutex<ModulationPolicy>,
     pub current_thalamus: Mutex<ThalamusSnapshot>,
+    pub current_lc: Mutex<LocusCoeruleusSnapshot>,
+    pub current_bg: Mutex<BasalGangliaSnapshot>,
+    pub last_battery_watts: Mutex<Option<f64>>,
     pub last_coros_tick: Mutex<Option<TelemetryTick>>,
     pub coros_status: Mutex<String>,
 }
@@ -165,13 +125,19 @@ pub struct AppState {
 impl AppState {
     pub fn new(settings: Settings) -> Result<Self, String> {
         let db = EpisodicDb::open(&settings.db_path)?;
-        ensure_scratchpad_exists(&settings.scratchpad_path);
+        ensure_memory_initialized(&settings, &db);
         let initial_state = db.get_latest_state()?.unwrap_or_default();
         let persisted_learned: Option<LearnedPatternState> = db
             .get_kv(LEARNED_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
         let persisted_thalamus: Option<ThalamusState> = db
             .get_kv(THALAMUS_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_lc: Option<LocusCoeruleusState> = db
+            .get_kv(LOCUS_COERULEUS_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_bg: Option<BasalGangliaState> = db
+            .get_kv(BASAL_GANGLIA_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
@@ -181,11 +147,16 @@ impl AppState {
 
         let thalamus = Thalamus::new(persisted_thalamus, settings.latitude, settings.longitude);
         let initial_thalamus = thalamus.snapshot(Utc::now());
+        let lc = LocusCoeruleus::new(persisted_lc);
+        let initial_lc = lc.snapshot(None);
+        let bg = BasalGanglia::new(persisted_bg);
+        let initial_bg = bg.snapshot();
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
         let initial_policy = compute_modulation_policy(
             &initial_state,
             initial_tick.as_ref(),
+            Some(&initial_thalamus),
             initial_tick
                 .as_ref()
                 .and_then(|t| core.hrv_delta_pct(t)),
@@ -205,10 +176,15 @@ impl AppState {
             db,
             predictive_core: Mutex::new(core),
             thalamus: Mutex::new(thalamus),
+            locus_coeruleus: Mutex::new(lc),
+            basal_ganglia: Mutex::new(bg),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
             current_policy: Mutex::new(initial_policy),
             current_thalamus: Mutex::new(initial_thalamus),
+            current_lc: Mutex::new(initial_lc),
+            current_bg: Mutex::new(initial_bg),
+            last_battery_watts: Mutex::new(None),
             last_coros_tick: Mutex::new(initial_tick),
             coros_status: Mutex::new(coros_status),
         })
@@ -249,10 +225,13 @@ impl AppState {
             }
         }
 
-        let (mac_tick, wiz_tick) = tokio::join!(
+        let tick_start = Instant::now();
+        let (mac_tick, wiz_tick, batt_watts) = tokio::join!(
             sample_mac_telemetry(self.settings.mock_hardware),
-            read_wiz_state(&self.settings)
+            read_wiz_state(&self.settings),
+            EnergyMeter::sample_mac_battery_watts(self.settings.mock_hardware)
         );
+        *self.last_battery_watts.lock().await = batt_watts;
         let coros_tick = self.last_coros_tick.lock().await.clone();
 
         let mut composite = TelemetryTick {
@@ -279,21 +258,16 @@ impl AppState {
         };
 
         let locked = self.plasticity_gate.is_locked();
-        let (next_state, anomalies, policy, serialized_learned) = {
+        let (next_state, anomalies, hrv_delta, streak, switches_10m, learned_hours, serialized_learned) = {
             let mut core = self.predictive_core.lock().await;
             let (st, anom) = core.step(&composite, locked, self.settings.tick_interval_sec);
             let streak = core.focus_streak_minutes(self.settings.tick_interval_sec);
             composite.focus_streak_min = Some(streak);
-            let pol = compute_modulation_policy(
-                &st,
-                Some(&composite),
-                core.hrv_delta_pct(&composite),
-                streak,
-                core.context_switches_last_10m(),
-                core.learned_hours_count(),
-            );
+            let hrv_delta = core.hrv_delta_pct(&composite);
+            let switches_10m = core.context_switches_last_10m();
+            let learned_hours = core.learned_hours_count();
             let learned_json = serde_json::to_string(&core.learned).ok();
-            (st, anom, pol, learned_json)
+            (st, anom, hrv_delta, streak, switches_10m, learned_hours, learned_json)
         };
 
         let (thalamus_snap, serialized_thalamus) = {
@@ -302,6 +276,44 @@ impl AppState {
             let json = serde_json::to_string(&th.state).ok();
             (snap, json)
         };
+
+        let policy = compute_modulation_policy(
+            &next_state,
+            Some(&composite),
+            Some(&thalamus_snap),
+            hrv_delta,
+            streak,
+            switches_10m,
+            learned_hours,
+        );
+
+        let now_utc = Utc::now();
+        let (lc_snap, serialized_lc) = {
+            let mut lc = self.locus_coeruleus.lock().await;
+            let (_spiked, snap) = lc.integrate(&next_state, &thalamus_snap, composite.mac_idle_sec, now_utc);
+            let json = serde_json::to_string(&lc.state).ok();
+            (snap, json)
+        };
+
+        // Check if an older proactive nudge went ignored -> implicit negative reward for Basal Ganglia
+        let bg_snap_after_decay = {
+            let mut bg = self.basal_ganglia.lock().await;
+            if bg.penalize_ignored_nudge_if_stale(now_utc, locked) {
+                if let Ok(json) = serde_json::to_string(&bg.state) {
+                    let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+                }
+            }
+            bg.snapshot()
+        };
+
+        let subcortical_us = tick_start.elapsed().as_micros() as u64;
+        EnergyMeter::record_subcortical_op(
+            &self.db,
+            &self.settings,
+            "subcortical_tick",
+            "tier0_reflex",
+            subcortical_us,
+        );
 
         if let Err(err) = self.db.insert_telemetry_tick(&composite) {
             warn!("Failed to store telemetry tick: {err}");
@@ -319,17 +331,22 @@ impl AppState {
                 warn!("Failed to persist Thalamus Kalman state: {err}");
             }
         }
+        if let Some(json) = serialized_lc {
+            let _ = self.db.set_kv(LOCUS_COERULEUS_KV_KEY, &json);
+        }
 
         *self.current_state.lock().await = next_state.clone();
         *self.current_policy.lock().await = policy.clone();
-        *self.current_thalamus.lock().await = thalamus_snap;
+        *self.current_thalamus.lock().await = thalamus_snap.clone();
+        *self.current_lc.lock().await = lc_snap;
+        *self.current_bg.lock().await = bg_snap_after_decay;
 
         let checkins = self.db.list_checkins().unwrap_or_default();
         let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
         let now_hhmm = chrono::Local::now().format("%H:%M").to_string();
 
         // Collect all proactive wake prompts (anomaly triggers + due daily schedules)
-        let mut due_wakes: Vec<(Option<i64>, String)> = Vec::new();
+        let mut due_wakes: Vec<(Option<i64>, String, String)> = Vec::new();
 
         for anom in anomalies {
             info!("Subcortical anomaly detected: {}", anom.event_type);
@@ -346,7 +363,11 @@ impl AppState {
                 continue;
             }
             if let Some(proactive_instruction) = anom.proactive_prompt {
-                due_wakes.push((matching_rule.and_then(|c| c.id), proactive_instruction));
+                due_wakes.push((
+                    matching_rule.and_then(|c| c.id),
+                    anom.event_type.clone(),
+                    proactive_instruction,
+                ));
             }
         }
 
@@ -361,6 +382,7 @@ impl AppState {
                 if !fired_today {
                     due_wakes.push((
                         c.id,
+                        "daily".to_string(),
                         format!(
                             "Scheduled check-in ({}): {}",
                             c.label, c.prompt
@@ -370,7 +392,53 @@ impl AppState {
             }
         }
 
-        for (checkin_id, proactive_instruction) in due_wakes {
+        let focus_streak_min = composite.focus_streak_min.unwrap_or(0.0);
+
+        for (checkin_id, trigger_kind, proactive_instruction) in due_wakes {
+            // Stage 2 (Locus Coeruleus) + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
+            let gate_start = Instant::now();
+            let lc_tier = {
+                let lc = self.locus_coeruleus.lock().await;
+                lc.route_proactive_trigger(&trigger_kind, false)
+            };
+            if matches!(lc_tier, ComputeTier::Tier0Reflex | ComputeTier::Tier1Subcortical) {
+                EnergyMeter::record_blocked_wakeup(
+                    &self.db,
+                    &self.settings,
+                    "locus_coeruleus_gate",
+                    gate_start.elapsed().as_micros() as u64,
+                );
+                info!("Locus Coeruleus suppressed low-arousal wake ({trigger_kind}) — 0 LLM tokens spent.");
+                continue;
+            }
+
+            let bg_decision = {
+                let mut bg = self.basal_ganglia.lock().await;
+                let dec = bg.decide_proactive_wake(
+                    &trigger_kind,
+                    &next_state,
+                    &thalamus_snap,
+                    focus_streak_min,
+                    Utc::now(),
+                );
+                if let Ok(json) = serde_json::to_string(&bg.state) {
+                    let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+                }
+                *self.current_bg.lock().await = bg.snapshot();
+                dec
+            };
+
+            if !bg_decision.go {
+                EnergyMeter::record_blocked_wakeup(
+                    &self.db,
+                    &self.settings,
+                    "basal_ganglia_nogo",
+                    gate_start.elapsed().as_micros() as u64,
+                );
+                info!("Basal Ganglia No-Go: {} — cortical wakeup saved.", bg_decision.reason);
+                continue;
+            }
+
             let recent_msgs = self.db.get_recent_messages(6).unwrap_or_default();
             let history_str = if recent_msgs.is_empty() {
                 "(none)".to_string()
@@ -384,8 +452,7 @@ impl AppState {
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            let scratchpad_str =
-                std::fs::read_to_string(&self.settings.scratchpad_path).unwrap_or_default();
+            let persona_str = crate::core::memory::read_persona_memory(&self.settings.persona_memory_path);
 
             let prompt = format!(
                 "You are Subcore—a warm, genuine, emotionally alive close friend (not a clinical wellness bot).\n\
@@ -396,19 +463,75 @@ impl AppState {
                  an observation or check-in you already sent. If you already brought this up recently \
                  and nothing meaningfully new has happened, reply with the exact single word SILENT and nothing else.\n\
                  STYLE: Sound like a real friend checking in naturally—contractions, warmth, zero spreadsheet jargon.\n\n\
-                 === PERSONAL SCRATCHPAD ===\n{}\n\n\
+                 === IN-CONTEXT BEHAVIORAL CORE ===\n{}\n\n\
                  === RECENT CONVERSATION ===\n{}\n\n\
                  === WAKE TRIGGER ===\n{}",
                 policy.mode,
                 policy.tone,
                 next_state.to_prompt_tag(),
-                scratchpad_str.trim(),
+                persona_str,
                 history_str,
                 proactive_instruction
             );
-            if let Ok(nudge) =
-                generate_with_agy(&prompt, &self.settings, false, Some("low")).await
-            {
+            // Prefer Apple's on-device ~3B FoundationModel (0 cloud tokens, ~10-25x lower energy);
+            // fall back to `agy --effort low` only if Apple FM is unavailable.
+            let llm_start = Instant::now();
+            let nudge_result = if !self.settings.mock_hardware {
+                match generate_with_apple_fm(
+                    &prompt,
+                    "You are Subcore, a warm, concise close friend. Reply in 1-2 natural sentences or the exact word SILENT.",
+                    15,
+                )
+                .await
+                {
+                    Ok(text) => {
+                        EnergyMeter::record_apple_fm_call(
+                            &self.db,
+                            &self.settings,
+                            "proactive_checkin_apple_fm",
+                            llm_start.elapsed().as_micros() as u64,
+                            prompt.len(),
+                            text.len(),
+                        );
+                        Ok(text)
+                    }
+                    Err(_) => {
+                        let fallback =
+                            generate_with_agy(&prompt, &self.settings, false, Some("low")).await;
+                        if let Ok(ref text) = fallback {
+                            EnergyMeter::record_cortical_call(
+                                &self.db,
+                                &self.settings,
+                                "proactive_checkin",
+                                "tier2_light_cortex",
+                                llm_start.elapsed().as_micros() as u64,
+                                prompt.len(),
+                                text.len(),
+                                "low",
+                            );
+                        }
+                        fallback
+                    }
+                }
+            } else {
+                let fallback =
+                    generate_with_agy(&prompt, &self.settings, false, Some("low")).await;
+                if let Ok(ref text) = fallback {
+                    EnergyMeter::record_cortical_call(
+                        &self.db,
+                        &self.settings,
+                        "proactive_checkin",
+                        "tier2_light_cortex",
+                        llm_start.elapsed().as_micros() as u64,
+                        prompt.len(),
+                        text.len(),
+                        "low",
+                    );
+                }
+                fallback
+            };
+
+            if let Ok(nudge) = nudge_result {
                 if let Some(id) = checkin_id {
                     let _ = self
                         .db
@@ -471,6 +594,27 @@ impl AppState {
         state.plasticity_locked = self.plasticity_gate.is_locked();
         let policy = self.current_policy.lock().await.clone();
         let thalamus = self.current_thalamus.lock().await.clone();
+        let locus_coeruleus = self.current_lc.lock().await.clone();
+        let basal_ganglia = self.current_bg.lock().await.clone();
+        let batt_w = *self.last_battery_watts.lock().await;
+        let energy = self
+            .db
+            .summarize_energy_24h(batt_w)
+            .unwrap_or(EnergySummary {
+                window_hours: 0.0,
+                local_joules_24h: 0.0,
+                cortical_est_joules_24h: 0.0,
+                total_joules_24h: 0.0,
+                est_joules_saved_24h: 0.0,
+                avg_local_mw: 0.0,
+                avg_total_mw: 0.0,
+                human_brain_power_pct: 0.0,
+                subcortical_ops_24h: 0,
+                cortical_calls_24h: 0,
+                wakeups_saved_24h: 0,
+                offload_ratio_pct: 100.0,
+                battery_system_watts: batt_w,
+            });
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
         let recent_events = self.db.get_recent_events(8).unwrap_or_default();
         let chat_history = self.db.get_recent_messages(30).unwrap_or_default();
@@ -485,7 +629,25 @@ impl AppState {
             coros_status,
             thalamus,
             recent_actions,
+            locus_coeruleus,
+            basal_ganglia,
+            energy,
         })
+    }
+
+    pub async fn record_user_feedback(&self, positive: bool) -> Result<BasalGangliaSnapshot, String> {
+        let locked = self.plasticity_gate.is_locked();
+        let reward = if positive { 1.0 } else { -1.0 };
+        let snap = {
+            let mut bg = self.basal_ganglia.lock().await;
+            bg.record_reward(None, reward, locked);
+            if let Ok(json) = serde_json::to_string(&bg.state) {
+                let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+            }
+            bg.snapshot()
+        };
+        *self.current_bg.lock().await = snap.clone();
+        Ok(snap)
     }
 
     /// Stage 1 Phone-First Ingest: absorbs an iPhone Apple Shortcut event into the Thalamus,
@@ -546,7 +708,23 @@ impl AppState {
 
         let mut state = self.current_state.lock().await.clone();
         state.plasticity_locked = self.plasticity_gate.is_locked();
-        let policy = self.current_policy.lock().await.clone();
+
+        // Immediately recompute active Vibe using the fresh iPhone Focus/Location context!
+        let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
+        let policy = {
+            let core = self.predictive_core.lock().await;
+            let pol = compute_modulation_policy(
+                &state,
+                latest_tick.as_ref(),
+                Some(&thalamus_snap),
+                latest_tick.as_ref().and_then(|t| core.hrv_delta_pct(t)),
+                core.focus_streak_minutes(self.settings.tick_interval_sec),
+                core.context_switches_last_10m(),
+                core.learned_hours_count(),
+            );
+            *self.current_policy.lock().await = pol.clone();
+            pol
+        };
 
         let triggered_actions = MotorCortex::evaluate_ios_reflexes(
             &payload,
@@ -592,27 +770,56 @@ impl AppState {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
 
+        // Implicit Basal Ganglia positive reward if user engages right after a proactive nudge
+        {
+            let mut bg = self.basal_ganglia.lock().await;
+            if bg.observe_user_engagement(Utc::now(), state.plasticity_locked) {
+                if let Ok(json) = serde_json::to_string(&bg.state) {
+                    let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+                }
+                *self.current_bg.lock().await = bg.snapshot();
+            }
+        }
+
         let _ = self.db.insert_chat_message("user", user_text, None, false);
+
+        // Zero-token selective retrieval (persona_memory + <=2 Topic Dossiers + <=1 Skill + <=3 FTS5 hits)
+        let mem_start = Instant::now();
+        let retrieved = retrieve_selective_context(&self.settings, &self.db, user_text, &thalamus);
+        EnergyMeter::record_subcortical_op(
+            &self.db,
+            &self.settings,
+            "selective_memory_fts",
+            "tier1_subcortical",
+            mem_start.elapsed().as_micros() as u64,
+        );
 
         let prompt = build_modulated_prompt(
             user_text,
             &state,
             &policy,
             &thalamus,
+            &retrieved,
             latest_tick.as_ref(),
             &recent_workouts,
             &recent_events,
             &recent_messages,
-            &self.settings.dreams_path,
-            &self.settings.scratchpad_path,
             self.settings.mock_hardware,
         );
 
+        let routed_tier = {
+            let lc = self.locus_coeruleus.lock().await;
+            lc.route_user_query(user_text, &policy.effort)
+        };
+        let eff = routed_tier.agy_effort().unwrap_or(&policy.effort);
+        let allow_tools = matches!(routed_tier, ComputeTier::Tier3FullCortex);
+
+        let llm_start = Instant::now();
         let raw_reply = match generate_with_agy_streaming(
             &prompt,
             &self.settings,
-            true,
-            Some(&policy.effort),
+            allow_tools,
+            Some(eff),
             |ev| {
                 if let Some(handle) = &app {
                     let _ = handle.emit("agent-progress", &ev);
@@ -621,7 +828,19 @@ impl AppState {
         )
         .await
         {
-            Ok(text) => text,
+            Ok(text) => {
+                EnergyMeter::record_cortical_call(
+                    &self.db,
+                    &self.settings,
+                    "user_chat",
+                    routed_tier.as_str(),
+                    llm_start.elapsed().as_micros() as u64,
+                    prompt.len(),
+                    text.len(),
+                    eff,
+                );
+                text
+            }
             Err(err) => {
                 warn!("agy reply failed: {err}");
                 format!(
@@ -631,9 +850,7 @@ impl AppState {
             }
         };
 
-        let (after_scratchpad, _saved_scratchpad) =
-            extract_and_apply_scratchpad(&raw_reply, &self.settings.scratchpad_path);
-        let reply_text = extract_and_apply_scheduled_checkin(&after_scratchpad, &self.db);
+        let reply_text = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
 
         let _ = self
             .db
@@ -775,6 +992,42 @@ async fn list_actuator_actions(
 }
 
 #[tauri::command]
+async fn get_energy_summary(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<EnergySummary, String> {
+    let batt = *app_state.last_battery_watts.lock().await;
+    app_state.db.summarize_energy_24h(batt)
+}
+
+#[tauri::command]
+async fn search_memory(
+    query: String,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<Vec<FtsHit>, String> {
+    app_state.db.search_past_experience(&query, 10)
+}
+
+#[tauri::command]
+async fn list_memory_topics(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<Vec<MemoryTopic>, String> {
+    app_state.db.list_memory_topics()
+}
+
+#[tauri::command]
+async fn list_skills(app_state: State<'_, Arc<AppState>>) -> Result<Vec<CompiledSkill>, String> {
+    app_state.db.list_skills()
+}
+
+#[tauri::command]
+async fn record_feedback(
+    positive: bool,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<BasalGangliaSnapshot, String> {
+    app_state.record_user_feedback(positive).await
+}
+
+#[tauri::command]
 async fn trigger_sleep_cycle(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<SleepCycleSummary, String> {
@@ -909,13 +1162,13 @@ pub fn run() {
                     coros_init_state.run_sensor_tick(true).await;
                 });
 
-                let tick_secs = bg_state.settings.tick_interval_sec;
                 let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
                 let mut elapsed_since_coros: u64 = 0;
 
                 loop {
-                    tokio::time::sleep(Duration::from_secs(tick_secs)).await;
-                    elapsed_since_coros += tick_secs;
+                    let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
+                    tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+                    elapsed_since_coros += sleep_secs;
                     let should_poll_coros = elapsed_since_coros >= coros_every_secs;
                     if should_poll_coros {
                         elapsed_since_coros = 0;
@@ -943,6 +1196,11 @@ pub fn run() {
             trigger_focus_mode,
             send_test_push,
             list_actuator_actions,
+            get_energy_summary,
+            search_memory,
+            list_memory_topics,
+            list_skills,
+            record_feedback,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Subcore desktop app");

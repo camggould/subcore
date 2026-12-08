@@ -11,7 +11,10 @@ use tracing::{info, warn};
 
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
-use crate::schemas::{ActuatorActionLog, IosIngestResponse, IosSignalPayload};
+use crate::schemas::{
+    ActuatorActionLog, BasalGangliaSnapshot, CompiledSkill, EnergySummary, FtsHit,
+    IosIngestResponse, IosSignalPayload, MemoryTopic,
+};
 use crate::{read_workspace_file_inner, AppState};
 
 #[derive(Deserialize)]
@@ -40,6 +43,16 @@ struct PushPayload {
     title: Option<String>,
     body: Option<String>,
     priority: Option<u8>,
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+#[derive(Deserialize)]
+struct FeedbackPayload {
+    positive: bool,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +258,59 @@ async fn api_actuator_wiz(
     Json(log)
 }
 
+async fn api_energy(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<EnergySummary>, (StatusCode, String)> {
+    let batt = *state.last_battery_watts.lock().await;
+    state
+        .db
+        .summarize_energy_24h(batt)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_memory_search(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<Vec<FtsHit>>, (StatusCode, String)> {
+    state
+        .db
+        .search_past_experience(&q.q, 10)
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_memory_topics(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<MemoryTopic>>, (StatusCode, String)> {
+    state
+        .db
+        .list_memory_topics()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_memory_skills(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<CompiledSkill>>, (StatusCode, String)> {
+    state
+        .db
+        .list_skills()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_feedback(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FeedbackPayload>,
+) -> Result<Json<BasalGangliaSnapshot>, (StatusCode, String)> {
+    state
+        .record_user_feedback(body.positive)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/snapshot", get(api_snapshot))
@@ -264,6 +330,11 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))
         .route("/api/actuators/wiz", post(api_actuator_wiz))
+        .route("/api/energy", get(api_energy))
+        .route("/api/memory/search", get(api_memory_search))
+        .route("/api/memory/topics", get(api_memory_topics))
+        .route("/api/memory/skills", get(api_memory_skills))
+        .route("/api/feedback", post(api_feedback))
         .fallback_service(ServeDir::new("./web"))
         .with_state(app_state)
 }

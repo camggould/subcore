@@ -235,6 +235,95 @@ pub struct HealthResponse {
     pub timestamp: String,
 }
 
+/// Structured semantic belief with real numeric confidence, reinforcement count, and optional TTL.
+/// Decayed and pruned nightly by pure-Rust Synaptic Homeostasis (0 LLM tokens).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeliefRecord {
+    pub id: Option<i64>,
+    pub topic_slug: String,
+    pub text: String,
+    pub confidence: f64,
+    pub reinforcement_count: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Sleep-compiled external memory dossier about a specific durable topic (replaces append-only notes).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryTopic {
+    pub slug: String,
+    pub title: String,
+    pub summary_md: String,
+    pub keywords: Vec<String>,
+    pub updated_at: DateTime<Utc>,
+    pub access_count: i64,
+}
+
+/// Reusable procedural workflow that can start as a cortical Skill and graduate into a 0-token Rust reflex.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledSkill {
+    pub slug: String,
+    pub title: String,
+    pub trigger_kind: String, // "ios_event" | "anomaly" | "conversation" | "schedule"
+    pub trigger_expr: String, // e.g. "arriving_home" or "deep_focus"
+    pub trust_tier: String,   // "tier0_reflex" | "tier1_device" | "tier2_staged"
+    pub instructions_md: String,
+    pub success_count: i64,
+    pub failure_count: i64,
+    pub graduated_to_reflex: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Fast, 0-token SQLite FTS5 search hit over raw past experience.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FtsHit {
+    pub source_table: String,
+    pub source_id: i64,
+    pub snippet: String,
+}
+
+/// Stage 2 Locus Coeruleus LIF arousal & compute routing telemetry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocusCoeruleusSnapshot {
+    pub arousal: f64,
+    pub active_tier: String, // "tier0_reflex" | "tier1_subcortical" | "tier2_light_cortex" | "tier3_full_cortex"
+    pub recommended_poll_sec: u64,
+    pub spikes_24h: u64,
+    pub last_spike_reason: Option<String>,
+}
+
+/// Stage 3 Basal Ganglia Go/No-Go contextual bandit telemetry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BasalGangliaSnapshot {
+    pub decisions_total: u64,
+    pub go_count: u64,
+    pub nogo_count: u64,
+    pub positive_rewards: u64,
+    pub negative_rewards: u64,
+    pub last_decision_summary: Option<String>,
+}
+
+/// Rolling 24-hour energy & brain efficiency telemetry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnergySummary {
+    pub window_hours: f64,
+    pub local_joules_24h: f64,
+    pub cortical_est_joules_24h: f64,
+    pub total_joules_24h: f64,
+    pub est_joules_saved_24h: f64,
+    pub avg_local_mw: f64,
+    pub avg_total_mw: f64,
+    /// Percentage of the human brain's ~20W baseline (avg_total_mw / 20_000 * 100).
+    pub human_brain_power_pct: f64,
+    pub subcortical_ops_24h: u64,
+    pub cortical_calls_24h: u64,
+    pub wakeups_saved_24h: u64,
+    /// Percentage of decisions handled subcortically without invoking the LLM.
+    pub offload_ratio_pct: f64,
+    pub battery_system_watts: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
@@ -245,4 +334,7 @@ pub struct LiveSnapshot {
     pub coros_status: String,
     pub thalamus: ThalamusSnapshot,
     pub recent_actions: Vec<ActuatorActionLog>,
+    pub locus_coeruleus: LocusCoeruleusSnapshot,
+    pub basal_ganglia: BasalGangliaSnapshot,
+    pub energy: EnergySummary,
 }
