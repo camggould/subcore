@@ -114,6 +114,7 @@ async fn stage1_ios_arrival_reflex_and_travel_plasticity_lock() {
         &snap.thalamus,
         &retrieved,
         &[],
+        None,
         snap.latest_tick.as_ref(),
         &[],
         &snap.recent_events,

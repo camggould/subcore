@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::schemas::{
-    ActuatorActionLog, BeliefRecord, ChatMessage, CompiledSkill, EnergySummary, EpisodicEvent,
-    FtsHit, IosSignalPayload, MemoryTopic, ScheduledCheckin, StateVector, TelemetryTick,
-    VoiceAnchor,
+    ActuatorActionLog, AgentExperience, BeliefRecord, ChatMessage, CompiledSkill, EnergySummary,
+    EpisodicEvent, FtsHit, InterestRecord, IosSignalPayload, MemoryTopic, ScheduledCheckin,
+    StateVector, TelemetryTick, VoiceAnchor,
 };
 
 pub struct EpisodicDb {
@@ -160,6 +160,27 @@ impl EpisodicDb {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 expires_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS interests (
+                slug TEXT PRIMARY KEY,
+                topic TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'ideas',
+                salience REAL NOT NULL DEFAULT 0.65,
+                mentions INTEGER NOT NULL DEFAULT 1,
+                last_mentioned_at TEXT NOT NULL,
+                last_explored_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS agent_experiences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                topic_slug TEXT NOT NULL,
+                source TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT,
+                excerpt TEXT NOT NULL,
+                reflection TEXT NOT NULL,
+                shareability REAL NOT NULL DEFAULT 0.70,
+                shared_at TEXT
             );
             ",
         )
@@ -1242,5 +1263,278 @@ impl EpisodicDb {
             out.push(item.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    // =========================================================================
+    // Companion Core: Agent-Owned Interest Graph & Independent Experiences
+    // =========================================================================
+
+    pub fn upsert_interest(
+        &self,
+        slug: &str,
+        topic: &str,
+        category: &str,
+        salience_boost: f64,
+    ) -> Result<(), String> {
+        let clean_slug = slug.trim();
+        let clean_topic = topic.trim();
+        if clean_slug.is_empty() || clean_topic.is_empty() {
+            return Ok(());
+        }
+        let now_iso = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let existing: Option<(f64, i64)> = conn
+            .query_row(
+                "SELECT salience, mentions FROM interests WHERE slug = ?1",
+                params![clean_slug],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        if let Some((sal, mentions)) = existing {
+            let next_sal = (sal + salience_boost).clamp(0.15, 1.0);
+            conn.execute(
+                "UPDATE interests
+                 SET salience = ?1, mentions = ?2, last_mentioned_at = ?3
+                 WHERE slug = ?4",
+                params![next_sal, mentions + 1, now_iso, clean_slug],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "INSERT INTO interests (slug, topic, category, salience, mentions, last_mentioned_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+                params![
+                    clean_slug,
+                    clean_topic,
+                    category,
+                    salience_boost.clamp(0.35, 0.95),
+                    now_iso
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn list_interests(&self, limit: usize) -> Result<Vec<InterestRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT slug, topic, category, salience, mentions, last_mentioned_at, last_explored_at
+                 FROM interests
+                 ORDER BY salience DESC, last_mentioned_at DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let parse_ts = |s: String| {
+            DateTime::parse_from_rfc3339(&s)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now())
+        };
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                let last_mentioned: String = r.get(5)?;
+                let last_explored: Option<String> = r.get(6)?;
+                Ok(InterestRecord {
+                    slug: r.get(0)?,
+                    topic: r.get(1)?,
+                    category: r.get(2)?,
+                    salience: r.get(3)?,
+                    mentions: r.get(4)?,
+                    last_mentioned_at: parse_ts(last_mentioned),
+                    last_explored_at: last_explored.map(parse_ts),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn mark_interest_explored(&self, slug: &str, now: DateTime<Utc>) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // Gently decay salience after exploring so curiosity naturally rotates to fresh seeds
+        conn.execute(
+            "UPDATE interests
+             SET last_explored_at = ?1, salience = MAX(0.20, salience * 0.72)
+             WHERE slug = ?2",
+            params![now.to_rfc3339(), slug],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn has_experience_title_or_url(&self, title: &str, url: Option<&str>) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        if let Some(u) = url {
+            if !u.trim().is_empty() {
+                let hit: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM agent_experiences WHERE url = ?1",
+                        params![u.trim()],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if hit > 0 {
+                    return true;
+                }
+            }
+        }
+        let hit: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_experiences WHERE LOWER(title) = LOWER(?1)",
+                params![title.trim()],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        hit > 0
+    }
+
+    pub fn insert_agent_experience(&self, exp: &AgentExperience) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO agent_experiences
+             (created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                exp.created_at.to_rfc3339(),
+                exp.topic_slug,
+                exp.source,
+                exp.title,
+                exp.url,
+                exp.excerpt,
+                exp.reflection,
+                exp.shareability.clamp(0.0, 1.0),
+                exp.shared_at.map(|t| t.to_rfc3339()),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = conn.last_insert_rowid();
+        let fts_text = format!("{} {} {}", exp.title, exp.topic_slug, exp.reflection);
+        let _ = conn.execute(
+            "INSERT INTO memory_fts (source_table, source_id, content) VALUES ('agent_experiences', ?1, ?2)",
+            params![id, fts_text],
+        );
+        Ok(id)
+    }
+
+    fn row_to_experience(r: &rusqlite::Row<'_>) -> rusqlite::Result<AgentExperience> {
+        let parse_ts = |s: String| {
+            DateTime::parse_from_rfc3339(&s)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now())
+        };
+        let created_raw: String = r.get(1)?;
+        let shared_raw: Option<String> = r.get(9)?;
+        Ok(AgentExperience {
+            id: Some(r.get(0)?),
+            created_at: parse_ts(created_raw),
+            topic_slug: r.get(2)?,
+            source: r.get(3)?,
+            title: r.get(4)?,
+            url: r.get(5)?,
+            excerpt: r.get(6)?,
+            reflection: r.get(7)?,
+            shareability: r.get(8)?,
+            shared_at: shared_raw.map(parse_ts),
+        })
+    }
+
+    pub fn list_agent_experiences(&self, limit: usize) -> Result<Vec<AgentExperience>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at
+                 FROM agent_experiences
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], Self::row_to_experience)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn count_unshared_experiences(&self) -> usize {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        conn.query_row(
+            "SELECT COUNT(*) FROM agent_experiences WHERE shared_at IS NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        .max(0) as usize
+    }
+
+    pub fn get_best_unshared_experience(
+        &self,
+        min_shareability: f64,
+    ) -> Result<Option<AgentExperience>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id, created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at
+             FROM agent_experiences
+             WHERE shared_at IS NULL AND shareability >= ?1
+             ORDER BY shareability DESC, id DESC
+             LIMIT 1",
+            params![min_shareability],
+            Self::row_to_experience,
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    /// Zero-token lexical match for an unshared agent find relevant to the current conversation.
+    pub fn find_relevant_unshared_experience(
+        &self,
+        query_text: &str,
+    ) -> Result<Option<AgentExperience>, String> {
+        let lower = query_text.to_ascii_lowercase();
+        let q_words: Vec<&str> = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .collect();
+        if q_words.is_empty() {
+            return Ok(None);
+        }
+        let unshared = self.list_agent_experiences(16)?;
+        let mut best: Option<(usize, AgentExperience)> = None;
+        for exp in unshared.into_iter().filter(|e| e.shared_at.is_none()) {
+            let hay = format!(
+                "{} {} {} {}",
+                exp.topic_slug, exp.title, exp.excerpt, exp.reflection
+            )
+            .to_ascii_lowercase();
+            let hits = q_words.iter().filter(|w| hay.contains(**w)).count();
+            if hits >= 1 {
+                if best.as_ref().map(|(h, _)| hits > *h).unwrap_or(true) {
+                    best = Some((hits, exp));
+                }
+            }
+        }
+        Ok(best.map(|(_, e)| e))
+    }
+
+    pub fn mark_experience_shared(&self, id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE agent_experiences SET shared_at = ?1 WHERE id = ?2",
+            params![Utc::now().to_rfc3339(), id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }

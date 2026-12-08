@@ -335,6 +335,79 @@ pub struct StylePolicySnapshot {
     pub question_rate: f64,
     pub allow_question: bool,
     pub turns_observed: u64,
+    /// Per-turn dynamic gear: "banter" | "riff" | "vent" | "deep_work"
+    #[serde(default = "default_turn_register")]
+    pub turn_register: String,
+    /// Learned ratio (0..1) of user messages starting lowercase.
+    #[serde(default)]
+    pub lowercase_ratio: f64,
+    /// Learned ratio (0..1) of user messages omitting trailing period punctuation.
+    #[serde(default)]
+    pub punctuation_loose_ratio: f64,
+    /// Learned ratio (0..1) of user messages using casual laugh/slang markers.
+    #[serde(default)]
+    pub humor_slang_ratio: f64,
+    /// Short real samples of how the user actually texts (in-context cadence reference).
+    #[serde(default)]
+    pub cadence_samples: Vec<String>,
+}
+
+fn default_turn_register() -> String {
+    "riff".to_string()
+}
+
+/// Snapshot of the 0-token learned circadian social interaction habit model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SocialRhythmSnapshot {
+    pub total_chats_observed: u64,
+    pub days_observed: usize,
+    /// Peak local hours (0..23) where the user habitually chats most.
+    pub peak_hours: Vec<u32>,
+    /// Current hour's learned interaction expectation (0.0..1.0).
+    pub current_hour_expectation: f64,
+    /// Normalized 24-hour expectation curve for today's day type (weekday vs weekend).
+    pub hourly_curve: Vec<f64>,
+    pub last_instinct_summary: Option<String>,
+}
+
+/// A topic/rabbit-hole seed tracked in Subcore's own Interest Graph.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InterestRecord {
+    pub slug: String,
+    pub topic: String,
+    pub category: String,
+    pub salience: f64,
+    pub mentions: i64,
+    pub last_mentioned_at: DateTime<Utc>,
+    pub last_explored_at: Option<DateTime<Utc>>,
+}
+
+/// An independent discovery Subcore gathered while exploring its own curiosity.
+/// Explicitly separated from the user's biometrics/telemetry so the agent has its own experiences.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentExperience {
+    pub id: Option<i64>,
+    pub created_at: DateTime<Utc>,
+    pub topic_slug: String,
+    pub source: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub excerpt: String,
+    pub reflection: String,
+    pub shareability: f64,
+    pub shared_at: Option<DateTime<Utc>>,
+}
+
+/// Live telemetry for Subcore's Curiosity Drive & Idle Forager.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuriositySnapshot {
+    pub curiosity_pressure: f64,
+    pub forages_today: u32,
+    pub daily_cap: u32,
+    pub unshared_finds: usize,
+    pub top_interests: Vec<InterestRecord>,
+    pub recent_experiences: Vec<AgentExperience>,
+    pub last_forage_topic: Option<String>,
 }
 
 /// A real past (User -> Subcore) exchange with high implicit/explicit engagement,
@@ -362,4 +435,6 @@ pub struct LiveSnapshot {
     pub energy: EnergySummary,
     pub style: StylePolicySnapshot,
     pub vibe_corrections: u64,
+    pub social_rhythm: SocialRhythmSnapshot,
+    pub curiosity: CuriositySnapshot,
 }

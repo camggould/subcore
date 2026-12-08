@@ -1,10 +1,12 @@
 pub mod basal_ganglia;
 pub mod consolidator;
+pub mod curiosity;
 pub mod energy;
 pub mod locus_coeruleus;
 pub mod memory;
 pub mod plasticity;
 pub mod predictive;
+pub mod social_rhythm;
 pub mod style_learner;
 pub mod thalamus;
 pub mod vibe_learner;

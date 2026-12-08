@@ -353,6 +353,25 @@
               <span class="text-[#7a7a85]">Style policy</span>
               <span id="valStyle" class="tabular text-[#e4e4e7]">--</span>
             </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Social rhythm</span>
+              <span id="valSocialRhythm" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Curiosity</span>
+              <span id="valCuriosity" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+          </div>
+
+          <div id="curiositySection" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Curiosity &amp; finds</span>
+              <button id="btnExploreNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-[#9ebcff] cursor-pointer">
+                Explore
+              </button>
+            </div>
+            <div id="interestsChips" class="flex flex-wrap gap-1"></div>
+            <div id="experiencesList" class="space-y-1.5 text-[11px]"></div>
           </div>
 
           <div id="salienceSection" class="hidden space-y-1.5">
@@ -679,6 +698,15 @@
         if (!r.ok) throw new Error(await r.text());
         const j = await r.json();
         return j.snapshot || j;
+      }
+      if (cmd === "trigger_curiosity_forage") {
+        const r = await fetch("/api/curiosity/forage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic: args.topic || null }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
       }
       throw new Error(`Unsupported command in web mode: ${cmd}`);
     }
@@ -1088,7 +1116,50 @@
       const styEl = document.getElementById("valStyle");
       if (sty && styEl) {
         const dir = sty.directness >= 0 ? `+${sty.directness.toFixed(1)}` : sty.directness.toFixed(1);
-        styEl.textContent = `~${sty.target_words}w · dir ${dir} · Q ${Math.round(sty.question_rate * 100)}%`;
+        styEl.textContent = `${sty.turn_register || "riff"} · ~${sty.target_words}w · dir ${dir}`;
+      }
+
+      const sr = snap.social_rhythm;
+      const srEl = document.getElementById("valSocialRhythm");
+      if (sr && srEl) {
+        const peaks = (sr.peak_hours || []).map((h) => `${String(h).padStart(2, "0")}:00`).join(", ");
+        srEl.textContent = peaks ? `peaks ${peaks}` : `${sr.total_chats_observed} chats`;
+      }
+
+      const cur = snap.curiosity;
+      const curEl = document.getElementById("valCuriosity");
+      if (cur && curEl) {
+        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% · ${cur.forages_today}/${cur.daily_cap} today`;
+      }
+      const chipsEl = document.getElementById("interestsChips");
+      if (cur && chipsEl) {
+        chipsEl.innerHTML = "";
+        for (const item of (cur.top_interests || []).slice(0, 5)) {
+          const chip = document.createElement("span");
+          chip.className = "text-[10px] px-1.5 py-0.5 rounded bg-[#14141b] border border-white/[0.06] text-[#9a9aa6]";
+          chip.textContent = item.topic;
+          chip.title = `${item.category} · salience ${Math.round(item.salience * 100)}%`;
+          chipsEl.appendChild(chip);
+        }
+      }
+      const expEl = document.getElementById("experiencesList");
+      if (cur && expEl) {
+        expEl.innerHTML = "";
+        const exps = cur.recent_experiences || [];
+        if (exps.length === 0) {
+          expEl.innerHTML = `<div class="text-[11px] text-[#62626b]">No independent finds yet — tap Explore or let Mac idle.</div>`;
+        } else {
+          for (const ex of exps.slice(0, 3)) {
+            const card = document.createElement("div");
+            card.className = "rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-2 space-y-1";
+            const badge = ex.shared_at ? "shared" : "pocketed";
+            const titleHtml = ex.url
+              ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="text-[#d8e3ff] hover:underline font-medium">${escapeHtml(ex.title)}</a>`
+              : `<span class="text-[#e4e4e7] font-medium">${escapeHtml(ex.title)}</span>`;
+            card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[9.5px] font-mono text-[#7a7a85] uppercase">${escapeHtml(ex.source.replaceAll("_", " "))}</span><span class="text-[9.5px] font-mono ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div><div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>`;
+            expEl.appendChild(card);
+          }
+        }
       }
 
       if (th) {
@@ -1195,12 +1266,42 @@
       }
     }
 
+    async function runCuriosityForage(topic = null) {
+      showIsland("busy", topic ? `Exploring ${topic}…` : "Exploring curiosity…");
+      try {
+        const exp = await invoke("trigger_curiosity_forage", { topic });
+        const linkBit = exp.url ? ` ([source](${exp.url}))` : "";
+        appendMessage(
+          "assistant",
+          `Went down a quick rabbit hole on **${exp.topic_slug.replaceAll("-", " ")}** and found **${exp.title}**${linkBit}.\n\n${exp.reflection}`,
+          "Curiosity"
+        );
+        showIsland("done", "Find saved");
+        refreshSnapshot();
+      } catch (err) {
+        appendMessage("assistant", `Curiosity dive skipped: ${err}`);
+        showIsland("rest", "Explore skipped");
+      }
+    }
+
+    const btnExploreNow = document.getElementById("btnExploreNow");
+    if (btnExploreNow) {
+      btnExploreNow.addEventListener("click", () => runCuriosityForage(null));
+    }
+
     textForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (textForm.classList.contains("is-busy")) return;
       const text = textInput.value.trim();
       if (!text) return;
       textInput.value = "";
+
+      if (text === "/explore" || text.startsWith("/explore ")) {
+        fitPrompt();
+        const topic = text.slice("/explore".length).trim() || null;
+        await runCuriosityForage(topic);
+        return;
+      }
 
       if (text === "/dream") {
         fitPrompt();

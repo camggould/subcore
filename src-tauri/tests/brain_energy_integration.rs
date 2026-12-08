@@ -200,6 +200,44 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
     assert!(live["energy"]["avg_total_mw"].is_number());
     assert!(live["style"]["target_words"].as_u64().unwrap() >= 14);
     assert_eq!(live["vibe_corrections"], 1);
+    assert!(live["social_rhythm"]["hourly_curve"].as_array().unwrap().len() == 24);
+    assert!(live["curiosity"]["top_interests"].as_array().unwrap().len() >= 4);
+
+    // /api/curiosity/forage runs a bounded curiosity dive and stores an unshared agent experience
+    let forged: serde_json::Value = client
+        .post(format!("{base}/api/curiosity/forage"))
+        .json(&serde_json::json!({ "topic": "modular synth architecture" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(forged["topic_slug"], "modular-synth-architecture");
+    assert!(forged["shared_at"].is_null());
+
+    // /api/curiosity reflects the newly pocketed find
+    let cur_snap: serde_json::Value = client
+        .get(format!("{base}/api/curiosity"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cur_snap["unshared_finds"], 1);
+    assert_eq!(cur_snap["forages_today"], 1);
+
+    // /api/social-rhythm endpoint works cleanly
+    let sr_snap: serde_json::Value = client
+        .get(format!("{base}/api/social-rhythm"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sr_snap["hourly_curve"].as_array().unwrap().len(), 24);
 
     server.abort();
     let _ = std::fs::remove_dir_all(dir);

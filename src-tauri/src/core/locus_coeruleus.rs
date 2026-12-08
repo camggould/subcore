@@ -151,7 +151,9 @@ impl LocusCoeruleus {
             return ComputeTier::Tier0Reflex;
         }
         match event_type {
-            "hrv_deviation" | "workout_completed" | "daily_checkin" => ComputeTier::Tier2LightCortex,
+            "hrv_deviation" | "workout_completed" | "daily_checkin" | "daily" | "social_rhythm" => {
+                ComputeTier::Tier2LightCortex
+            }
             "focus_strain" | "routine_shift" => {
                 if self.state.arousal >= 0.35 {
                     ComputeTier::Tier2LightCortex

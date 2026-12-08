@@ -12,8 +12,8 @@ use tracing::{info, warn};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
-    ActuatorActionLog, BasalGangliaSnapshot, CompiledSkill, EnergySummary, FtsHit,
-    IosIngestResponse, IosSignalPayload, MemoryTopic,
+    ActuatorActionLog, AgentExperience, BasalGangliaSnapshot, CompiledSkill, CuriositySnapshot,
+    EnergySummary, FtsHit, IosIngestResponse, IosSignalPayload, MemoryTopic, SocialRhythmSnapshot,
 };
 use crate::{read_workspace_file_inner, AppState};
 
@@ -58,6 +58,11 @@ struct FeedbackPayload {
 #[derive(Deserialize)]
 struct VibeCorrectPayload {
     vibe: String,
+}
+
+#[derive(Deserialize, Default)]
+struct ForagePayload {
+    topic: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -327,6 +332,26 @@ async fn api_vibe_correct(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+async fn api_curiosity(State(state): State<Arc<AppState>>) -> Json<CuriositySnapshot> {
+    Json(state.curiosity.lock().await.snapshot(&state.db))
+}
+
+async fn api_curiosity_forage(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<ForagePayload>>,
+) -> Result<Json<AgentExperience>, (StatusCode, String)> {
+    let topic = body.and_then(|Json(p)| p.topic);
+    state
+        .trigger_curiosity_forage(topic.as_deref())
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
+    Json(state.social_rhythm.lock().await.snapshot(chrono::Local::now()))
+}
+
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/snapshot", get(api_snapshot))
@@ -352,6 +377,9 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/memory/skills", get(api_memory_skills))
         .route("/api/feedback", post(api_feedback))
         .route("/api/vibe/correct", post(api_vibe_correct))
+        .route("/api/curiosity", get(api_curiosity))
+        .route("/api/curiosity/forage", post(api_curiosity_forage))
+        .route("/api/social-rhythm", get(api_social_rhythm))
         .fallback_service(ServeDir::new("./web"))
         .with_state(app_state)
 }

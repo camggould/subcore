@@ -7,10 +7,11 @@ pub mod schemas;
 pub mod sensors;
 pub mod server;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use serde::Serialize;
 use tauri::{Emitter, State};
 use tokio::sync::Mutex;
@@ -19,11 +20,13 @@ use tracing::{info, warn};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
+use crate::core::curiosity::{CuriosityEngine, CuriosityState};
 use crate::core::energy::EnergyMeter;
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
 use crate::core::vibe_learner::{VibeLearner, VibeLearnerState};
@@ -33,9 +36,10 @@ use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_polic
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    ActuatorActionLog, BasalGangliaSnapshot, CompiledSkill, EnergySummary, FtsHit, HealthResponse,
-    IosIngestResponse, IosSignalPayload, LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic,
-    ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick, ThalamusSnapshot,
+    ActuatorActionLog, AgentExperience, BasalGangliaSnapshot, CompiledSkill, CuriositySnapshot,
+    EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload, LiveSnapshot,
+    LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, ScheduledCheckin, SocialRhythmSnapshot,
+    StateVector, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -48,6 +52,8 @@ const LOCUS_COERULEUS_KV_KEY: &str = "locus_coeruleus_v1";
 const BASAL_GANGLIA_KV_KEY: &str = "basal_ganglia_v1";
 const VIBE_LEARNER_KV_KEY: &str = "vibe_learner_v1";
 const STYLE_LEARNER_KV_KEY: &str = "style_learner_v1";
+const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
+const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
 
 fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
     let open_prefix = "<schedule_checkin";
@@ -117,6 +123,9 @@ pub struct AppState {
     pub basal_ganglia: Mutex<BasalGanglia>,
     pub vibe_learner: Mutex<VibeLearner>,
     pub style_learner: Mutex<StyleLearner>,
+    pub social_rhythm: Mutex<SocialRhythm>,
+    pub curiosity: Mutex<CuriosityEngine>,
+    pub foraging_in_progress: AtomicBool,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
     pub current_policy: Mutex<ModulationPolicy>,
@@ -132,6 +141,7 @@ impl AppState {
     pub fn new(settings: Settings) -> Result<Self, String> {
         let db = EpisodicDb::open(&settings.db_path)?;
         ensure_memory_initialized(&settings, &db);
+        CuriosityEngine::seed_defaults_if_empty(&db);
         let initial_state = db.get_latest_state()?.unwrap_or_default();
         let persisted_learned: Option<LearnedPatternState> = db
             .get_kv(LEARNED_STATE_KV_KEY)?
@@ -151,6 +161,12 @@ impl AppState {
         let persisted_style: Option<StyleLearnerState> = db
             .get_kv(STYLE_LEARNER_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_social: Option<SocialRhythmState> = db
+            .get_kv(SOCIAL_RHYTHM_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_curiosity: Option<CuriosityState> = db
+            .get_kv(CURIOSITY_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
         if let Ok(last_wid) = db.get_last_known_workout_id() {
@@ -165,6 +181,8 @@ impl AppState {
         let initial_bg = bg.snapshot();
         let vibe_learner = VibeLearner::new(persisted_vibe);
         let style_learner = StyleLearner::new(persisted_style);
+        let social_rhythm = SocialRhythm::new(persisted_social);
+        let curiosity = CuriosityEngine::new(persisted_curiosity);
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
         let init_style = style_learner.compute_policy("Clear", &initial_state);
@@ -197,6 +215,9 @@ impl AppState {
             basal_ganglia: Mutex::new(bg),
             vibe_learner: Mutex::new(vibe_learner),
             style_learner: Mutex::new(style_learner),
+            social_rhythm: Mutex::new(social_rhythm),
+            curiosity: Mutex::new(curiosity),
+            foraging_in_progress: AtomicBool::new(false),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
             current_policy: Mutex::new(initial_policy),
@@ -381,11 +402,38 @@ impl AppState {
         *self.current_bg.lock().await = bg_snap_after_decay;
 
         let checkins = self.db.list_checkins().unwrap_or_default();
-        let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let now_hhmm = chrono::Local::now().format("%H:%M").to_string();
+        let now_local = Local::now();
+        let today_local = now_local.format("%Y-%m-%d").to_string();
+        let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Collect all proactive wake prompts (anomaly triggers + due daily schedules)
-        let mut due_wakes: Vec<(Option<i64>, String, String)> = Vec::new();
+        // Companion Core: accumulate curiosity pressure & run bounded idle-only web foraging (max 2/day)
+        let should_forage = {
+            let mut cur = self.curiosity.lock().await;
+            cur.step_pressure(self.settings.tick_interval_sec, composite.mac_idle_sec, now_local);
+            if let Ok(json) = serde_json::to_string(&cur.state) {
+                let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
+            }
+            cur.should_autonomous_forage(
+                composite.mac_idle_sec,
+                now_local,
+                now_utc,
+                self.settings.mock_hardware,
+            )
+        };
+        if should_forage {
+            match self.trigger_curiosity_forage(None).await {
+                Ok(exp) => info!(
+                    "Idle curiosity dive saved quietly: [{}] {} (will share organically later)",
+                    exp.source, exp.title
+                ),
+                Err(err) => warn!("Idle curiosity dive skipped: {err}"),
+            }
+        }
+
+        // Collect all proactive wake prompts (anomaly triggers + learned social rhythm + due daily schedules)
+        // Tuple: (optional checkin id, trigger kind, instruction, optional agent experience id to mark shared, optional social summary)
+        let mut due_wakes: Vec<(Option<i64>, String, String, Option<i64>, Option<String>)> =
+            Vec::new();
 
         for anom in anomalies {
             info!("Subcortical anomaly detected: {}", anom.event_type);
@@ -406,8 +454,56 @@ impl AppState {
                     matching_rule.and_then(|c| c.id),
                     anom.event_type.clone(),
                     proactive_instruction,
+                    None,
+                    None,
                 ));
             }
+        }
+
+        // Learned Circadian Social Rhythm Instinct (0 tokens, no cron jobs!)
+        let social_trigger = {
+            let mut sr = self.social_rhythm.lock().await;
+            let trig = sr.evaluate_instinct(now_local, now_utc, &next_state, &thalamus_snap);
+            if let Ok(json) = serde_json::to_string(&sr.state) {
+                let _ = self.db.set_kv(SOCIAL_RHYTHM_KV_KEY, &json);
+            }
+            trig
+        };
+        if let Some(trig) = social_trigger {
+            let unshared_find = self.db.get_best_unshared_experience(0.55).ok().flatten();
+            let (instruction, exp_id) = if let Some(exp) = unshared_find {
+                let url_bit = exp
+                    .url
+                    .as_deref()
+                    .map(|u| format!(" ({u})"))
+                    .unwrap_or_default();
+                (
+                    format!(
+                        "Organic social rhythm instinct ({}). You also went down a curiosity rabbit hole earlier \
+                         and found \"{}\" from {}{}: \"{}\". Reach out casually like a friend texting around your \
+                         usual hang time and share this find naturally in 1-2 short lines (include the link if helpful).",
+                        trig.reason, exp.title, exp.source, url_bit, exp.reflection
+                    ),
+                    exp.id,
+                )
+            } else {
+                (
+                    format!(
+                        "Organic social rhythm instinct ({}). You usually chat around this hour and haven't \
+                         heard from them in a bit. Send a light, natural, 1-sentence friend-like ping without \
+                         sounding like a scheduled reminder or mentioning any clock/schedule.",
+                        trig.reason
+                    ),
+                    None,
+                )
+            };
+            due_wakes.push((
+                None,
+                "social_rhythm".to_string(),
+                instruction,
+                exp_id,
+                Some(trig.reason),
+            ));
         }
 
         // Check due daily scheduled check-ins (HH:MM local time, once per day)
@@ -426,6 +522,8 @@ impl AppState {
                             "Scheduled check-in ({}): {}",
                             c.label, c.prompt
                         ),
+                        None,
+                        None,
                     ));
                 }
             }
@@ -433,7 +531,9 @@ impl AppState {
 
         let focus_streak_min = composite.focus_streak_min.unwrap_or(0.0);
 
-        for (checkin_id, trigger_kind, proactive_instruction) in due_wakes {
+        for (checkin_id, trigger_kind, proactive_instruction, shared_exp_id, social_summary) in
+            due_wakes
+        {
             // Stage 2 (Locus Coeruleus) + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
             let gate_start = Instant::now();
             let lc_tier = {
@@ -584,6 +684,16 @@ impl AppState {
                         Some(&policy.mode),
                         true,
                     );
+                    if let Some(exp_id) = shared_exp_id {
+                        let _ = self.db.mark_experience_shared(exp_id);
+                    }
+                    if let Some(summary) = social_summary.as_deref() {
+                        let mut sr = self.social_rhythm.lock().await;
+                        sr.record_instinct_fired(Local::now(), Utc::now(), summary);
+                        if let Ok(json) = serde_json::to_string(&sr.state) {
+                            let _ = self.db.set_kv(SOCIAL_RHYTHM_KV_KEY, &json);
+                        }
+                    }
                     if self.settings.ntfy_topic_url.is_some() {
                         let _ = MotorCortex::execute(
                             ActuatorRequest::PushNotify {
@@ -666,6 +776,8 @@ impl AppState {
             .await
             .compute_policy(&policy.mode, &state);
         let vibe_corrections = self.vibe_learner.lock().await.state.total_corrections;
+        let social_rhythm = self.social_rhythm.lock().await.snapshot(Local::now());
+        let curiosity = self.curiosity.lock().await.snapshot(&self.db);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -680,7 +792,34 @@ impl AppState {
             energy,
             style,
             vibe_corrections,
+            social_rhythm,
+            curiosity,
         })
+    }
+
+    /// Trigger one bounded curiosity dive on `topic` (or the top-ranked interest in Subcore's
+    /// Interest Graph). Guarded by an atomic flag so concurrent dives never stack.
+    pub async fn trigger_curiosity_forage(
+        &self,
+        topic: Option<&str>,
+    ) -> Result<AgentExperience, String> {
+        if self
+            .foraging_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("A curiosity dive is already running".to_string());
+        }
+        let result = {
+            let mut cur = self.curiosity.lock().await;
+            let res = cur.forage_once(&self.db, &self.settings, topic).await;
+            if let Ok(json) = serde_json::to_string(&cur.state) {
+                let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
+            }
+            res
+        };
+        self.foraging_in_progress.store(false, Ordering::SeqCst);
+        result
     }
 
     /// Online LVQ Vibe correction: teaches the VibeLearner what `target_vibe` feels like
@@ -924,8 +1063,17 @@ impl AppState {
             if let Ok(json) = serde_json::to_string(&sl.state) {
                 let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
             }
-            (sl.compute_policy(&policy.mode, &state), recent_asst)
+            (sl.compute_turn_policy(user_text, &policy.mode, &state), recent_asst)
         };
+
+        // Update Learned Circadian Social Rhythm (0 tokens)
+        {
+            let mut sr = self.social_rhythm.lock().await;
+            sr.observe_user_interaction(Local::now(), Utc::now(), state.plasticity_locked);
+            if let Ok(json) = serde_json::to_string(&sr.state) {
+                let _ = self.db.set_kv(SOCIAL_RHYTHM_KV_KEY, &json);
+            }
+        }
 
         // Zero-token Conversational Closure Gate: let the user naturally have the last word
         // on terminal acknowledgments/sign-offs instead of waking the LLM to force a reply.
@@ -947,9 +1095,24 @@ impl AppState {
             });
         }
 
+        // Extract 0-token interest seeds into Subcore's Interest Graph
+        {
+            let mut cur = self.curiosity.lock().await;
+            if cur.absorb_chat_seeds(&self.db, user_text, state.plasticity_locked) > 0 {
+                if let Ok(json) = serde_json::to_string(&cur.state) {
+                    let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
+                }
+            }
+        }
+
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
         let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
         let voice_anchors = self.db.get_top_voice_anchors(2).unwrap_or_default();
+        let relevant_experience = self
+            .db
+            .find_relevant_unshared_experience(user_text)
+            .ok()
+            .flatten();
         let recent_workouts: Vec<String> = self
             .db
             .get_kv(RECENT_WORKOUTS_KV_KEY)
@@ -990,6 +1153,7 @@ impl AppState {
             &thalamus,
             &retrieved,
             &voice_anchors,
+            relevant_experience.as_ref(),
             latest_tick.as_ref(),
             &recent_workouts,
             &recent_events,
@@ -999,9 +1163,18 @@ impl AppState {
 
         let routed_tier = {
             let lc = self.locus_coeruleus.lock().await;
-            lc.route_user_query(user_text, &policy.effort)
+            let effective_effort = if style_policy.turn_register == "deep_work" {
+                "medium"
+            } else {
+                &policy.effort
+            };
+            lc.route_user_query(user_text, effective_effort)
         };
-        let eff = routed_tier.agy_effort().unwrap_or(&policy.effort);
+        let eff = if style_policy.turn_register == "deep_work" {
+            "medium"
+        } else {
+            routed_tier.agy_effort().unwrap_or(&policy.effort)
+        };
         let allow_tools = matches!(routed_tier, ComputeTier::Tier3FullCortex);
 
         let llm_start = Instant::now();
@@ -1045,6 +1218,26 @@ impl AppState {
         let _ = self
             .db
             .insert_chat_message("assistant", &reply_text, Some(&policy.mode), false);
+
+        // If we surfaced a relevant Curiosity Find and the assistant actually wove it in, mark shared
+        if let Some(exp) = relevant_experience {
+            if let Some(exp_id) = exp.id {
+                let r_low = reply_text.to_ascii_lowercase();
+                let url_hit = exp
+                    .url
+                    .as_deref()
+                    .map(|u| !u.is_empty() && r_low.contains(&u.to_ascii_lowercase()))
+                    .unwrap_or(false);
+                let title_hit = exp
+                    .title
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|w| w.len() >= 5)
+                    .any(|w| r_low.contains(&w.to_ascii_lowercase()));
+                if url_hit || title_hit {
+                    let _ = self.db.mark_experience_shared(exp_id);
+                }
+            }
+        }
 
         {
             let mut sl = self.style_learner.lock().await;
@@ -1236,6 +1429,30 @@ async fn correct_vibe(
 }
 
 #[tauri::command]
+async fn get_curiosity(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<CuriositySnapshot, String> {
+    Ok(app_state.curiosity.lock().await.snapshot(&app_state.db))
+}
+
+#[tauri::command]
+async fn trigger_curiosity_forage(
+    topic: Option<String>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<AgentExperience, String> {
+    app_state
+        .trigger_curiosity_forage(topic.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn get_social_rhythm(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<SocialRhythmSnapshot, String> {
+    Ok(app_state.social_rhythm.lock().await.snapshot(Local::now()))
+}
+
+#[tauri::command]
 async fn trigger_sleep_cycle(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<SleepCycleSummary, String> {
@@ -1410,6 +1627,9 @@ pub fn run() {
             list_skills,
             record_feedback,
             correct_vibe,
+            get_curiosity,
+            trigger_curiosity_forage,
+            get_social_rhythm,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Subcore desktop app");

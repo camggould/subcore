@@ -80,20 +80,26 @@ Each stage builds directly on the previous stage so every milestone ships real, 
   3. **Graduating Skills (`skills` table)** — Reusable playbooks that graduate into 0-token Tier 0/1 Rust reflexes once proven reliable.
 - **Future Stage 4B**: Local vector embeddings (`ort`/`candle`) + ACT-R activation decay + full Cognitive Pattern ("lazy vs. too hard on yourself") tracker.
 
-### Stage 5 — Cerebellum (Habit Imitation & Full Home/Life Actuators)
-- **Online Imitation Policy**: Tiny Rust MLP / ridge policy trained on your manual overrides (lights, audio, DND, bedtime wind-down) to run smooth, zero-token ambient routines automatically.
-- **Expanded Sensors & Actuators**:
-  - **Read-Only Finance Sensor** (SimpleFIN / YNAB / Monarch): `dining_out_remaining_month`, `safe_to_spend_today`, `upcoming_bills_7d`.
-  - **Home Audio Actuator**: Sonos / AirPlay / HomePod relaxing arrival playlist.
-  - **Evening Agenda Builder**: Couple-aware movie curation + silent next-day prep reminder.
-  - **Tier 2 Budget-Guarded Food Ordering**: Checks safe-to-spend & dining budget, stages your favorite healthy meal order timed to commute ETA, and sends a **1-tap Approve / Swap / Skip** card to your iPhone (with optional earned autonomy under a hard spend cap after *N* consecutive approvals).
+### Stage 5 — Companion Core & Extensible Motor Cortex *(Core Implemented)*
+- **Turn-Level Speech & Register Adaptivity (`core/style_learner.rs`, `cortex/modulation.rs`)**:
+  - Dynamically shifts gears per turn between **group-chat banter** (1 tight text-message line), **peer riffing**, **low-pressure venting**, and **deep work** (lifts brevity caps on real analytical/architectural asks).
+  - Tracks live lexical & rhythm fingerprints (lowercase ratio, loose punctuation, humor/slang cadence, rolling user phrasing samples) plus high-engagement **Voice Anchors** and the 0-token **Conversational Closure Gate**.
+- **Learned Circadian Social Rhythm (`core/social_rhythm.rs`)**:
+  - Zero-token 24-hour weekday/weekend interaction-expectation curve with gentle spillover and exponential decay.
+  - Triggers organic expectation-driven reach-outs when a learned social window opens and you haven't chatted yet — gated by the Basal Ganglia Go/No-Go bandit (no cron jobs required).
+- **Curiosity Drive & Bounded Idle Web Foraging (`core/curiosity.rs`, `interests` + `agent_experiences`)**:
+  - Maintains an agent-owned **Interest Graph** seeded from real conversations and an internal **Curiosity Pressure** accumulator (strictly separated from user biometrics).
+  - Runs bounded idle-only web exploration (max 2 autonomous dives/day; Hacker News essays/projects, Art Institute of Chicago artworks, Wikipedia summaries) digested on-device via **Apple 3B FoundationModels** (0 cloud tokens).
+  - Pockets finds quietly (`shared_at = NULL`) and brings them up organically during a social rhythm window or related chat — never spamming.
+- **Extensible Smart-Home Motor Cortex (`actuators/`)**:
+  - Trust-tiered actuator architecture ready to wrap external smart-home CLIs (e.g., Anomaly CLI) alongside WiZ lighting, iCloud Focus/DND, and `ntfy` push notifications.
 
-### Stage 6 — Sleep Distillation (Nightly Cortical → Subcortical Compilation)
-- **Daytime Trace Logging**: Every time `agy` makes a judgment (nudge vs. silence, vibe/tone shift, challenge vs. protect, scene choice), record `(fused_state, salience, memory_tags → cortical_decision)`.
+### Stage 6 — Sleep Distillation & Personal Post-Training *(Planned)*
+- **Daytime Trace Logging**: Every time `agy` makes a judgment (nudge vs. silence, vibe/tone shift, challenge vs. protect, scene choice), record `(fused_state, salience, memory_tags → cortical_decision)` alongside `engagement_score`.
 - **3:00 AM Offline Distillation**:
-  - Trains the **Basal Ganglia**, **Cerebellum**, and **Thalamus** weights from cortical decisions (gated by `plasticity_locked`).
+  - Trains the **Basal Ganglia**, **VibeLearner**, **SocialRhythm**, and **Thalamus** weights from real outcomes (gated by `plasticity_locked`).
   - Runs **Hippocampal consolidation**: promotes high-activation episodes to semantic beliefs, decays stale trivia, and refreshes counterfactual notes in `dreams.md`.
-- Over weeks, the LLM literally **compiles its own routine judgment down into sub-millisecond Rust circuits**, reserving cortical compute strictly for novel reasoning and real human conversation.
+- **Optional Local MLX LoRA / DPO Post-Training**: Once real scored interaction data accumulates in SQLite, optionally train a lightweight local Apple Silicon adapter to close the remaining RLHF-voice gap beyond external modulation.
 
 ---
 

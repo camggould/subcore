@@ -26,6 +26,26 @@ pub struct StyleLearnerState {
     pub last_assistant_had_question: bool,
     pub last_assistant_at: Option<DateTime<Utc>>,
     pub last_assistant_vibe: Option<String>,
+    /// Learned ratio of messages where the user starts lowercase (group-chat feel).
+    #[serde(default = "default_mid_ratio")]
+    pub lowercase_ratio: f64,
+    /// Learned ratio of messages where the user omits trailing periods.
+    #[serde(default = "default_mid_ratio")]
+    pub punctuation_loose_ratio: f64,
+    /// Learned ratio of messages containing casual laugh/slang markers.
+    #[serde(default = "default_low_ratio")]
+    pub humor_slang_ratio: f64,
+    /// Rolling window of recent representative user messages (<= 4) for live cadence mirroring.
+    #[serde(default)]
+    pub recent_user_samples: Vec<String>,
+}
+
+fn default_mid_ratio() -> f64 {
+    0.45
+}
+
+fn default_low_ratio() -> f64 {
+    0.25
 }
 
 impl Default for StyleLearnerState {
@@ -85,6 +105,10 @@ impl Default for StyleLearnerState {
             last_assistant_had_question: false,
             last_assistant_at: None,
             last_assistant_vibe: None,
+            lowercase_ratio: 0.45,
+            punctuation_loose_ratio: 0.55,
+            humor_slang_ratio: 0.25,
+            recent_user_samples: Vec::new(),
         }
     }
 }
@@ -235,6 +259,82 @@ impl StyleLearner {
         false
     }
 
+    fn has_humor_or_slang(lower: &str) -> bool {
+        [
+            "lol", "lmao", "haha", "hehe", "tbh", "ngl", "idk", "imo", "lit", "sick", "bro",
+            "man", "bet", "yo ", "yo!", "fr", "wild", "vibe", "lowkey", "highkey", "gonna",
+            "wanna", "kinda",
+        ]
+        .iter()
+        .any(|kw| lower.contains(*kw))
+    }
+
+    /// Zero-token turn-level register classifier: lets Subcore shift gears instantaneously
+    /// between group-chat banter ("yo" -> 8 words) and deep work ("walk me through..." -> 160 words)
+    /// regardless of the slow-moving biometric Vibe state.
+    pub fn classify_turn_register(user_text: &str) -> &'static str {
+        let trimmed = user_text.trim();
+        let lower = trimmed.to_ascii_lowercase().replace('’', "'");
+        let words = trimmed.split_whitespace().count();
+
+        let deep_cues = [
+            "explain",
+            "walk me through",
+            "break down",
+            "architecture",
+            "how does",
+            "why does",
+            "why do",
+            "compare",
+            "tradeoff",
+            "trade-off",
+            "design",
+            "implement",
+            "debug",
+            "refactor",
+            "what do you think about",
+            "help me plan",
+            "deep dive",
+            "analyze",
+            "pros and cons",
+            "step by step",
+        ];
+        let has_deep_cue = deep_cues.iter().any(|c| lower.contains(c));
+        let question_marks = trimmed.matches('?').count();
+
+        if words >= 32 || (has_deep_cue && words >= 7) || (question_marks >= 2 && words >= 16) {
+            return "deep_work";
+        }
+
+        let vent_cues = [
+            "exhausted",
+            "burnt out",
+            "burned out",
+            "frustrated",
+            "annoyed",
+            "overwhelmed",
+            "stressed",
+            "drained",
+            "anxious",
+            "rough day",
+            "hard day",
+            "can't focus",
+            "cant focus",
+            "so tired",
+            "fried",
+            "ugh",
+        ];
+        if vent_cues.iter().any(|c| lower.contains(c)) && !has_deep_cue {
+            return "vent";
+        }
+
+        if words <= 9 && !has_deep_cue {
+            return "banter";
+        }
+
+        "riff"
+    }
+
     /// Observe a user message, update continuous cadence/register dials, and return an
     /// implicit engagement score (`-1.0 .. +1.0`) for the immediately preceding assistant turn.
     pub fn observe_user_turn(
@@ -244,9 +344,27 @@ impl StyleLearner {
         now: DateTime<Utc>,
         plasticity_locked: bool,
     ) -> f64 {
-        let word_count = user_text.split_whitespace().count().max(1) as f64;
-        let casual = Self::detect_casual_score(user_text);
-        let brushoff = Self::is_curt_brushoff(user_text);
+        let trimmed = user_text.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let word_count = trimmed.split_whitespace().count().max(1) as f64;
+        let casual = Self::detect_casual_score(trimmed);
+        let brushoff = Self::is_curt_brushoff(trimmed);
+        let starts_lower = trimmed
+            .chars()
+            .next()
+            .map(|c| if c.is_ascii_lowercase() { 1.0 } else { 0.0 })
+            .unwrap_or(0.5);
+        let loose_punct =
+            if !trimmed.ends_with('.') && !trimmed.ends_with('?') && !trimmed.ends_with('!') {
+                1.0
+            } else {
+                0.0
+            };
+        let humor_slang = if Self::has_humor_or_slang(&lower) {
+            1.0
+        } else {
+            0.0
+        };
 
         // Compute implicit engagement with the previous assistant turn
         let engagement = if let Some(prev_at) = self.state.last_assistant_at {
@@ -265,12 +383,30 @@ impl StyleLearner {
         };
 
         if !plasticity_locked {
-            // 1. Update global cadence & casualness EMAs
+            // 1. Update global cadence & lexical fingerprint EMAs
             self.state.user_avg_words =
                 (self.state.user_avg_words * 0.82 + word_count * 0.18).clamp(5.0, 90.0);
             self.state.casual_register =
                 (self.state.casual_register * 0.85 + casual * 0.15).clamp(0.10, 1.0);
+            self.state.lowercase_ratio =
+                (self.state.lowercase_ratio * 0.85 + starts_lower * 0.15).clamp(0.0, 1.0);
+            self.state.punctuation_loose_ratio =
+                (self.state.punctuation_loose_ratio * 0.85 + loose_punct * 0.15).clamp(0.0, 1.0);
+            self.state.humor_slang_ratio =
+                (self.state.humor_slang_ratio * 0.85 + humor_slang * 0.15).clamp(0.0, 1.0);
             self.state.turns_observed += 1;
+
+            // Keep rolling sample of representative user messages (4..36 words, non-command)
+            if !trimmed.starts_with('/') && (4.0..=36.0).contains(&word_count) {
+                let sample: String = trimmed.chars().take(140).collect();
+                if !self.state.recent_user_samples.iter().any(|s| s == &sample) {
+                    self.state.recent_user_samples.push(sample);
+                    if self.state.recent_user_samples.len() > 4 {
+                        let excess = self.state.recent_user_samples.len() - 4;
+                        self.state.recent_user_samples.drain(0..excess);
+                    }
+                }
+            }
 
             // 2. Mirror user's length smoothly inside the active vibe bucket
             let vibe_key = self
@@ -337,8 +473,19 @@ impl StyleLearner {
         }
     }
 
-    /// Compute the live continuous StylePolicySnapshot for the current state + active vibe.
+    /// Compute the baseline continuous StylePolicySnapshot for the current state + active vibe.
     pub fn compute_policy(&self, active_vibe: &str, state_vec: &StateVector) -> StylePolicySnapshot {
+        self.compute_turn_policy("", active_vibe, state_vec)
+    }
+
+    /// Compute a turn-aware StylePolicySnapshot that dynamically shifts gears between
+    /// group-chat banter, conversational riffing, low-pressure venting, and deep work.
+    pub fn compute_turn_policy(
+        &self,
+        user_text: &str,
+        active_vibe: &str,
+        state_vec: &StateVector,
+    ) -> StylePolicySnapshot {
         let dials = self
             .state
             .per_vibe
@@ -354,20 +501,59 @@ impl StyleLearner {
         // Continuous physiology modulation: high readiness nudges toward directness/challenge,
         // low energy nudges toward protection — zero hardcoded essay strings!
         let physio_shift = ((state_vec.energy - 0.55) * 0.50).clamp(-0.35, 0.35);
-        let directness = (dials.directness + physio_shift).clamp(-1.0, 1.0);
+        let mut directness = (dials.directness + physio_shift).clamp(-1.0, 1.0);
 
-        // Deterministic low-frequency question gate based on learned question_rate
+        let turn_register = if user_text.trim().is_empty() {
+            "riff"
+        } else {
+            Self::classify_turn_register(user_text)
+        };
+
+        let user_words = user_text.split_whitespace().count();
+        let mut target_words = dials.target_words.round() as usize;
         let bucket = ((self.state.turns_observed % 10) as f64) / 10.0;
-        let allow_question = bucket < dials.question_rate;
+        let mut allow_question = bucket < dials.question_rate;
+
+        if !user_text.trim().is_empty() {
+            match turn_register {
+                "banter" => {
+                    // Group-chat text-message mode: tight, punchy, 1 line
+                    let cap = (user_words.saturating_mul(2).max(8)).min(22);
+                    target_words = target_words.min(cap).max(6);
+                    allow_question = allow_question && !user_text.contains('?');
+                }
+                "deep_work" => {
+                    // Drop artificial brevity cap when the user wants real thought/explanation
+                    target_words = (user_words.saturating_mul(3)).clamp(110, 220);
+                    allow_question = false;
+                }
+                "vent" => {
+                    // Grounded, calm friend — lower directness slightly, avoid clinical questioning
+                    target_words = target_words.clamp(22, 52);
+                    directness = (directness - 0.25).clamp(-1.0, 1.0);
+                    allow_question = false;
+                }
+                _ => {
+                    // "riff": natural peer back-and-forth scaled smoothly to message weight
+                    let desired = ((user_words as f64) * 1.45).round() as usize;
+                    target_words = ((target_words + desired) / 2).clamp(18, 70);
+                }
+            }
+        }
 
         let r2 = |v: f64| (v * 100.0).round() / 100.0;
         StylePolicySnapshot {
-            target_words: dials.target_words.round() as usize,
+            target_words,
             directness: r2(directness),
             casual_register: r2(self.state.casual_register),
             question_rate: r2(dials.question_rate),
             allow_question,
             turns_observed: self.state.turns_observed,
+            turn_register: turn_register.to_string(),
+            lowercase_ratio: r2(self.state.lowercase_ratio),
+            punctuation_loose_ratio: r2(self.state.punctuation_loose_ratio),
+            humor_slang_ratio: r2(self.state.humor_slang_ratio),
+            cadence_samples: self.state.recent_user_samples.clone(),
         }
     }
 }
@@ -423,5 +609,50 @@ mod tests {
         assert!(!StyleLearner::is_terminal_closure("thanks, can you remind me at 8?", true));
         assert!(!StyleLearner::is_terminal_closure("cool, how's my recovery?", true));
         assert!(!StyleLearner::is_terminal_closure("yeah I'm exhausted today", true));
+    }
+
+    #[test]
+    fn turn_level_register_shifts_between_banter_and_deep_work() {
+        let mut learner = StyleLearner::new(None);
+        let t0 = Utc::now();
+        for i in 0..5 {
+            learner.observe_user_turn(
+                "yo lol that track was wild ngl",
+                "Clear",
+                t0 + Duration::minutes(i),
+                false,
+            );
+        }
+        let st = StateVector::default();
+
+        // Short casual message -> banter mode even in Clear
+        let banter = learner.compute_turn_policy("yo what's good", "Clear", &st);
+        assert_eq!(banter.turn_register, "banter");
+        assert!(
+            banter.target_words <= 18,
+            "banter should stay punchy, got {}",
+            banter.target_words
+        );
+        assert!(banter.lowercase_ratio > 0.55);
+        assert!(banter.humor_slang_ratio > 0.45);
+        assert!(!banter.cadence_samples.is_empty());
+
+        // Deep architectural question -> expands budget even in Locked In!
+        let deep = learner.compute_turn_policy(
+            "can you explain the architecture tradeoff between local LoRA post-training and in-context voice anchors for a personal companion?",
+            "Locked In",
+            &st,
+        );
+        assert_eq!(deep.turn_register, "deep_work");
+        assert!(
+            deep.target_words >= 100,
+            "deep_work should lift brevity cap, got {}",
+            deep.target_words
+        );
+
+        // Venting -> lowers directness, drops clinical questioning
+        let vent = learner.compute_turn_policy("ugh i'm honestly so burnt out today", "Locked In", &st);
+        assert_eq!(vent.turn_register, "vent");
+        assert!(!vent.allow_question);
     }
 }

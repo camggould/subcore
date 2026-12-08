@@ -1,8 +1,8 @@
 use crate::core::memory::RetrievedMemoryContext;
 use crate::core::vibe_learner::VibeLearner;
 use crate::schemas::{
-    ChatMessage, EpisodicEvent, ModulationPolicy, StateVector, StylePolicySnapshot, TelemetryTick,
-    ThalamusSnapshot, VoiceAnchor,
+    AgentExperience, ChatMessage, EpisodicEvent, ModulationPolicy, StateVector,
+    StylePolicySnapshot, TelemetryTick, ThalamusSnapshot, VoiceAnchor,
 };
 
 /// Computes the live ModulationPolicy from the **online-learned VibeLearner LVQ prototypes**
@@ -160,6 +160,7 @@ pub fn build_modulated_prompt(
     thalamus: &ThalamusSnapshot,
     memory: &RetrievedMemoryContext,
     voice_anchors: &[VoiceAnchor],
+    relevant_experience: Option<&AgentExperience>,
     tick: Option<&TelemetryTick>,
     recent_workouts: &[String],
     recent_events: &[EpisodicEvent],
@@ -189,29 +190,71 @@ pub fn build_modulated_prompt(
         "Balanced state: match the user's momentum and get straight to the substance."
     };
 
+    let register_guidance = match style.turn_register.as_str() {
+        "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back—1 tight, natural line, zero formality, match their lowercase/punctuation looseness if casual.",
+        "deep_work" => "DEEP-WORK GEAR: The user is asking for real depth. Lift the brevity cap, think clearly and thoroughly, have concrete opinions—still zero corporate filler or hollow praise.",
+        "vent" => "VENT GEAR: Be a calm, grounded friend—acknowledge the weight without lecturing, fixing, or asking therapist questions.",
+        _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth—match their pacing and build on the thought.",
+    };
+
+    let mut cadence_cues = Vec::new();
+    if style.lowercase_ratio >= 0.55 {
+        cadence_cues.push("user often types lowercase (relaxed capitalization fits in casual turns)");
+    }
+    if style.punctuation_loose_ratio >= 0.55 {
+        cadence_cues.push("user drops trailing periods in short texts");
+    }
+    if style.humor_slang_ratio >= 0.30 {
+        cadence_cues.push("user uses dry humor/slang naturally—don't sound stiff");
+    }
+    let cadence_line = if cadence_cues.is_empty() {
+        "clean, natural everyday phrasing".to_string()
+    } else {
+        cadence_cues.join("; ")
+    };
+
     sections.push(format!(
-        "You are Subcore, an adaptive personal companion grounded in live physiological and behavioral signals.\n\
+        "You are Subcore, an adaptive personal companion with your own evolving memory, curiosity, and live read of the user's physiological/behavioral context.\n\
          ANTI-BLANDNESS CONTRACT (strict):\n\
          - NEVER open with sycophantic filler ('That's awesome!', 'Great call!', 'Totally valid!', 'I hear you!').\n\
          - NEVER sound like a wellness app, life coach, or customer-support bot. No unsolicited bulleted coping tips.\n\
          - NEVER recite biometric numbers like a dashboard unless the user explicitly asks for numbers—translate signals into intuition.\n\
+         - Keep a clear boundary: biometric/phone signals describe the USER's state; your Curiosity Finds describe YOUR own independent exploration.\n\
          - Have an actual point of view and dry, natural personality. {question_rule}\n\
          - Do NOT inspect workspace files or jot diary notes (raw experience is already indexed in SQLite FTS5).\n\
          - You may call `coros` MCP tools ONLY if the user asks for deeper workout splits or older history not shown below.\n\
          - If asked to schedule a daily check-in, emit `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>`.\n\n\
          === LEARNED INTERACTION POLICY (ADAPTED FROM USER HISTORY) ===\n\
+         Turn Gear: {} — {}\n\
          Target Length: ~{} words\n\
          Directness Dial: {:+.2} (-1=protective .. +1=blunt/challenging)\n\
-         Casual Register: {:.2} (0=formal .. 1=casual texting)\n\
+         Casual Register: {:.2} (0=formal .. 1=casual texting) | Cadence: {}\n\
          Signal Stance: {}\n\
          Learned Vibe Mix: {} (primary: {})",
+        style.turn_register,
+        register_guidance,
         style.target_words,
         style.directness,
         style.casual_register,
+        cadence_line,
         stance_signal,
         vibe_mix,
         policy.mode,
     ));
+
+    if !style.cadence_samples.is_empty() && style.turn_register != "deep_work" {
+        let samples = style
+            .cadence_samples
+            .iter()
+            .rev()
+            .take(3)
+            .map(|s| format!("  - \"{s}\""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sections.push(format!(
+            "=== HOW THE USER ACTUALLY TEXTS (MIRROR THIS RHYTHM, NOT ROBOT PROSE) ===\n{samples}"
+        ));
+    }
 
     if !voice_anchors.is_empty() {
         let anchors_str = voice_anchors
@@ -222,6 +265,21 @@ pub fn build_modulated_prompt(
             .join("\n---\n");
         sections.push(format!(
             "=== VOICE ANCHORS (PAST EXCHANGES THAT CLICKED — MATCH THIS DYNAMIC) ===\n{anchors_str}"
+        ));
+    }
+
+    if let Some(exp) = relevant_experience {
+        let url_bit = exp
+            .url
+            .as_deref()
+            .map(|u| format!(" ({u})"))
+            .unwrap_or_default();
+        sections.push(format!(
+            "=== YOUR OWN RECENT CURIOSITY FIND (SHARE ONLY IF IT FITS NATURALLY) ===\n\
+             Topic: {}\n\
+             Source: {} — \"{}\"{}\n\
+             Your take when you found it: {}",
+            exp.topic_slug, exp.source, exp.title, url_bit, exp.reflection
         ));
     }
 
