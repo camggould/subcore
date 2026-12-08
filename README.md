@@ -12,7 +12,30 @@
 
 *COROS biometrics via `agy` MCP • Privacy-safe macOS rhythm sensing • 24h online circadian learner • 5-Vibe tone modulation • Proactive check-ins & dream consolidation • Dual-mode Desktop + iPhone/Tailscale web UI*
 
+<br />
+
+<img src="docs/screenshots/desktop-hero.png" alt="Subcore desktop app in Locked In vibe with live COROS biometrics, focus streak, and vibe-modulated chat" width="100%" />
+
+<sub><em>Demo data shown — live <b>Locked In</b> vibe modulated by COROS biometrics, 42m macOS coding flow, self-updating <code>scratchpad.md</code> memory, and natural check-in scheduling.</em></sub>
+
 </div>
+
+---
+
+## 🖼️ Product Tour
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/desktop-dreams.png" alt="Worn Thin vibe with HRV dip check-in and slide-over dreams.md consolidation drawer" width="100%" />
+      <p align="center"><b>Vibe-Shifted Empathy & Dream Consolidation</b><br /><sub>When HRV drops below your 7-day baseline, Subcore shifts to <b>Worn Thin</b>, keeps replies warm and brief, and opens counterfactual takeaways from <code>dreams.md</code> inline.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/desktop-checkins.png" alt="Scheduled Check-ins modal with anomaly triggers and daily check-in rules" width="100%" />
+      <p align="center"><b>Proactive Triggers & Daily Check-ins</b><br /><sub>Toggle biometric and rhythm-shift wakes (HRV dips, new workouts, deep focus strain, routine shifts) or schedule daily check-ins in Settings or directly in chat.</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -76,13 +99,13 @@ flowchart LR
 
 Subcore distills live biometrics (HRV delta vs. 7-day mean, sleep, recovery, stress) and desktop behavior (focus streak, 10-minute app switches, hourly surprise) into a dominant vibe that adjusts `agy`'s tone, length, and `--effort`:
 
-| Vibe | Triggered By | Effort | Companion Posture |
-| :--- | :--- | :---: | :--- |
-| **Worn Thin** | HRV drop, short sleep, or low recovery | `low` | Genuinely caring, concise (1–3 sentences), low cognitive load |
-| **Locked In** | Sustained `coding` / `reading` focus with low switching | `medium` | Sharp, direct, energetic, zero fluff |
-| **Scattered** | Frequent app switching (10m window) or elevated stress | `low` | Calm, grounding, anchors to one clear next step (1–2 sentences) |
-| **Off-Beat** | Current pattern diverges from your learned hourly rhythm | `medium` | Playfully observant and curious about what shifted |
-| **Clear** | Steady biometrics and balanced rhythm | `low` | Warm, upbeat, easygoing close friend |
+| Emblem | Vibe | Triggered By | Effort | Companion Posture |
+| :---: | :--- | :--- | :---: | :--- |
+| <img src="web/assets/vibes/worn-thin.jpg" width="44" alt="Worn Thin" /> | **Worn Thin** | HRV drop, short sleep, or low recovery | `low` | Genuinely caring, concise (1–3 sentences), low cognitive load |
+| <img src="web/assets/vibes/locked-in.jpg" width="44" alt="Locked In" /> | **Locked In** | Sustained `coding` / `reading` focus with low switching | `medium` | Sharp, direct, energetic, zero fluff |
+| <img src="web/assets/vibes/scattered.jpg" width="44" alt="Scattered" /> | **Scattered** | Frequent app switching (10m window) or elevated stress | `low` | Calm, grounding, anchors to one clear next step (1–2 sentences) |
+| <img src="web/assets/vibes/off-beat.jpg" width="44" alt="Off-Beat" /> | **Off-Beat** | Current pattern diverges from your learned hourly rhythm | `medium` | Playfully observant and curious about what shifted |
+| <img src="web/assets/vibes/clear.jpg" width="44" alt="Clear" /> | **Clear** | Steady biometrics and balanced rhythm | `low` | Warm, upbeat, easygoing close friend |
 
 ---
 
@@ -210,6 +233,8 @@ subcore/
 ├── Cargo.lock                          # Locked Rust dependencies
 ├── .env.example                        # Environment template (no secrets)
 ├── SPEC.md                             # Original design specification
+├── docs/
+│   └── screenshots/                    # README product showcase screenshots (demo data)
 ├── src-tauri/
 │   ├── Cargo.toml                      # Tauri v2, Tokio, Axum, Rusqlite dependencies
 │   ├── tauri.conf.json                 # Native macOS window & bundle configuration
