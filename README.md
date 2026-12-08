@@ -1,16 +1,16 @@
 <div align="center">
 
-# 🧠 Subcore — Subcortical Agent
+# 🧠 Subcore — Subcortical Companion
 
-**A local-first, continual-learning personal companion built natively for Apple Silicon macOS.**
+**A local-first, vibe-aware personal companion built natively for macOS with Rust, Tauri v2, and the Antigravity CLI (`agy`).**
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20MPS-000000?logo=apple&logoColor=white)](https://github.com/ml-explore/mlx)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Edge%20%2B%20WS-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-Subcortical%20GRU-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![Local First](https://img.shields.io/badge/privacy-100%25%20local--first-5eead4)](#privacy--security)
+[![Rust](https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2%20macOS-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+[![Axum](https://img.shields.io/badge/Axum-Companion%20HTTP-000000?logo=rust&logoColor=white)](https://github.com/tokio-rs/axum)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL%20Episodic%20Buffer-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Local First](https://img.shields.io/badge/privacy-100%25%20local--first-3b76ff)](#privacy--security)
 
-*Biometric sensing • Predictive GRU surprise gating • Nightly MLX dream & LoRA consolidation • iPhone FaceTime PWA over Tailscale*
+*COROS biometrics via `agy` MCP • Privacy-safe macOS rhythm sensing • 24h online circadian learner • 5-Vibe tone modulation • Proactive check-ins & dream consolidation • Dual-mode Desktop + iPhone/Tailscale web UI*
 
 </div>
 
@@ -18,14 +18,17 @@
 
 ## ✨ What Is Subcore?
 
-**Subcore** runs as a lightweight, always-on companion on a single Apple Silicon MacBook Pro (no Raspberry Pi or cloud database required). Rather than acting like a stateless chatbot, it maintains a continuous internal **Subcortical StateVector** (`familiarity`, `energy`, `surprise`, `friction`, `plasticity_locked`) derived from real-world rhythms:
+**Subcore** is a lightweight, local-first macOS desktop companion (with a matching mobile web interface served over HTTP for iPhone/Tailscale) that turns your live physiological and desktop rhythms into an adaptive **Subcortical StateVector** (`familiarity`, `energy`, `surprise`, `friction`, `plasticity_locked`) and a 5-state **Vibe Mix**.
 
-- **⌚ Biometrics (`sensors/coros_mcp_poller.py`)** — Polls COROS Pace 3 metrics (HR, HRV, stress, sleep, workouts) over OAuth 2.0 MCP with automatic refresh token rotation, detecting completed workouts and >15% drops below your 7-day rolling HRV mean.
-- **💡 Ambient Environment (`sensors/wiz_local.py`)** — Reads and sets local WiZ smart bulb scenes directly over UDP port `38899` (`pywizlight`), degrading silently when you leave home Wi-Fi.
-- **💻 Privacy-Safe Desktop Context (`sensors/mac_telemetry.py`)** — Samples macOS HID idle duration (`ioreg`) and coarse frontmost app category (`coding`, `comms`, `reading`, `media`, `idle`, `other`). Never logs raw window titles or keystrokes.
-- **⚡ Subcortical Predictive Core (`core/`)** — A ~3k-parameter PyTorch GRU predicts the next 12-dimensional sensory vector, computes an EMA-smoothed **Surprise Score**, and automatically freezes plasticity during travel, illness, timezone changes, or manual `/freeze`.
-- **🌙 3:00 AM Sleep & Dream Cycle (`cortex/sleep_cycle.py`)** — Replays daily episodic anomalies with a local `mlx-lm` Teacher model to write counterfactual scenarios to `data/dreams.md`, compiles `<state>`-conditioned chat JSONL (`train.jsonl` / `valid.jsonl`), updates a 3B Companion LoRA adapter, and runs 70/30 GRU experience replay with weight decay.
-- **📱 Proactive Telegram & iPhone FaceTime Edge (`cortex/`, `web/index.html`)** — Sends calm check-ins via Telegram and serves a dark-mode mobile Safari PWA over Tailscale HTTPS streaming 1 FPS JPEG frames + voice/text into a local MLX VLM/LLM enriched with your live `StateVector`.
+Instead of behaving like a stateless chatbot or reciting biometric spreadsheets, Subcore continuously learns your 24-hour personal baseline and shifts its tone, brevity, reasoning effort, and proactive check-ins to match how you're actually doing:
+
+- **⌚ COROS Biometrics (`sensors/coros_agy.rs`)** — Polls COROS MCP tools via `agy` (`querySleepHrv` 7-day baseline, `queryRecoveryStatus`, `queryTrainingLoadAssessment`, `querySleepOverview`, `queryRestingHeartRate`, `queryStressLevel`, and 14-day `queryDailyHealthData` workouts) every 15 minutes or on demand.
+- **💻 Privacy-Safe macOS Telemetry (`sensors/mac_telemetry.rs`)** — Samples HID idle time (`ioreg -c IOHIDSystem`) and frontmost app category via `osascript`, immediately mapping the process name to one of 6 coarse categories (`coding`, `comms`, `reading`, `media`, `idle`, `other`) and discarding the raw name. Never logs window titles or keystrokes.
+- **💡 Local WiZ Smart Bulbs (`sensors/wiz_udp.rs`)** — Optionally reads (`getPilot`) and sets (`setPilot`) local WiZ bulb brightness (`10..255`) and color temperature (`2200..6500K`) directly over LAN UDP port `38899`, silently degrading when bulbs are unreachable.
+- **⚡ Online 24-Hour Circadian Learner (`core/predictive.rs`)** — Maintains a persisted 12-dimensional hourly profile (`0..23`) in SQLite, tracks continuous focus streaks and 10-minute context-switching fragmentation, computes EMA-smoothed circadian + physiological surprise, and protects baselines with a **Plasticity Gate** (`core/plasticity.rs`).
+- **🎭 5-Vibe Modulation & `agy` Cortex (`cortex/modulation.rs`, `cortex/agy.rs`)** — Computes a real-time percentage mix across five human vibes (**Worn Thin**, **Locked In**, **Scattered**, **Off-Beat**, **Clear**) with bespoke artwork and steers `agy` (`--output-format stream-json`) with live thinking/tool progress streaming, durable self-updating `./data/scratchpad.md` memory, and chat-created recurring check-ins.
+- **🔔 Proactive Check-ins & Dream Consolidation (`lib.rs`, `cortex/sleep_cycle.rs`)** — Sends calm, anti-parrot (`SILENT`-capable) check-ins on detected anomalies (`hrv_deviation`, `workout_completed`, `focus_strain`, `routine_shift`) and scheduled daily times, plus on-demand `/dream` consolidation that turns unprocessed anomalies into counterfactual notes in `./data/dreams.md`.
+- **🖥️ Native Desktop + 📱 Mobile Web Bridge (`server.rs`, `web/index.html`)** — Runs natively as a dark-mode Tauri v2 macOS app while simultaneously hosting an Axum HTTP server (`:8080`) serving the exact same UI and `/api/*` endpoints for iPhone Safari over Tailscale.
 
 ---
 
@@ -33,140 +36,169 @@
 
 ```mermaid
 flowchart LR
-    subgraph S["Sensory Layer (Fault-Tolerant)"]
-        COROS["COROS MCP\n(OAuth 2.0)"]
-        WIZ["WiZ Bulbs\n(UDP 38899)"]
+    subgraph SENSORS["Sensory Layer (Fault-Tolerant)"]
+        COROS["COROS Biometrics\n(agy + coros MCP)"]
         MAC["macOS Activity\n(ioreg + coarse app)"]
+        WIZ["WiZ Bulbs\n(LAN UDP 38899)"]
     end
 
-    subgraph CORE["Subcortical Core"]
-        GRU["PyTorch GRU\n(~3k params + EMA Surprise)"]
-        GATE["Plasticity Gate\n(Travel / TZ / /freeze)"]
+    subgraph CORE["Subcortical Core (Rust)"]
+        LEARNER["24h Circadian Learner\n(12-D hourly mean + EMA surprise)"]
+        GATE["Plasticity Gate\n(Sidebar toggle / travel & illness /note)"]
+        VIBE["5-Vibe Modulation Policy\n(Worn Thin · Locked In · Scattered · Off-Beat · Clear)"]
     end
 
-    DB[("SQLite Episodic Buffer\ndata/subcortical.db")]
+    DB[("SQLite WAL Buffer\n./data/subcortical.db")]
+    FILES[("Markdown Memory\nscratchpad.md & dreams.md")]
 
-    subgraph CORTEX["Proactive Cortex & Edge"]
-        TG["Telegram Bot\n(/status /note /freeze /dream)"]
-        SLEEP["3:00 AM Sleep Cycle\ndreams.md + mlx-lm LoRA"]
-        EDGE["FastAPI + WS PWA\nTailscale HTTPS -> iPhone"]
+    subgraph CORTEX["Cortex & UI"]
+        AGY["Antigravity CLI (agy)\nstream-json + coros MCP"]
+        TAURI["Tauri v2 Desktop App\n(IPC + live agent-progress)"]
+        AXUM["Axum HTTP Server (:8080)\n(/api/* + web/ -> Tailscale iPhone)"]
     end
 
-    COROS --> GRU
-    WIZ --> GRU
-    MAC --> GRU
-    GATE -. locks weights .-> GRU
-    GATE -. locks LoRA .-> SLEEP
-    GRU --> DB
-    DB --> TG
-    DB --> SLEEP
-    DB --> EDGE
-    EDGE -. scene control .-> WIZ
+    COROS --> LEARNER
+    MAC --> LEARNER
+    WIZ --> LEARNER
+    GATE -. freezes updates .-> LEARNER
+    LEARNER --> VIBE
+    LEARNER --> DB
+    VIBE --> AGY
+    DB <--> AGY
+    FILES <--> AGY
+    AGY --> TAURI
+    AGY --> AXUM
 ```
 
 ---
 
-## 🚀 Quick Start (Mock Mode — Zero Hardware Required)
+## 🎭 The 5 Vibes
 
-Subcore ships with full hardware and MLX simulation (`MOCK_HARDWARE=true`, `MOCK_MLX=true`) so you can run, inspect, and test the entire loop immediately without credentials or multi-GB model downloads.
+Subcore distills live biometrics (HRV delta vs. 7-day mean, sleep, recovery, stress) and desktop behavior (focus streak, 10-minute app switches, hourly surprise) into a dominant vibe that adjusts `agy`'s tone, length, and `--effort`:
+
+| Vibe | Triggered By | Effort | Companion Posture |
+| :--- | :--- | :---: | :--- |
+| **Worn Thin** | HRV drop, short sleep, or low recovery | `low` | Genuinely caring, concise (1–3 sentences), low cognitive load |
+| **Locked In** | Sustained `coding` / `reading` focus with low switching | `medium` | Sharp, direct, energetic, zero fluff |
+| **Scattered** | Frequent app switching (10m window) or elevated stress | `low` | Calm, grounding, anchors to one clear next step (1–2 sentences) |
+| **Off-Beat** | Current pattern diverges from your learned hourly rhythm | `medium` | Playfully observant and curious about what shifted |
+| **Clear** | Steady biometrics and balanced rhythm | `low` | Warm, upbeat, easygoing close friend |
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+- **macOS** (for native Tauri window + `ioreg`/`osascript` telemetry)
+- **Rust toolchain** (`rustup` / `cargo`)
+- **[Antigravity CLI (`agy`)](https://antigravity.google)** on your `PATH` (or at `~/.local/bin/agy`, `/opt/homebrew/bin/agy`, or `/usr/local/bin/agy`) — with the `coros` MCP server configured if you want live COROS biometrics
+
+### Run Locally (Mock Mode or Live)
 
 ```bash
-# 1. Clone and create a Python 3.11+ virtual environment
+# 1. Clone the repository
 git clone https://github.com/camggould/subcore.git
 cd subcore
-python3 -m venv .venv
-source .venv/bin/activate
 
-# 2. Install dependencies (add `[mlx]` on Apple Silicon for live local models)
-pip install -e ".[dev]"
-
-# 3. Copy the environment template (defaults to mock mode)
+# 2. Copy the environment template (starts with MOCK_HARDWARE=true for zero-hardware testing)
 cp .env.example .env
 
-# 4. Run the test suite
-pytest -v
+# 3. Run unit tests
+cargo test
 
-# 5. Start the unified runner (sensors + GRU + Telegram + FastAPI on :8080)
-python main.py
+# 4. Launch the native macOS desktop app + companion HTTP server (run from repo root)
+cargo run
 ```
 
-Once running, visit `http://localhost:8080` in your browser to open the dark-mode FaceTime PWA, or trigger a manual sleep & dream consolidation cycle anytime:
+> **Note:** Always run `cargo run` from the repository root so `./web` (served by the Axum companion server) and `./data` (SQLite, `scratchpad.md`, `dreams.md`) resolve cleanly.
+
+To switch to **live sensors**, set `MOCK_HARDWARE=false` in `.env`, ensure `agy` has access to your `coros` MCP server, and optionally add your local `WIZ_BULB_IPS`.
+
+### Access from iPhone over Tailscale
+
+While Subcore is running on your Mac, it serves the responsive companion web app on port `8080` (`API_PORT`):
 
 ```bash
-python -m cortex.sleep_cycle
+tailscale serve --bg 8080
+```
+
+Open `https://<your-mac>.<tailnet>.ts.net` in iPhone Safari (and optionally **Share → Add to Home Screen**). The frontend automatically detects whether it is running inside Tauri (using native IPC) or in a browser (using `/api/*`).
+
+### Building a macOS Bundle (Optional)
+
+If you have the Tauri v2 CLI installed (`cargo install tauri-cli`), you can package a standalone macOS `.app`/`.dmg`:
+
+```bash
+cargo tauri build
 ```
 
 ---
 
-## 🍎 Going Live on Apple Silicon (M5 MacBook Pro)
+## 💬 Using the App
 
-1. Install Apple MLX extras for local Teacher / Companion / VLM inference and LoRA fine-tuning:
-   ```bash
-   pip install -e ".[mlx]"
-   ```
-2. Edit your local `.env` (never committed) with `MOCK_HARDWARE=false`, `MOCK_MLX=false`, your COROS OAuth client credentials, local `WIZ_BULB_IPS`, and Telegram bot credentials.
-3. Run the three go-live commands:
-   ```bash
-   # 1. Authorize COROS MCP once via local OAuth 2.0 PKCE callback -> SQLite
-   .venv/bin/python scripts/coros_auth.py
+### In-Chat Slash Commands
 
-   # 2. Expose the local FastAPI FaceTime PWA over Tailscale HTTPS for iPhone Safari
-   tailscale serve --bg 8080
+| Command | Action |
+| :--- | :--- |
+| `/note <text>` | Logs an episodic note to SQLite. Keywords like `travel`, `flight`, `trip`, `sick`, `ill`, `fever`, or `jetlag` automatically freeze adaptive weights to protect your learned baselines. |
+| `/dream` | Runs a Sleep & Dream consolidation cycle on unprocessed episodic events and appends counterfactual takeaways to `./data/dreams.md`. |
+| `/sync` | Triggers an immediate COROS MCP sync via `agy` (same as clicking the top Status Island). |
+| `/scratchpad` | Opens `./data/scratchpad.md` in the built-in slide-over Markdown drawer. |
 
-   # 3. Install & load the caffeinated macOS launchd background daemon
-   ./scripts/install_launchd.sh
-   ```
+### UI Highlights
 
-> **Tip:** After enabling HTTPS certificates in your Tailscale admin console, open `https://<your-mac>.<tailnet>.ts.net` on your iPhone in Safari and tap **Share → Add to Home Screen** for a native full-screen FaceTime companion experience.
+- **Status Island (top center):** Displays your current vibe and live heart rate; click anytime to sync COROS, and watch live streaming status (`Thinking…`, `Using coros:…`, `Synced`).
+- **Collapsible Sidebar (`⌘B`):** Shows the current vibe emblem card, 5-vibe percentage bars, collapsible live **Signals** (HR, HRV with 7-day delta, Recovery, Stress, Sleep, Focus streak, latest workout, recent anomalies), **Adaptive learning** plasticity switch, and **Check-in settings**.
+- **Check-in Settings Modal:** Toggle built-in anomaly triggers (`HRV Dip Check-in`, `Workout Completed`, `Deep Focus Strain`, `Routine Shift Wake`) and add, edit, or delete recurring daily `HH:MM` check-ins (you can also ask Subcore in chat to schedule one for you).
+- **Slide-Over File Viewer:** Any referenced workspace file (e.g., `./data/scratchpad.md`, `./data/dreams.md`) renders as a clickable chip that opens inline with Markdown rendering and an **Open** button for native macOS viewing.
+- **Voice Playback:** Toggle the **Voice** chip in the prompt bar to read replies and proactive check-ins aloud via the Web Speech API.
 
 ---
 
 ## 🔌 Interfaces
 
-### REST & WebSocket Endpoints (`cortex/facetime_server.py`)
+### Companion HTTP API (`src-tauri/src/server.rs`)
 
 | Method & Path | Description |
 | :--- | :--- |
-| `GET /` | Serves the mobile-first dark-mode Safari PWA (`web/index.html`) |
-| `GET /health` | Health check with active mock flags and UTC timestamp |
-| `GET /state` | Returns the latest subcortical `StateVector` JSON |
-| `GET /dreams` | Returns the latest `data/dreams.md` counterfactual log |
-| `POST /wiz/scene` | Adjusts local WiZ bulbs (`{"brightness": 10..255, "colortemp": 2200..6500}`) |
-| `WS /ws/facetime` | Receives 1 FPS base64 JPEG frames + voice/text and streams `StateVector`-conditioned replies |
+| `GET /` | Serves the responsive dark-mode UI (`web/`) |
+| `GET /api/snapshot` | Returns `LiveSnapshot` (current `StateVector`, `ModulationPolicy`, latest telemetry tick, recent events, chat history, COROS status) |
+| `POST /api/message` | Sends a chat message (`{"text": "..."}`) and returns the modulated reply, state, and policy |
+| `POST /api/sync` | Runs an immediate COROS + Mac + WiZ sensor tick and returns the updated snapshot |
+| `POST /api/plasticity` | Toggles the Plasticity Gate (`{"locked": true\|false}`) |
+| `POST /api/dream` | Runs the sleep & dream consolidation cycle and returns `SleepCycleSummary` |
+| `POST /api/note` | Logs an episodic user note (`{"note": "..."}`) and auto-freezes on travel/illness keywords |
+| `GET /api/file?path=...` | Reads a workspace-scoped file (up to 512 KB) for the inline file drawer |
+| `GET /api/checkins` | Lists all anomaly & daily scheduled check-ins |
+| `POST /api/checkins` | Creates or updates a `ScheduledCheckin` |
+| `DELETE /api/checkins/{id}` | Deletes a scheduled check-in by ID |
 
-### Telegram Commands (`cortex/notifier_bot.py`)
+### Tauri IPC Commands (`src-tauri/src/lib.rs`)
 
-| Command | Action |
-| :--- | :--- |
-| `/status` | Reports latest `StateVector` metrics and plasticity lock state |
-| `/note <text>` | Logs context to episodic memory (auto-freezes plasticity on travel/illness keywords) |
-| `/freeze` | Manually pauses GRU & LoRA weight updates |
-| `/unfreeze` | Resumes weight updates and accepts current timezone as baseline |
-| `/dream` | Manually runs the nightly Sleep & Dream consolidation cycle |
+`get_health`, `get_snapshot`, `send_message` (emits `agent-progress` streaming events), `sync_coros_now`, `toggle_plasticity`, `set_ambient_scene`, `trigger_sleep_cycle`, `log_note`, `read_workspace_file`, `open_workspace_file`, `list_checkins`, `upsert_checkin`, and `delete_checkin`.
 
 ---
 
 ## ⚙️ Configuration (`.env`)
 
-All runtime behavior and credentials are controlled through environment variables defined in [`.env.example`](.env.example):
+All runtime settings are loaded via `dotenvy` in [`src-tauri/src/config.rs`](src-tauri/src/config.rs) and documented in [`.env.example`](.env.example):
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `MOCK_HARDWARE` | `true` | Simulate COROS MCP, WiZ UDP, and macOS sensors |
-| `MOCK_MLX` | `true` | Deterministic mock Teacher/Companion/VLM without downloading weights |
-| `DB_PATH` | `./data/subcortical.db` | Local SQLite Episodic Buffer & OAuth token store |
-| `DREAMS_PATH` | `./data/dreams.md` | Nightly counterfactual dream journal |
-| `API_HOST` / `API_PORT` | `0.0.0.0` / `8080` | FastAPI & FaceTime WebSocket bind address |
-| `COROS_MCP_URL` | `https://mcp.coros.com/mcp` | COROS MCP endpoint |
-| `COROS_CLIENT_ID` / `COROS_CLIENT_SECRET` | *(empty)* | OAuth 2.0 client credentials for COROS MCP |
-| `COROS_POLL_INTERVAL_MIN` | `15` | Biometric poll cadence in minutes |
-| `WIZ_BULB_IPS` | `192.168.1.50,192.168.1.51` | Comma-separated LAN IPs of WiZ bulbs (UDP `38899`) |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | *(empty)* | Proactive check-in & slash-command Telegram bot |
-| `COMPANION_MODEL_ID` | `mlx-community/Qwen2.5-3B-Instruct-4bit` | Base MLX model adapted via nightly LoRA |
-| `TEACHER_MODEL_ID` | `mlx-community/Qwen2.5-14B-Instruct-4bit` | Nightly dream counterfactual teacher model |
-| `VLM_MODEL_ID` | `mlx-community/Qwen2.5-VL-7B-Instruct-4bit` | Vision-language model for iPhone FaceTime frames |
-| `LORA_ADAPTER_DIR` | `./data/adapters` | Output directory for fine-tuned MLX LoRA adapters |
-| `SLEEP_CYCLE_HOUR` | `3` | Local hour (`0–23`) for automatic nightly consolidation |
+| `MOCK_HARDWARE` | `false` (`true` in `.env.example`) | Simulate COROS biometrics, WiZ bulbs, and macOS telemetry |
+| `DB_PATH` | `./data/subcortical.db` | Local SQLite WAL database (telemetry, state, events, chat, KV, check-ins) |
+| `DREAMS_PATH` | `./data/dreams.md` | Counterfactual consolidation dream journal |
+| `SCRATCHPAD_PATH` | `./data/scratchpad.md` | Durable personal memory auto-appended from conversations |
+| `API_PORT` | `8080` | Port for the embedded Axum companion HTTP server |
+| `TICK_INTERVAL_SEC` | `30` | Sensor & circadian learner tick interval in seconds |
+| `COROS_POLL_INTERVAL_MIN` | `15` | COROS MCP sync cadence in minutes |
+| `EMA_ALPHA` | `0.15` | Smoothing factor (`0.01..1.0`) for EMA surprise |
+| `WIZ_BULB_IPS` | *(empty)* | Comma-separated LAN IPs of WiZ bulbs (UDP `38899`) |
+| `AGY_BIN` | `agy` | Path or binary name of the Antigravity CLI |
+| `AGY_MODEL` | *(empty — CLI default)* | Optional `--model` override passed to `agy` |
+| `AGY_EFFORT` | `low` | Fallback `--effort` level when not overridden by the active vibe |
+| `AGY_TIMEOUT_SEC` | `60` | Per-call timeout (`>= 5` seconds) for `agy` invocations |
 
 ---
 
@@ -174,38 +206,46 @@ All runtime behavior and credentials are controlled through environment variable
 
 ```text
 subcore/
-├── SPEC.md                       # Full technical specification
-├── .env.example                  # Environment variable template (no secrets)
-├── pyproject.toml                # Dependencies & pytest configuration
-├── config.py                     # pydantic-settings configuration loader
-├── schemas.py                    # Pydantic v2 contracts (TelemetryTick, StateVector, EpisodicEvent)
-├── db.py                         # Async SQLite Episodic Buffer & OAuth store
-├── main.py                       # Unified asyncio runner
-├── sensors/
-│   ├── coros_mcp_poller.py       # COROS MCP OAuth 2.0 poller & biometric anomaly detector
-│   ├── wiz_local.py              # Fault-tolerant pywizlight UDP 38899 controller
-│   └── mac_telemetry.py          # Privacy-safe macOS idle + coarse app category sampler
-├── core/
-│   ├── predictive_model.py       # PyTorch GRU (~3k params), EMA surprise, 70/30 nightly replay
-│   └── plasticity_gate.py        # Travel / illness / timezone / manual weight-freeze gate
-├── cortex/
-│   ├── notifier_bot.py           # Async Telegram bot (alerts + commands)
-│   ├── sleep_cycle.py            # 3:00 AM dreams.md + JSONL dataset + mlx-lm LoRA updater
-│   └── facetime_server.py        # FastAPI REST + WebSocket FaceTime inference server
-├── web/
-│   └── index.html                # Mobile-first dark-mode Safari PWA
-├── scripts/
-│   ├── coros_auth.py             # One-time CLI OAuth 2.0 PKCE flow for COROS MCP
-│   └── install_launchd.sh        # macOS launchd plist generator (/usr/bin/caffeinate -i)
-└── tests/                        # Unit & integration test suite (pytest + pytest-asyncio)
+├── Cargo.toml                          # Rust workspace root
+├── Cargo.lock                          # Locked Rust dependencies
+├── .env.example                        # Environment template (no secrets)
+├── SPEC.md                             # Original design specification
+├── src-tauri/
+│   ├── Cargo.toml                      # Tauri v2, Tokio, Axum, Rusqlite dependencies
+│   ├── tauri.conf.json                 # Native macOS window & bundle configuration
+│   ├── Info.plist                      # macOS camera/microphone usage descriptions
+│   ├── icons/                          # App icons (PNG & ICNS)
+│   └── src/
+│       ├── main.rs                     # Desktop entrypoint
+│       ├── lib.rs                      # AppState, background sensor/check-in loop, Tauri IPC
+│       ├── config.rs                   # .env configuration loader
+│       ├── schemas.rs                  # Shared structs (TelemetryTick, StateVector, ModulationPolicy, etc.)
+│       ├── db.rs                       # WAL SQLite episodic buffer, KV store, and check-ins
+│       ├── server.rs                   # Embedded Axum HTTP companion server + static web hosting
+│       ├── core/
+│       │   ├── predictive.rs           # 24h circadian learner, focus/switch tracker, anomaly detector
+│       │   └── plasticity.rs           # Atomic Plasticity Gate for freezing baseline updates
+│       ├── cortex/
+│       │   ├── agy.rs                  # Antigravity CLI runner & stream-json progress parser
+│       │   ├── modulation.rs           # 5-Vibe scorer & modulated prompt builder
+│       │   └── sleep_cycle.rs          # Counterfactual consolidation writer (dreams.md)
+│       └── sensors/
+│           ├── coros_agy.rs            # COROS multi-day biometric & workout poller via agy MCP
+│           ├── mac_telemetry.rs        # Privacy-safe ioreg idle + coarse app category sampler
+│           └── wiz_udp.rs              # Direct LAN UDP 38899 WiZ smart bulb reader & scene setter
+└── web/
+    ├── index.html                      # Dual-mode Tauri IPC / HTTP companion frontend
+    ├── dh.css                          # Component styling (status island, prompt box, toggles)
+    └── assets/
+        ├── icon.png                    # App favicon / Apple touch icon
+        └── vibes/                      # Bespoke artwork for Clear, Locked In, Off-Beat, Scattered, Worn Thin
 ```
 
 ---
 
 ## 🔒 Privacy & Security
 
-- **Open-source safe:** No API keys, OAuth tokens, personal IP addresses, or runtime databases are committed. `.gitignore` blocks `.env`, `data/`, `logs/`, `*.db`, and `*.pt`.
-- **Zero keylogging or window titles:** `sensors/mac_telemetry.py` queries only the frontmost application process name, maps it immediately to one of 6 coarse categories, and discards the raw name before persisting.
-- **Local-first storage:** Telemetry, episodic memories, dream journals, and fine-tuned LoRA adapters live strictly on your machine under `./data/`.
-
-See [`SPEC.md`](SPEC.md) for the complete technical specification.
+- **Local-first storage:** Telemetry, learned circadian hourly profiles, chat history, episodic anomalies, `scratchpad.md`, and `dreams.md` stay on your Mac under `./data/`.
+- **Zero keylogging or window titles:** `sensors/mac_telemetry.rs` queries only the frontmost application process name, maps it immediately into 6 coarse categories, and discards the raw process name before persisting.
+- **Workspace-scoped file viewer:** Both the Tauri IPC and `/api/file` endpoints canonicalize paths and reject access outside the Subcore workspace or files over 512 KB.
+- **Open-source safe:** `.gitignore` excludes `.env`, `data/`, `logs/`, `*.db*`, `target/`, and `src-tauri/gen/` so personal credentials and runtime state are never committed.

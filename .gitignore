@@ -27,6 +27,11 @@ __pycache__/
 dist/
 build/
 
+# Rust / Tauri build artifacts
+target/
+src-tauri/target/
+src-tauri/gen/
+
 # macOS / Editor
 .DS_Store
 .vscode/

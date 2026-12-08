@@ -1,0 +1,263 @@
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::time::timeout;
+
+use crate::config::Settings;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentProgressEvent {
+    pub kind: String,  // "thinking" | "tool" | "delta" | "done"
+    pub label: String, // e.g. "Thinking…", "Using coros:queryDailyHealthData…"
+}
+
+pub fn resolve_agy_binary(configured: &str) -> Option<PathBuf> {
+    let trimmed = configured.trim();
+    let candidate = if trimmed.is_empty() { "agy" } else { trimmed };
+
+    if let Ok(found) = which::which(candidate) {
+        return Some(found);
+    }
+
+    let direct = PathBuf::from(candidate);
+    if direct.is_file() {
+        return Some(direct);
+    }
+
+    if let Ok(home) = std::env::var("HOME") {
+        let local_bin = PathBuf::from(home).join(".local/bin/agy");
+        if local_bin.is_file() {
+            return Some(local_bin);
+        }
+    }
+
+    for fallback in ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"] {
+        let p = PathBuf::from(fallback);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    None
+}
+
+pub async fn generate_with_agy(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+) -> Result<String, String> {
+    let agy_path = resolve_agy_binary(&settings.agy_bin).ok_or_else(|| {
+        format!(
+            "Antigravity CLI binary not found (configured AGY_BIN={:?})",
+            settings.agy_bin
+        )
+    })?;
+
+    let mut cmd = Command::new(&agy_path);
+    cmd.arg("-p")
+        .arg(prompt)
+        .arg("--disable-slash-commands")
+        .arg("--output-format")
+        .arg("text")
+        .arg("--print-timeout")
+        .arg(format!("{}s", settings.agy_timeout_sec));
+
+    if !settings.agy_model.trim().is_empty() {
+        cmd.arg("--model").arg(settings.agy_model.trim());
+    }
+    let effort = effort_override
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| settings.agy_effort.trim());
+    if !effort.is_empty() {
+        cmd.arg("--effort").arg(effort);
+    }
+    if allow_mcp_tools {
+        cmd.arg("--dangerously-skip-permissions");
+    }
+
+    let output = timeout(
+        Duration::from_secs(settings.agy_timeout_sec + 15),
+        cmd.output(),
+    )
+    .await
+    .map_err(|_| format!("Antigravity CLI timed out after {}s", settings.agy_timeout_sec))?
+    .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    if !output.status.success() {
+        return Err(format!(
+            "agy exited with status {}: {}",
+            output.status,
+            if stderr.is_empty() { &stdout } else { &stderr }
+        ));
+    }
+    if stdout.is_empty() {
+        return Err(format!("agy returned empty output (stderr={stderr:?})"));
+    }
+    Ok(stdout)
+}
+
+pub async fn generate_with_agy_streaming<F>(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(AgentProgressEvent),
+{
+    let agy_path = resolve_agy_binary(&settings.agy_bin).ok_or_else(|| {
+        format!(
+            "Antigravity CLI binary not found (configured AGY_BIN={:?})",
+            settings.agy_bin
+        )
+    })?;
+
+    let mut cmd = Command::new(&agy_path);
+    cmd.arg("-p")
+        .arg(prompt)
+        .arg("--disable-slash-commands")
+        .arg("--output-format")
+        .arg("stream-json")
+        .arg("--print-timeout")
+        .arg(format!("{}s", settings.agy_timeout_sec))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if !settings.agy_model.trim().is_empty() {
+        cmd.arg("--model").arg(settings.agy_model.trim());
+    }
+    let effort = effort_override
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| settings.agy_effort.trim());
+    if !effort.is_empty() {
+        cmd.arg("--effort").arg(effort);
+    }
+    if allow_mcp_tools {
+        cmd.arg("--dangerously-skip-permissions");
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture agy stdout".to_string())?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let mut accumulated = String::new();
+    let mut final_response: Option<String> = None;
+
+    on_progress(AgentProgressEvent {
+        kind: "thinking".to_string(),
+        label: "Thinking…".to_string(),
+    });
+
+    let read_fut = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+            let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
+            match ev_type {
+                "step_update" => {
+                    if let Some(su) = val.get("step_update") {
+                        let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
+                        let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
+
+                        if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
+                            accumulated.push_str(delta);
+                            on_progress(AgentProgressEvent {
+                                kind: "delta".to_string(),
+                                label: "Writing reply…".to_string(),
+                            });
+                        } else if step_type != "user_input"
+                            && step_type != "agent_response"
+                            && !step_type.is_empty()
+                        {
+                            let tool_name = su
+                                .get("tool_name")
+                                .or_else(|| su.get("name"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(step_type);
+                            let label = if state == "DONE" {
+                                format!("Finished {tool_name}")
+                            } else {
+                                format!("Using {tool_name}…")
+                            };
+                            on_progress(AgentProgressEvent {
+                                kind: "tool".to_string(),
+                                label,
+                            });
+                        } else if step_type == "agent_response" && state == "ACTIVE" {
+                            on_progress(AgentProgressEvent {
+                                kind: "thinking".to_string(),
+                                label: "Thinking…".to_string(),
+                            });
+                        }
+                    }
+                }
+                "result" => {
+                    if let Some(resp) = val
+                        .get("result")
+                        .and_then(|r| r.get("response"))
+                        .and_then(|v| v.as_str())
+                    {
+                        final_response = Some(resp.trim().to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+
+    if timeout(Duration::from_secs(settings.agy_timeout_sec + 15), read_fut)
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+        return Err(format!(
+            "Antigravity CLI timed out after {}s",
+            settings.agy_timeout_sec
+        ));
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Failed waiting for agy CLI: {e}"))?;
+
+    on_progress(AgentProgressEvent {
+        kind: "done".to_string(),
+        label: "Done".to_string(),
+    });
+
+    let text = final_response
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| accumulated.trim().to_string());
+
+    if !status.success() && text.is_empty() {
+        return Err(format!("agy exited with status {status}"));
+    }
+    if text.is_empty() {
+        return Err("agy returned empty output".to_string());
+    }
+    Ok(text)
+}

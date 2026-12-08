@@ -1,0 +1,749 @@
+pub mod config;
+pub mod core;
+pub mod cortex;
+pub mod db;
+pub mod schemas;
+pub mod sensors;
+pub mod server;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use serde::Serialize;
+use tauri::{Emitter, State};
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+use crate::config::Settings;
+use crate::core::plasticity::PlasticityGate;
+use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::cortex::agy::{generate_with_agy, generate_with_agy_streaming};
+use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_policy};
+use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
+use crate::db::EpisodicDb;
+use crate::schemas::{
+    HealthResponse, LiveSnapshot, ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick,
+};
+use crate::sensors::coros_agy::poll_coros_via_agy;
+use crate::sensors::mac_telemetry::sample_mac_telemetry;
+use crate::sensors::wiz_udp::{read_wiz_state, set_wiz_scene, WizSceneResult};
+
+const LEARNED_STATE_KV_KEY: &str = "learned_pattern_state_v1";
+const RECENT_WORKOUTS_KV_KEY: &str = "coros_recent_workouts_v1";
+
+fn ensure_scratchpad_exists(path: &std::path::Path) {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    if !path.exists() {
+        let _ = std::fs::write(
+            path,
+            "# Personal Scratchpad\n\nDurable facts, preferences, goals, and context you share with Subcore.\n",
+        );
+    }
+}
+
+fn extract_and_apply_scratchpad(reply: &str, path: &std::path::Path) -> (String, bool) {
+    let start_tag = "<scratchpad_append>";
+    let end_tag = "</scratchpad_append>";
+    let Some(start) = reply.find(start_tag) else {
+        return (reply.to_string(), false);
+    };
+    let after_start = start + start_tag.len();
+    let Some(rel_end) = reply[after_start..].find(end_tag) else {
+        return (reply.to_string(), false);
+    };
+    let end = after_start + rel_end;
+    let note_block = reply[after_start..end].trim();
+    let mut cleaned = format!(
+        "{}{}",
+        reply[..start].trim_end(),
+        reply[end + end_tag.len()..].trim_start()
+    )
+    .trim()
+    .to_string();
+
+    if note_block.is_empty() {
+        return (cleaned, false);
+    }
+
+    ensure_scratchpad_exists(path);
+    let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let entry = format!("\n<!-- {} -->\n{}\n", stamp, note_block);
+    if let Ok(mut fh) = std::fs::OpenOptions::new().append(true).open(path) {
+        use std::io::Write;
+        let _ = fh.write_all(entry.as_bytes());
+        if !cleaned.is_empty() {
+            cleaned.push_str("\n\n");
+        }
+        cleaned.push_str("_Saved to [./data/scratchpad.md](subcore-file://./data/scratchpad.md)_");
+        return (cleaned, true);
+    }
+    (cleaned, false)
+}
+
+fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
+    let open_prefix = "<schedule_checkin";
+    let close_tag = "</schedule_checkin>";
+    let Some(start) = reply.find(open_prefix) else {
+        return reply.to_string();
+    };
+    let Some(rel_gt) = reply[start..].find('>') else {
+        return reply.to_string();
+    };
+    let tag_end = start + rel_gt + 1;
+    let Some(rel_close) = reply[tag_end..].find(close_tag) else {
+        return reply.to_string();
+    };
+    let close_start = tag_end + rel_close;
+    let header = &reply[start..tag_end];
+    let body_prompt = reply[tag_end..close_start].trim();
+
+    let extract_attr = |attr: &str| -> Option<String> {
+        let needle = format!("{attr}=\"");
+        let i = header.find(&needle)? + needle.len();
+        let j = header[i..].find('"')?;
+        Some(header[i..i + j].trim().to_string())
+    };
+
+    let label = extract_attr("label").unwrap_or_else(|| "Scheduled Check-in".to_string());
+    let time_str = extract_attr("time").unwrap_or_else(|| "20:00".to_string());
+
+    let mut cleaned = format!(
+        "{}{}",
+        reply[..start].trim_end(),
+        reply[close_start + close_tag.len()..].trim_start()
+    )
+    .trim()
+    .to_string();
+
+    if !body_prompt.is_empty() {
+        let item = ScheduledCheckin {
+            id: None,
+            label: label.clone(),
+            kind: "daily".to_string(),
+            trigger_key: time_str.clone(),
+            prompt: body_prompt.to_string(),
+            cooldown_min: 1440,
+            enabled: true,
+            last_fired_at: None,
+        };
+        if db.upsert_checkin(&item).is_ok() {
+            if !cleaned.is_empty() {
+                cleaned.push_str("\n\n");
+            }
+            cleaned.push_str(&format!(
+                "_Scheduled check-in: **{}** at `{}` (manage in Settings)_",
+                label, time_str
+            ));
+        }
+    }
+    cleaned
+}
+
+pub struct AppState {
+    pub settings: Settings,
+    pub db: EpisodicDb,
+    pub predictive_core: Mutex<PredictiveCore>,
+    pub plasticity_gate: PlasticityGate,
+    pub current_state: Mutex<StateVector>,
+    pub current_policy: Mutex<ModulationPolicy>,
+    pub last_coros_tick: Mutex<Option<TelemetryTick>>,
+    pub coros_status: Mutex<String>,
+}
+
+impl AppState {
+    pub fn new(settings: Settings) -> Result<Self, String> {
+        let db = EpisodicDb::open(&settings.db_path)?;
+        ensure_scratchpad_exists(&settings.scratchpad_path);
+        let initial_state = db.get_latest_state()?.unwrap_or_default();
+        let persisted_learned: Option<LearnedPatternState> = db
+            .get_kv(LEARNED_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+
+        let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
+        if let Ok(last_wid) = db.get_last_known_workout_id() {
+            core.set_last_workout_id(last_wid);
+        }
+
+        let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
+        let initial_policy = compute_modulation_policy(
+            &initial_state,
+            initial_tick.as_ref(),
+            initial_tick
+                .as_ref()
+                .and_then(|t| core.hrv_delta_pct(t)),
+            0.0,
+            0,
+            core.learned_hours_count(),
+        );
+
+        let coros_status = if settings.mock_hardware {
+            "simulated".to_string()
+        } else {
+            "syncing".to_string()
+        };
+
+        Ok(Self {
+            settings,
+            db,
+            predictive_core: Mutex::new(core),
+            plasticity_gate: PlasticityGate::new(),
+            current_state: Mutex::new(initial_state),
+            current_policy: Mutex::new(initial_policy),
+            last_coros_tick: Mutex::new(initial_tick),
+            coros_status: Mutex::new(coros_status),
+        })
+    }
+
+    pub async fn run_sensor_tick(&self, poll_coros: bool) {
+        if poll_coros {
+            *self.coros_status.lock().await = "syncing".to_string();
+            match poll_coros_via_agy(&self.settings).await {
+                Ok(result) => {
+                    let coros_tick = result.tick;
+                    info!(
+                        "COROS synced: hr={:?} hrv={:?} (7d={:?}) rec={:?}% stress={:?} sleep={:?} workouts={}",
+                        coros_tick.hr_bpm,
+                        coros_tick.hrv_ms,
+                        coros_tick.hrv_7d_baseline_ms,
+                        coros_tick.recovery_pct,
+                        coros_tick.stress_score,
+                        coros_tick.sleep_score,
+                        result.recent_workouts.len()
+                    );
+                    if !result.recent_workouts.is_empty() {
+                        if let Ok(json) = serde_json::to_string(&result.recent_workouts) {
+                            let _ = self.db.set_kv(RECENT_WORKOUTS_KV_KEY, &json);
+                        }
+                    }
+                    *self.last_coros_tick.lock().await = Some(coros_tick);
+                    *self.coros_status.lock().await = if self.settings.mock_hardware {
+                        "simulated".to_string()
+                    } else {
+                        "live".to_string()
+                    };
+                }
+                Err(err) => {
+                    warn!("COROS poll failed: {err}");
+                    *self.coros_status.lock().await = "error".to_string();
+                }
+            }
+        }
+
+        let (mac_tick, wiz_tick) = tokio::join!(
+            sample_mac_telemetry(self.settings.mock_hardware),
+            read_wiz_state(&self.settings)
+        );
+        let coros_tick = self.last_coros_tick.lock().await.clone();
+
+        let mut composite = TelemetryTick {
+            timestamp: Utc::now(),
+            source: "composite".to_string(),
+            hr_bpm: coros_tick.as_ref().and_then(|c| c.hr_bpm),
+            hrv_ms: coros_tick.as_ref().and_then(|c| c.hrv_ms),
+            hrv_7d_baseline_ms: coros_tick.as_ref().and_then(|c| c.hrv_7d_baseline_ms),
+            stress_score: coros_tick.as_ref().and_then(|c| c.stress_score),
+            sleep_score: coros_tick.as_ref().and_then(|c| c.sleep_score),
+            sleep_hours: coros_tick.as_ref().and_then(|c| c.sleep_hours),
+            recovery_pct: coros_tick.as_ref().and_then(|c| c.recovery_pct),
+            training_load: coros_tick.as_ref().and_then(|c| c.training_load),
+            last_workout_id: coros_tick.as_ref().and_then(|c| c.last_workout_id.clone()),
+            last_workout_summary: coros_tick
+                .as_ref()
+                .and_then(|c| c.last_workout_summary.clone()),
+            wiz_power_on: wiz_tick.wiz_power_on,
+            wiz_brightness: wiz_tick.wiz_brightness,
+            wiz_color_temp: wiz_tick.wiz_color_temp,
+            mac_idle_sec: mac_tick.mac_idle_sec,
+            mac_app_category: mac_tick.mac_app_category,
+            focus_streak_min: None,
+        };
+
+        let locked = self.plasticity_gate.is_locked();
+        let (next_state, anomalies, policy, serialized_learned) = {
+            let mut core = self.predictive_core.lock().await;
+            let (st, anom) = core.step(&composite, locked, self.settings.tick_interval_sec);
+            let streak = core.focus_streak_minutes(self.settings.tick_interval_sec);
+            composite.focus_streak_min = Some(streak);
+            let pol = compute_modulation_policy(
+                &st,
+                Some(&composite),
+                core.hrv_delta_pct(&composite),
+                streak,
+                core.context_switches_last_10m(),
+                core.learned_hours_count(),
+            );
+            let learned_json = serde_json::to_string(&core.learned).ok();
+            (st, anom, pol, learned_json)
+        };
+
+        if let Err(err) = self.db.insert_telemetry_tick(&composite) {
+            warn!("Failed to store telemetry tick: {err}");
+        }
+        if let Err(err) = self.db.insert_state_snapshot(&next_state) {
+            warn!("Failed to store state snapshot: {err}");
+        }
+        if let Some(json) = serialized_learned {
+            if let Err(err) = self.db.set_kv(LEARNED_STATE_KV_KEY, &json) {
+                warn!("Failed to persist learned circadian model: {err}");
+            }
+        }
+
+        *self.current_state.lock().await = next_state.clone();
+        *self.current_policy.lock().await = policy.clone();
+
+        let checkins = self.db.list_checkins().unwrap_or_default();
+        let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let now_hhmm = chrono::Local::now().format("%H:%M").to_string();
+
+        // Collect all proactive wake prompts (anomaly triggers + due daily schedules)
+        let mut due_wakes: Vec<(Option<i64>, String)> = Vec::new();
+
+        for anom in anomalies {
+            info!("Subcortical anomaly detected: {}", anom.event_type);
+            let _ = self
+                .db
+                .insert_episodic_event(&anom.event_type, &anom.payload_json);
+
+            let matching_rule = checkins
+                .iter()
+                .find(|c| c.kind == "anomaly" && c.trigger_key == anom.event_type);
+            let is_enabled = matching_rule.map(|c| c.enabled).unwrap_or(true);
+            if !is_enabled {
+                info!("Skipping proactive wake for {} (disabled in Settings).", anom.event_type);
+                continue;
+            }
+            if let Some(proactive_instruction) = anom.proactive_prompt {
+                due_wakes.push((matching_rule.and_then(|c| c.id), proactive_instruction));
+            }
+        }
+
+        // Check due daily scheduled check-ins (HH:MM local time, once per day)
+        for c in &checkins {
+            if c.kind == "daily" && c.enabled && c.trigger_key.trim() == now_hhmm {
+                let fired_today = c
+                    .last_fired_at
+                    .as_deref()
+                    .map(|s| s.starts_with(&today_local))
+                    .unwrap_or(false);
+                if !fired_today {
+                    due_wakes.push((
+                        c.id,
+                        format!(
+                            "Scheduled check-in ({}): {}",
+                            c.label, c.prompt
+                        ),
+                    ));
+                }
+            }
+        }
+
+        for (checkin_id, proactive_instruction) in due_wakes {
+            let recent_msgs = self.db.get_recent_messages(6).unwrap_or_default();
+            let history_str = if recent_msgs.is_empty() {
+                "(none)".to_string()
+            } else {
+                recent_msgs
+                    .iter()
+                    .map(|m| {
+                        let who = if m.role == "user" { "User" } else { "Subcore" };
+                        format!("{who}: {}", m.content)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let scratchpad_str =
+                std::fs::read_to_string(&self.settings.scratchpad_path).unwrap_or_default();
+
+            let prompt = format!(
+                "You are Subcore—a warm, genuine, emotionally alive close friend (not a clinical wellness bot).\n\
+                 Active Vibe: {} ({})\n\
+                 Current State: {}\n\
+                 Do not use tools or inspect files.\n\
+                 ANTI-PARROT RULE: Review your recent conversation below. NEVER repeat or paraphrase \
+                 an observation or check-in you already sent. If you already brought this up recently \
+                 and nothing meaningfully new has happened, reply with the exact single word SILENT and nothing else.\n\
+                 STYLE: Sound like a real friend checking in naturally—contractions, warmth, zero spreadsheet jargon.\n\n\
+                 === PERSONAL SCRATCHPAD ===\n{}\n\n\
+                 === RECENT CONVERSATION ===\n{}\n\n\
+                 === WAKE TRIGGER ===\n{}",
+                policy.mode,
+                policy.tone,
+                next_state.to_prompt_tag(),
+                scratchpad_str.trim(),
+                history_str,
+                proactive_instruction
+            );
+            if let Ok(nudge) =
+                generate_with_agy(&prompt, &self.settings, false, Some("low")).await
+            {
+                if let Some(id) = checkin_id {
+                    let _ = self
+                        .db
+                        .mark_checkin_fired(id, &chrono::Local::now().to_rfc3339());
+                }
+                let trimmed = nudge.trim();
+                if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("SILENT") {
+                    let _ = self.db.insert_chat_message(
+                        "assistant",
+                        trimmed,
+                        Some(&policy.mode),
+                        true,
+                    );
+                } else {
+                    info!("Proactive wake chose SILENT (avoiding repetition).");
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatReply {
+    pub text: String,
+    pub state: StateVector,
+    pub policy: ModulationPolicy,
+}
+
+#[tauri::command]
+async fn get_health(app_state: State<'_, Arc<AppState>>) -> Result<HealthResponse, String> {
+    let coros_status = app_state.coros_status.lock().await.clone();
+    Ok(HealthResponse {
+        status: "ok".to_string(),
+        runtime: "rust-tauri".to_string(),
+        llm_backend: "agy".to_string(),
+        mock_hardware: app_state.settings.mock_hardware,
+        coros_status,
+        wiz_bulbs_configured: app_state.settings.wiz_bulb_ips.len(),
+        timestamp: Utc::now().to_rfc3339(),
+    })
+}
+
+impl AppState {
+    pub async fn build_snapshot(&self) -> Result<LiveSnapshot, String> {
+        let mut state = self.current_state.lock().await.clone();
+        state.plasticity_locked = self.plasticity_gate.is_locked();
+        let policy = self.current_policy.lock().await.clone();
+        let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
+        let recent_events = self.db.get_recent_events(8).unwrap_or_default();
+        let chat_history = self.db.get_recent_messages(30).unwrap_or_default();
+        let coros_status = self.coros_status.lock().await.clone();
+        Ok(LiveSnapshot {
+            state,
+            policy,
+            latest_tick,
+            recent_events,
+            chat_history,
+            coros_status,
+        })
+    }
+
+    pub async fn process_user_message(
+        &self,
+        text: &str,
+        app: Option<tauri::AppHandle>,
+    ) -> Result<ChatReply, String> {
+        let user_text = text.trim();
+        if user_text.is_empty() {
+            return Err("Message cannot be empty".to_string());
+        }
+
+        let mut state = self.current_state.lock().await.clone();
+        state.plasticity_locked = self.plasticity_gate.is_locked();
+        let policy = self.current_policy.lock().await.clone();
+        let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
+        let recent_events = self.db.get_recent_events(5).unwrap_or_default();
+        let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
+        let recent_workouts: Vec<String> = self
+            .db
+            .get_kv(RECENT_WORKOUTS_KV_KEY)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
+        let _ = self.db.insert_chat_message("user", user_text, None, false);
+
+        let prompt = build_modulated_prompt(
+            user_text,
+            &state,
+            &policy,
+            latest_tick.as_ref(),
+            &recent_workouts,
+            &recent_events,
+            &recent_messages,
+            &self.settings.dreams_path,
+            &self.settings.scratchpad_path,
+            self.settings.mock_hardware,
+        );
+
+        let raw_reply = match generate_with_agy_streaming(
+            &prompt,
+            &self.settings,
+            true,
+            Some(&policy.effort),
+            |ev| {
+                if let Some(handle) = &app {
+                    let _ = handle.emit("agent-progress", &ev);
+                }
+            },
+        )
+        .await
+        {
+            Ok(text) => text,
+            Err(err) => {
+                warn!("agy reply failed: {err}");
+                format!(
+                    "Antigravity CLI is temporarily unavailable ({err}). Active vibe: {}.",
+                    policy.mode
+                )
+            }
+        };
+
+        let (after_scratchpad, _saved_scratchpad) =
+            extract_and_apply_scratchpad(&raw_reply, &self.settings.scratchpad_path);
+        let reply_text = extract_and_apply_scheduled_checkin(&after_scratchpad, &self.db);
+
+        let _ = self
+            .db
+            .insert_chat_message("assistant", &reply_text, Some(&policy.mode), false);
+
+        Ok(ChatReply {
+            text: reply_text,
+            state,
+            policy,
+        })
+    }
+
+    pub async fn log_user_note(&self, note: &str) -> Result<String, String> {
+        let trimmed = note.trim();
+        if trimmed.is_empty() {
+            return Err("Note cannot be empty".to_string());
+        }
+        let payload = serde_json::json!({ "text": trimmed }).to_string();
+        self.db.insert_episodic_event("user_note", &payload)?;
+        let lower = trimmed.to_ascii_lowercase();
+        if ["travel", "flight", "trip", "sick", "ill", "fever", "jetlag"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+            && !self.plasticity_gate.is_locked()
+        {
+            self.plasticity_gate.toggle();
+            self.current_state.lock().await.plasticity_locked = true;
+            return Ok(format!(
+                "Logged note and froze adaptive weights to protect your baselines: \"{trimmed}\""
+            ));
+        }
+        Ok(format!("Logged episodic note: \"{trimmed}\""))
+    }
+}
+
+#[tauri::command]
+async fn get_snapshot(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
+    app_state.build_snapshot().await
+}
+
+#[tauri::command]
+async fn send_message(
+    text: String,
+    app: tauri::AppHandle,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ChatReply, String> {
+    app_state.process_user_message(&text, Some(app)).await
+}
+
+#[tauri::command]
+async fn sync_coros_now(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
+    app_state.run_sensor_tick(true).await;
+    get_snapshot(app_state).await
+}
+
+#[tauri::command]
+async fn toggle_plasticity(app_state: State<'_, Arc<AppState>>) -> Result<bool, String> {
+    let locked = app_state.plasticity_gate.toggle();
+    app_state.current_state.lock().await.plasticity_locked = locked;
+    Ok(locked)
+}
+
+#[tauri::command]
+async fn set_ambient_scene(
+    brightness: i64,
+    colortemp: i64,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<WizSceneResult, String> {
+    Ok(set_wiz_scene(&app_state.settings, brightness, colortemp).await)
+}
+
+#[tauri::command]
+async fn trigger_sleep_cycle(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<SleepCycleSummary, String> {
+    let state = app_state.current_state.lock().await.clone();
+    run_sleep_cycle(&app_state.settings, &app_state.db, &state).await
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceFileContent {
+    pub path: String,
+    pub name: String,
+    pub is_markdown: bool,
+    pub content: String,
+}
+
+fn resolve_safe_workspace_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
+    let cleaned = raw_path
+        .trim()
+        .trim_start_matches("file://")
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if cleaned.is_empty() {
+        return Err("Empty file path".to_string());
+    }
+    let cwd = std::env::current_dir().map_err(|e| format!("Failed to resolve workspace: {e}"))?;
+    let cwd_canon = cwd.canonicalize().map_err(|e| e.to_string())?;
+    let candidate = if std::path::Path::new(cleaned).is_absolute() {
+        std::path::PathBuf::from(cleaned)
+    } else {
+        cwd_canon.join(cleaned)
+    };
+    let canon = candidate
+        .canonicalize()
+        .map_err(|e| format!("File not found ({cleaned}): {e}"))?;
+    if !canon.starts_with(&cwd_canon) {
+        return Err("Access outside the Subcore workspace is not allowed".to_string());
+    }
+    if !canon.is_file() {
+        return Err("Path is not a file".to_string());
+    }
+    Ok(canon)
+}
+
+pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, String> {
+    let canon = resolve_safe_workspace_path(path)?;
+    let meta = std::fs::metadata(&canon).map_err(|e| e.to_string())?;
+    if meta.len() > 512 * 1024 {
+        return Err("File is larger than 512 KB preview limit".to_string());
+    }
+    let content = std::fs::read_to_string(&canon).map_err(|e| format!("Failed to read file: {e}"))?;
+    let name = canon
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    let is_markdown = name.to_ascii_lowercase().ends_with(".md")
+        || name.to_ascii_lowercase().ends_with(".markdown");
+    Ok(WorkspaceFileContent {
+        path: canon.display().to_string(),
+        name,
+        is_markdown,
+        content,
+    })
+}
+
+#[tauri::command]
+async fn read_workspace_file(path: String) -> Result<WorkspaceFileContent, String> {
+    read_workspace_file_inner(&path)
+}
+
+#[tauri::command]
+async fn open_workspace_file(path: String) -> Result<(), String> {
+    let canon = resolve_safe_workspace_path(&path)?;
+    tokio::process::Command::new("open")
+        .arg(&canon)
+        .spawn()
+        .map_err(|e| format!("Failed to open file: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn log_note(note: String, app_state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    app_state.log_user_note(&note).await
+}
+
+#[tauri::command]
+async fn list_checkins(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ScheduledCheckin>, String> {
+    app_state.db.list_checkins()
+}
+
+#[tauri::command]
+async fn upsert_checkin(
+    checkin: ScheduledCheckin,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ScheduledCheckin, String> {
+    app_state.db.upsert_checkin(&checkin)
+}
+
+#[tauri::command]
+async fn delete_checkin(id: i64, app_state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    app_state.db.delete_checkin(id)
+}
+
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .try_init();
+
+    let settings = Settings::load();
+    let app_state = Arc::new(AppState::new(settings).expect("failed to initialize Subcore state"));
+
+    let bg_state = Arc::clone(&app_state);
+    let http_state = Arc::clone(&app_state);
+    tauri::Builder::default()
+        .manage(app_state)
+        .setup(move |_app| {
+            tauri::async_runtime::spawn(async move {
+                server::start_companion_server(http_state).await;
+            });
+            tauri::async_runtime::spawn(async move {
+                // Immediate Mac + WiZ tick
+                bg_state.run_sensor_tick(false).await;
+                // Initial COROS multi-day sync via agy MCP
+                let coros_init_state = Arc::clone(&bg_state);
+                tauri::async_runtime::spawn(async move {
+                    coros_init_state.run_sensor_tick(true).await;
+                });
+
+                let tick_secs = bg_state.settings.tick_interval_sec;
+                let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
+                let mut elapsed_since_coros: u64 = 0;
+
+                loop {
+                    tokio::time::sleep(Duration::from_secs(tick_secs)).await;
+                    elapsed_since_coros += tick_secs;
+                    let should_poll_coros = elapsed_since_coros >= coros_every_secs;
+                    if should_poll_coros {
+                        elapsed_since_coros = 0;
+                    }
+                    bg_state.run_sensor_tick(should_poll_coros).await;
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_health,
+            get_snapshot,
+            send_message,
+            sync_coros_now,
+            toggle_plasticity,
+            set_ambient_scene,
+            trigger_sleep_cycle,
+            log_note,
+            read_workspace_file,
+            open_workspace_file,
+            list_checkins,
+            upsert_checkin,
+            delete_checkin,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Subcore desktop app");
+}

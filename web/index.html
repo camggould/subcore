@@ -3,540 +3,1116 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0b0e14" />
-  <title>Subcortical Edge</title>
+  <link rel="icon" type="image/png" href="./assets/icon.png" />
+  <link rel="apple-touch-icon" href="./assets/icon.png" />
+  <title>Subcore</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+  <!-- Exact component stylesheets from https://designs.here/designs/ -->
+  <link rel="stylesheet" href="./dh.css" />
+
   <style>
     :root {
-      --bg: #0b0e14;
-      --surface: #141923;
-      --surface-2: #1c2433;
-      --border: rgba(255, 255, 255, 0.08);
-      --text: #eef2f8;
-      --muted: #8b97ad;
-      --accent: #5eead4;
-      --accent-2: #818cf8;
-      --warn: #fbbf24;
-      --danger: #f87171;
-      --radius: 16px;
+      --dh-fg: #f0f0f2;
+      --dh-raised: #141417;
+      --dh-well: #1d1d21;
+      --dh-muted: #9a9aa3;
+      --dh-faint: #62626b;
+      --dh-edge: #2c2c33;
+      --dh-accent: #3b76ff;
     }
 
     * {
       box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
     }
 
-    body {
-      margin: 0;
-      min-height: 100dvh;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-      background: radial-gradient(circle at top right, #162033 0%, var(--bg) 55%);
-      color: var(--text);
-      display: flex;
-      flex-direction: column;
-      padding: env(safe-area-inset-top) 14px env(safe-area-inset-bottom) 14px;
-    }
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 4px 10px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-      font-size: 1.05rem;
-    }
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--muted);
-      box-shadow: 0 0 10px rgba(94, 234, 212, 0.2);
-      transition: background 0.25s ease;
-    }
-
-    .dot.live {
-      background: var(--accent);
-      box-shadow: 0 0 12px rgba(94, 234, 212, 0.75);
-    }
-
-    .pill {
-      font-size: 0.75rem;
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-
-    .pill.locked {
-      color: var(--warn);
-      border-color: rgba(251, 191, 36, 0.35);
-    }
-
-    .video-card {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 4 / 3;
-      max-height: 36dvh;
-      background: #06080c;
-      border-radius: var(--radius);
-      overflow: hidden;
-      border: 1px solid var(--border);
-      margin-bottom: 12px;
-    }
-
-    video {
-      width: 100%;
+    html, body {
       height: 100%;
-      object-fit: cover;
-      transform: scaleX(-1);
-      display: block;
+      margin: 0;
+      background: #0a0a0c;
+      color: var(--dh-fg);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      font-size: 14px;
     }
 
-    .video-overlay {
-      position: absolute;
-      inset: auto 10px 10px 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      pointer-events: none;
-    }
-
-    .overlay-tag {
-      font-size: 0.72rem;
-      padding: 4px 9px;
-      border-radius: 999px;
-      background: rgba(11, 14, 20, 0.72);
-      backdrop-filter: blur(8px);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-
-    .state-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-
-    .badge {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 8px 8px 7px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .badge-label {
-      font-size: 0.66rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-    }
-
-    .badge-val {
-      font-size: 1rem;
-      font-weight: 600;
+    .tabular {
       font-variant-numeric: tabular-nums;
     }
 
-    .bar {
+    .dh-island-header {
+      font-size: 12px;
+    }
+
+    .dh-rim-sm {
+      font-size: 11.5px;
+    }
+
+    .dh-toggle-sm {
+      font-size: 10.5px;
+    }
+
+    .dh-prompt-full {
+      width: 100%;
+      max-width: 42rem;
+      margin-inline: auto;
+      font-size: 14px;
+    }
+
+    .vibe-track {
       height: 3px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.08);
+      width: 100%;
+      background: #1b1b20;
+      border-radius: 999px;
       overflow: hidden;
     }
 
-    .bar > span {
-      display: block;
+    .vibe-fill {
       height: 100%;
-      width: 50%;
-      background: linear-gradient(90deg, var(--accent-2), var(--accent));
-      transition: width 0.35s ease;
+      border-radius: 999px;
+      transition: width 220ms cubic-bezier(0.23, 1, 0.32, 1);
     }
 
-    .chat-box {
-      flex: 1;
-      min-height: 140px;
-      overflow-y: auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-bottom: 12px;
+    details > summary {
+      list-style: none;
     }
-
-    .msg {
-      max-width: 88%;
-      padding: 9px 12px;
-      border-radius: 14px;
-      font-size: 0.92rem;
-      line-height: 1.4;
-      word-wrap: break-word;
-    }
-
-    .msg.agent {
-      align-self: flex-start;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-    }
-
-    .msg.user {
-      align-self: flex-end;
-      background: linear-gradient(135deg, #2563eb, #4f46e5);
-      color: #ffffff;
-    }
-
-    .controls {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding-bottom: 8px;
-    }
-
-    .action-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr auto;
-      gap: 8px;
-    }
-
-    .input-row {
-      display: flex;
-      gap: 8px;
-    }
-
-    input[type="text"] {
-      flex: 1;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 11px 12px;
-      color: var(--text);
-      font-size: 0.95rem;
-      outline: none;
-    }
-
-    input[type="text"]:focus {
-      border-color: rgba(94, 234, 212, 0.5);
-    }
-
-    button {
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      background: var(--surface-2);
-      color: var(--text);
-      font-weight: 600;
-      font-size: 0.88rem;
-      padding: 11px 13px;
-      cursor: pointer;
-      transition: transform 0.1s ease, background 0.2s ease, border-color 0.2s ease;
-    }
-
-    button:active {
-      transform: scale(0.97);
-    }
-
-    button.primary {
-      background: linear-gradient(135deg, #14b8a6, #6366f1);
-      border-color: transparent;
-      color: #061018;
-    }
-
-    button.recording {
-      background: rgba(248, 113, 113, 0.2);
-      border-color: var(--danger);
-      color: var(--danger);
-    }
-
-    canvas {
+    details > summary::-webkit-details-marker {
       display: none;
+    }
+    details[open] .chev {
+      transform: rotate(90deg);
+    }
+
+    /* Clean dark-mode Markdown prose */
+    .md-prose {
+      color: #d4d4d8;
+      font-size: 14.5px;
+      line-height: 1.65;
+    }
+    .md-prose > *:first-child { margin-top: 0; }
+    .md-prose > *:last-child { margin-bottom: 0; }
+    .md-prose h1 {
+      font-size: 17px;
+      font-weight: 600;
+      color: #f4f4f6;
+      letter-spacing: -0.01em;
+      margin: 1.1em 0 0.45em;
+    }
+    .md-prose h2 {
+      font-size: 15.5px;
+      font-weight: 600;
+      color: #f0f0f2;
+      margin: 1em 0 0.4em;
+    }
+    .md-prose h3 {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: #e4e4e7;
+      margin: 0.9em 0 0.35em;
+    }
+    .md-prose p {
+      margin: 0.55em 0;
+    }
+    .md-prose strong {
+      color: #f4f4f6;
+      font-weight: 600;
+    }
+    .md-prose ul, .md-prose ol {
+      margin: 0.55em 0;
+      padding-left: 1.35em;
+    }
+    .md-prose ul { list-style: disc; }
+    .md-prose ol { list-style: decimal; }
+    .md-prose li { margin: 0.25em 0; }
+    .md-prose blockquote {
+      margin: 0.7em 0;
+      padding: 0.2em 0 0.2em 0.9em;
+      border-left: 2px solid #3b76ff;
+      color: #a1a1aa;
+    }
+    .md-prose hr {
+      border: 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      margin: 1em 0;
+    }
+    .md-prose code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 12.5px;
+      background: #16161c;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      color: #e4e4e7;
+      padding: 0.1em 0.4em;
+      border-radius: 5px;
+    }
+    .md-prose pre {
+      margin: 0.75em 0;
+      padding: 0.85em 1em;
+      background: #111116;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      overflow-x: auto;
+    }
+    .md-prose pre code {
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .md-prose a {
+      color: #6ea2ff;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .md-prose a.file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      text-decoration: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 12px;
+      color: #9ec0ff;
+      background: rgba(59, 118, 255, 0.12);
+      border: 1px solid rgba(59, 118, 255, 0.28);
+      padding: 0.08em 0.48em;
+      border-radius: 6px;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .md-prose a.file-chip:hover {
+      background: rgba(59, 118, 255, 0.22);
+      border-color: rgba(59, 118, 255, 0.48);
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
     }
   </style>
 </head>
-<body>
-  <header>
-    <div class="brand">
-      <span id="connDot" class="dot"></span>
-      <span>Subcortical Edge</span>
+<body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
+
+  <!-- Native Overlay Matte Top Bar (merges with macOS traffic lights) -->
+  <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-4 pr-5 border-b border-white/[0.06] bg-[#0c0c0f] grid grid-cols-3 items-center shrink-0 z-20">
+    <!-- Left: Sidebar Toggle + Bespoke Geometric Subcortical Brain Logo + Wordmark -->
+    <div data-tauri-drag-region class="flex items-center gap-2.5">
+      <button id="sidebarToggleBtn" type="button" title="Toggle sidebar (⌘B)" aria-label="Toggle sidebar" class="w-7 h-7 rounded-md hover:bg-white/[0.07] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center transition-colors cursor-pointer">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <path d="M6 2.5v11" />
+        </svg>
+      </button>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
+        <path d="M11 4.5C8.6 4.5 6.8 6.1 6.4 8.2C4.9 8.7 3.8 10.1 3.8 11.8C3.8 13.2 4.6 14.5 5.8 15.1C5.7 15.5 5.6 15.9 5.6 16.3C5.6 18.4 7.3 20 9.4 20H11V4.5Z" stroke="#e4e4e7" stroke-width="1.5" stroke-linejoin="round" />
+        <path d="M13 4.5C15.4 4.5 17.2 6.1 17.6 8.2C19.1 8.7 20.2 10.1 20.2 11.8C20.2 13.2 19.4 14.5 18.2 15.1C18.3 15.5 18.4 15.9 18.4 16.3C18.4 18.4 16.7 20 14.6 20H13V4.5Z" stroke="#e4e4e7" stroke-width="1.5" stroke-linejoin="round" />
+        <path d="M8.2 9.5C9.2 9.5 9.8 10.2 9.8 11.2M7.6 14.2C8.8 14.2 9.8 13.4 9.8 12.2" stroke="#7a7a85" stroke-width="1.25" stroke-linecap="round" />
+        <path d="M15.8 9.5C14.8 9.5 14.2 10.2 14.2 11.2M16.4 14.2C15.2 14.2 14.2 13.4 14.2 12.2" stroke="#7a7a85" stroke-width="1.25" stroke-linecap="round" />
+        <circle cx="12" cy="12" r="2" fill="#3b76ff" />
+      </svg>
+      <span data-tauri-drag-region class="font-semibold tracking-tight text-[13.5px] text-[#f0f0f2]">Subcore</span>
     </div>
-    <span id="plasticityPill" class="pill">Plasticity: --</span>
+
+    <!-- Center: Verbatim designs.here Status Island (click to sync COROS) -->
+    <div data-tauri-drag-region class="flex justify-center">
+      <button id="statusIsland" class="dh-island dh-island-header" type="button" data-state="rest" aria-live="polite" title="Click to sync COROS">
+        <span data-for="rest">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+          </svg>
+          <span id="islandRestText" class="tabular">Clear</span>
+          <small>Sync</small>
+        </span>
+        <span data-for="busy">
+          <span class="dh-spinner"></span>
+          <span id="islandBusyText">Syncing…</span>
+        </span>
+        <span data-for="done">
+          <i>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.5 8.5l3 3 6-7" />
+            </svg>
+          </i>
+          <span id="islandDoneText">Synced</span>
+        </span>
+      </button>
+    </div>
+
+    <!-- Right: Clean empty drag region for visual balance -->
+    <div data-tauri-drag-region class="h-full"></div>
   </header>
 
-  <section class="video-card">
-    <video id="cameraPreview" playsinline autoplay muted></video>
-    <canvas id="frameCanvas" width="480" height="360"></canvas>
-    <div class="video-overlay">
-      <span id="connLabel" class="overlay-tag">Disconnected</span>
-      <span id="frameLabel" class="overlay-tag">0 FPS</span>
-    </div>
-  </section>
+  <!-- Main 2-Column Workspace -->
+  <div class="flex-1 min-h-0 w-full flex overflow-hidden">
 
-  <section class="state-grid" aria-label="Live StateVector">
-    <div class="badge">
-      <span class="badge-label">Familiarity</span>
-      <span id="valFamiliarity" class="badge-val">--</span>
-      <div class="bar"><span id="barFamiliarity"></span></div>
-    </div>
-    <div class="badge">
-      <span class="badge-label">Energy</span>
-      <span id="valEnergy" class="badge-val">--</span>
-      <div class="bar"><span id="barEnergy"></span></div>
-    </div>
-    <div class="badge">
-      <span class="badge-label">Surprise</span>
-      <span id="valSurprise" class="badge-val">--</span>
-      <div class="bar"><span id="barSurprise"></span></div>
-    </div>
-    <div class="badge">
-      <span class="badge-label">Friction</span>
-      <span id="valFriction" class="badge-val">--</span>
-      <div class="bar"><span id="barFriction"></span></div>
-    </div>
-  </section>
+    <!-- Collapsible Left Sidebar (shrink-0 on all blocks so expanding Signals never resizes siblings) -->
+    <aside id="leftSidebar" class="w-[272px] shrink-0 h-full overflow-y-auto bg-[#0d0d10] border-r border-white/[0.06] px-4 py-5 flex flex-col gap-6 transition-all duration-150">
 
-  <main id="chatBox" class="chat-box">
-    <div class="msg agent">
-      Tap <strong>Start Session</strong> to enable camera + mic over Tailscale HTTPS and stream 1 FPS frames to your Mac.
+      <!-- Hero Vibe Card with Custom Sculptural Art -->
+      <div class="space-y-2 shrink-0">
+        <span class="block text-[11.5px] font-medium text-[#7a7a85]">Current vibe</span>
+
+        <div class="rounded-2xl bg-[#131318] border border-white/[0.07] overflow-hidden">
+          <div class="relative w-full aspect-[4/3] bg-[#131318] overflow-hidden flex items-center justify-center">
+            <img
+              id="heroArt"
+              src="./assets/vibes/clear.jpg"
+              alt="Current vibe emblem"
+              class="w-full h-full object-cover transition-opacity duration-300"
+            />
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#131318] to-transparent"></div>
+          </div>
+
+          <div class="px-4 pb-4 pt-1 space-y-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <h2 id="heroVibe" class="text-[18px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
+              <span id="heroTone" class="text-[11px] font-medium text-[#5c94ff]">low effort</span>
+            </div>
+            <p id="heroWhisper" class="text-[12px] text-[#9a9aa3] leading-relaxed">
+              Syncing your COROS baseline and Mac rhythm…
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5-Vibe Mix -->
+      <div class="space-y-3 shrink-0">
+        <span class="block text-[11.5px] font-medium text-[#7a7a85]">Vibe mix</span>
+        <div id="vibeList" class="space-y-2.5">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Collapsible Raw Signals & Patterns -->
+      <details class="pt-3 border-t border-white/[0.06] group shrink-0">
+        <summary class="flex items-center justify-between text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer py-0.5">
+          <span>Signals</span>
+          <svg class="chev w-3.5 h-3.5 transition-transform duration-150" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 4l4 4-4 4" />
+          </svg>
+        </summary>
+
+        <div class="pt-3 space-y-4">
+          <div class="space-y-1.5 text-[12px]">
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Heart rate</span>
+              <span id="valHr" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">HRV</span>
+              <span id="valHrv" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Recovery</span>
+              <span id="valRecovery" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Stress</span>
+              <span id="valStress" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Sleep</span>
+              <span id="valSleep" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Focus</span>
+              <span id="valFocus" class="tabular text-[#e4e4e7] capitalize">--</span>
+            </div>
+          </div>
+
+          <p id="workoutSummary" class="text-[11px] text-[#6e6e77] leading-relaxed">
+            Syncing latest workout…
+          </p>
+
+          <div id="eventsList" class="space-y-1.5 text-[11px] text-[#7a7a85]"></div>
+        </div>
+      </details>
+
+      <!-- Adaptive Learning Toggle + Check-in Settings Button -->
+      <div class="pt-4 border-t border-white/[0.06] space-y-3 shrink-0">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-[12.5px] font-medium text-[#e4e4e7]">Adaptive learning</div>
+            <div id="plasticitySub" class="text-[11px] text-[#7a7a85]">0h modeled</div>
+          </div>
+          <button id="plasticityToggle" class="dh-toggle dh-toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
+            <span></span>
+          </button>
+        </div>
+
+        <button id="settingsBtn" type="button" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#131318] hover:bg-[#191921] border border-white/[0.06] text-[12px] text-[#c4c4cc] transition-colors cursor-pointer">
+          <span class="flex items-center gap-2">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2" />
+              <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+            </svg>
+            <span>Check-in settings</span>
+          </span>
+          <span id="checkinCountBadge" class="text-[11px] text-[#7a7a85] tabular">--</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Main Workspace: Persistent Companion Stream + Verbatim designs.here Prompt Box -->
+    <main class="flex-1 h-full flex flex-col min-w-0 px-6 pb-5 pt-4 bg-[#0a0a0c]">
+
+      <div id="chatScroll" class="flex-1 overflow-y-auto px-2 py-4 select-text">
+        <div id="chatList" class="max-w-2xl mx-auto space-y-6">
+          <div class="pt-2 pb-1">
+            <h1 class="text-[20px] font-semibold tracking-tight text-[#f0f0f2]">Subcore</h1>
+            <p class="text-[14px] text-[#9a9aa3] mt-1 leading-relaxed">
+              Tuned to your live vibe from COROS biometrics and Mac rhythms. Ask anything below, or type <code class="text-[12.5px] px-1.5 py-0.5 rounded bg-[#16161b] text-[#d4d4d8]">/note</code> to log context.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Verbatim designs.here Prompt Box -->
+      <div class="pt-3 pb-1 shrink-0">
+        <form id="textForm" class="dh-prompt dh-prompt-full">
+          <textarea id="textInput" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
+          <div class="dh-prompt-bar">
+            <button id="noteBtn" class="dh-prompt-tool" type="button" aria-label="Log an episodic note" title="Log /note">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M8 2.25a1 1 0 0 1 1 1V7h3.75a1 1 0 1 1 0 2H9v3.75a1 1 0 1 1-2 0V9H3.25a1 1 0 0 1 0-2H7V3.25a1 1 0 0 1 1-1Z" />
+              </svg>
+            </button>
+
+            <button id="ttsChip" class="dh-prompt-chip" type="button" aria-pressed="false">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M8 1c.4 0 .7.2.8.6l1 3.2a2 2 0 0 0 1.4 1.4l3.2 1a.8.8 0 0 1 0 1.6l-3.2 1a2 2 0 0 0-1.4 1.4l-1 3.2a.8.8 0 0 1-1.6 0l-1-3.2a2 2 0 0 0-1.4-1.4l-3.2-1a.8.8 0 0 1 0-1.6l3.2-1a2 2 0 0 0 1.4-1.4l1-3.2c.1-.4.4-.6.8-.6Z" />
+              </svg>
+              Voice
+            </button>
+
+            <button id="modeBtn" class="dh-prompt-model" type="button" aria-label="Active Vibe">
+              <span id="promptModeLabel">Clear</span>
+            </button>
+
+            <button id="sendBtn" class="dh-prompt-send" type="submit" aria-label="Send" disabled>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M8 2a1 1 0 0 1 .7.3l4 4a1 1 0 1 1-1.4 1.4L9 5.4V13a1 1 0 1 1-2 0V5.4L4.7 7.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 8 2Z" />
+              </svg>
+              <i aria-hidden="true"></i>
+            </button>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <!-- Slide-Over Linked File Viewer Drawer -->
+    <aside id="fileDrawer" class="hidden w-[440px] max-w-[46vw] shrink-0 h-full bg-[#0e0e12] border-l border-white/[0.07] flex flex-col">
+      <div class="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div id="drawerFileName" class="text-[13px] font-semibold text-[#f0f0f2] truncate">dreams.md</div>
+          <div id="drawerFilePath" class="text-[11px] text-[#7a7a85] truncate">./data/dreams.md</div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="drawerOpenBtn" type="button" class="text-[11.5px] px-2.5 py-1 rounded-md bg-[#18181f] hover:bg-[#22222c] border border-white/[0.08] text-[#d4d4d8] cursor-pointer">
+            Open
+          </button>
+          <button id="drawerCloseBtn" type="button" aria-label="Close file viewer" class="w-7 h-7 rounded-md hover:bg-[#18181f] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
+            ✕
+          </button>
+        </div>
+      </div>
+      <div id="drawerBody" class="flex-1 overflow-y-auto p-5 select-text"></div>
+    </aside>
+  </div>
+
+  <!-- Scheduled Check-ins Settings Modal -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[82vh] rounded-2xl bg-[#111115] border border-white/[0.09] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Scheduled Check-ins</h2>
+          <p class="text-[12px] text-[#7a7a85] mt-0.5">View, edit, enable, or disable proactive wakes and daily check-ins.</p>
+        </div>
+        <button id="settingsCloseBtn" type="button" aria-label="Close settings" class="w-7 h-7 rounded-md hover:bg-white/[0.07] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div id="checkinsList" class="flex-1 overflow-y-auto p-5 space-y-3"></div>
+
+      <!-- Add New Daily Check-in Form -->
+      <form id="addCheckinForm" class="p-4 border-t border-white/[0.06] bg-[#0c0c10] space-y-2.5 shrink-0">
+        <div class="text-[11.5px] font-medium text-[#8a8a94]">Add daily check-in</div>
+        <div class="flex gap-2">
+          <input id="newCheckinLabel" type="text" placeholder="Label (e.g. Afternoon reset)" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+          <input id="newCheckinTime" type="time" value="15:00" class="w-28 bg-[#15151b] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[12.5px] text-[#f0f0f2] focus:outline-none focus:border-[#3b76ff]" required />
+        </div>
+        <div class="flex gap-2">
+          <input id="newCheckinPrompt" type="text" placeholder="What should Subcore check in about?" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+          <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">
+            Add
+          </button>
+        </div>
+      </form>
     </div>
-  </main>
+  </div>
 
-  <section class="controls">
-    <div class="action-row">
-      <button id="startBtn" class="primary" type="button">Start Session</button>
-      <button id="pttBtn" type="button">Hold to Talk</button>
-      <button id="ttsBtn" type="button" title="Toggle spoken replies">TTS: On</button>
-    </div>
-    <form id="textForm" class="input-row">
-      <input id="textInput" type="text" placeholder="Message your companion..." autocomplete="off" />
-      <button type="submit" class="primary">Send</button>
-    </form>
-  </section>
-
-  <script>
-    (() => {
-      const video = document.getElementById("cameraPreview");
-      const canvas = document.getElementById("frameCanvas");
-      const ctx = canvas.getContext("2d");
-      const chatBox = document.getElementById("chatBox");
-      const connDot = document.getElementById("connDot");
-      const connLabel = document.getElementById("connLabel");
-      const frameLabel = document.getElementById("frameLabel");
-      const plasticityPill = document.getElementById("plasticityPill");
-      const startBtn = document.getElementById("startBtn");
-      const pttBtn = document.getElementById("pttBtn");
-      const ttsBtn = document.getElementById("ttsBtn");
-      const textForm = document.getElementById("textForm");
-      const textInput = document.getElementById("textInput");
-
-      let ws = null;
-      let mediaStream = null;
-      let frameTimer = null;
-      let mediaRecorder = null;
-      let audioChunks = [];
-      let activeAgentBubble = null;
-      let ttsEnabled = true;
-
-      function wsUrl() {
-        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        return `${proto}//${window.location.host}/ws/facetime`;
+  <script type="module">
+    // Dual-mode bridge: native Tauri IPC on macOS desktop, HTTP /api/* on iPhone/Tailscale PWA
+    async function invoke(cmd, args = {}) {
+      if (window.__TAURI__?.core?.invoke) {
+        return window.__TAURI__.core.invoke(cmd, args);
       }
-
-      function appendMessage(role, text) {
-        const div = document.createElement("div");
-        div.className = `msg ${role}`;
-        div.textContent = text;
-        chatBox.appendChild(div);
-        chatBox.scrollTop = chatBox.scrollHeight;
-        return div;
+      if (cmd === "get_snapshot") {
+        const r = await fetch("/api/snapshot");
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
       }
+      if (cmd === "send_message") {
+        const r = await fetch("/api/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: args.text }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "sync_coros_now") {
+        const r = await fetch("/api/sync", { method: "POST" });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "toggle_plasticity") {
+        const r = await fetch("/api/plasticity", { method: "POST" });
+        if (!r.ok) throw new Error(await r.text());
+        const j = await r.json();
+        return j.locked;
+      }
+      if (cmd === "trigger_sleep_cycle") {
+        const r = await fetch("/api/dream", { method: "POST" });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "log_note") {
+        const r = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: args.note }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const j = await r.json();
+        return j.message;
+      }
+      if (cmd === "read_workspace_file") {
+        const r = await fetch(`/api/file?path=${encodeURIComponent(args.path)}`);
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "list_checkins") {
+        const r = await fetch("/api/checkins");
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "upsert_checkin") {
+        const r = await fetch("/api/checkins", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(args.checkin),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "delete_checkin") {
+        const r = await fetch(`/api/checkins/${args.id}`, { method: "DELETE" });
+        if (!r.ok) throw new Error(await r.text());
+        return null;
+      }
+      throw new Error(`Unsupported command in web mode: ${cmd}`);
+    }
 
-      function updateStateBadges(state) {
-        if (!state) return;
-        const map = [
-          ["Familiarity", state.familiarity],
-          ["Energy", state.energy],
-          ["Surprise", state.surprise],
-          ["Friction", state.friction],
-        ];
-        for (const [name, raw] of map) {
-          const val = Number(raw);
-          if (Number.isNaN(val)) continue;
-          document.getElementById(`val${name}`).textContent = val.toFixed(2);
-          document.getElementById(`bar${name}`).style.width = `${Math.round(val * 100)}%`;
+    const leftSidebar = document.getElementById("leftSidebar");
+    const sidebarToggleBtn = document.getElementById("sidebarToggleBtn");
+    const island = document.getElementById("statusIsland");
+    const islandRestText = document.getElementById("islandRestText");
+    const islandBusyText = document.getElementById("islandBusyText");
+    const islandDoneText = document.getElementById("islandDoneText");
+
+    // Default sidebar collapsed on narrow mobile screens (iPhone)
+    if (window.innerWidth < 768) {
+      leftSidebar.classList.add("hidden");
+    }
+    const toggleSidebar = () => leftSidebar.classList.toggle("hidden");
+    sidebarToggleBtn.addEventListener("click", toggleSidebar);
+    window.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    });
+
+    const chatScroll = document.getElementById("chatScroll");
+    const chatList = document.getElementById("chatList");
+    const textForm = document.getElementById("textForm");
+    const textInput = document.getElementById("textInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const noteBtn = document.getElementById("noteBtn");
+    const ttsChip = document.getElementById("ttsChip");
+    const plasticityToggle = document.getElementById("plasticityToggle");
+    const plasticitySub = document.getElementById("plasticitySub");
+
+    let islandResetTimer = null;
+    let lastRenderedMsgCount = 0;
+    let activeWorkingEl = null;
+
+    if (window.__TAURI__?.event?.listen) {
+      window.__TAURI__.event.listen("agent-progress", (event) => {
+        const payload = event?.payload;
+        if (!payload || !activeWorkingEl) return;
+        const labelEl = activeWorkingEl.querySelector(".work-label");
+        const stepsEl = activeWorkingEl.querySelector(".work-steps");
+        if (labelEl && payload.label && payload.kind !== "done") {
+          labelEl.textContent = payload.label;
+          showIsland("busy", payload.label);
         }
-        const locked = Boolean(state.plasticity_locked);
-        plasticityPill.textContent = locked ? "Plasticity: Frozen" : "Plasticity: Open";
-        plasticityPill.classList.toggle("locked", locked);
-      }
-
-      function speak(text) {
-        if (!ttsEnabled || !("speechSynthesis" in window) || !text) return;
-        try {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.rate = 1.02;
-          window.speechSynthesis.speak(utter);
-        } catch (_) {}
-      }
-
-      function connectWebSocket() {
-        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-          return;
+        if (payload.kind === "tool" && stepsEl && payload.label) {
+          stepsEl.classList.remove("hidden");
+          const item = document.createElement("div");
+          item.className = "font-mono text-[11px] text-[#7a7a85]";
+          item.textContent = `→ ${payload.label}`;
+          stepsEl.appendChild(item);
+          chatScroll.scrollTop = chatScroll.scrollHeight;
         }
-        ws = new WebSocket(wsUrl());
-        ws.onopen = () => {
-          connDot.classList.add("live");
-          connLabel.textContent = window.location.protocol === "https:" ? "Live (WSS)" : "Live (WS)";
-        };
-        ws.onclose = () => {
-          connDot.classList.remove("live");
-          connLabel.textContent = "Disconnected";
-        };
-        ws.onerror = () => {
-          connLabel.textContent = "Socket Error";
-        };
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data);
-            if (msg.state) updateStateBadges(msg.state);
-            if (msg.type === "frame_ack") {
-              frameLabel.textContent = `1 FPS (#${msg.frame_count})`;
-            } else if (msg.type === "reply_chunk") {
-              if (!activeAgentBubble) activeAgentBubble = appendMessage("agent", "");
-              activeAgentBubble.textContent += msg.delta;
-              chatBox.scrollTop = chatBox.scrollHeight;
-            } else if (msg.type === "reply_done") {
-              if (!activeAgentBubble) activeAgentBubble = appendMessage("agent", msg.text || "");
-              else activeAgentBubble.textContent = msg.text || activeAgentBubble.textContent;
-              activeAgentBubble = null;
-              speak(msg.text);
-            }
-          } catch (_) {}
-        };
-      }
+      });
+    }
 
-      function sendFrame() {
-        if (!ws || ws.readyState !== WebSocket.OPEN || !mediaStream || video.readyState < 2) {
-          return;
-        }
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
-        ws.send(JSON.stringify({ type: "frame", data: dataUrl }));
+    function showIsland(state, text) {
+      clearTimeout(islandResetTimer);
+      if (state === "rest" && text) islandRestText.textContent = text;
+      if (state === "busy" && text) islandBusyText.textContent = text;
+      if (state === "done" && text) islandDoneText.textContent = text;
+      island.dataset.state = state;
+      const part = island.querySelector(`[data-for="${state}"]`);
+      if (part) {
+        island.style.setProperty("--dh-island-width", part.offsetWidth + "px");
       }
+      if (state === "done") {
+        islandResetTimer = setTimeout(() => {
+          showIsland("rest", islandRestText.textContent);
+        }, 1800);
+      }
+    }
 
-      async function startSession() {
-        connectWebSocket();
-        try {
-          mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user" },
-            audio: true,
+    const fitPrompt = () => {
+      sendBtn.disabled = !textInput.value.trim() && !textForm.classList.contains("is-busy");
+      if (!CSS.supports("field-sizing", "content")) {
+        textInput.style.height = "auto";
+        textInput.style.height = textInput.scrollHeight + "px";
+      }
+    };
+    textInput.addEventListener("input", fitPrompt);
+    textInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        textForm.requestSubmit();
+      }
+    });
+
+    ttsChip.addEventListener("click", () => {
+      const pressed = ttsChip.getAttribute("aria-pressed") === "true";
+      ttsChip.setAttribute("aria-pressed", String(!pressed));
+    });
+
+    noteBtn.addEventListener("click", () => {
+      textInput.value = "/note ";
+      textInput.focus();
+      fitPrompt();
+    });
+
+    const fileDrawer = document.getElementById("fileDrawer");
+    const drawerFileName = document.getElementById("drawerFileName");
+    const drawerFilePath = document.getElementById("drawerFilePath");
+    const drawerBody = document.getElementById("drawerBody");
+    const drawerOpenBtn = document.getElementById("drawerOpenBtn");
+    const drawerCloseBtn = document.getElementById("drawerCloseBtn");
+    let activeDrawerPath = null;
+
+    function isLocalFileHref(href) {
+      if (!href) return false;
+      if (href.startsWith("subcore-file://") || href.startsWith("file://")) return true;
+      if (/^https?:\/\//i.test(href) || href.startsWith("mailto:")) return false;
+      return /\.(md|markdown|txt|json|jsonl|rs|toml|html|css|js|ts|py|sh|yml|yaml|log)$/i.test(
+        href.split("#")[0]
+      );
+    }
+
+    function autoLinkWorkspacePaths(mdText) {
+      // Turn bare paths like ./data/dreams.md or data/dreams.md into clickable markdown links
+      // while avoiding already-linked markdown targets like ](...)
+      return String(mdText || "").replace(
+        /(^|[\s(→])((?:\.\/)?(?:data|web|src-tauri)\/[A-Za-z0-9._\-\/]+\.(?:md|markdown|txt|json|jsonl|rs|toml|html|css|js|log))/g,
+        (match, prefix, filePath) => `${prefix}[${filePath}](subcore-file://${filePath})`
+      );
+    }
+
+    function renderMarkdownHtml(rawText) {
+      const linked = autoLinkWorkspacePaths(rawText);
+      if (window.marked) {
+        const parsed = window.marked.parse(linked, { breaks: true, gfm: true });
+        const clean = window.DOMPurify
+          ? window.DOMPurify.sanitize(parsed, {
+              ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|file|subcore-file):|\.?\/)/i,
+            })
+          : parsed;
+        return clean;
+      }
+      const div = document.createElement("div");
+      div.textContent = rawText;
+      return div.innerHTML;
+    }
+
+    function wireFileLinks(container) {
+      container.querySelectorAll("a[href]").forEach((a) => {
+        const href = a.getAttribute("href") || "";
+        if (isLocalFileHref(href)) {
+          const cleanPath = href.replace(/^subcore-file:\/\//, "").replace(/^file:\/\//, "");
+          a.classList.add("file-chip");
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            openFileDrawer(cleanPath);
           });
-          video.srcObject = mediaStream;
-          await video.play();
-          if (frameTimer) clearInterval(frameTimer);
-          frameTimer = setInterval(sendFrame, 1000);
-          startBtn.textContent = "Session Active";
-          frameLabel.textContent = "1 FPS";
-        } catch (err) {
-          appendMessage(
-            "agent",
-            `Camera/mic permission unavailable (${err.message}). Text messaging over WebSocket still works.`
-          );
-        }
-      }
-
-      function startRecording() {
-        if (!mediaStream || typeof MediaRecorder === "undefined") {
-          textInput.focus();
-          return;
-        }
-        audioChunks = [];
-        try {
-          const audioOnly = new MediaStream(mediaStream.getAudioTracks());
-          mediaRecorder = new MediaRecorder(audioOnly);
-          mediaRecorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) audioChunks.push(e.data);
-          };
-          mediaRecorder.onstop = () => {
-            const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const base64 = String(reader.result || "").split(",")[1] || "";
-              if (ws && ws.readyState === WebSocket.OPEN) {
-                appendMessage("user", "[Voice clip sent]");
-                ws.send(JSON.stringify({ type: "audio", text: "", audio_b64: base64 }));
-              }
-            };
-            reader.readAsDataURL(blob);
-          };
-          mediaRecorder.start();
-          pttBtn.classList.add("recording");
-          pttBtn.textContent = "Release to Send";
-        } catch (_) {
-          textInput.focus();
-        }
-      }
-
-      function stopRecording() {
-        if (mediaRecorder && mediaRecorder.state === "recording") {
-          mediaRecorder.stop();
-        }
-        pttBtn.classList.remove("recording");
-        pttBtn.textContent = "Hold to Talk";
-      }
-
-      startBtn.addEventListener("click", startSession);
-
-      pttBtn.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        startRecording();
-      });
-      pttBtn.addEventListener("pointerup", stopRecording);
-      pttBtn.addEventListener("pointercancel", stopRecording);
-
-      ttsBtn.addEventListener("click", () => {
-        ttsEnabled = !ttsEnabled;
-        ttsBtn.textContent = ttsEnabled ? "TTS: On" : "TTS: Off";
-      });
-
-      textForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const text = textInput.value.trim();
-        if (!text) return;
-        connectWebSocket();
-        appendMessage("user", text);
-        textInput.value = "";
-        const sendPayload = () => {
-          ws.send(JSON.stringify({ type: "message", text }));
-        };
-        if (ws.readyState === WebSocket.OPEN) {
-          sendPayload();
         } else {
-          ws.addEventListener("open", sendPayload, { once: true });
+          a.setAttribute("target", "_blank");
+          a.setAttribute("rel", "noopener noreferrer");
         }
       });
+    }
 
-      // Hydrate StateVector immediately via REST on load
-      fetch("/state")
-        .then((r) => (r.ok ? r.json() : null))
-        .then(updateStateBadges)
-        .catch(() => {});
-    })();
+    async function openFileDrawer(filePath) {
+      activeDrawerPath = filePath;
+      drawerFileName.textContent = filePath.split("/").pop() || filePath;
+      drawerFilePath.textContent = filePath;
+      drawerBody.innerHTML = `<div class="text-[12.5px] text-[#7a7a85]">Loading…</div>`;
+      fileDrawer.classList.remove("hidden");
+
+      try {
+        const file = await invoke("read_workspace_file", { path: filePath });
+        activeDrawerPath = file.path;
+        drawerFileName.textContent = file.name;
+        drawerFilePath.textContent = file.path;
+        if (file.is_markdown) {
+          drawerBody.innerHTML = `<div class="md-prose">${renderMarkdownHtml(file.content)}</div>`;
+          wireFileLinks(drawerBody);
+        } else {
+          const pre = document.createElement("pre");
+          pre.className = "text-[12px] font-mono text-[#d4d4d8] whitespace-pre-wrap leading-relaxed";
+          pre.textContent = file.content;
+          drawerBody.innerHTML = "";
+          drawerBody.appendChild(pre);
+        }
+      } catch (err) {
+        drawerBody.innerHTML = `<div class="text-[13px] text-rose-400">${err}</div>`;
+      }
+    }
+
+    drawerCloseBtn.addEventListener("click", () => {
+      fileDrawer.classList.add("hidden");
+    });
+
+    drawerOpenBtn.addEventListener("click", () => {
+      if (activeDrawerPath) {
+        invoke("open_workspace_file", { path: activeDrawerPath }).catch(() => {});
+      }
+    });
+
+    function appendMessage(role, text, mode, proactive = false) {
+      const el = document.createElement("div");
+      if (role === "user") {
+        el.className = "flex justify-end";
+        const bubble = document.createElement("div");
+        bubble.className = "max-w-[78%] bg-[#18181d] border border-white/[0.08] text-[#f0f0f2] text-[14px] leading-relaxed px-4 py-2.5 rounded-2xl";
+        bubble.textContent = text;
+        el.appendChild(bubble);
+      } else {
+        el.className = "space-y-1";
+        if (mode || proactive) {
+          const meta = document.createElement("div");
+          meta.className = "text-[11px] text-[#7a7a85]";
+          meta.textContent = proactive ? `Check-in · ${mode || "Subcore"}` : mode;
+          el.appendChild(meta);
+        }
+        const body = document.createElement("div");
+        body.className = "md-prose";
+        body.innerHTML = renderMarkdownHtml(text);
+        wireFileLinks(body);
+        el.appendChild(body);
+      }
+      chatList.appendChild(el);
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+
+    function speak(text) {
+      if (ttsChip.getAttribute("aria-pressed") !== "true" || !("speechSynthesis" in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 1.03;
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    const VIBE_META = {
+      "Worn Thin": { img: "./assets/vibes/worn-thin.jpg", color: "#d99b52" },
+      "Locked In": { img: "./assets/vibes/locked-in.jpg", color: "#3b76ff" },
+      "Scattered": { img: "./assets/vibes/scattered.jpg", color: "#e5867a" },
+      "Off-Beat": { img: "./assets/vibes/off-beat.jpg", color: "#8b88f8" },
+      "Clear": { img: "./assets/vibes/clear.jpg", color: "#cbd5e1" },
+    };
+
+    function renderSnapshot(snap) {
+      if (!snap) return;
+
+      const p = snap.policy;
+      const st = snap.state;
+
+      if (p) {
+        const meta = VIBE_META[p.mode] || VIBE_META["Clear"];
+        const heroArt = document.getElementById("heroArt");
+        if (heroArt && heroArt.getAttribute("src") !== meta.img) {
+          heroArt.setAttribute("src", meta.img);
+        }
+        document.getElementById("heroVibe").textContent = p.mode;
+        const heroTone = document.getElementById("heroTone");
+        heroTone.textContent = `${p.effort} effort`;
+        heroTone.style.color = meta.color;
+        document.getElementById("heroWhisper").textContent = p.rationale;
+        document.getElementById("promptModeLabel").textContent = p.mode;
+
+        if (island.dataset.state === "rest") {
+          const hrPart = snap.latest_tick?.hr_bpm != null ? ` · ${Math.round(snap.latest_tick.hr_bpm)} bpm` : "";
+          showIsland("rest", `${p.mode}${hrPart}`);
+        }
+
+        // Render 5-vibe mix rows with bespoke mini-emblems
+        const vibeList = document.getElementById("vibeList");
+        const vibes = p.vibes || [];
+        if (vibes.length > 0) {
+          vibeList.innerHTML = "";
+          vibes.forEach((v, idx) => {
+            const isTop = idx === 0;
+            const vm = VIBE_META[v.name] || VIBE_META["Clear"];
+            const row = document.createElement("div");
+            row.className = "flex items-center gap-2.5";
+            row.innerHTML = `
+              <img src="${vm.img}" alt="${v.name}" class="w-6 h-6 rounded-md object-cover border border-white/[0.08] shrink-0 ${isTop ? "opacity-100" : "opacity-65"}" />
+              <div class="flex-1 min-w-0 space-y-1">
+                <div class="flex items-center justify-between text-[12px]">
+                  <span class="${isTop ? "text-[#f0f0f2] font-medium" : "text-[#8a8a94]"}">${v.name}</span>
+                  <span class="tabular ${isTop ? "text-[#f0f0f2] font-medium" : "text-[#6e6e77]"}">${v.pct}%</span>
+                </div>
+                <div class="vibe-track">
+                  <div class="vibe-fill" style="width: ${v.pct}%; background: ${isTop ? vm.color : "#3a3a44"}"></div>
+                </div>
+              </div>
+            `;
+            vibeList.appendChild(row);
+          });
+        }
+      }
+
+      if (st) {
+        const open = !st.plasticity_locked;
+        plasticityToggle.setAttribute("aria-checked", String(open));
+        const hrs = p ? `${p.learned_hours}h modeled` : "Weights open";
+        plasticitySub.textContent = open ? hrs : "Weights frozen";
+      }
+
+      const t = snap.latest_tick;
+      if (t) {
+        document.getElementById("valHr").textContent = t.hr_bpm != null ? `${Math.round(t.hr_bpm)} bpm` : "--";
+        const deltaStr = p?.hrv_delta_pct != null ? ` (${p.hrv_delta_pct >= 0 ? "+" : ""}${p.hrv_delta_pct.toFixed(0)}%)` : "";
+        document.getElementById("valHrv").textContent = t.hrv_ms != null ? `${Math.round(t.hrv_ms)} ms${deltaStr}` : "--";
+        document.getElementById("valRecovery").textContent = t.recovery_pct != null ? `${Math.round(t.recovery_pct)}%` : "--";
+        document.getElementById("valStress").textContent = t.stress_score != null ? `${Math.round(t.stress_score)}` : "--";
+        const sleepHrs = t.sleep_hours != null ? ` (${t.sleep_hours.toFixed(1)}h)` : "";
+        document.getElementById("valSleep").textContent = t.sleep_score != null ? `${Math.round(t.sleep_score)}${sleepHrs}` : "--";
+        const focusMin = p ? ` · ${Math.round(p.focus_streak_min)}m` : "";
+        document.getElementById("valFocus").textContent = t.mac_app_category ? `${t.mac_app_category}${focusMin}` : "--";
+        if (t.last_workout_summary) {
+          document.getElementById("workoutSummary").textContent = t.last_workout_summary;
+        }
+      }
+
+      const evs = snap.recent_events || [];
+      const evContainer = document.getElementById("eventsList");
+      evContainer.innerHTML = "";
+      for (const ev of evs.slice(0, 4)) {
+        let detail = ev.payload_json;
+        try {
+          const parsed = JSON.parse(ev.payload_json);
+          if (parsed.text) detail = parsed.text;
+          else if (parsed.summary) detail = parsed.summary;
+          else if (parsed.delta_pct != null) detail = `HRV ${parsed.delta_pct}% vs 7d mean`;
+          else if (parsed.focus_streak_min != null) detail = `${parsed.focus_streak_min}m ${parsed.category || "focus"}`;
+        } catch (_) {}
+        const row = document.createElement("div");
+        row.className = "rounded-lg bg-[#131318] border border-white/[0.05] px-2.5 py-1.5";
+        row.innerHTML = `<div class="text-[#d4d4d8] font-medium">${ev.event_type.replaceAll("_", " ")}</div><div class="text-[#7a7a85] truncate">${detail}</div>`;
+        evContainer.appendChild(row);
+      }
+
+      const msgs = snap.chat_history || [];
+      if (msgs.length > lastRenderedMsgCount) {
+        const newMsgs = msgs.slice(lastRenderedMsgCount);
+        for (const m of newMsgs) {
+          appendMessage(m.role, m.content, m.mode, m.proactive);
+          if (m.proactive) speak(m.content);
+        }
+        lastRenderedMsgCount = msgs.length;
+      }
+    }
+
+    async function triggerCorosSync() {
+      showIsland("busy", "Syncing COROS…");
+      try {
+        const snap = await invoke("sync_coros_now");
+        renderSnapshot(snap);
+        showIsland("done", "Synced");
+      } catch (err) {
+        appendMessage("assistant", `COROS sync failed: ${err}`);
+        showIsland("rest", "Sync failed");
+      }
+    }
+
+    island.addEventListener("click", triggerCorosSync);
+
+    plasticityToggle.addEventListener("click", async () => {
+      try {
+        const locked = await invoke("toggle_plasticity");
+        plasticityToggle.setAttribute("aria-checked", String(!locked));
+        plasticitySub.textContent = locked ? "Weights frozen" : "Weights open";
+      } catch (_) {}
+    });
+
+    async function runDreamCycle() {
+      showIsland("busy", "Dreaming…");
+      try {
+        const res = await invoke("trigger_sleep_cycle");
+        appendMessage("assistant", `Dream cycle complete (${res.events_processed} events → ${res.dreams_path}).\n\n${res.preview}`, "Dream");
+        showIsland("done", "Dream saved");
+      } catch (err) {
+        appendMessage("assistant", `Dream cycle failed: ${err}`);
+        showIsland("rest", "Dream failed");
+      }
+    }
+
+    textForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (textForm.classList.contains("is-busy")) return;
+      const text = textInput.value.trim();
+      if (!text) return;
+      textInput.value = "";
+
+      if (text === "/dream") {
+        fitPrompt();
+        await runDreamCycle();
+        return;
+      }
+
+      if (text === "/scratchpad") {
+        fitPrompt();
+        openFileDrawer("./data/scratchpad.md");
+        return;
+      }
+
+      if (text === "/sync") {
+        fitPrompt();
+        await triggerCorosSync();
+        return;
+      }
+
+      if (text.startsWith("/note ")) {
+        appendMessage("user", text);
+        fitPrompt();
+        try {
+          const msg = await invoke("log_note", { note: text.slice(6) });
+          appendMessage("assistant", msg, "Memory");
+          showIsland("done", "Note saved");
+          refreshSnapshot();
+        } catch (err) {
+          appendMessage("assistant", `Failed to log note: ${err}`);
+        }
+        return;
+      }
+
+      appendMessage("user", text);
+      lastRenderedMsgCount += 1;
+      textForm.classList.add("is-busy");
+      sendBtn.disabled = false;
+      showIsland("busy", "Thinking…");
+
+      // Insert live inline thinking / tool-use indicator in chat
+      const workingEl = document.createElement("div");
+      workingEl.className = "space-y-1.5 py-1";
+      workingEl.innerHTML = `
+        <div class="inline-flex items-center gap-2 text-[12.5px] text-[#9a9aa3]">
+          <span class="dh-spinner" style="width:12px;height:12px;color:#3b76ff;"></span>
+          <span class="work-label">Thinking…</span>
+        </div>
+        <div class="work-steps space-y-1 pl-5 text-[11.5px] text-[#6e6e77] hidden"></div>
+      `;
+      chatList.appendChild(workingEl);
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+      activeWorkingEl = workingEl;
+
+      try {
+        const reply = await invoke("send_message", { text });
+        workingEl.remove();
+        activeWorkingEl = null;
+        appendMessage("assistant", reply.text, reply.policy?.mode);
+        lastRenderedMsgCount += 1;
+        speak(reply.text);
+        showIsland("done", reply.policy?.mode || "Replied");
+        refreshSnapshot();
+      } catch (err) {
+        workingEl.remove();
+        activeWorkingEl = null;
+        appendMessage("assistant", `Error: ${err}`);
+        showIsland("rest", "Error");
+      } finally {
+        textForm.classList.remove("is-busy");
+        fitPrompt();
+      }
+    });
+
+    async function refreshSnapshot() {
+      try {
+        const snap = await invoke("get_snapshot");
+        renderSnapshot(snap);
+      } catch (_) {}
+    }
+
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsModal = document.getElementById("settingsModal");
+    const settingsCloseBtn = document.getElementById("settingsCloseBtn");
+    const checkinsList = document.getElementById("checkinsList");
+    const checkinCountBadge = document.getElementById("checkinCountBadge");
+    const addCheckinForm = document.getElementById("addCheckinForm");
+
+    async function loadCheckins() {
+      try {
+        const items = await invoke("list_checkins");
+        const activeCount = items.filter((c) => c.enabled).length;
+        checkinCountBadge.textContent = `${activeCount}/${items.length} on`;
+        checkinsList.innerHTML = "";
+        for (const item of items) {
+          const card = document.createElement("div");
+          card.className = "rounded-xl bg-[#16161c] border border-white/[0.06] p-3.5 space-y-2";
+
+          const top = document.createElement("div");
+          top.className = "flex items-center justify-between gap-2";
+
+          const meta = document.createElement("div");
+          meta.className = "min-w-0";
+          const kindLabel = item.kind === "daily" ? `Daily · ${item.trigger_key}` : `Trigger · ${item.trigger_key.replaceAll("_", " ")}`;
+          meta.innerHTML = `<div class="text-[13px] font-medium text-[#f0f0f2] truncate">${item.label}</div><div class="text-[11px] text-[#7a7a85]">${kindLabel}</div>`;
+
+          const right = document.createElement("div");
+          right.className = "flex items-center gap-2 shrink-0";
+
+          if (item.kind === "daily") {
+            const timeInput = document.createElement("input");
+            timeInput.type = "time";
+            timeInput.value = item.trigger_key;
+            timeInput.className = "bg-[#0e0e13] border border-white/[0.08] rounded-md px-1.5 py-0.5 text-[11.5px] text-[#e4e4e7] tabular";
+            timeInput.addEventListener("change", async () => {
+              await invoke("upsert_checkin", { checkin: { ...item, trigger_key: timeInput.value } });
+              loadCheckins();
+            });
+            right.appendChild(timeInput);
+          }
+
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "dh-toggle dh-toggle-sm";
+          sw.setAttribute("role", "switch");
+          sw.setAttribute("aria-checked", String(item.enabled));
+          sw.innerHTML = "<span></span>";
+          sw.addEventListener("click", async () => {
+            const next = !item.enabled;
+            await invoke("upsert_checkin", { checkin: { ...item, enabled: next } });
+            loadCheckins();
+          });
+          right.appendChild(sw);
+
+          if (item.kind === "daily" && item.id != null) {
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "text-[11px] text-[#6e6e77] hover:text-rose-400 px-1 cursor-pointer";
+            del.textContent = "✕";
+            del.title = "Delete check-in";
+            del.addEventListener("click", async () => {
+              await invoke("delete_checkin", { id: item.id });
+              loadCheckins();
+            });
+            right.appendChild(del);
+          }
+
+          top.appendChild(meta);
+          top.appendChild(right);
+
+          const promptEl = document.createElement("p");
+          promptEl.className = "text-[11.5px] text-[#9a9aa3] leading-snug";
+          promptEl.textContent = item.prompt;
+
+          card.appendChild(top);
+          card.appendChild(promptEl);
+          checkinsList.appendChild(card);
+        }
+      } catch (_) {}
+    }
+
+    settingsBtn.addEventListener("click", () => {
+      settingsModal.classList.remove("hidden");
+      loadCheckins();
+    });
+    settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) settingsModal.classList.add("hidden");
+    });
+
+    addCheckinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const label = document.getElementById("newCheckinLabel").value.trim();
+      const time = document.getElementById("newCheckinTime").value.trim();
+      const prompt = document.getElementById("newCheckinPrompt").value.trim();
+      if (!label || !time || !prompt) return;
+      await invoke("upsert_checkin", {
+        checkin: {
+          id: null,
+          label,
+          kind: "daily",
+          trigger_key: time,
+          prompt,
+          cooldown_min: 1440,
+          enabled: true,
+          last_fired_at: null,
+        },
+      });
+      addCheckinForm.reset();
+      document.getElementById("newCheckinTime").value = "15:00";
+      loadCheckins();
+    });
+
+    requestAnimationFrame(() => showIsland("rest", "Clear"));
+    refreshSnapshot();
+    loadCheckins();
+    setInterval(refreshSnapshot, 5000);
   </script>
 </body>
 </html>

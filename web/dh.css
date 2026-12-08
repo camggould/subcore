@@ -1,0 +1,587 @@
+/* Exact component CSS from https://designs.here/designs/ */
+
+/* --- prompt-box --- */
+.dh-prompt {
+  --ink: var(--dh-fg, #171717);
+  --top: var(--dh-raised, #fff);
+  --well: var(--dh-well, #ededeb);
+  --soft: var(--dh-muted, #5c5c5c);
+  --faint: var(--dh-faint, #8a8a8a);
+  --hue: var(--dh-accent, #2563ff);
+  --rule: color-mix(in srgb, var(--ink) 9%, transparent);
+  --lift: 0 0 0 1px var(--rule), 0 1px 2px 0 rgb(0 0 0 / 0.1);
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  display: grid;
+  gap: 0.6em;
+  width: min(100%, 36em);
+  margin: 0;
+  padding: 0.85em 0.7em 0.7em;
+  border-radius: 1.15em;
+  background: var(--top);
+  color: var(--ink);
+  font-size: 0.9375em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  box-shadow: 0 0 0 1px var(--rule), 0 1px 2px 0 rgb(0 0 0 / 0.08), 0 0.5em 0.75em -0.5em rgb(0 0 0 / 0.14);
+  transition: box-shadow 200ms var(--ease);
+}
+.dh-prompt:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent), 0 1px 2px 0 rgb(0 0 0 / 0.08), 0 0.75em 1em -0.5em rgb(0 0 0 / 0.18);
+}
+.dh-prompt textarea {
+  width: 100%;
+  min-height: 1.5em;
+  max-height: 9em;
+  padding: 0 0.45em;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  letter-spacing: inherit;
+  resize: none;
+  box-sizing: border-box;
+  field-sizing: content;
+}
+.dh-prompt textarea::placeholder {
+  color: var(--faint);
+}
+.dh-prompt-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.dh-prompt button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  height: 2.3em;
+  padding: 0 0.8em;
+  border: 0;
+  border-radius: 999px;
+  background: var(--top);
+  color: var(--soft);
+  font: inherit;
+  font-size: 0.875em;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--lift);
+  transition: scale 150ms var(--ease), background 150ms var(--ease), color 150ms var(--ease), box-shadow 150ms var(--ease), opacity 150ms var(--ease);
+}
+.dh-prompt button:active {
+  scale: 0.96;
+}
+.dh-prompt button:focus-visible {
+  outline: 2px solid var(--faint);
+  outline-offset: 2px;
+}
+.dh-prompt svg {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+}
+.dh-prompt .dh-prompt-tool,
+.dh-prompt .dh-prompt-send {
+  width: 2.3em;
+  padding: 0;
+}
+.dh-prompt-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--hue) 10%, var(--top));
+  color: color-mix(in srgb, var(--hue) 82%, var(--ink));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hue) 28%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--hue) 18%, transparent);
+}
+.dh-prompt .dh-prompt-model {
+  margin-left: auto;
+  padding: 0 0.5em 0 0.8em;
+  background: none;
+  box-shadow: none;
+}
+.dh-prompt-model span {
+  display: inline-block;
+}
+.dh-prompt-model span.is-new {
+  animation: dh-prompt-in 300ms var(--ease);
+}
+@keyframes dh-prompt-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    translate: 0 0.3em;
+  }
+}
+.dh-prompt .dh-prompt-send {
+  position: relative;
+  background: var(--ink);
+  color: var(--top);
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.16), 0 0 0 1px var(--ink), 0 1px 2px 0 rgb(0 0 0 / 0.3);
+}
+.dh-prompt .dh-prompt-send:disabled {
+  background: var(--well);
+  color: var(--faint);
+  box-shadow: inset 0 1px 2px 0 rgb(0 0 0 / 0.06);
+  cursor: default;
+}
+.dh-prompt-send :is(svg, i) {
+  grid-area: 1 / 1;
+  transition: opacity 200ms var(--ease), scale 200ms var(--ease), filter 200ms var(--ease);
+}
+.dh-prompt-send {
+  display: inline-grid !important;
+}
+.dh-prompt-send i {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 0.15em;
+  background: currentColor;
+}
+.dh-prompt-send i,
+.dh-prompt.is-busy .dh-prompt-send svg {
+  opacity: 0;
+  scale: 0.5;
+  filter: blur(3px);
+}
+.dh-prompt.is-busy .dh-prompt-send i {
+  opacity: 1;
+  scale: 1;
+  filter: none;
+}
+.dh-prompt.is-busy .dh-prompt-send::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 2px solid transparent;
+  border-top-color: var(--hue);
+  border-radius: 50%;
+  animation: dh-prompt-spin 800ms linear infinite;
+}
+@keyframes dh-prompt-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+@media (hover: hover) {
+  .dh-prompt button:not(:disabled, .dh-prompt-send, [aria-pressed="true"]):hover {
+    background: color-mix(in srgb, var(--ink) 5%, var(--top));
+    color: var(--ink);
+  }
+  .dh-prompt .dh-prompt-send:not(:disabled):hover {
+    opacity: 0.88;
+  }
+}
+@media (pointer: coarse) {
+  .dh-prompt {
+    font-size: 1em;
+  }
+  .dh-prompt button {
+    height: 2.75em;
+  }
+  .dh-prompt .dh-prompt-tool,
+  .dh-prompt .dh-prompt-send {
+    width: 2.75em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-prompt-model span.is-new,
+  .dh-prompt.is-busy .dh-prompt-send::after {
+    animation: none;
+  }
+  .dh-prompt-send :is(svg, i) {
+    transition: none;
+  }
+}
+
+/* --- status-island --- */
+/* The island shows one of three things, set by its data-state: "rest", "busy" or "done".
+   All three sit on top of each other; the script measures the one that is showing and
+   the pill stretches to fit it. */
+.dh-island {
+  --dh-island-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: grid;
+  justify-content: center;
+  height: 2.6em;
+  width: var(--dh-island-width, auto);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1.3em;
+  background: #0d0d0d;
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.14),
+    0 1px 2px rgb(0 0 0 / 0.3),
+    0 6px 8px -4px rgb(0 0 0 / 0.3);
+  color: #fff;
+  font: inherit;
+  font-size: 0.875em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    width 520ms cubic-bezier(0.3, 1.2, 0.4, 1),
+    transform 150ms var(--dh-island-ease);
+}
+.dh-island:active {
+  transform: scale(0.97);
+}
+.dh-island:focus-visible {
+  outline: 2px solid var(--dh-faint, #8a8a8a);
+  outline-offset: 2px;
+}
+.dh-island > span {
+  grid-area: 1 / 1;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: center;
+  gap: 0.6em;
+  padding: 0 1.05em 0 0.9em;
+  opacity: 0;
+  filter: blur(4px);
+  transform: scale(0.94);
+  transition:
+    opacity 240ms var(--dh-island-ease),
+    filter 240ms var(--dh-island-ease),
+    transform 240ms var(--dh-island-ease);
+}
+.dh-island[data-state="rest"] > [data-for="rest"],
+.dh-island[data-state="busy"] > [data-for="busy"],
+.dh-island[data-state="done"] > [data-for="done"] {
+  opacity: 1;
+  filter: none;
+  transform: none;
+  transition-duration: 380ms;
+  transition-delay: 140ms;
+}
+.dh-island small {
+  padding-left: 0.6em;
+  border-left: 0.5px solid rgb(255 255 255 / 0.22);
+  color: rgb(255 255 255 / 0.6);
+  font-size: 1em;
+  font-weight: 400;
+}
+.dh-island svg {
+  color: rgb(255 255 255 / 0.6);
+}
+.dh-island .dh-spinner {
+  color: #fff;
+}
+/* The tick, in a green disc that pops as it arrives. */
+.dh-island i {
+  display: grid;
+  place-items: center;
+  width: 1.4em;
+  height: 1.4em;
+  margin-left: -0.2em;
+  border-radius: 50%;
+  background: #1fa750;
+  transform: scale(0.4);
+  transition: transform 520ms cubic-bezier(0.3, 1.5, 0.4, 1) 200ms;
+}
+.dh-island i svg {
+  width: 0.85em;
+  height: 0.85em;
+  color: #fff;
+}
+.dh-island[data-state="done"] i {
+  transform: none;
+}
+/* Progress: a lighter shade filling the pill from the left while it is busy. */
+.dh-island::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(255 255 255 / 0.16);
+  opacity: 0;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: opacity 400ms var(--dh-island-ease), transform 0s 400ms;
+}
+.dh-island[data-state="busy"]::before {
+  opacity: 1;
+  transform: none;
+  transition: transform var(--dh-island-time, 2600ms) cubic-bezier(0.3, 0, 0.3, 1) 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-island,
+  .dh-island > span,
+  .dh-island i {
+    filter: none !important;
+    transform: none !important;
+    transition-duration: 150ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
+/* The preview: a page whose top edge is your colour breaking into dots, with the island
+   hanging from it. */
+.dh-island-scene {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  justify-items: center;
+  min-height: 450px;
+  padding-top: 14px;
+  background: var(--dh-bg, #f7f7f6);
+  color: var(--dh-fg, #171717);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.dh-island-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 190px;
+  background: var(--dh-accent, #2563ff);
+  -webkit-mask-image: linear-gradient(#000 22%, transparent 52%), radial-gradient(circle, #000 1.5px, transparent 1.9px);
+  mask-image: linear-gradient(#000 22%, transparent 52%), radial-gradient(circle, #000 1.5px, transparent 1.9px);
+  -webkit-mask-size: auto, 6px 6px;
+  mask-size: auto, 6px 6px;
+  -webkit-mask-position: 0 0, 50% 0;
+  mask-position: 0 0, 50% 0;
+}
+.dh-island-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 190px;
+  background: linear-gradient(transparent 45%, var(--dh-bg, #f7f7f6));
+}
+.dh-island-scene .dh-island {
+  z-index: 1;
+}
+.dh-island-page {
+  z-index: 1;
+  align-self: center;
+  max-width: 24em;
+  padding: 0 24px 24px;
+  text-align: center;
+}
+.dh-island-page h2 {
+  margin: 0;
+  font-size: 1.6em;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.dh-island-page p {
+  margin: 0.5em 0 0;
+  color: var(--dh-muted, #5c5c5c);
+  text-wrap: balance;
+}
+
+/* --- spinner --- */
+.dh-spinner-row {
+  display: flex;
+  align-items: center;
+  gap: 1.5em;
+}
+.dh-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 0.11em solid color-mix(in srgb, currentColor 18%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  color: var(--dh-accent, var(--dh-fg, #171717));
+  animation: dh-spinner-turn 700ms linear infinite;
+}
+@keyframes dh-spinner-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+.dh-spinner-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  height: 2.6em;
+  padding: 0 1.15em;
+  border: 0;
+  border-radius: 0.65em;
+  background: var(--dh-accent, var(--dh-fg, #171717));
+  color: var(--dh-on-accent, var(--dh-bg, #fff));
+  font-family: inherit;
+  font-size: 1em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.dh-spinner-button .dh-spinner {
+  width: 0.9em;
+  height: 0.9em;
+  color: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* --- rim-button --- */
+.dh-rim-button {
+  --dh-rim-button-colour: var(--dh-accent, #2f66e0);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  height: 2.9em;
+  padding: 0 1.15em;
+  /* The rim: a strip of brushed metal showing round a fill that stops short of the edge. */
+  border: 1.5px solid transparent;
+  border-radius: 0.8em;
+  background:
+    linear-gradient(in oklab, color-mix(in oklab, var(--dh-rim-button-colour), #fff 18%), color-mix(in oklab, var(--dh-rim-button-colour), #000 24%)) padding-box,
+    linear-gradient(in oklab 160deg, #fff 0%, #b7b9c1 26%, #f7f7f9 48%, #9a9ca5 72%, #e3e4e8 100%) border-box;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -1px 0 rgb(0 0 0 / 0.18),
+    0 1px 2px rgb(0 0 0 / 0.12),
+    0 0.7em 1.5em -0.7em color-mix(in srgb, var(--dh-rim-button-colour) 70%, #000);
+  color: var(--dh-on-accent, #fff);
+  font-family: inherit;
+  font-size: 0.875em;
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), filter 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dh-rim-button svg {
+  width: 1em;
+  height: 1em;
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dh-rim-button--white {
+  background:
+    linear-gradient(#fff, #f6f6f7) padding-box,
+    linear-gradient(in oklab 160deg, #fff 0%, #b7b9c1 26%, #f7f7f9 48%, #9a9ca5 72%, #e3e4e8 100%) border-box;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -1px 0 rgb(0 0 0 / 0.04),
+    0 1px 2px rgb(0 0 0 / 0.12),
+    0 0.7em 1.5em -0.7em rgb(4 12 48 / 0.5);
+  color: #151515;
+  font-weight: 500;
+}
+.dh-rim-button:active {
+  transform: scale(0.97);
+}
+.dh-rim-button:focus-visible {
+  outline: 2px solid var(--dh-faint, #8a8a8a);
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .dh-rim-button:hover {
+    filter: brightness(1.07);
+  }
+  .dh-rim-button--white:hover {
+    filter: brightness(0.98);
+  }
+  .dh-rim-button:hover svg {
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-rim-button,
+  .dh-rim-button svg {
+    transition: none;
+  }
+}
+
+/* The preview's layout. */
+.dh-rim-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.7em;
+}
+
+/* --- toggle --- */
+.dh-toggle {
+  display: inline-flex;
+  align-items: center;
+  width: 3.7em;
+  height: 2.15em;
+  padding: 0.2em;
+  border: 0;
+  border-radius: 999px;
+  background: var(--dh-edge, #d6d6d2);
+  font-size: 1em;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dh-toggle span {
+  width: 1.75em;
+  height: 1.75em;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dh-toggle[aria-checked="true"] {
+  background: var(--dh-accent, #2563ff);
+}
+.dh-toggle[aria-checked="true"] span {
+  transform: translateX(1.55em);
+}
+.dh-toggle:focus-visible {
+  outline: 2px solid var(--dh-faint, #8a8a8a);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-toggle span { transition: none; }
+}
+
+/* --- status-dot --- */
+.dh-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5em;
+}
+.dh-status {
+  --dot: #8a8a8a;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--dh-fg, #171717);
+  font-size: 0.875em;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.dh-status::before {
+  content: "";
+  width: 0.4em;
+  height: 0.4em;
+  border-radius: 50%;
+  background: var(--dot);
+}
+.dh-status[data-state="live"] {
+  --dot: #1fa750;
+}
+.dh-status[data-state="wait"] {
+  --dot: #e39b0b;
+}
+.dh-status[data-state="down"] {
+  --dot: #d92d20;
+}
+.dh-status[data-state="off"] {
+  color: var(--dh-muted, #5c5c5c);
+}
+.dh-status[data-state="live"]::before {
+  animation: dh-status-pulse 2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+@keyframes dh-status-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dot) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0.4em color-mix(in srgb, var(--dot) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-status[data-state="live"]::before {
+    animation: none;
+  }
+}
