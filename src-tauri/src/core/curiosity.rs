@@ -239,7 +239,7 @@ impl CuriosityEngine {
         ];
         for prefix in cue_prefixes {
             if let Some(pos) = lower.find(prefix) {
-                let tail = &trimmed[pos + prefix.len()..];
+                let tail = &lower[pos + prefix.len()..];
                 let clause: String = tail
                     .split(|c: char| matches!(c, '.' | ',' | '?' | '!' | ';' | '\n'))
                     .next()
@@ -252,7 +252,11 @@ impl CuriosityEngine {
                     .trim_matches(|c: char| !c.is_ascii_alphanumeric())
                     .trim();
                 let word_cnt = clean.split_whitespace().count();
-                if (1..=5).contains(&word_cnt) && clean.len() >= 4 {
+                // Skip pronouns/filler fragments like "who it is you're talking"
+                let starts_filler = ["who ", "what ", "that ", "this ", "it ", "you ", "i ", "we "]
+                    .iter()
+                    .any(|f| clean.starts_with(f));
+                if (1..=5).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
                     let cat = Self::categorize_topic(clean);
                     seeds.push((clean.to_string(), cat, 0.24));
                 }
