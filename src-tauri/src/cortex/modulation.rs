@@ -2,7 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::schemas::{
-    ChatMessage, EpisodicEvent, ModulationPolicy, StateVector, TelemetryTick, VibeScore,
+    ChatMessage, EpisodicEvent, ModulationPolicy, StateVector, TelemetryTick, ThalamusSnapshot,
+    VibeScore,
 };
 
 /// Distills real COROS baselines, circadian rhythms, focus streaks, and context-switching
@@ -217,12 +218,14 @@ pub fn compute_modulation_policy(
     }
 }
 
-/// Builds a strongly modulated prompt combining the active Vibe, live COROS & Mac baselines,
-/// recent episodic anomalies, dream journal takeaways, and conversation history.
+/// Builds a strongly modulated prompt combining the active Vibe, Thalamus top-K salience deltas,
+/// iPhone edge state, live COROS & Mac baselines, recent episodic anomalies, dream takeaways,
+/// and conversation history.
 pub fn build_modulated_prompt(
     user_text: &str,
     state: &StateVector,
     policy: &ModulationPolicy,
+    thalamus: &ThalamusSnapshot,
     tick: Option<&TelemetryTick>,
     recent_workouts: &[String],
     recent_events: &[EpisodicEvent],
@@ -271,7 +274,61 @@ pub fn build_modulated_prompt(
             .join("\n")
     ));
 
-    let mut sensor_lines = vec![format!("StateVector: {}", state.to_prompt_tag())];
+    let mut sensor_lines = vec![
+        format!("StateVector: {}", state.to_prompt_tag()),
+        format!(
+            "Solar Phase: {}{}",
+            thalamus.solar_phase,
+            thalamus
+                .solar_elevation_deg
+                .map(|d| format!(" ({d:.1}°)"))
+                .unwrap_or_default()
+        ),
+    ];
+
+    if !thalamus.top_salience.is_empty() {
+        let sal = thalamus
+            .top_salience
+            .iter()
+            .map(|d| format!("  - {}: {}", d.label, d.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sensor_lines.push(format!("Thalamus Top Salience Deltas:\n{sal}"));
+    }
+
+    if let Some(ios) = &thalamus.ios_state {
+        let mut ios_bits = Vec::new();
+        if let Some(loc) = &ios.location_context {
+            ios_bits.push(format!("location={loc}"));
+        }
+        if let Some(eta) = ios.eta_home_min {
+            ios_bits.push(format!("eta_home={eta:.0}m"));
+        }
+        if let Some(fm) = &ios.focus_mode {
+            ios_bits.push(format!("focus={fm}"));
+        }
+        if let Some(cp) = ios.carplay_connected {
+            if cp {
+                ios_bits.push("carplay=on".to_string());
+            }
+        }
+        if let Some(steps) = ios.steps_today {
+            ios_bits.push(format!("steps={steps}"));
+        }
+        if let Some(chg) = ios.is_charging {
+            if chg {
+                ios_bits.push("charging=true".to_string());
+            }
+        }
+        if !ios_bits.is_empty() {
+            sensor_lines.push(format!(
+                "iPhone Edge ({}): {}",
+                ios.last_event_type,
+                ios_bits.join(", ")
+            ));
+        }
+    }
+
     if let Some(t) = tick {
         let sim = if mock_hardware { " (simulated)" } else { "" };
         let mut bio = Vec::new();

@@ -5,7 +5,10 @@ use std::sync::Mutex;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::schemas::{ChatMessage, EpisodicEvent, ScheduledCheckin, StateVector, TelemetryTick};
+use crate::schemas::{
+    ActuatorActionLog, ChatMessage, EpisodicEvent, IosSignalPayload, ScheduledCheckin, StateVector,
+    TelemetryTick,
+};
 
 pub struct EpisodicDb {
     conn: Mutex<Connection>,
@@ -91,6 +94,24 @@ impl EpisodicDb {
                 cooldown_min INTEGER NOT NULL DEFAULT 120,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_fired_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS ios_signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                location_context TEXT,
+                focus_mode TEXT,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS actuator_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                actuator TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                status TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                reversible INTEGER NOT NULL DEFAULT 1
             );
             ",
         )
@@ -537,5 +558,85 @@ impl EpisodicDb {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn insert_ios_signal(&self, payload: &IosSignalPayload) -> Result<i64, String> {
+        let now = payload.timestamp.unwrap_or_else(Utc::now);
+        let raw_json = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO ios_signals (timestamp, event_type, location_context, focus_mode, payload_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                now.to_rfc3339(),
+                payload.event_type,
+                payload.location_context,
+                payload.focus_mode,
+                raw_json
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn insert_actuator_action(
+        &self,
+        action: &ActuatorActionLog,
+    ) -> Result<ActuatorActionLog, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO actuator_actions (timestamp, actuator, tier, summary, status, payload_json, reversible)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                action.timestamp.to_rfc3339(),
+                action.actuator,
+                action.tier,
+                action.summary,
+                action.status,
+                action.payload_json,
+                if action.reversible { 1i64 } else { 0i64 }
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let mut saved = action.clone();
+        saved.id = Some(conn.last_insert_rowid());
+        Ok(saved)
+    }
+
+    pub fn get_recent_actuator_actions(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ActuatorActionLog>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, actuator, tier, summary, status, payload_json, reversible
+                 FROM actuator_actions ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                let ts_str: String = row.get(1)?;
+                let ts = DateTime::parse_from_rfc3339(&ts_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                let rev: i64 = row.get(7)?;
+                Ok(ActuatorActionLog {
+                    id: Some(row.get(0)?),
+                    timestamp: ts,
+                    actuator: row.get(2)?,
+                    tier: row.get(3)?,
+                    summary: row.get(4)?,
+                    status: row.get(5)?,
+                    payload_json: row.get(6)?,
+                    reversible: rev != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
     }
 }

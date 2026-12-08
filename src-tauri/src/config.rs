@@ -16,6 +16,23 @@ pub struct Settings {
     pub agy_effort: String,
     pub agy_timeout_sec: u64,
     pub ema_alpha: f64,
+    // Stage 1: Phone-first ingest, solar anchoring, and Motor Cortex actuators
+    pub ios_ingest_token: Option<String>,
+    pub ntfy_topic_url: Option<String>,
+    pub ntfy_token: Option<String>,
+    pub focus_shortcut_on: String,
+    pub focus_shortcut_off: String,
+    pub home_arrival_wiz_brightness: i64,
+    pub home_arrival_wiz_temp: i64,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+}
+
+fn non_empty_env(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 impl Settings {
@@ -72,6 +89,32 @@ impl Settings {
             .map(|v| v.clamp(0.01, 1.0))
             .unwrap_or(0.15);
 
+        let ios_ingest_token = non_empty_env("IOS_INGEST_TOKEN");
+        let ntfy_topic_url = non_empty_env("NTFY_TOPIC_URL");
+        let ntfy_token = non_empty_env("NTFY_TOKEN");
+        let focus_shortcut_on = non_empty_env("FOCUS_SHORTCUT_ON")
+            .unwrap_or_else(|| "Subcore Evening DND".to_string());
+        let focus_shortcut_off = non_empty_env("FOCUS_SHORTCUT_OFF")
+            .unwrap_or_else(|| "Subcore Focus Off".to_string());
+        let home_arrival_wiz_brightness = env::var("HOME_ARRIVAL_WIZ_BRIGHTNESS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|v| v.clamp(10, 255))
+            .unwrap_or(120);
+        let home_arrival_wiz_temp = env::var("HOME_ARRIVAL_WIZ_TEMP")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|v| v.clamp(2200, 6500))
+            .unwrap_or(2700);
+        let latitude = env::var("LATITUDE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| (-90.0..=90.0).contains(v));
+        let longitude = env::var("LONGITUDE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| (-180.0..=180.0).contains(v));
+
         Self {
             mock_hardware,
             db_path,
@@ -86,6 +129,15 @@ impl Settings {
             agy_effort,
             agy_timeout_sec,
             ema_alpha,
+            ios_ingest_token,
+            ntfy_topic_url,
+            ntfy_token,
+            focus_shortcut_on,
+            focus_shortcut_off,
+            home_arrival_wiz_brightness,
+            home_arrival_wiz_temp,
+            latitude,
+            longitude,
         }
     }
 }

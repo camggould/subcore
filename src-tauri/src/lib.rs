@@ -1,3 +1,4 @@
+pub mod actuators;
 pub mod config;
 pub mod core;
 pub mod cortex;
@@ -15,15 +16,18 @@ use tauri::{Emitter, State};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::core::thalamus::{Thalamus, ThalamusState};
 use crate::cortex::agy::{generate_with_agy, generate_with_agy_streaming};
 use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_policy};
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    HealthResponse, LiveSnapshot, ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick,
+    ActuatorActionLog, HealthResponse, IosIngestResponse, IosSignalPayload, LiveSnapshot,
+    ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -31,6 +35,7 @@ use crate::sensors::wiz_udp::{read_wiz_state, set_wiz_scene, WizSceneResult};
 
 const LEARNED_STATE_KV_KEY: &str = "learned_pattern_state_v1";
 const RECENT_WORKOUTS_KV_KEY: &str = "coros_recent_workouts_v1";
+const THALAMUS_STATE_KV_KEY: &str = "thalamus_state_v1";
 
 fn ensure_scratchpad_exists(path: &std::path::Path) {
     if let Some(parent) = path.parent() {
@@ -148,9 +153,11 @@ pub struct AppState {
     pub settings: Settings,
     pub db: EpisodicDb,
     pub predictive_core: Mutex<PredictiveCore>,
+    pub thalamus: Mutex<Thalamus>,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
     pub current_policy: Mutex<ModulationPolicy>,
+    pub current_thalamus: Mutex<ThalamusSnapshot>,
     pub last_coros_tick: Mutex<Option<TelemetryTick>>,
     pub coros_status: Mutex<String>,
 }
@@ -163,11 +170,17 @@ impl AppState {
         let persisted_learned: Option<LearnedPatternState> = db
             .get_kv(LEARNED_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_thalamus: Option<ThalamusState> = db
+            .get_kv(THALAMUS_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
         if let Ok(last_wid) = db.get_last_known_workout_id() {
             core.set_last_workout_id(last_wid);
         }
+
+        let thalamus = Thalamus::new(persisted_thalamus, settings.latitude, settings.longitude);
+        let initial_thalamus = thalamus.snapshot(Utc::now());
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
         let initial_policy = compute_modulation_policy(
@@ -191,9 +204,11 @@ impl AppState {
             settings,
             db,
             predictive_core: Mutex::new(core),
+            thalamus: Mutex::new(thalamus),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
             current_policy: Mutex::new(initial_policy),
+            current_thalamus: Mutex::new(initial_thalamus),
             last_coros_tick: Mutex::new(initial_tick),
             coros_status: Mutex::new(coros_status),
         })
@@ -281,6 +296,13 @@ impl AppState {
             (st, anom, pol, learned_json)
         };
 
+        let (thalamus_snap, serialized_thalamus) = {
+            let mut th = self.thalamus.lock().await;
+            let snap = th.fuse_tick(&composite, &next_state, locked);
+            let json = serde_json::to_string(&th.state).ok();
+            (snap, json)
+        };
+
         if let Err(err) = self.db.insert_telemetry_tick(&composite) {
             warn!("Failed to store telemetry tick: {err}");
         }
@@ -292,9 +314,15 @@ impl AppState {
                 warn!("Failed to persist learned circadian model: {err}");
             }
         }
+        if let Some(json) = serialized_thalamus {
+            if let Err(err) = self.db.set_kv(THALAMUS_STATE_KV_KEY, &json) {
+                warn!("Failed to persist Thalamus Kalman state: {err}");
+            }
+        }
 
         *self.current_state.lock().await = next_state.clone();
         *self.current_policy.lock().await = policy.clone();
+        *self.current_thalamus.lock().await = thalamus_snap;
 
         let checkins = self.db.list_checkins().unwrap_or_default();
         let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -394,6 +422,20 @@ impl AppState {
                         Some(&policy.mode),
                         true,
                     );
+                    if self.settings.ntfy_topic_url.is_some() {
+                        let _ = MotorCortex::execute(
+                            ActuatorRequest::PushNotify {
+                                title: format!("Subcore · {}", policy.mode),
+                                body: trimmed.to_string(),
+                                priority: 3,
+                                tags: vec!["brain".to_string()],
+                                reason: "proactive check-in".to_string(),
+                            },
+                            &self.settings,
+                            &self.db,
+                        )
+                        .await;
+                    }
                 } else {
                     info!("Proactive wake chose SILENT (avoiding repetition).");
                 }
@@ -428,9 +470,11 @@ impl AppState {
         let mut state = self.current_state.lock().await.clone();
         state.plasticity_locked = self.plasticity_gate.is_locked();
         let policy = self.current_policy.lock().await.clone();
+        let thalamus = self.current_thalamus.lock().await.clone();
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
         let recent_events = self.db.get_recent_events(8).unwrap_or_default();
         let chat_history = self.db.get_recent_messages(30).unwrap_or_default();
+        let recent_actions = self.db.get_recent_actuator_actions(8).unwrap_or_default();
         let coros_status = self.coros_status.lock().await.clone();
         Ok(LiveSnapshot {
             state,
@@ -439,6 +483,87 @@ impl AppState {
             recent_events,
             chat_history,
             coros_status,
+            thalamus,
+            recent_actions,
+        })
+    }
+
+    /// Stage 1 Phone-First Ingest: absorbs an iPhone Apple Shortcut event into the Thalamus,
+    /// auto-freezes plasticity on travel, logs meaningful episodic transitions, and runs
+    /// closed-loop Tier 0/1 Motor Cortex reflexes (e.g., arrival lighting / Focus DND / push).
+    pub async fn ingest_ios_signal(
+        &self,
+        payload: IosSignalPayload,
+    ) -> Result<IosIngestResponse, String> {
+        let ev = payload.event_type.trim();
+        if ev.is_empty() {
+            return Err("event_type cannot be empty".to_string());
+        }
+
+        let _ = self.db.insert_ios_signal(&payload);
+
+        let mut plasticity_auto_locked = false;
+        if payload
+            .location_context
+            .as_deref()
+            .map(|s| s.eq_ignore_ascii_case("travel"))
+            .unwrap_or(false)
+        {
+            if self.plasticity_gate.lock() {
+                plasticity_auto_locked = true;
+            }
+            self.current_state.lock().await.plasticity_locked = true;
+        }
+
+        // Persist meaningful lifecycle transitions into episodic memory for nightly consolidation
+        if matches!(
+            ev,
+            "arriving_home"
+                | "arrived_home"
+                | "commute_start"
+                | "charging_night"
+                | "wake_up"
+                | "manual_mood"
+        ) || plasticity_auto_locked
+        {
+            if let Ok(raw) = serde_json::to_string(&payload) {
+                let _ = self
+                    .db
+                    .insert_episodic_event(&format!("ios_{ev}"), &raw);
+            }
+        }
+
+        let (thalamus_snap, serialized_thalamus) = {
+            let mut th = self.thalamus.lock().await;
+            let snap = th.ingest_ios(&payload);
+            let json = serde_json::to_string(&th.state).ok();
+            (snap, json)
+        };
+        if let Some(json) = serialized_thalamus {
+            let _ = self.db.set_kv(THALAMUS_STATE_KV_KEY, &json);
+        }
+        *self.current_thalamus.lock().await = thalamus_snap.clone();
+
+        let mut state = self.current_state.lock().await.clone();
+        state.plasticity_locked = self.plasticity_gate.is_locked();
+        let policy = self.current_policy.lock().await.clone();
+
+        let triggered_actions = MotorCortex::evaluate_ios_reflexes(
+            &payload,
+            &state,
+            &thalamus_snap,
+            &self.settings,
+            &self.db,
+        )
+        .await;
+
+        Ok(IosIngestResponse {
+            status: "ok".to_string(),
+            plasticity_auto_locked,
+            thalamus: thalamus_snap,
+            state,
+            policy,
+            triggered_actions,
         })
     }
 
@@ -455,6 +580,7 @@ impl AppState {
         let mut state = self.current_state.lock().await.clone();
         state.plasticity_locked = self.plasticity_gate.is_locked();
         let policy = self.current_policy.lock().await.clone();
+        let thalamus = self.current_thalamus.lock().await.clone();
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
         let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
@@ -472,6 +598,7 @@ impl AppState {
             user_text,
             &state,
             &policy,
+            &thalamus,
             latest_tick.as_ref(),
             &recent_workouts,
             &recent_events,
@@ -575,7 +702,76 @@ async fn set_ambient_scene(
     colortemp: i64,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<WizSceneResult, String> {
-    Ok(set_wiz_scene(&app_state.settings, brightness, colortemp).await)
+    let res = set_wiz_scene(&app_state.settings, brightness, colortemp).await;
+    let _ = app_state.db.insert_actuator_action(&ActuatorActionLog {
+        id: None,
+        timestamp: Utc::now(),
+        actuator: "wiz_lights".to_string(),
+        tier: "tier0_reflex".to_string(),
+        summary: format!(
+            "Manual WiZ scene {}K @ {:.0}%",
+            res.colortemp,
+            (res.brightness as f64 / 255.0) * 100.0
+        ),
+        status: res.status.clone(),
+        payload_json: serde_json::to_string(&res).unwrap_or_default(),
+        reversible: true,
+    });
+    Ok(res)
+}
+
+#[tauri::command]
+async fn ingest_ios_signal(
+    payload: IosSignalPayload,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<IosIngestResponse, String> {
+    app_state.ingest_ios_signal(payload).await
+}
+
+#[tauri::command]
+async fn trigger_focus_mode(
+    enabled: bool,
+    reason: Option<String>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ActuatorActionLog, String> {
+    Ok(MotorCortex::execute(
+        ActuatorRequest::FocusMode {
+            enabled,
+            reason: reason.unwrap_or_else(|| "manual trigger".to_string()),
+        },
+        &app_state.settings,
+        &app_state.db,
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn send_test_push(
+    title: Option<String>,
+    body: Option<String>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ActuatorActionLog, String> {
+    Ok(MotorCortex::execute(
+        ActuatorRequest::PushNotify {
+            title: title.unwrap_or_else(|| "Subcore Connected".to_string()),
+            body: body.unwrap_or_else(|| {
+                "Your Mac Hub can now reach your iPhone proactively.".to_string()
+            }),
+            priority: 3,
+            tags: vec!["brain".to_string()],
+            reason: "manual test".to_string(),
+        },
+        &app_state.settings,
+        &app_state.db,
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn list_actuator_actions(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ActuatorActionLog>, String> {
+    app_state.db.get_recent_actuator_actions(20)
 }
 
 #[tauri::command]
@@ -743,6 +939,10 @@ pub fn run() {
             list_checkins,
             upsert_checkin,
             delete_checkin,
+            ingest_ios_signal,
+            trigger_focus_mode,
+            send_test_push,
+            list_actuator_actions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Subcore desktop app");

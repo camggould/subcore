@@ -204,9 +204,9 @@
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
   <!-- Native Overlay Matte Top Bar (merges with macOS traffic lights) -->
-  <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-4 pr-5 border-b border-white/[0.06] bg-[#0c0c0f] grid grid-cols-3 items-center shrink-0 z-20">
+  <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-3 max-sm:pr-3 pr-5 border-b border-white/[0.06] bg-[#0c0c0f] grid grid-cols-3 max-sm:flex max-sm:justify-between items-center shrink-0 z-20 gap-2">
     <!-- Left: Sidebar Toggle + Bespoke Geometric Subcortical Brain Logo + Wordmark -->
-    <div data-tauri-drag-region class="flex items-center gap-2.5">
+    <div data-tauri-drag-region class="flex items-center gap-2.5 max-sm:gap-2 shrink-0">
       <button id="sidebarToggleBtn" type="button" title="Toggle sidebar (⌘B)" aria-label="Toggle sidebar" class="w-7 h-7 rounded-md hover:bg-white/[0.07] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center transition-colors cursor-pointer">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="2.5" width="12" height="11" rx="2" />
@@ -224,7 +224,7 @@
     </div>
 
     <!-- Center: Verbatim designs.here Status Island (click to sync COROS) -->
-    <div data-tauri-drag-region class="flex justify-center">
+    <div data-tauri-drag-region class="flex justify-center max-sm:justify-end">
       <button id="statusIsland" class="dh-island dh-island-header" type="button" data-state="rest" aria-live="polite" title="Click to sync COROS">
         <span data-for="rest">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -250,7 +250,7 @@
     </div>
 
     <!-- Right: Clean empty drag region for visual balance -->
-    <div data-tauri-drag-region class="h-full"></div>
+    <div data-tauri-drag-region class="h-full max-sm:hidden"></div>
   </header>
 
   <!-- Main 2-Column Workspace -->
@@ -329,6 +329,19 @@
               <span class="text-[#7a7a85]">Focus</span>
               <span id="valFocus" class="tabular text-[#e4e4e7] capitalize">--</span>
             </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">iPhone</span>
+              <span id="valIos" class="tabular text-[#e4e4e7] capitalize">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Solar</span>
+              <span id="valSolar" class="tabular text-[#e4e4e7] capitalize">--</span>
+            </div>
+          </div>
+
+          <div id="salienceSection" class="hidden space-y-1.5">
+            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Thalamus salience</div>
+            <div id="salienceList" class="space-y-1 text-[11px]"></div>
           </div>
 
           <p id="workoutSummary" class="text-[11px] text-[#6e6e77] leading-relaxed">
@@ -336,6 +349,11 @@
           </p>
 
           <div id="eventsList" class="space-y-1.5 text-[11px] text-[#7a7a85]"></div>
+
+          <div id="actionsSection" class="hidden space-y-1.5 pt-1">
+            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Motor cortex</div>
+            <div id="actionsList" class="space-y-1 text-[11px]"></div>
+          </div>
         </div>
       </details>
 
@@ -431,35 +449,88 @@
     </aside>
   </div>
 
-  <!-- Scheduled Check-ins Settings Modal -->
+  <!-- Settings Modal: Scheduled Check-ins + Phone & Actuators -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="w-full max-w-lg max-h-[82vh] rounded-2xl bg-[#111115] border border-white/[0.09] shadow-2xl flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
         <div>
-          <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Scheduled Check-ins</h2>
-          <p class="text-[12px] text-[#7a7a85] mt-0.5">View, edit, enable, or disable proactive wakes and daily check-ins.</p>
+          <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Hub Settings</h2>
+          <p class="text-[12px] text-[#7a7a85] mt-0.5">Manage proactive check-ins, iPhone ingest, and Motor Cortex actuators.</p>
         </div>
         <button id="settingsCloseBtn" type="button" aria-label="Close settings" class="w-7 h-7 rounded-md hover:bg-white/[0.07] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
           ✕
         </button>
       </div>
 
-      <div id="checkinsList" class="flex-1 overflow-y-auto p-5 space-y-3"></div>
+      <div class="px-5 pt-3 pb-2 border-b border-white/[0.06] flex gap-1.5 shrink-0">
+        <button id="tabCheckinsBtn" type="button" class="px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1c1c24] text-[#f0f0f2] border border-white/[0.08] cursor-pointer">
+          Scheduled Check-ins
+        </button>
+        <button id="tabActuatorsBtn" type="button" class="px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] border border-transparent cursor-pointer">
+          Phone &amp; Actuators
+        </button>
+      </div>
 
-      <!-- Add New Daily Check-in Form -->
-      <form id="addCheckinForm" class="p-4 border-t border-white/[0.06] bg-[#0c0c10] space-y-2.5 shrink-0">
-        <div class="text-[11.5px] font-medium text-[#8a8a94]">Add daily check-in</div>
-        <div class="flex gap-2">
-          <input id="newCheckinLabel" type="text" placeholder="Label (e.g. Afternoon reset)" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
-          <input id="newCheckinTime" type="time" value="15:00" class="w-28 bg-[#15151b] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[12.5px] text-[#f0f0f2] focus:outline-none focus:border-[#3b76ff]" required />
+      <!-- Tab 1: Scheduled Check-ins -->
+      <div id="panelCheckins" class="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div id="checkinsList" class="flex-1 overflow-y-auto p-5 space-y-3"></div>
+
+        <!-- Add New Daily Check-in Form -->
+        <form id="addCheckinForm" class="p-4 border-t border-white/[0.06] bg-[#0c0c10] space-y-2.5 shrink-0">
+          <div class="text-[11.5px] font-medium text-[#8a8a94]">Add daily check-in</div>
+          <div class="flex gap-2">
+            <input id="newCheckinLabel" type="text" placeholder="Label (e.g. Afternoon reset)" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+            <input id="newCheckinTime" type="time" value="15:00" class="w-28 bg-[#15151b] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[12.5px] text-[#f0f0f2] focus:outline-none focus:border-[#3b76ff]" required />
+          </div>
+          <div class="flex gap-2">
+            <input id="newCheckinPrompt" type="text" placeholder="What should Subcore check in about?" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+            <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">
+              Add
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Tab 2: Phone & Motor Cortex Actuators -->
+      <div id="panelActuators" class="hidden flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+        <div class="rounded-xl bg-[#16161c] border border-white/[0.06] p-3.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-[#f0f0f2]">iPhone Shortcuts Webhook</span>
+            <span class="text-[10.5px] font-mono text-[#6ea2ff] bg-[#3b76ff]/15 px-2 py-0.5 rounded">POST /api/ingest/ios</span>
+          </div>
+          <p class="text-[11.5px] text-[#8a8a94] leading-relaxed">
+            Connect Apple Shortcuts automations (Arriving Home, Focus Mode, Bedtime Charging, Health Sync) over Tailscale. See <code class="text-[#d4d4d8]">docs/IPHONE_SHORTCUTS.md</code>.
+          </p>
         </div>
-        <div class="flex gap-2">
-          <input id="newCheckinPrompt" type="text" placeholder="What should Subcore check in about?" class="flex-1 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
-          <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">
-            Add
-          </button>
+
+        <div class="space-y-2">
+          <div class="text-[11.5px] font-medium text-[#8a8a94]">Quick Actuator Tests</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btnSimArrival" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
+              <div class="font-medium">Arriving Home</div>
+              <div class="text-[10.5px] text-[#7a7a85]">Trigger iOS arrival reflex</div>
+            </button>
+            <button id="btnTestPush" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
+              <div class="font-medium">Send Test Push</div>
+              <div class="text-[10.5px] text-[#7a7a85]">Tier 1 · ntfy iPhone alert</div>
+            </button>
+            <button id="btnFocusOn" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
+              <div class="font-medium">iPhone DND On</div>
+              <div class="text-[10.5px] text-[#7a7a85]">Tier 1 · iCloud Focus sync</div>
+            </button>
+            <button id="btnWarmLights" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
+              <div class="font-medium">Warm Lights (2700K)</div>
+              <div class="text-[10.5px] text-[#7a7a85]">Tier 0 · WiZ arrival scene</div>
+            </button>
+          </div>
+          <div id="actuatorTestStatus" class="text-[11.5px] text-[#6ea2ff] hidden"></div>
         </div>
-      </form>
+
+        <div class="space-y-2">
+          <div class="text-[11.5px] font-medium text-[#8a8a94]">Recent Motor Cortex Actions</div>
+          <div id="modalActionsList" class="space-y-2"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -532,6 +603,47 @@
         const r = await fetch(`/api/checkins/${args.id}`, { method: "DELETE" });
         if (!r.ok) throw new Error(await r.text());
         return null;
+      }
+      if (cmd === "ingest_ios_signal") {
+        const r = await fetch("/api/ingest/ios", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(args.payload),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "trigger_focus_mode") {
+        const r = await fetch("/api/actuators/focus", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: args.enabled, reason: args.reason }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "send_test_push") {
+        const r = await fetch("/api/actuators/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: args.title, body: args.body }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "set_ambient_scene") {
+        const r = await fetch("/api/actuators/wiz", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brightness: args.brightness, colortemp: args.colortemp }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "list_actuator_actions") {
+        const r = await fetch("/api/actuators");
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
       }
       throw new Error(`Unsupported command in web mode: ${cmd}`);
     }
@@ -641,6 +753,15 @@
     const drawerOpenBtn = document.getElementById("drawerOpenBtn");
     const drawerCloseBtn = document.getElementById("drawerCloseBtn");
     let activeDrawerPath = null;
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
 
     function isLocalFileHref(href) {
       if (!href) return false;
@@ -845,6 +966,67 @@
         document.getElementById("valFocus").textContent = t.mac_app_category ? `${t.mac_app_category}${focusMin}` : "--";
         if (t.last_workout_summary) {
           document.getElementById("workoutSummary").textContent = t.last_workout_summary;
+        }
+      }
+
+      const th = snap.thalamus;
+      if (th) {
+        const ios = th.ios_state;
+        const iosEl = document.getElementById("valIos");
+        if (iosEl) {
+          if (ios) {
+            const parts = [];
+            if (ios.location_context) parts.push(ios.location_context);
+            if (ios.eta_home_min != null && ios.eta_home_min > 0) parts.push(`${Math.round(ios.eta_home_min)}m`);
+            if (ios.focus_mode && ios.focus_mode !== "none") parts.push(ios.focus_mode.toUpperCase());
+            iosEl.textContent = parts.length ? parts.join(" · ") : ios.last_event_type.replaceAll("_", " ");
+          } else {
+            iosEl.textContent = "--";
+          }
+        }
+        const solarEl = document.getElementById("valSolar");
+        if (solarEl) {
+          const phase = (th.solar_phase || "").replaceAll("_", " ");
+          const deg = th.solar_elevation_deg != null ? ` · ${Math.round(th.solar_elevation_deg)}°` : "";
+          solarEl.textContent = phase ? `${phase}${deg}` : "--";
+        }
+
+        const salSec = document.getElementById("salienceSection");
+        const salList = document.getElementById("salienceList");
+        const deltas = th.top_salience || [];
+        if (salSec && salList) {
+          if (deltas.length > 0) {
+            salSec.classList.remove("hidden");
+            salList.innerHTML = "";
+            for (const d of deltas) {
+              const row = document.createElement("div");
+              row.className = "rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2";
+              const sign = d.z_score >= 0 ? "+" : "";
+              row.innerHTML = `<span class="text-[#d4d4d8] truncate" title="${escapeHtml(d.detail)}">${escapeHtml(d.label)}</span><span class="tabular font-mono text-[10px] text-[#6ea2ff] shrink-0">${sign}${d.z_score.toFixed(1)}σ</span>`;
+              salList.appendChild(row);
+            }
+          } else {
+            salSec.classList.add("hidden");
+          }
+        }
+      }
+
+      const acts = snap.recent_actions || [];
+      const actSec = document.getElementById("actionsSection");
+      const actList = document.getElementById("actionsList");
+      if (actSec && actList) {
+        if (acts.length > 0) {
+          actSec.classList.remove("hidden");
+          actList.innerHTML = "";
+          for (const a of acts.slice(0, 3)) {
+            const tierBadge = a.tier === "tier0_reflex" ? "T0" : a.tier === "tier1_device" ? "T1" : "T2";
+            const row = document.createElement("div");
+            row.className = "rounded-lg bg-[#131318] border border-white/[0.05] px-2.5 py-1.5";
+            row.innerHTML = `<div class="flex items-center justify-between gap-1"><span class="text-[#d4d4d8] font-medium truncate">${escapeHtml(a.actuator.replaceAll("_", " "))}</span><span class="font-mono text-[9.5px] text-[#7a7a85]">${tierBadge} · ${escapeHtml(a.status)}</span></div><div class="text-[#7a7a85] truncate">${escapeHtml(a.summary)}</div>`;
+            actList.appendChild(row);
+          }
+        } else {
+          actSec.classList.add("hidden");
         }
       }
 
@@ -1077,9 +1259,102 @@
       } catch (_) {}
     }
 
+    const tabCheckinsBtn = document.getElementById("tabCheckinsBtn");
+    const tabActuatorsBtn = document.getElementById("tabActuatorsBtn");
+    const panelCheckins = document.getElementById("panelCheckins");
+    const panelActuators = document.getElementById("panelActuators");
+    const modalActionsList = document.getElementById("modalActionsList");
+    const actuatorTestStatus = document.getElementById("actuatorTestStatus");
+
+    async function loadModalActions() {
+      try {
+        const acts = await invoke("list_actuator_actions");
+        modalActionsList.innerHTML = "";
+        if (!acts.length) {
+          modalActionsList.innerHTML = `<div class="text-[12px] text-[#6e6e77]">No actuator actions logged yet.</div>`;
+          return;
+        }
+        for (const a of acts.slice(0, 10)) {
+          const tierLabel = a.tier === "tier0_reflex" ? "Tier 0 · Reflex" : a.tier === "tier1_device" ? "Tier 1 · Device" : "Tier 2 · Staged";
+          const card = document.createElement("div");
+          card.className = "rounded-xl bg-[#16161c] border border-white/[0.06] px-3.5 py-2.5 space-y-1";
+          card.innerHTML = `<div class="flex items-center justify-between gap-2 text-[12px]"><span class="font-medium text-[#f0f0f2]">${escapeHtml(a.actuator)}</span><span class="text-[10.5px] text-[#7a7a85]">${tierLabel} · ${escapeHtml(a.status)}</span></div><div class="text-[11.5px] text-[#9a9aa3]">${escapeHtml(a.summary)}</div>`;
+          modalActionsList.appendChild(card);
+        }
+      } catch (_) {}
+    }
+
+    function setSettingsTab(which) {
+      const isCheckins = which === "checkins";
+      panelCheckins.classList.toggle("hidden", !isCheckins);
+      panelActuators.classList.toggle("hidden", isCheckins);
+      tabCheckinsBtn.className = isCheckins
+        ? "px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1c1c24] text-[#f0f0f2] border border-white/[0.08] cursor-pointer"
+        : "px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] border border-transparent cursor-pointer";
+      tabActuatorsBtn.className = !isCheckins
+        ? "px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1c1c24] text-[#f0f0f2] border border-white/[0.08] cursor-pointer"
+        : "px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] border border-transparent cursor-pointer";
+      if (!isCheckins) loadModalActions();
+    }
+
+    tabCheckinsBtn.addEventListener("click", () => setSettingsTab("checkins"));
+    tabActuatorsBtn.addEventListener("click", () => setSettingsTab("actuators"));
+
+    function showActuatorNote(msg) {
+      actuatorTestStatus.textContent = msg;
+      actuatorTestStatus.classList.remove("hidden");
+    }
+
+    document.getElementById("btnSimArrival").addEventListener("click", async () => {
+      try {
+        const res = await invoke("ingest_ios_signal", {
+          payload: { event_type: "arriving_home", location_context: "commuting", eta_home_min: 8, carplay_connected: true },
+        });
+        showActuatorNote(`Ingested arriving_home — ${res.triggered_actions?.length || 0} reflex action(s) fired.`);
+        loadModalActions();
+        refreshSnapshot();
+      } catch (err) {
+        showActuatorNote(`Arrival test failed: ${err}`);
+      }
+    });
+
+    document.getElementById("btnTestPush").addEventListener("click", async () => {
+      try {
+        const res = await invoke("send_test_push", {});
+        showActuatorNote(`Push (${res.status}): ${res.summary}`);
+        loadModalActions();
+        refreshSnapshot();
+      } catch (err) {
+        showActuatorNote(`Push test failed: ${err}`);
+      }
+    });
+
+    document.getElementById("btnFocusOn").addEventListener("click", async () => {
+      try {
+        const res = await invoke("trigger_focus_mode", { enabled: true, reason: "Settings quick test" });
+        showActuatorNote(`Focus (${res.status}): ${res.summary}`);
+        loadModalActions();
+        refreshSnapshot();
+      } catch (err) {
+        showActuatorNote(`Focus test failed: ${err}`);
+      }
+    });
+
+    document.getElementById("btnWarmLights").addEventListener("click", async () => {
+      try {
+        await invoke("set_ambient_scene", { brightness: 120, colortemp: 2700 });
+        showActuatorNote("Triggered warm arrival WiZ scene (2700K).");
+        loadModalActions();
+        refreshSnapshot();
+      } catch (err) {
+        showActuatorNote(`WiZ test failed: ${err}`);
+      }
+    });
+
     settingsBtn.addEventListener("click", () => {
       settingsModal.classList.remove("hidden");
       loadCheckins();
+      loadModalActions();
     });
     settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
     settingsModal.addEventListener("click", (e) => {

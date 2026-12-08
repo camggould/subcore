@@ -49,6 +49,8 @@ Instead of behaving like a stateless chatbot or reciting biometric spreadsheets,
 - **💻 Privacy-Safe macOS Telemetry (`sensors/mac_telemetry.rs`)** — Samples HID idle time (`ioreg -c IOHIDSystem`) and frontmost app category via `osascript`, immediately mapping the process name to one of 6 coarse categories (`coding`, `comms`, `reading`, `media`, `idle`, `other`) and discarding the raw name. Never logs window titles or keystrokes.
 - **💡 Local WiZ Smart Bulbs (`sensors/wiz_udp.rs`)** — Optionally reads (`getPilot`) and sets (`setPilot`) local WiZ bulb brightness (`10..255`) and color temperature (`2200..6500K`) directly over LAN UDP port `38899`, silently degrading when bulbs are unreachable.
 - **⚡ Online 24-Hour Circadian Learner (`core/predictive.rs`)** — Maintains a persisted 12-dimensional hourly profile (`0..23`) in SQLite, tracks continuous focus streaks and 10-minute context-switching fragmentation, computes EMA-smoothed circadian + physiological surprise, and protects baselines with a **Plasticity Gate** (`core/plasticity.rs`).
+- **🧠 Stage 1 Thalamus & Phone-First Ingest (`core/thalamus.rs`, `POST /api/ingest/ios`)** — Fuses irregular multi-rate sensors (COROS, macOS, Apple Shortcuts commute/geofence/Focus/Health, and pure-math local solar elevation) via continuous-time Kalman filters, forwarding only the top-3 prediction errors (`SalienceDelta`) to the cortex and auto-locking plasticity on travel.
+- **⚙️ Motor Cortex Actuators (`actuators/`)** — Trust-tiered real-world actions (**Tier 0** silent WiZ arrival/bedtime lighting reflexes, **Tier 1** iCloud-synced macOS→iPhone Focus/DND + `ntfy` iPhone push notifications, **Tier 2** staged proposals requiring 1-tap approval), all recorded in an immutable SQLite audit log. See [`ROADMAP.md`](ROADMAP.md) for the full 6-stage brain architecture and [`docs/IPHONE_SHORTCUTS.md`](docs/IPHONE_SHORTCUTS.md) for iPhone setup.
 - **🎭 5-Vibe Modulation & `agy` Cortex (`cortex/modulation.rs`, `cortex/agy.rs`)** — Computes a real-time percentage mix across five human vibes (**Worn Thin**, **Locked In**, **Scattered**, **Off-Beat**, **Clear**) with bespoke artwork and steers `agy` (`--output-format stream-json`) with live thinking/tool progress streaming, durable self-updating `./data/scratchpad.md` memory, and chat-created recurring check-ins.
 - **🔔 Proactive Check-ins & Dream Consolidation (`lib.rs`, `cortex/sleep_cycle.rs`)** — Sends calm, anti-parrot (`SILENT`-capable) check-ins on detected anomalies (`hrv_deviation`, `workout_completed`, `focus_strain`, `routine_shift`) and scheduled daily times, plus on-demand `/dream` consolidation that turns unprocessed anomalies into counterfactual notes in `./data/dreams.md`.
 - **🖥️ Native Desktop + 📱 Mobile Web Bridge (`server.rs`, `web/index.html`)** — Runs natively as a dark-mode Tauri v2 macOS app while simultaneously hosting an Axum HTTP server (`:8080`) serving the exact same UI and `/api/*` endpoints for iPhone Safari over Tailscale.
@@ -196,10 +198,15 @@ cargo tauri build
 | `GET /api/checkins` | Lists all anomaly & daily scheduled check-ins |
 | `POST /api/checkins` | Creates or updates a `ScheduledCheckin` |
 | `DELETE /api/checkins/{id}` | Deletes a scheduled check-in by ID |
+| `POST /api/ingest/ios` | Ingests iPhone Apple Shortcuts telemetry (commute, geofence, Focus, charging, Health) into the Thalamus and runs Stage 1 reflexes |
+| `GET /api/actuators` | Lists recent Motor Cortex actuator executions & staged proposals |
+| `POST /api/actuators/focus` | Triggers macOS→iPhone iCloud-synced Focus / DND (`{"enabled": true\|false}`) |
+| `POST /api/actuators/push` | Sends an iPhone push notification via `ntfy` |
+| `POST /api/actuators/wiz` | Sets local WiZ lighting scene (`{"brightness": 10..255, "colortemp": 2200..6500}`) |
 
 ### Tauri IPC Commands (`src-tauri/src/lib.rs`)
 
-`get_health`, `get_snapshot`, `send_message` (emits `agent-progress` streaming events), `sync_coros_now`, `toggle_plasticity`, `set_ambient_scene`, `trigger_sleep_cycle`, `log_note`, `read_workspace_file`, `open_workspace_file`, `list_checkins`, `upsert_checkin`, and `delete_checkin`.
+`get_health`, `get_snapshot`, `send_message` (emits `agent-progress` streaming events), `sync_coros_now`, `toggle_plasticity`, `set_ambient_scene`, `trigger_sleep_cycle`, `log_note`, `read_workspace_file`, `open_workspace_file`, `list_checkins`, `upsert_checkin`, `delete_checkin`, `ingest_ios_signal`, `trigger_focus_mode`, `send_test_push`, and `list_actuator_actions`.
 
 ---
 
@@ -218,6 +225,11 @@ All runtime settings are loaded via `dotenvy` in [`src-tauri/src/config.rs`](src
 | `COROS_POLL_INTERVAL_MIN` | `15` | COROS MCP sync cadence in minutes |
 | `EMA_ALPHA` | `0.15` | Smoothing factor (`0.01..1.0`) for EMA surprise |
 | `WIZ_BULB_IPS` | *(empty)* | Comma-separated LAN IPs of WiZ bulbs (UDP `38899`) |
+| `HOME_ARRIVAL_WIZ_BRIGHTNESS` / `_TEMP` | `120` / `2700` | Warm WiZ arrival scene triggered by Stage 1 home-arrival reflex |
+| `LATITUDE` / `LONGITUDE` | *(empty)* | Optional coarse city coordinates for pure-math local solar elevation |
+| `IOS_INGEST_TOKEN` | *(empty)* | Optional Bearer / `X-Subcore-Token` secret for `POST /api/ingest/ios` |
+| `NTFY_TOPIC_URL` / `NTFY_TOKEN` | *(empty)* | `ntfy` topic URL & optional token for real-time iPhone push alerts |
+| `FOCUS_SHORTCUT_ON` / `_OFF` | `Subcore Evening DND` / `Subcore Focus Off` | macOS Shortcut names synced to iPhone via iCloud Focus |
 | `AGY_BIN` | `agy` | Path or binary name of the Antigravity CLI |
 | `AGY_MODEL` | *(empty — CLI default)* | Optional `--model` override passed to `agy` |
 | `AGY_EFFORT` | `low` | Fallback `--effort` level when not overridden by the active vibe |
@@ -232,23 +244,32 @@ subcore/
 ├── Cargo.toml                          # Rust workspace root
 ├── Cargo.lock                          # Locked Rust dependencies
 ├── .env.example                        # Environment template (no secrets)
+├── ROADMAP.md                          # 6-stage low-power brain & phone-first roadmap
 ├── SPEC.md                             # Original design specification
 ├── docs/
+│   ├── IPHONE_SHORTCUTS.md             # Apple Shortcuts, iCloud Focus & ntfy push setup guide
 │   └── screenshots/                    # README product showcase screenshots (demo data)
 ├── src-tauri/
-│   ├── Cargo.toml                      # Tauri v2, Tokio, Axum, Rusqlite dependencies
+│   ├── Cargo.toml                      # Tauri v2, Tokio, Axum, Reqwest, Rusqlite dependencies
 │   ├── tauri.conf.json                 # Native macOS window & bundle configuration
 │   ├── Info.plist                      # macOS camera/microphone usage descriptions
 │   ├── icons/                          # App icons (PNG & ICNS)
+│   ├── tests/
+│   │   └── stage1_integration.rs       # End-to-end Thalamus, iOS ingest, HTTP & Motor Cortex tests
 │   └── src/
 │       ├── main.rs                     # Desktop entrypoint
 │       ├── lib.rs                      # AppState, background sensor/check-in loop, Tauri IPC
 │       ├── config.rs                   # .env configuration loader
-│       ├── schemas.rs                  # Shared structs (TelemetryTick, StateVector, ModulationPolicy, etc.)
-│       ├── db.rs                       # WAL SQLite episodic buffer, KV store, and check-ins
+│       ├── schemas.rs                  # Shared structs (TelemetryTick, StateVector, ThalamusSnapshot, etc.)
+│       ├── db.rs                       # WAL SQLite episodic buffer, iOS signals, actuator logs & check-ins
 │       ├── server.rs                   # Embedded Axum HTTP companion server + static web hosting
+│       ├── actuators/
+│       │   ├── mod.rs                  # Motor Cortex Trust-Tier dispatcher & arrival/bedtime reflexes
+│       │   ├── focus_shortcut.rs       # macOS→iPhone iCloud Focus/DND Shortcut runner
+│       │   └── push_ntfy.rs            # Real-time iPhone push delivery via ntfy
 │       ├── core/
 │       │   ├── predictive.rs           # 24h circadian learner, focus/switch tracker, anomaly detector
+│       │   ├── thalamus.rs             # Continuous-time Kalman sensor fusion, solar phase & top-K salience
 │       │   └── plasticity.rs           # Atomic Plasticity Gate for freezing baseline updates
 │       ├── cortex/
 │       │   ├── agy.rs                  # Antigravity CLI runner & stream-json progress parser

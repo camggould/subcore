@@ -2,14 +2,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
+use crate::schemas::{ActuatorActionLog, IosIngestResponse, IosSignalPayload};
 use crate::{read_workspace_file_inner, AppState};
 
 #[derive(Deserialize)]
@@ -25,6 +27,46 @@ struct NotePayload {
 #[derive(Deserialize)]
 struct FileQuery {
     path: String,
+}
+
+#[derive(Deserialize)]
+struct FocusPayload {
+    enabled: bool,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PushPayload {
+    title: Option<String>,
+    body: Option<String>,
+    priority: Option<u8>,
+}
+
+#[derive(Deserialize)]
+struct WizPayload {
+    brightness: i64,
+    colortemp: i64,
+    reason: Option<String>,
+}
+
+fn verify_ios_ingest_auth(headers: &HeaderMap, expected: Option<&str>) -> Result<(), (StatusCode, String)> {
+    let Some(secret) = expected else {
+        return Ok(());
+    };
+    let bearer = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::trim);
+    let custom = headers
+        .get("x-subcore-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+    if bearer == Some(secret) || custom == Some(secret) {
+        Ok(())
+    } else {
+        Err((StatusCode::UNAUTHORIZED, "Invalid or missing IOS_INGEST_TOKEN".to_string()))
+    }
 }
 
 async fn api_snapshot(
@@ -59,9 +101,7 @@ async fn api_sync(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-async fn api_plasticity(
-    State(state): State<Arc<AppState>>,
-) -> Json<serde_json::Value> {
+async fn api_plasticity(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let locked = state.plasticity_gate.toggle();
     state.current_state.lock().await.plasticity_locked = locked;
     Json(serde_json::json!({ "locked": locked }))
@@ -128,9 +168,85 @@ async fn api_delete_checkin(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
-pub async fn start_companion_server(app_state: Arc<AppState>) {
-    let port = app_state.settings.api_port;
-    let router = Router::new()
+async fn api_ingest_ios(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<IosSignalPayload>,
+) -> Result<Json<IosIngestResponse>, (StatusCode, String)> {
+    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    state
+        .ingest_ios_signal(payload)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_list_actuators(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<ActuatorActionLog>>, (StatusCode, String)> {
+    state
+        .db
+        .get_recent_actuator_actions(20)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_actuator_focus(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FocusPayload>,
+) -> Json<ActuatorActionLog> {
+    let log = MotorCortex::execute(
+        ActuatorRequest::FocusMode {
+            enabled: body.enabled,
+            reason: body.reason.unwrap_or_else(|| "API trigger".to_string()),
+        },
+        &state.settings,
+        &state.db,
+    )
+    .await;
+    Json(log)
+}
+
+async fn api_actuator_push(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PushPayload>,
+) -> Json<ActuatorActionLog> {
+    let log = MotorCortex::execute(
+        ActuatorRequest::PushNotify {
+            title: body.title.unwrap_or_else(|| "Subcore Test Push".to_string()),
+            body: body
+                .body
+                .unwrap_or_else(|| "Your Mac Hub is connected to your iPhone.".to_string()),
+            priority: body.priority.unwrap_or(3),
+            tags: vec!["brain".to_string()],
+            reason: "API test".to_string(),
+        },
+        &state.settings,
+        &state.db,
+    )
+    .await;
+    Json(log)
+}
+
+async fn api_actuator_wiz(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<WizPayload>,
+) -> Json<ActuatorActionLog> {
+    let log = MotorCortex::execute(
+        ActuatorRequest::WizScene {
+            brightness: body.brightness,
+            colortemp: body.colortemp,
+            reason: body.reason.unwrap_or_else(|| "API trigger".to_string()),
+        },
+        &state.settings,
+        &state.db,
+    )
+    .await;
+    Json(log)
+}
+
+pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
+    Router::new()
         .route("/api/snapshot", get(api_snapshot))
         .route("/api/message", post(api_message))
         .route("/api/sync", post(api_sync))
@@ -138,15 +254,30 @@ pub async fn start_companion_server(app_state: Arc<AppState>) {
         .route("/api/dream", post(api_dream))
         .route("/api/note", post(api_note))
         .route("/api/file", get(api_file))
-        .route("/api/checkins", get(api_list_checkins).post(api_upsert_checkin))
+        .route(
+            "/api/checkins",
+            get(api_list_checkins).post(api_upsert_checkin),
+        )
         .route("/api/checkins/{id}", delete(api_delete_checkin))
+        .route("/api/ingest/ios", post(api_ingest_ios))
+        .route("/api/actuators", get(api_list_actuators))
+        .route("/api/actuators/focus", post(api_actuator_focus))
+        .route("/api/actuators/push", post(api_actuator_push))
+        .route("/api/actuators/wiz", post(api_actuator_wiz))
         .fallback_service(ServeDir::new("./web"))
-        .with_state(app_state);
+        .with_state(app_state)
+}
+
+pub async fn start_companion_server(app_state: Arc<AppState>) {
+    let port = app_state.settings.api_port;
+    let router = build_companion_router(app_state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => {
-            info!("Subcore companion HTTP server listening on http://127.0.0.1:{port} (ready for Tailscale)");
+            info!(
+                "Subcore companion HTTP server listening on http://127.0.0.1:{port} (ready for Tailscale)"
+            );
             if let Err(err) = axum::serve(listener, router).await {
                 warn!("Companion HTTP server exited: {err}");
             }

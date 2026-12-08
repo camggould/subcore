@@ -19,4 +19,9 @@ impl PlasticityGate {
         let prev = self.manual_lock.fetch_xor(true, Ordering::Relaxed);
         !prev
     }
+
+    pub fn lock(&self) -> bool {
+        let was_locked = self.manual_lock.swap(true, Ordering::Relaxed);
+        !was_locked
+    }
 }

@@ -132,6 +132,98 @@ pub struct ScheduledCheckin {
     pub last_fired_at: Option<String>,
 }
 
+/// Incoming telemetry & lifecycle payload from iPhone Apple Shortcuts (`POST /api/ingest/ios`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IosSignalPayload {
+    /// e.g. "commute_start" | "arriving_home" | "arrived_home" | "left_home" |
+    /// "focus_change" | "charging_night" | "wake_up" | "health_sync" | "manual_mood" | "state_ping"
+    pub event_type: String,
+    /// e.g. "home" | "work" | "commuting" | "gym" | "travel" | "other"
+    pub location_context: Option<String>,
+    pub eta_home_min: Option<f64>,
+    /// e.g. "none" | "dnd" | "work" | "sleep" | "personal" | "fitness"
+    pub focus_mode: Option<String>,
+    pub carplay_connected: Option<bool>,
+    pub is_charging: Option<bool>,
+    pub battery_pct: Option<f64>,
+    pub steps_today: Option<i64>,
+    pub active_energy_kcal: Option<f64>,
+    pub mindful_minutes: Option<f64>,
+    pub mood_note: Option<String>,
+    pub timestamp: Option<DateTime<Utc>>,
+}
+
+/// Latest fused iPhone edge state persisted in the Thalamus.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IosState {
+    pub location_context: Option<String>,
+    pub eta_home_min: Option<f64>,
+    pub focus_mode: Option<String>,
+    pub carplay_connected: Option<bool>,
+    pub is_charging: Option<bool>,
+    pub battery_pct: Option<f64>,
+    pub steps_today: Option<i64>,
+    pub active_energy_kcal: Option<f64>,
+    pub mindful_minutes: Option<f64>,
+    pub last_event_type: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Single high-signal prediction error surfaced by the Thalamus salience filter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SalienceDelta {
+    pub channel: String,
+    pub label: String,
+    /// Standardized Kalman innovation magnitude (sigma units, signed).
+    pub z_score: f64,
+    /// "up" | "down" | "shift"
+    pub direction: String,
+    pub detail: String,
+}
+
+/// Fused continuous-time state and top-K salience deltas emitted by the Thalamus.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThalamusSnapshot {
+    pub fused_hr: Option<f64>,
+    pub fused_hrv: Option<f64>,
+    pub fused_stress: Option<f64>,
+    pub fused_sleep: Option<f64>,
+    pub fused_recovery: Option<f64>,
+    pub fused_energy: f64,
+    pub fused_strain: f64,
+    pub solar_elevation_deg: Option<f64>,
+    pub solar_phase: String,
+    pub top_salience: Vec<SalienceDelta>,
+    pub ios_state: Option<IosState>,
+    pub fusion_count: u64,
+    pub last_fusion_at: DateTime<Utc>,
+}
+
+/// Persistent audit log entry for every Motor Cortex actuator execution or staged proposal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActuatorActionLog {
+    pub id: Option<i64>,
+    pub timestamp: DateTime<Utc>,
+    pub actuator: String,
+    /// "tier0_reflex" | "tier1_device" | "tier2_staged"
+    pub tier: String,
+    pub summary: String,
+    /// "executed" | "simulated" | "staged_pending_approval" | "skipped" | "error"
+    pub status: String,
+    pub payload_json: String,
+    pub reversible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IosIngestResponse {
+    pub status: String,
+    pub plasticity_auto_locked: bool,
+    pub thalamus: ThalamusSnapshot,
+    pub state: StateVector,
+    pub policy: ModulationPolicy,
+    pub triggered_actions: Vec<ActuatorActionLog>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
     pub status: String,
@@ -151,4 +243,6 @@ pub struct LiveSnapshot {
     pub recent_events: Vec<EpisodicEvent>,
     pub chat_history: Vec<ChatMessage>,
     pub coros_status: String,
+    pub thalamus: ThalamusSnapshot,
+    pub recent_actions: Vec<ActuatorActionLog>,
 }
