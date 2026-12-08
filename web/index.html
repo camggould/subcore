@@ -776,6 +776,7 @@
     let islandResetTimer = null;
     let lastRenderedMsgCount = 0;
     let activeWorkingEl = null;
+    let isAnimatingBurst = false;
 
     if (window.__TAURI__?.event?.listen) {
       window.__TAURI__.event.listen("agent-progress", (event) => {
@@ -1161,7 +1162,9 @@
       const cur = snap.curiosity;
       const curEl = document.getElementById("valCuriosity");
       if (cur && curEl) {
-        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% · ${cur.forages_today}/${cur.daily_cap} today`;
+        const nb = cur.notebook_entries ? ` · ${cur.notebook_entries} notes` : "";
+        const q = cur.quiet_decisions_total ? ` · ${cur.quiet_decisions_total} quiet` : "";
+        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% · ${cur.forages_today}/${cur.daily_cap}${nb}${q}`;
       }
       const chipsEl = document.getElementById("interestsChips");
       if (cur && chipsEl) {
@@ -1254,7 +1257,7 @@
       }
 
       const msgs = snap.chat_history || [];
-      if (msgs.length > lastRenderedMsgCount) {
+      if (!isAnimatingBurst && msgs.length > lastRenderedMsgCount) {
         const newMsgs = msgs.slice(lastRenderedMsgCount);
         for (const m of newMsgs) {
           appendMessage(m.role, m.content, m.mode, m.proactive);
@@ -1368,6 +1371,12 @@
         return;
       }
 
+      if (text === "/notebook" || text === "/inner") {
+        fitPrompt();
+        openFileDrawer("./data/inner_notebook.md");
+        return;
+      }
+
       if (text === "/sync") {
         fitPrompt();
         await triggerCorosSync();
@@ -1412,13 +1421,41 @@
         const reply = await invoke("send_message", { text });
         workingEl.remove();
         activeWorkingEl = null;
-        if (reply.silent_closure || !reply.text?.trim()) {
+        const bubbles = Array.isArray(reply.bubbles) && reply.bubbles.length > 0
+          ? reply.bubbles
+          : (reply.text?.trim() ? [reply.text.trim()] : []);
+
+        if (reply.silent_closure || bubbles.length === 0) {
           showIsland("done", "Seen · 0 tokens");
-        } else {
-          appendMessage("assistant", reply.text, reply.policy?.mode);
+        } else if (bubbles.length === 1) {
+          appendMessage("assistant", bubbles[0], reply.policy?.mode);
           lastRenderedMsgCount += 1;
-          speak(reply.text);
+          speak(bubbles[0]);
           showIsland("done", reply.policy?.mode || "Replied");
+        } else {
+          // Staggered human-cadence multi-bubble playback (1-2s breathing room, not instant API bricks)
+          isAnimatingBurst = true;
+          try {
+            appendMessage("assistant", bubbles[0], reply.policy?.mode);
+            lastRenderedMsgCount += 1;
+            for (let i = 1; i < bubbles.length; i++) {
+              const typingEl = document.createElement("div");
+              typingEl.className = "inline-flex items-center gap-2 text-[12px] text-[#7a7a85] py-0.5";
+              typingEl.innerHTML = `<span class="dh-spinner" style="width:10px;height:10px;color:#3b76ff;"></span><span>typing…</span>`;
+              chatList.appendChild(typingEl);
+              chatScroll.scrollTop = chatScroll.scrollHeight;
+              showIsland("busy", "typing…");
+              const delayMs = Math.min(2100, Math.max(950, 800 + bubbles[i].length * 14));
+              await new Promise((r) => setTimeout(r, delayMs));
+              typingEl.remove();
+              appendMessage("assistant", bubbles[i], null);
+              lastRenderedMsgCount += 1;
+            }
+            speak(bubbles.join(" "));
+            showIsland("done", reply.policy?.mode || "Replied");
+          } finally {
+            isAnimatingBurst = false;
+          }
         }
         refreshSnapshot();
       } catch (err) {

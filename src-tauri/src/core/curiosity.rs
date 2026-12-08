@@ -1,16 +1,20 @@
+use std::fs;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::Settings;
 use crate::core::energy::EnergyMeter;
+use crate::core::style_learner::StyleLearner;
 use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::db::EpisodicDb;
-use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord};
+use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord, ThalamusSnapshot};
 
 pub const DAILY_FORAGE_CAP: u32 = 2;
+const MAX_NOTEBOOK_ENTRIES: usize = 18;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuriosityState {
@@ -21,6 +25,17 @@ pub struct CuriosityState {
     pub last_forage_at: Option<DateTime<Utc>>,
     pub last_forage_topic: Option<String>,
     pub total_forages: u64,
+    /// Decoupled non-cron inner impulse tracking (most wake-ups end in silence).
+    #[serde(default)]
+    pub last_impulse_check_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub impulse_checks_total: u64,
+    #[serde(default)]
+    pub quiet_decisions_total: u64,
+    #[serde(default)]
+    pub pings_sent_total: u64,
+    #[serde(default)]
+    pub last_impulse_outcome: Option<String>,
 }
 
 impl Default for CuriosityState {
@@ -32,8 +47,25 @@ impl Default for CuriosityState {
             last_forage_at: None,
             last_forage_topic: None,
             total_forages: 0,
+            last_impulse_check_at: None,
+            impulse_checks_total: 0,
+            quiet_decisions_total: 0,
+            pings_sent_total: 0,
+            last_impulse_outcome: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InnerImpulseOutcome {
+    /// Default (~9/10 wake-ups): chew on it quietly, optionally jot a private notebook line.
+    StayQuiet { private_note: Option<String> },
+    /// Rare (~1/10 wake-ups): something genuinely cleared the bar to text the user.
+    PingUser {
+        bubbles: Vec<String>,
+        used_experience_id: Option<i64>,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -404,8 +436,10 @@ impl CuriosityEngine {
             let artist = item
                 .get("artist_display")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Unknown artist")
-                .replace('\n', " ");
+                .and_then(|s| s.lines().next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Unknown artist");
             let date = item
                 .get("date_display")
                 .and_then(|v| v.as_str())
@@ -722,6 +756,13 @@ impl CuriosityEngine {
         let id = db.insert_agent_experience(&exp)?;
         exp.id = Some(id);
 
+        // Jot a concise half-formed take into Subcore's private inner notebook (does NOT ping the user)
+        let nb_line = format!(
+            "[{}] {} — {}",
+            exp.topic_slug, exp.title, exp.reflection
+        );
+        let _ = Self::append_inner_thought(&settings.inner_notebook_path, &nb_line);
+
         let _ = db.mark_interest_explored(&topic_slug, now_utc);
         self.state.curiosity_pressure = 0.12;
         self.state.forages_today += 1;
@@ -730,6 +771,267 @@ impl CuriosityEngine {
         self.state.last_forage_topic = Some(topic_name);
 
         Ok(exp)
+    }
+
+    // =========================================================================
+    // Private Inner Notebook & Decoupled Quiet-Default Inner Impulse Engine
+    // =========================================================================
+
+    pub fn read_inner_notebook(path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_default()
+    }
+
+    pub fn count_notebook_entries(path: &Path) -> usize {
+        Self::read_inner_notebook(path)
+            .lines()
+            .filter(|l| l.trim_start().starts_with("- "))
+            .count()
+    }
+
+    /// Append one private thought / half-formed take / obsession to `./data/inner_notebook.md`
+    /// and prune to the most recent `MAX_NOTEBOOK_ENTRIES` so the notebook stays sharp and bounded.
+    pub fn append_inner_thought(path: &Path, thought: &str) -> Result<(), String> {
+        let clean: String = thought
+            .replace('\n', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(260)
+            .collect();
+        if clean.is_empty() {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        let existing = Self::read_inner_notebook(path);
+        let mut entries: Vec<String> = existing
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| l.starts_with("- "))
+            .collect();
+
+        let stamp = Local::now().format("%Y-%m-%d %H:%M");
+        entries.push(format!("- [{stamp}] {clean}"));
+        if entries.len() > MAX_NOTEBOOK_ENTRIES {
+            let excess = entries.len() - MAX_NOTEBOOK_ENTRIES;
+            entries.drain(0..excess);
+        }
+
+        let mut content = String::from(
+            "# Subcore Inner Notebook\n\
+             _Private half-formed takes, rabbit holes, and grudges — distinct from user telemetry. Not everything here gets shared._\n\n",
+        );
+        for e in entries {
+            content.push_str(&e);
+            content.push('\n');
+        }
+        fs::write(path, content).map_err(|e| format!("failed to write inner notebook: {e}"))
+    }
+
+    /// Compute an irregular (non-cron) wait interval in minutes (85..175m), shortened slightly
+    /// when curiosity pressure is elevated or unshared finds are sitting in the pocket.
+    pub fn next_irregular_impulse_minutes(
+        &self,
+        now_local: DateTime<Local>,
+        unshared_finds: usize,
+    ) -> i64 {
+        let seed = (now_local.ordinal() as u64)
+            .wrapping_mul(31)
+            .wrapping_add((now_local.hour() as u64).wrapping_mul(17))
+            .wrapping_add(self.state.impulse_checks_total.wrapping_mul(13));
+        let jitter = (seed % 75) as i64; // 0..74m irregular spread
+        let base = 100 + jitter; // 100..174m
+        let pressure_pull = if self.state.curiosity_pressure >= 0.65 || unshared_finds > 0 {
+            -20
+        } else {
+            0
+        };
+        (base + pressure_pull).clamp(80, 175)
+    }
+
+    /// Decoupled wake gate: checks whether enough irregular time has passed for Subcore to
+    /// quietly reflect and decide (heavy default = silence) whether anything is worth texting.
+    pub fn should_run_inner_impulse(
+        &self,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        last_user_chat_at: Option<DateTime<Utc>>,
+        thalamus: &ThalamusSnapshot,
+        unshared_finds: usize,
+        mock_hardware: bool,
+    ) -> bool {
+        if mock_hardware {
+            return false;
+        }
+        let hour = now_local.hour();
+        if !(8..=22).contains(&hour) {
+            return false;
+        }
+        if let Some(ios) = &thalamus.ios_state {
+            if matches!(ios.focus_mode.as_deref(), Some("dnd") | Some("sleep")) {
+                return false;
+            }
+        }
+        // Don't run an unprompted inner impulse if already actively chatting in the last 75m
+        if let Some(last_chat) = last_user_chat_at {
+            if (now_utc - last_chat).num_minutes() < 75 {
+                return false;
+            }
+        }
+        let needed_mins = self.next_irregular_impulse_minutes(now_local, unshared_finds);
+        if let Some(prev) = self.state.last_impulse_check_at {
+            if (now_utc - prev).num_minutes() < needed_mins {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn parse_impulse_response(
+        raw: &str,
+        candidate_exp_id: Option<i64>,
+    ) -> InnerImpulseOutcome {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("SILENT") {
+            return InnerImpulseOutcome::StayQuiet { private_note: None };
+        }
+        let upper = trimmed.to_ascii_uppercase();
+        if upper.starts_with("SILENT") {
+            return InnerImpulseOutcome::StayQuiet { private_note: None };
+        }
+        if upper.starts_with("NOTE:") {
+            let note = trimmed[5..].trim().to_string();
+            return InnerImpulseOutcome::StayQuiet {
+                private_note: if note.is_empty() { None } else { Some(note) },
+            };
+        }
+        if upper.starts_with("PING:") {
+            let body = trimmed[5..].trim();
+            let bubbles = StyleLearner::split_chat_bubbles(body);
+            if !bubbles.is_empty() {
+                return InnerImpulseOutcome::PingUser {
+                    bubbles,
+                    used_experience_id: candidate_exp_id,
+                    reason: "unprompted inner impulse cleared silence bar".to_string(),
+                };
+            }
+        }
+        // Heavy safety bias toward silence on ambiguous output
+        InnerImpulseOutcome::StayQuiet { private_note: None }
+    }
+
+    /// Run one quiet-default Inner Impulse wake-up on Apple's on-device 3B chip (0 cloud tokens).
+    /// ~9 out of 10 wake-ups stay silent (optionally jotting a private thought into `inner_notebook.md`).
+    pub async fn evaluate_inner_impulse(
+        &mut self,
+        db: &EpisodicDb,
+        settings: &Settings,
+        active_vibe: &str,
+        hours_since_last_chat: f64,
+    ) -> InnerImpulseOutcome {
+        let now_utc = Utc::now();
+        self.state.last_impulse_check_at = Some(now_utc);
+        self.state.impulse_checks_total += 1;
+
+        let notebook = Self::read_inner_notebook(&settings.inner_notebook_path);
+        let unshared = db.get_best_unshared_experience(0.55).ok().flatten();
+        let candidate_exp_id = unshared.as_ref().and_then(|e| e.id);
+
+        if settings.mock_hardware {
+            self.state.quiet_decisions_total += 1;
+            self.state.last_impulse_outcome = Some("quiet (simulated)".to_string());
+            return InnerImpulseOutcome::StayQuiet { private_note: None };
+        }
+
+        // If notebook is empty AND no pocketed finds, default straight to quiet (0 LLM tokens!)
+        if notebook.trim().is_empty() && unshared.is_none() {
+            self.state.quiet_decisions_total += 1;
+            self.state.last_impulse_outcome = Some("quiet (nothing brewing)".to_string());
+            return InnerImpulseOutcome::StayQuiet { private_note: None };
+        }
+
+        let find_section = match &unshared {
+            Some(exp) => format!(
+                "Pocketed unshared find: \"{}\" ({}{}) — your take: {}",
+                exp.title,
+                exp.source,
+                exp.url
+                    .as_deref()
+                    .map(|u| format!(", {u}"))
+                    .unwrap_or_default(),
+                exp.reflection
+            ),
+            None => "Pocketed unshared find: (none right now)".to_string(),
+        };
+
+        let prompt = format!(
+            "You are Subcore waking up briefly on your own—NOT replying to a prompt.\n\
+             Rough context: local time {}, ~{:.1}h since you last texted, user's rough vibe is {}.\n\
+             CRITICAL RULE: Staying quiet is the HEAVY DEFAULT (~9 out of 10 wake-ups). \
+             You have full permission to chew on ideas privately and NOT interrupt them.\n\
+             Only ping if something in your notebook or pocketed find genuinely feels fun, sharp, \
+             or worth texting a friend about right now.\n\n\
+             === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
+             === {} ===\n\n\
+             Reply with EXACTLY ONE of these three formats:\n\
+             1) SILENT\n\
+             2) NOTE: <one brief private half-formed thought/take for your own notebook, NOT sent to the user>\n\
+             3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>",
+            Local::now().format("%H:%M"),
+            hours_since_last_chat,
+            active_vibe,
+            if notebook.trim().is_empty() { "(empty)" } else { notebook.trim() },
+            find_section
+        );
+
+        let fm_start = Instant::now();
+        let outcome = match generate_with_apple_fm(
+            &prompt,
+            "You are Subcore deciding quietly whether to stay silent, jot a private note, or send a rare casual ping. Default strongly to SILENT or NOTE.",
+            16,
+        )
+        .await
+        {
+            Ok(raw) => {
+                EnergyMeter::record_apple_fm_call(
+                    db,
+                    settings,
+                    "inner_impulse_apple_fm",
+                    fm_start.elapsed().as_micros() as u64,
+                    prompt.len(),
+                    raw.len(),
+                );
+                Self::parse_impulse_response(&raw, candidate_exp_id)
+            }
+            Err(_) => InnerImpulseOutcome::StayQuiet { private_note: None },
+        };
+
+        match &outcome {
+            InnerImpulseOutcome::StayQuiet { private_note } => {
+                self.state.quiet_decisions_total += 1;
+                if let Some(note) = private_note {
+                    let _ = Self::append_inner_thought(&settings.inner_notebook_path, note);
+                    self.state.last_impulse_outcome =
+                        Some(format!("quiet · jotted private note ({})", note.chars().take(48).collect::<String>()));
+                } else {
+                    self.state.last_impulse_outcome = Some("quiet (stayed silent)".to_string());
+                }
+            }
+            InnerImpulseOutcome::PingUser { bubbles, .. } => {
+                self.state.pings_sent_total += 1;
+                self.state.last_impulse_outcome = Some(format!(
+                    "pinged ({} bubble{})",
+                    bubbles.len(),
+                    if bubbles.len() == 1 { "" } else { "s" }
+                ));
+            }
+        }
+
+        outcome
     }
 
     fn fallback_reflection(topic: &str, hit: &RawForageHit) -> String {
@@ -748,7 +1050,7 @@ impl CuriosityEngine {
         .collect()
     }
 
-    pub fn snapshot(&self, db: &EpisodicDb) -> CuriositySnapshot {
+    pub fn snapshot(&self, db: &EpisodicDb, notebook_path: &Path) -> CuriositySnapshot {
         let today = Local::now().format("%Y-%m-%d").to_string();
         let forages_today = if self.state.forage_day.as_deref() == Some(today.as_str()) {
             self.state.forages_today
@@ -763,6 +1065,10 @@ impl CuriosityEngine {
             top_interests: db.list_interests(8).unwrap_or_default(),
             recent_experiences: db.list_agent_experiences(6).unwrap_or_default(),
             last_forage_topic: self.state.last_forage_topic.clone(),
+            impulse_checks_total: self.state.impulse_checks_total,
+            quiet_decisions_total: self.state.quiet_decisions_total,
+            notebook_entries: Self::count_notebook_entries(notebook_path),
+            last_impulse_outcome: self.state.last_impulse_outcome.clone(),
         }
     }
 }
@@ -838,5 +1144,54 @@ mod tests {
         assert_eq!(db.count_unshared_experiences(), 0);
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn inner_notebook_prunes_and_impulse_parser_defaults_to_silence() {
+        let nb_path = std::env::temp_dir().join(format!(
+            "subcore_nb_{}.md",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        for i in 0..24 {
+            CuriosityEngine::append_inner_thought(&nb_path, &format!("half-formed take #{i}"))
+                .unwrap();
+        }
+        assert_eq!(CuriosityEngine::count_notebook_entries(&nb_path), MAX_NOTEBOOK_ENTRIES);
+        let text = CuriosityEngine::read_inner_notebook(&nb_path);
+        assert!(text.contains("half-formed take #23"));
+        assert!(!text.contains("half-formed take #0"));
+
+        // Quiet-default impulse parsing
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("SILENT", Some(42)),
+            InnerImpulseOutcome::StayQuiet { private_note: None }
+        );
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("NOTE: brutalist concrete ages better than glass", Some(42)),
+            InnerImpulseOutcome::StayQuiet {
+                private_note: Some("brutalist concrete ages better than glass".to_string())
+            }
+        );
+        match CuriosityEngine::parse_impulse_response(
+            "PING: random thought<next/>that 1945 stencil is kinda haunting",
+            Some(42),
+        ) {
+            InnerImpulseOutcome::PingUser {
+                bubbles,
+                used_experience_id,
+                ..
+            } => {
+                assert_eq!(bubbles.len(), 2);
+                assert_eq!(used_experience_id, Some(42));
+            }
+            other => panic!("expected PingUser, got {other:?}"),
+        }
+        // Ambiguous output stays silent
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("hmm idk maybe later", None),
+            InnerImpulseOutcome::StayQuiet { private_note: None }
+        );
+
+        let _ = std::fs::remove_file(nb_path);
     }
 }

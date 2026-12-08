@@ -192,6 +192,7 @@ mod tests {
             dreams_path: dir.join("dreams.md"),
             scratchpad_path: dir.join("scratchpad.md"),
             persona_memory_path: dir.join("persona_memory.md"),
+            inner_notebook_path: dir.join("inner_notebook.md"),
             local_cpu_watts: 0.6,
             api_port: 0,
             tick_interval_sec: 30,

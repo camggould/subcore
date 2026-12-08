@@ -8,6 +8,7 @@ pub struct Settings {
     pub dreams_path: PathBuf,
     pub scratchpad_path: PathBuf,
     pub persona_memory_path: PathBuf,
+    pub inner_notebook_path: PathBuf,
     pub local_cpu_watts: f64,
     pub api_port: u16,
     pub tick_interval_sec: u64,
@@ -62,6 +63,10 @@ impl Settings {
         let persona_memory_path = PathBuf::from(
             env::var("PERSONA_MEMORY_PATH")
                 .unwrap_or_else(|_| "./data/persona_memory.md".to_string()),
+        );
+        let inner_notebook_path = PathBuf::from(
+            env::var("INNER_NOTEBOOK_PATH")
+                .unwrap_or_else(|_| "./data/inner_notebook.md".to_string()),
         );
         let local_cpu_watts = env::var("LOCAL_CPU_WATTS")
             .ok()
@@ -142,6 +147,7 @@ impl Settings {
             dreams_path,
             scratchpad_path,
             persona_memory_path,
+            inner_notebook_path,
             local_cpu_watts,
             api_port,
             tick_interval_sec,

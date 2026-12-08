@@ -398,7 +398,7 @@ pub struct AgentExperience {
     pub shared_at: Option<DateTime<Utc>>,
 }
 
-/// Live telemetry for Subcore's Curiosity Drive & Idle Forager.
+/// Live telemetry for Subcore's Curiosity Drive, Private Inner Notebook, & Idle Forager.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuriositySnapshot {
     pub curiosity_pressure: f64,
@@ -408,6 +408,14 @@ pub struct CuriositySnapshot {
     pub top_interests: Vec<InterestRecord>,
     pub recent_experiences: Vec<AgentExperience>,
     pub last_forage_topic: Option<String>,
+    #[serde(default)]
+    pub impulse_checks_total: u64,
+    #[serde(default)]
+    pub quiet_decisions_total: u64,
+    #[serde(default)]
+    pub notebook_entries: usize,
+    #[serde(default)]
+    pub last_impulse_outcome: Option<String>,
 }
 
 /// A real past (User -> Subcore) exchange with high implicit/explicit engagement,

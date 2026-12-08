@@ -21,7 +21,7 @@ use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
-use crate::core::curiosity::{CuriosityEngine, CuriosityState};
+use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::energy::EnergyMeter;
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
@@ -194,6 +194,34 @@ async fn extract_and_apply_totem_actions(
             current.push_str("\n\n");
         }
         current.push_str(&notes.join("\n"));
+    }
+    current
+}
+
+fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::path::Path) -> String {
+    let mut current = reply.to_string();
+    let open_tag = "<private_note>";
+    let close_tag = "</private_note>";
+    for _ in 0..3 {
+        let Some(start) = current.find(open_tag) else {
+            break;
+        };
+        let body_start = start + open_tag.len();
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let note = current[body_start..body_end].trim().to_string();
+        if !note.is_empty() {
+            let _ = CuriosityEngine::append_inner_thought(notebook_path, &note);
+        }
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
     }
     current
 }
@@ -514,6 +542,107 @@ impl AppState {
             }
         }
 
+        // Decoupled Quiet-Default Inner Impulse Check (~9/10 wake-ups stay silent, 0 cloud tokens!)
+        let last_user_chat_at = self.social_rhythm.lock().await.state.last_user_chat_at;
+        let unshared_finds = self.db.count_unshared_experiences();
+        let should_impulse = {
+            let cur = self.curiosity.lock().await;
+            cur.should_run_inner_impulse(
+                now_local,
+                now_utc,
+                last_user_chat_at,
+                &thalamus_snap,
+                unshared_finds,
+                self.settings.mock_hardware,
+            )
+        };
+        if should_impulse {
+            let hours_since_chat = last_user_chat_at
+                .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
+                .unwrap_or(6.0);
+            let outcome = {
+                let mut cur = self.curiosity.lock().await;
+                let res = cur
+                    .evaluate_inner_impulse(&self.db, &self.settings, &policy.mode, hours_since_chat)
+                    .await;
+                if let Ok(json) = serde_json::to_string(&cur.state) {
+                    let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
+                }
+                res
+            };
+            match outcome {
+                InnerImpulseOutcome::StayQuiet { private_note } => {
+                    EnergyMeter::record_blocked_wakeup(
+                        &self.db,
+                        &self.settings,
+                        "inner_impulse_stayed_quiet",
+                        0,
+                    );
+                    info!(
+                        "Inner impulse stayed silent (private_note={}).",
+                        private_note.is_some()
+                    );
+                }
+                InnerImpulseOutcome::PingUser {
+                    bubbles,
+                    used_experience_id,
+                    reason,
+                } => {
+                    let focus_streak_min_now = composite.focus_streak_min.unwrap_or(0.0);
+                    let bg_decision = {
+                        let mut bg = self.basal_ganglia.lock().await;
+                        let dec = bg.decide_proactive_wake(
+                            "inner_impulse",
+                            &next_state,
+                            &thalamus_snap,
+                            focus_streak_min_now,
+                            Utc::now(),
+                        );
+                        if let Ok(json) = serde_json::to_string(&bg.state) {
+                            let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+                        }
+                        *self.current_bg.lock().await = bg.snapshot();
+                        dec
+                    };
+                    if bg_decision.go {
+                        for b in &bubbles {
+                            let _ = self.db.insert_chat_message(
+                                "assistant",
+                                b,
+                                Some(&policy.mode),
+                                true,
+                            );
+                        }
+                        if let Some(exp_id) = used_experience_id {
+                            let _ = self.db.mark_experience_shared(exp_id);
+                        }
+                        if self.settings.ntfy_topic_url.is_some() {
+                            let _ = MotorCortex::execute(
+                                ActuatorRequest::PushNotify {
+                                    title: format!("Subcore · {}", policy.mode),
+                                    body: bubbles.join(" "),
+                                    priority: 3,
+                                    tags: vec!["brain".to_string()],
+                                    reason,
+                                },
+                                &self.settings,
+                                &self.db,
+                            )
+                            .await;
+                        }
+                    } else {
+                        EnergyMeter::record_blocked_wakeup(
+                            &self.db,
+                            &self.settings,
+                            "basal_ganglia_nogo",
+                            0,
+                        );
+                        info!("Basal Ganglia suppressed inner impulse ping: {}", bg_decision.reason);
+                    }
+                }
+            }
+        }
+
         // Collect all proactive wake prompts (anomaly triggers + learned social rhythm + due daily schedules)
         // Tuple: (optional checkin id, trigger kind, instruction, optional agent experience id to mark shared, optional social summary)
         let mut due_wakes: Vec<(Option<i64>, String, String, Option<i64>, Option<String>)> =
@@ -762,12 +891,15 @@ impl AppState {
                 }
                 let trimmed = nudge.trim();
                 if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("SILENT") {
-                    let _ = self.db.insert_chat_message(
-                        "assistant",
-                        trimmed,
-                        Some(&policy.mode),
-                        true,
-                    );
+                    let bubbles = StyleLearner::split_chat_bubbles(trimmed);
+                    for b in &bubbles {
+                        let _ = self.db.insert_chat_message(
+                            "assistant",
+                            b,
+                            Some(&policy.mode),
+                            true,
+                        );
+                    }
                     if let Some(exp_id) = shared_exp_id {
                         let _ = self.db.mark_experience_shared(exp_id);
                     }
@@ -782,7 +914,7 @@ impl AppState {
                         let _ = MotorCortex::execute(
                             ActuatorRequest::PushNotify {
                                 title: format!("Subcore · {}", policy.mode),
-                                body: trimmed.to_string(),
+                                body: bubbles.join(" "),
                                 priority: 3,
                                 tags: vec!["brain".to_string()],
                                 reason: "proactive check-in".to_string(),
@@ -803,6 +935,7 @@ impl AppState {
 #[derive(Debug, Serialize)]
 pub struct ChatReply {
     pub text: String,
+    pub bubbles: Vec<String>,
     pub state: StateVector,
     pub policy: ModulationPolicy,
     pub silent_closure: bool,
@@ -861,7 +994,11 @@ impl AppState {
             .compute_policy(&policy.mode, &state);
         let vibe_corrections = self.vibe_learner.lock().await.state.total_corrections;
         let social_rhythm = self.social_rhythm.lock().await.snapshot(Local::now());
-        let curiosity = self.curiosity.lock().await.snapshot(&self.db);
+        let curiosity = self
+            .curiosity
+            .lock()
+            .await
+            .snapshot(&self.db, &self.settings.inner_notebook_path);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -1173,6 +1310,7 @@ impl AppState {
             info!("Conversational Closure Gate: terminal ack detected — letting user have the last word (0 tokens).");
             return Ok(ChatReply {
                 text: String::new(),
+                bubbles: Vec::new(),
                 state,
                 policy,
                 silent_closure: true,
@@ -1244,6 +1382,25 @@ impl AppState {
             &recent_messages,
             self.settings.mock_hardware,
         );
+
+        // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts
+        let notebook_text = CuriosityEngine::read_inner_notebook(&self.settings.inner_notebook_path);
+        let notebook_tail: Vec<&str> = notebook_text
+            .lines()
+            .filter(|l| l.trim_start().starts_with("- "))
+            .rev()
+            .take(5)
+            .collect();
+        if !notebook_tail.is_empty() {
+            let tail_str = notebook_tail
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
+            prompt.push_str(&format!(
+                "\n\n=== YOUR PRIVATE INNER NOTEBOOK (BACKGROUND THOUGHTS — NO OBLIGATION TO SHARE) ===\n{tail_str}"
+            ));
+        }
 
         // Inject live Anomaly Totem smart-home inventory only when the user mentions home devices/scenes
         if mentions_smart_home(user_text) {
@@ -1333,17 +1490,31 @@ impl AppState {
         };
 
         let after_checkin = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
+        let after_private =
+            extract_and_apply_private_notes(&after_checkin, &self.settings.inner_notebook_path);
         let reply_text =
-            extract_and_apply_totem_actions(&after_checkin, &self.settings, &self.db).await;
+            extract_and_apply_totem_actions(&after_private, &self.settings, &self.db).await;
 
-        let _ = self
-            .db
-            .insert_chat_message("assistant", &reply_text, Some(&policy.mode), false);
+        let bubbles = {
+            let parsed = StyleLearner::split_chat_bubbles(&reply_text);
+            if parsed.is_empty() && !reply_text.trim().is_empty() {
+                vec![reply_text.trim().to_string()]
+            } else {
+                parsed
+            }
+        };
+        let joined_reply = bubbles.join("\n\n");
+
+        for b in &bubbles {
+            let _ = self
+                .db
+                .insert_chat_message("assistant", b, Some(&policy.mode), false);
+        }
 
         // If we surfaced a relevant Curiosity Find and the assistant actually wove it in, mark shared
         if let Some(exp) = relevant_experience {
             if let Some(exp_id) = exp.id {
-                let r_low = reply_text.to_ascii_lowercase();
+                let r_low = joined_reply.to_ascii_lowercase();
                 let url_hit = exp
                     .url
                     .as_deref()
@@ -1362,14 +1533,15 @@ impl AppState {
 
         {
             let mut sl = self.style_learner.lock().await;
-            sl.observe_assistant_turn(&reply_text, &policy.mode, Utc::now());
+            sl.observe_assistant_turn(&joined_reply, &policy.mode, Utc::now());
             if let Ok(json) = serde_json::to_string(&sl.state) {
                 let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
             }
         }
 
         Ok(ChatReply {
-            text: reply_text,
+            text: joined_reply,
+            bubbles,
             state,
             policy,
             silent_closure: false,
@@ -1553,7 +1725,11 @@ async fn correct_vibe(
 async fn get_curiosity(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<CuriositySnapshot, String> {
-    Ok(app_state.curiosity.lock().await.snapshot(&app_state.db))
+    Ok(app_state
+        .curiosity
+        .lock()
+        .await
+        .snapshot(&app_state.db, &app_state.settings.inner_notebook_path))
 }
 
 #[tauri::command]

@@ -259,6 +259,38 @@ impl StyleLearner {
         false
     }
 
+    /// Splits a model reply into 1..=4 natural texting bubbles when `<next/>` (or `<next />`)
+    /// separators are emitted. Never splits inside fenced code blocks, and falls back cleanly
+    /// to a single trimmed bubble when no separator is present.
+    pub fn split_chat_bubbles(raw: &str) -> Vec<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        // Normalize `<next />` or `<NEXT/>` to `<next/>`, but avoid splitting inside ``` code blocks
+        if trimmed.contains("```") {
+            return vec![trimmed.to_string()];
+        }
+        let normalized = trimmed
+            .replace("<next />", "<next/>")
+            .replace("<NEXT/>", "<next/>")
+            .replace("<NEXT />", "<next/>")
+            .replace("<next>", "<next/>");
+
+        let mut parts: Vec<String> = normalized
+            .split("<next/>")
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+
+        if parts.len() > 4 {
+            // Merge any overflow into the 4th bubble rather than dropping content
+            let tail = parts.split_off(3).join("\n\n");
+            parts.push(tail);
+        }
+        parts
+    }
+
     fn has_humor_or_slang(lower: &str) -> bool {
         [
             "lol", "lmao", "haha", "hehe", "tbh", "ngl", "idk", "imo", "lit", "sick", "bro",
@@ -654,5 +686,24 @@ mod tests {
         let vent = learner.compute_turn_policy("ugh i'm honestly so burnt out today", "Locked In", &st);
         assert_eq!(vent.turn_register, "vent");
         assert!(!vent.allow_question);
+    }
+
+    #[test]
+    fn splits_multi_bubble_bursts_and_protects_code_blocks() {
+        let bubbles = StyleLearner::split_chat_bubbles(
+            "hot take incoming\n<next/>\nmost productivity apps are just procrastination with gradients\n<next />\nwait nvm that's harsh lol",
+        );
+        assert_eq!(bubbles.len(), 3);
+        assert_eq!(bubbles[0], "hot take incoming");
+        assert_eq!(bubbles[2], "wait nvm that's harsh lol");
+
+        // Hard cap at 4 bubbles (merges overflow cleanly)
+        let capped = StyleLearner::split_chat_bubbles("a<next/>b<next/>c<next/>d<next/>e");
+        assert_eq!(capped.len(), 4);
+        assert!(capped[3].contains("e"));
+
+        // Never splits inside fenced code blocks
+        let code = StyleLearner::split_chat_bubbles("```html\n<next/>\n```");
+        assert_eq!(code.len(), 1);
     }
 }

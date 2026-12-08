@@ -366,7 +366,13 @@ async fn api_vibe_correct(
 }
 
 async fn api_curiosity(State(state): State<Arc<AppState>>) -> Json<CuriositySnapshot> {
-    Json(state.curiosity.lock().await.snapshot(&state.db))
+    Json(
+        state
+            .curiosity
+            .lock()
+            .await
+            .snapshot(&state.db, &state.settings.inner_notebook_path),
+    )
 }
 
 async fn api_curiosity_forage(
