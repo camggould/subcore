@@ -27,6 +27,7 @@ use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusSt
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::core::sandbox::{run_sandbox_script, write_sandbox_file};
 use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
@@ -222,6 +223,123 @@ fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::path::Path)
         )
         .trim()
         .to_string();
+    }
+    current
+}
+
+async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Path) -> String {
+    let mut current = reply.to_string();
+    let mut notes: Vec<String> = Vec::new();
+
+    // 1. <sandbox_create filename="sketch.html">...</sandbox_create>
+    for _ in 0..2 {
+        let Some(start) = current.find("<sandbox_create") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</sandbox_create>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let header = current[start..body_start].to_string();
+        let body = current[body_start..body_end].trim().to_string();
+
+        let fname = header
+            .find("filename=\"")
+            .and_then(|i| {
+                let rest = &header[i + 10..];
+                rest.find('"').map(|j| rest[..j].trim().to_string())
+            })
+            .unwrap_or_else(|| "sketch.html".to_string());
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !body.is_empty() {
+            match write_sandbox_file(sandbox_dir, &fname, &body) {
+                Ok(art) => notes.push(format!(
+                    "_Sandbox created: [{}]({}) ({} bytes)_",
+                    art.filename, art.preview_url, art.bytes
+                )),
+                Err(err) => notes.push(format!("_Sandbox create failed: {err}_")),
+            }
+        }
+    }
+
+    // 2. <sandbox_run lang="node|python" filename="exp.js">...</sandbox_run>
+    for _ in 0..2 {
+        let Some(start) = current.find("<sandbox_run") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</sandbox_run>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let header = current[start..body_start].to_string();
+        let body = current[body_start..body_end].trim().to_string();
+
+        let extract_attr = |attr: &str| -> Option<String> {
+            let needle = format!("{attr}=\"");
+            let i = header.find(&needle)? + needle.len();
+            let j = header[i..].find('"')?;
+            Some(header[i..i + j].trim().to_string())
+        };
+        let lang = extract_attr("lang").unwrap_or_else(|| "node".to_string());
+        let fname = extract_attr("filename").unwrap_or_else(|| {
+            if lang.starts_with("py") {
+                "exp.py".to_string()
+            } else {
+                "exp.js".to_string()
+            }
+        });
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !body.is_empty() {
+            match run_sandbox_script(sandbox_dir, &lang, &fname, &body).await {
+                Ok(run) => {
+                    let out = if !run.stdout.is_empty() {
+                        format!("stdout: `{}`", run.stdout.lines().take(4).collect::<Vec<_>>().join(" | "))
+                    } else if !run.stderr.is_empty() {
+                        format!("stderr: `{}`", run.stderr.lines().take(3).collect::<Vec<_>>().join(" | "))
+                    } else {
+                        "(no output)".to_string()
+                    };
+                    notes.push(format!(
+                        "_Sandbox ran {} ({}, exit {:?}): {}_",
+                        run.filename, run.lang, run.exit_code, out
+                    ));
+                }
+                Err(err) => notes.push(format!("_Sandbox run failed: {err}_")),
+            }
+        }
+    }
+
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
     }
     current
 }
@@ -533,7 +651,7 @@ impl AppState {
             )
         };
         if should_forage {
-            match self.trigger_curiosity_forage(None).await {
+            match self.trigger_curiosity_forage(None, None).await {
                 Ok(exp) => info!(
                     "Idle curiosity dive saved quietly: [{}] {} (will share organically later)",
                     exp.source, exp.title
@@ -994,11 +1112,11 @@ impl AppState {
             .compute_policy(&policy.mode, &state);
         let vibe_corrections = self.vibe_learner.lock().await.state.total_corrections;
         let social_rhythm = self.social_rhythm.lock().await.snapshot(Local::now());
-        let curiosity = self
-            .curiosity
-            .lock()
-            .await
-            .snapshot(&self.db, &self.settings.inner_notebook_path);
+        let curiosity = self.curiosity.lock().await.snapshot(
+            &self.db,
+            &self.settings.inner_notebook_path,
+            &self.settings.sandbox_dir,
+        );
         Ok(LiveSnapshot {
             state,
             policy,
@@ -1019,10 +1137,11 @@ impl AppState {
     }
 
     /// Trigger one bounded curiosity dive on `topic` (or the top-ranked interest in Subcore's
-    /// Interest Graph). Guarded by an atomic flag so concurrent dives never stack.
+    /// Interest Graph) with an optional `mode` (`visual_art`, `essay_critique`, `revisit`, `sandbox_tinker`).
     pub async fn trigger_curiosity_forage(
         &self,
         topic: Option<&str>,
+        mode: Option<&str>,
     ) -> Result<AgentExperience, String> {
         if self
             .foraging_in_progress
@@ -1033,7 +1152,9 @@ impl AppState {
         }
         let result = {
             let mut cur = self.curiosity.lock().await;
-            let res = cur.forage_once(&self.db, &self.settings, topic).await;
+            let res = cur
+                .forage_with_mode(&self.db, &self.settings, topic, mode)
+                .await;
             if let Ok(json) = serde_json::to_string(&cur.state) {
                 let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
             }
@@ -1492,8 +1613,10 @@ impl AppState {
         let after_checkin = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
         let after_private =
             extract_and_apply_private_notes(&after_checkin, &self.settings.inner_notebook_path);
+        let after_sandbox =
+            extract_and_apply_sandbox_tags(&after_private, &self.settings.sandbox_dir).await;
         let reply_text =
-            extract_and_apply_totem_actions(&after_private, &self.settings, &self.db).await;
+            extract_and_apply_totem_actions(&after_sandbox, &self.settings, &self.db).await;
 
         let bubbles = {
             let parsed = StyleLearner::split_chat_bubbles(&reply_text);
@@ -1725,20 +1848,21 @@ async fn correct_vibe(
 async fn get_curiosity(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<CuriositySnapshot, String> {
-    Ok(app_state
-        .curiosity
-        .lock()
-        .await
-        .snapshot(&app_state.db, &app_state.settings.inner_notebook_path))
+    Ok(app_state.curiosity.lock().await.snapshot(
+        &app_state.db,
+        &app_state.settings.inner_notebook_path,
+        &app_state.settings.sandbox_dir,
+    ))
 }
 
 #[tauri::command]
 async fn trigger_curiosity_forage(
     topic: Option<String>,
+    mode: Option<String>,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<AgentExperience, String> {
     app_state
-        .trigger_curiosity_forage(topic.as_deref())
+        .trigger_curiosity_forage(topic.as_deref(), mode.as_deref())
         .await
 }
 

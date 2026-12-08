@@ -365,10 +365,15 @@
 
           <div id="curiositySection" class="space-y-1.5 pt-1">
             <div class="flex items-center justify-between">
-              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Curiosity &amp; finds</span>
-              <button id="btnExploreNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-[#9ebcff] cursor-pointer">
-                Explore
-              </button>
+              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Curiosity &amp; sandbox</span>
+              <div class="flex items-center gap-1">
+                <button id="btnTinkerNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-emerald-300 cursor-pointer" title="Build an interactive toy in ./data/sandbox/">
+                  Tinker
+                </button>
+                <button id="btnExploreNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-[#9ebcff] cursor-pointer" title="Explore art, real essays, revisit, or tinker">
+                  Explore
+                </button>
+              </div>
             </div>
             <div id="interestsChips" class="flex flex-wrap gap-1"></div>
             <div id="experiencesList" class="space-y-1.5 text-[11px]"></div>
@@ -715,7 +720,7 @@
         const r = await fetch("/api/curiosity/forage", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ topic: args.topic || null }),
+          body: JSON.stringify({ topic: args.topic || null, mode: args.mode || null }),
         });
         if (!r.ok) throw new Error(await r.text());
         return r.json();
@@ -1184,14 +1189,21 @@
         if (exps.length === 0) {
           expEl.innerHTML = `<div class="text-[11px] text-[#62626b]">No independent finds yet — tap Explore or let Mac idle.</div>`;
         } else {
-          for (const ex of exps.slice(0, 3)) {
+          for (const ex of exps.slice(0, 4)) {
             const card = document.createElement("div");
-            card.className = "rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-2 space-y-1";
+            card.className = "rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-2 space-y-1.5";
             const badge = ex.shared_at ? "shared" : "pocketed";
+            const modeTag = (ex.mode || ex.source || "forage").replaceAll("_", " ");
             const titleHtml = ex.url
               ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="text-[#d8e3ff] hover:underline font-medium">${escapeHtml(ex.title)}</a>`
               : `<span class="text-[#e4e4e7] font-medium">${escapeHtml(ex.title)}</span>`;
-            card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[9.5px] font-mono text-[#7a7a85] uppercase">${escapeHtml(ex.source.replaceAll("_", " "))}</span><span class="text-[9.5px] font-mono ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div><div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>`;
+            const imgHtml = ex.image_url
+              ? `<a href="${escapeHtml(ex.url || ex.image_url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(ex.image_url)}" alt="${escapeHtml(ex.title)}" class="w-full h-24 object-cover rounded-md border border-white/[0.06]" loading="lazy" /></a>`
+              : "";
+            const playBit = ex.mode === "sandbox_tinker" && ex.url
+              ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/20 hover:bg-emerald-500/25">Open sandbox ↗</a>`
+              : "";
+            card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[9.5px] font-mono text-[#7a7a85] uppercase">${escapeHtml(modeTag)}</span><span class="text-[9.5px] font-mono ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div>${imgHtml}<div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>${playBit}`;
             expEl.appendChild(card);
           }
         }
@@ -1301,17 +1313,32 @@
       }
     }
 
-    async function runCuriosityForage(topic = null) {
-      showIsland("busy", topic ? `Exploring ${topic}…` : "Exploring curiosity…");
+    async function runCuriosityForage(topic = null, mode = null) {
+      const label = mode === "sandbox_tinker"
+        ? (topic ? `Tinkering: ${topic}…` : "Tinkering in sandbox…")
+        : mode === "visual_art"
+          ? "Looking at art…"
+          : mode === "revisit"
+            ? "Revisiting older find…"
+            : (topic ? `Exploring ${topic}…` : "Exploring curiosity…");
+      showIsland("busy", label);
       try {
-        const exp = await invoke("trigger_curiosity_forage", { topic });
-        const linkBit = exp.url ? ` ([source](${exp.url}))` : "";
+        const exp = await invoke("trigger_curiosity_forage", { topic, mode });
+        const linkBit = exp.url ? ` ([open](${exp.url}))` : "";
+        const imgBit = exp.image_url ? `\n\n![${exp.title}](${exp.image_url})` : "";
+        const prefix = exp.mode === "sandbox_tinker"
+          ? `Built **${exp.title}** in my sandbox${linkBit}.`
+          : exp.mode === "visual_art"
+            ? `Sat with **${exp.title}**${linkBit}.`
+            : exp.mode === "revisit"
+              ? `Came back to **${exp.title}**${linkBit}.`
+              : `Read **${exp.title}**${linkBit}.`;
         appendMessage(
           "assistant",
-          `Went down a quick rabbit hole on **${exp.topic_slug.replaceAll("-", " ")}** and found **${exp.title}**${linkBit}.\n\n${exp.reflection}`,
-          "Curiosity"
+          `${prefix}${imgBit}\n\n${exp.reflection}`,
+          exp.mode === "sandbox_tinker" ? "Sandbox" : "Curiosity"
         );
-        showIsland("done", "Find saved");
+        showIsland("done", exp.mode === "sandbox_tinker" ? "Sandbox ready" : "Find saved");
         refreshSnapshot();
       } catch (err) {
         appendMessage("assistant", `Curiosity dive skipped: ${err}`);
@@ -1321,7 +1348,11 @@
 
     const btnExploreNow = document.getElementById("btnExploreNow");
     if (btnExploreNow) {
-      btnExploreNow.addEventListener("click", () => runCuriosityForage(null));
+      btnExploreNow.addEventListener("click", () => runCuriosityForage(null, null));
+    }
+    const btnTinkerNow = document.getElementById("btnTinkerNow");
+    if (btnTinkerNow) {
+      btnTinkerNow.addEventListener("click", () => runCuriosityForage(null, "sandbox_tinker"));
     }
 
     textForm.addEventListener("submit", async (e) => {
@@ -1355,7 +1386,27 @@
       if (text === "/explore" || text.startsWith("/explore ")) {
         fitPrompt();
         const topic = text.slice("/explore".length).trim() || null;
-        await runCuriosityForage(topic);
+        await runCuriosityForage(topic, null);
+        return;
+      }
+
+      if (text === "/tinker" || text.startsWith("/tinker ")) {
+        fitPrompt();
+        const idea = text.slice("/tinker".length).trim() || null;
+        await runCuriosityForage(idea, "sandbox_tinker");
+        return;
+      }
+
+      if (text === "/art" || text.startsWith("/art ")) {
+        fitPrompt();
+        const topic = text.slice("/art".length).trim() || null;
+        await runCuriosityForage(topic, "visual_art");
+        return;
+      }
+
+      if (text === "/revisit") {
+        fitPrompt();
+        await runCuriosityForage(null, "revisit");
         return;
       }
 

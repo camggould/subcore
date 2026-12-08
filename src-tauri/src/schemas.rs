@@ -382,7 +382,7 @@ pub struct InterestRecord {
     pub last_explored_at: Option<DateTime<Utc>>,
 }
 
-/// An independent discovery Subcore gathered while exploring its own curiosity.
+/// An independent discovery or creation Subcore gathered while exploring its own curiosity.
 /// Explicitly separated from the user's biometrics/telemetry so the agent has its own experiences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentExperience {
@@ -390,15 +390,25 @@ pub struct AgentExperience {
     pub created_at: DateTime<Utc>,
     pub topic_slug: String,
     pub source: String,
+    /// Exploration mode: "visual_art" | "essay_critique" | "revisit" | "sandbox_tinker" | "forage"
+    #[serde(default = "default_exp_mode")]
+    pub mode: String,
     pub title: String,
     pub url: Option<String>,
+    /// Local served image preview URL (e.g. "/gallery/artic-111810.jpg") when artwork pixels were fetched.
+    #[serde(default)]
+    pub image_url: Option<String>,
     pub excerpt: String,
     pub reflection: String,
     pub shareability: f64,
     pub shared_at: Option<DateTime<Utc>>,
 }
 
-/// Live telemetry for Subcore's Curiosity Drive, Private Inner Notebook, & Idle Forager.
+fn default_exp_mode() -> String {
+    "forage".to_string()
+}
+
+/// Live telemetry for Subcore's Curiosity Drive, Private Inner Notebook, Sandbox, & Idle Forager.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuriositySnapshot {
     pub curiosity_pressure: f64,
@@ -416,6 +426,8 @@ pub struct CuriositySnapshot {
     pub notebook_entries: usize,
     #[serde(default)]
     pub last_impulse_outcome: Option<String>,
+    #[serde(default)]
+    pub sandbox_artifacts: Vec<crate::core::sandbox::SandboxArtifact>,
 }
 
 /// A real past (User -> Subcore) exchange with high implicit/explicit engagement,

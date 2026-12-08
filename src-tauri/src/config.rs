@@ -9,6 +9,8 @@ pub struct Settings {
     pub scratchpad_path: PathBuf,
     pub persona_memory_path: PathBuf,
     pub inner_notebook_path: PathBuf,
+    pub sandbox_dir: PathBuf,
+    pub gallery_dir: PathBuf,
     pub local_cpu_watts: f64,
     pub api_port: u16,
     pub tick_interval_sec: u64,
@@ -67,6 +69,12 @@ impl Settings {
         let inner_notebook_path = PathBuf::from(
             env::var("INNER_NOTEBOOK_PATH")
                 .unwrap_or_else(|_| "./data/inner_notebook.md".to_string()),
+        );
+        let sandbox_dir = PathBuf::from(
+            env::var("SANDBOX_DIR").unwrap_or_else(|_| "./data/sandbox".to_string()),
+        );
+        let gallery_dir = PathBuf::from(
+            env::var("GALLERY_DIR").unwrap_or_else(|_| "./data/gallery".to_string()),
         );
         let local_cpu_watts = env::var("LOCAL_CPU_WATTS")
             .ok()
@@ -148,6 +156,8 @@ impl Settings {
             scratchpad_path,
             persona_memory_path,
             inner_notebook_path,
+            sandbox_dir,
+            gallery_dir,
             local_cpu_watts,
             api_port,
             tick_interval_sec,

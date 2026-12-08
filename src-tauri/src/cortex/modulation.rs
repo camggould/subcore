@@ -223,6 +223,7 @@ pub fn build_modulated_prompt(
          - Have an actual point of view and dry, natural personality. {question_rule}\n\
          - MULTI-BUBBLE TEXTING: In casual/riff turns (never deep_work), you can separate 2-4 short text-message bubbles with `<next/>` on its own line—the harness delivers them with real 1-2s breathing room.\n\
          - PRIVATE INNER NOTEBOOK: If a thread sparks a half-formed take or rabbit hole you want to chew on later privately (not shown to the user), append `<private_note>short thought</private_note>`.\n\
+         - CREATIVE SANDBOX (`./data/sandbox/`): When you want to make/break something interactive (HTML/Canvas/SVG/WebAudio toy) or run a small Node/Python snippet, emit `<sandbox_create filename=\"toy.html\">...</sandbox_create>` (served live at `/sandbox/toy.html`) or `<sandbox_run lang=\"node|python\" filename=\"exp.js\">...</sandbox_run>` (isolated, 4s cap, cleared env).\n\
          - Do NOT inspect workspace files or jot diary notes (raw experience is already indexed in SQLite FTS5).\n\
          - You may call `coros` MCP tools ONLY if the user asks for deeper workout splits or older history not shown below.\n\
          - If asked to schedule a daily check-in, emit `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>`.\n\n\

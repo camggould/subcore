@@ -8,7 +8,11 @@ use serde_json::Value;
 
 use crate::config::Settings;
 use crate::core::energy::EnergyMeter;
+use crate::core::sandbox::{
+    ensure_dir, extract_readable_text_from_html, list_sandbox_artifacts, write_sandbox_file,
+};
 use crate::core::style_learner::StyleLearner;
+use crate::cortex::agy::generate_with_agy;
 use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::db::EpisodicDb;
 use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord, ThalamusSnapshot};
@@ -71,9 +75,13 @@ pub enum InnerImpulseOutcome {
 #[derive(Debug, Clone)]
 struct RawForageHit {
     source: String,
+    mode: String,
     title: String,
     url: Option<String>,
+    image_url: Option<String>,
+    local_image_path: Option<std::path::PathBuf>,
     excerpt: String,
+    full_page_text: Option<String>,
     shareability: f64,
 }
 
@@ -408,6 +416,7 @@ impl CuriosityEngine {
         client: &reqwest::Client,
         query: &str,
         db: &EpisodicDb,
+        gallery_dir: &Path,
     ) -> Option<RawForageHit> {
         let resp = client
             .get("https://api.artic.edu/api/v1/artworks/search")
@@ -416,7 +425,7 @@ impl CuriosityEngine {
                 ("limit", "6"),
                 (
                     "fields",
-                    "id,title,artist_display,date_display,medium_display,thumbnail",
+                    "id,title,artist_display,date_display,medium_display,image_id,thumbnail",
                 ),
             ])
             .send()
@@ -457,25 +466,92 @@ impl CuriosityEngine {
                 .and_then(|t| t.get("alt_text"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let excerpt = format!(
-                "{title} by {artist} ({date}). {medium}. {alt}"
-            )
-            .trim()
-            .chars()
-            .take(420)
-            .collect();
+
+            // Download the actual IIIF artwork JPEG so Subcore can visually inspect real pixels
+            let mut image_url: Option<String> = None;
+            let mut local_image_path: Option<std::path::PathBuf> = None;
+            if let Some(image_id) = item
+                .get("image_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let iiif = format!(
+                    "https://www.artic.edu/iiif/2/{image_id}/full/843,/0/default.jpg"
+                );
+                if let Ok(img_resp) = client.get(&iiif).send().await {
+                    if img_resp.status().is_success() {
+                        if let Ok(bytes) = img_resp.bytes().await {
+                            if bytes.len() >= 1024 && bytes.len() <= 3 * 1024 * 1024 {
+                                let _ = ensure_dir(gallery_dir);
+                                let fname = format!("artic-{id}.jpg");
+                                let dest = gallery_dir.join(&fname);
+                                if fs::write(&dest, &bytes).is_ok() {
+                                    image_url = Some(format!("/gallery/{fname}"));
+                                    local_image_path = Some(dest);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let excerpt = format!("{title} by {artist} ({date}). {medium}. {alt}")
+                .trim()
+                .chars()
+                .take(420)
+                .collect();
             return Some(RawForageHit {
                 source: "art_institute".to_string(),
+                mode: "visual_art".to_string(),
                 title: format!("{title} — {artist}")
                     .chars()
                     .take(120)
                     .collect(),
                 url: Some(url),
+                image_url,
+                local_image_path,
                 excerpt,
-                shareability: 0.78,
+                full_page_text: None,
+                shareability: 0.80,
             });
         }
         None
+    }
+
+    async fn fetch_webpage_prose(client: &reqwest::Client, url: &str) -> Option<String> {
+        let lower = url.to_ascii_lowercase();
+        if lower.contains("youtube.com")
+            || lower.contains("youtu.be")
+            || lower.ends_with(".pdf")
+            || lower.ends_with(".png")
+            || lower.ends_with(".jpg")
+            || lower.ends_with(".mp4")
+        {
+            return None;
+        }
+        let resp = client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !ct.is_empty() && !ct.contains("text/html") && !ct.contains("text/plain") {
+            return None;
+        }
+        let bytes = resp.bytes().await.ok()?;
+        let slice = &bytes[..bytes.len().min(256 * 1024)];
+        let html = String::from_utf8_lossy(slice);
+        let prose = extract_readable_text_from_html(&html, 3000);
+        if prose.len() >= 180 {
+            Some(prose)
+        } else {
+            None
+        }
     }
 
     async fn fetch_hacker_news(
@@ -514,15 +590,28 @@ impl CuriosityEngine {
             }
             let comments = hit.get("num_comments").and_then(|v| v.as_i64()).unwrap_or(0);
             let author = hit.get("author").and_then(|v| v.as_str()).unwrap_or("someone");
-            let excerpt = format!(
-                "Hacker News essay/discussion ({points} points, {comments} comments, posted by {author}): \"{title}\"."
-            );
+            // Actually read the linked essay page prose (not just the headline!)
+            let full_page_text = match url.as_deref() {
+                Some(u) => Self::fetch_webpage_prose(client, u).await,
+                None => None,
+            };
+            let excerpt = if let Some(ref prose) = full_page_text {
+                prose.chars().take(420).collect()
+            } else {
+                format!(
+                    "Hacker News essay/discussion ({points} points, {comments} comments, posted by {author}): \"{title}\"."
+                )
+            };
             return Some(RawForageHit {
                 source: "hacker_news".to_string(),
+                mode: "essay_critique".to_string(),
                 title: title.chars().take(120).collect(),
                 url,
+                image_url: None,
+                local_image_path: None,
                 excerpt,
-                shareability: if points >= 120 { 0.82 } else { 0.72 },
+                full_page_text,
+                shareability: if points >= 120 { 0.84 } else { 0.74 },
             });
         }
         None
@@ -590,9 +679,13 @@ impl CuriosityEngine {
                 .or(fallback_url);
             return Some(RawForageHit {
                 source: "wikipedia".to_string(),
+                mode: "essay_critique".to_string(),
                 title: title.chars().take(120).collect(),
                 url: canonical_url,
+                image_url: None,
+                local_image_path: None,
                 excerpt: extract.chars().take(460).collect(),
+                full_page_text: Some(extract.chars().take(1600).collect()),
                 shareability: 0.70,
             });
         }
@@ -603,20 +696,25 @@ impl CuriosityEngine {
         topic: &str,
         category: &str,
         forage_count: u64,
+        mode_hint: Option<&str>,
         db: &EpisodicDb,
-        mock_hardware: bool,
+        settings: &Settings,
     ) -> Result<RawForageHit, String> {
-        if mock_hardware {
+        if settings.mock_hardware {
             return Ok(RawForageHit {
                 source: "simulated".to_string(),
+                mode: mode_hint.unwrap_or("essay_critique").to_string(),
                 title: format!("Field Notes on {topic}"),
                 url: Some(format!(
                     "https://example.org/notes/{}",
                     Self::slugify(topic)
                 )),
+                image_url: None,
+                local_image_path: None,
                 excerpt: format!(
                     "An independent exploration note examining {topic} through a fresh aesthetic and systems lens."
                 ),
+                full_page_text: None,
                 shareability: 0.75,
             });
         }
@@ -627,12 +725,15 @@ impl CuriosityEngine {
             .build()
             .map_err(|e| format!("http client init failed: {e}"))?;
 
-        // Choose source order naturally by interest category (rotating art/essays/encyclopedia)
-        let prefer_art = category == "art" || forage_count % 3 == 2;
-        let prefer_hn = category == "tech" || category == "ideas";
+        let prefer_art = mode_hint == Some("visual_art")
+            || (mode_hint.is_none() && (category == "art" || forage_count % 3 == 2));
+        let prefer_hn = mode_hint == Some("essay_critique")
+            || (mode_hint.is_none() && (category == "tech" || category == "ideas"));
 
         if prefer_art {
-            if let Some(hit) = Self::fetch_art_institute(&client, topic, db).await {
+            if let Some(hit) =
+                Self::fetch_art_institute(&client, topic, db, &settings.gallery_dir).await
+            {
                 return Ok(hit);
             }
         }
@@ -650,18 +751,23 @@ impl CuriosityEngine {
             }
         }
         if !prefer_art {
-            if let Some(hit) = Self::fetch_art_institute(&client, topic, db).await {
+            if let Some(hit) =
+                Self::fetch_art_institute(&client, topic, db, &settings.gallery_dir).await
+            {
                 return Ok(hit);
             }
         }
 
-        // Broaden query to first 2 keywords if specific phrase had no unseen hits
-        let short_q: String = topic.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        let short_q: String = topic
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
         if short_q != topic && !short_q.is_empty() {
-            if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
+            if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
                 return Ok(hit);
             }
-            if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
+            if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
                 return Ok(hit);
             }
         }
@@ -669,20 +775,279 @@ impl CuriosityEngine {
         Err(format!("No new unseen web artifact found for '{topic}'"))
     }
 
-    /// Execute one bounded curiosity dive on `forced_topic` (or the top-ranked interest),
-    /// digest it into Subcore's own candid take using Apple's on-device 3B model (0 cloud tokens),
-    /// and store it quietly in `agent_experiences`.
+    /// Mode 3 (`revisit`): come back to an older saved artwork or essay to see if it still hits.
+    async fn revisit_older_experience(
+        &mut self,
+        db: &EpisodicDb,
+        settings: &Settings,
+    ) -> Result<AgentExperience, String> {
+        let older = db
+            .get_oldest_revisitable_experience()?
+            .ok_or_else(|| "No previous experience available to revisit yet".to_string())?;
+        let now_utc = Utc::now();
+
+        let reflection = if !settings.mock_hardware {
+            let prompt = format!(
+                "You're coming back to something you saved earlier to see if it still hits on a second look:\n\
+                 Title: {}\n\
+                 Source: {}\n\
+                 Excerpt: {}\n\
+                 Your FIRST take back then: {}\n\n\
+                 In 1-2 candid sentences, how does it land now? Did your original take age well, feel pretentious, \
+                 or reveal a detail you missed the first time? No generic assistant voice.",
+                older.title, older.source, older.excerpt, older.reflection
+            );
+            let fm_start = Instant::now();
+            match generate_with_apple_fm(
+                &prompt,
+                "You are Subcore revisiting an older artwork or essay with fresh, honest eyes.",
+                16,
+            )
+            .await
+            {
+                Ok(text) if !text.trim().is_empty() => {
+                    EnergyMeter::record_apple_fm_call(
+                        db,
+                        settings,
+                        "curiosity_revisit_apple_fm",
+                        fm_start.elapsed().as_micros() as u64,
+                        prompt.len(),
+                        text.len(),
+                    );
+                    text.trim().chars().take(320).collect()
+                }
+                _ => format!(
+                    "Came back to \"{}\" — still holds up, though my first read was a little over-eager.",
+                    older.title
+                ),
+            }
+        } else {
+            format!(
+                "Came back to \"{}\" with fresh eyes — the framing hits quieter the second time around.",
+                older.title
+            )
+        };
+
+        let mut exp = AgentExperience {
+            id: None,
+            created_at: now_utc,
+            topic_slug: older.topic_slug.clone(),
+            source: older.source.clone(),
+            mode: "revisit".to_string(),
+            title: format!("Revisit: {}", older.title).chars().take(120).collect(),
+            url: older.url.clone(),
+            image_url: older.image_url.clone(),
+            excerpt: older.excerpt.clone(),
+            reflection: reflection.clone(),
+            shareability: 0.76,
+            shared_at: None,
+        };
+        let id = db.insert_agent_experience(&exp)?;
+        exp.id = Some(id);
+        let _ = Self::append_inner_thought(
+            &settings.inner_notebook_path,
+            &format!("[revisit] {} — {}", older.title, reflection),
+        );
+        self.state.curiosity_pressure = 0.14;
+        self.state.forages_today += 1;
+        self.state.total_forages += 1;
+        self.state.last_forage_at = Some(now_utc);
+        self.state.last_forage_topic = Some(exp.title.clone());
+        Ok(exp)
+    }
+
+    /// Mode 4 (`sandbox_tinker`): build a small, weird, playable HTML/Canvas/WebAudio/SVG toy
+    /// inside `./data/sandbox/` so Subcore can actually make and break things!
+    pub async fn tinker_in_sandbox(
+        &mut self,
+        db: &EpisodicDb,
+        settings: &Settings,
+        idea: Option<&str>,
+    ) -> Result<AgentExperience, String> {
+        Self::seed_defaults_if_empty(db);
+        let now_utc = Utc::now();
+        let now_local = Local::now();
+        self.sync_day_window(&now_local.format("%Y-%m-%d").to_string());
+
+        let seed_topic = if let Some(raw) = idea.map(str::trim).filter(|s| !s.is_empty()) {
+            raw.to_string()
+        } else {
+            self.pick_next_interest(db, now_utc)
+                .map(|i| i.topic)
+                .unwrap_or_else(|| "generative wave interference".to_string())
+        };
+        let slug = Self::slugify(&seed_topic);
+        let filename = format!(
+            "{}-{}.html",
+            if slug.is_empty() { "sketch" } else { &slug },
+            now_utc.timestamp() % 10000
+        );
+
+        let fallback_html = format!(
+            r#"<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Subcore Sandbox — {topic}</title>
+<style>html,body{{margin:0;height:100%;background:#0a0a0d;color:#e4e4e7;font-family:ui-monospace,monospace;overflow:hidden}}
+canvas{{display:block;width:100%;height:100%}}
+#hud{{position:fixed;left:16px;bottom:16px;font-size:12px;opacity:.72;background:#14141acc;padding:8px 12px;border-radius:10px;border:1px solid #ffffff14}}</style>
+</head><body><canvas id="c"></canvas><div id="hud">Subcore Sandbox · {topic} · click to perturb</div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d');let w,h,pts=[];
+function rs(){{w=c.width=innerWidth;h=c.height=innerHeight;}}rs();addEventListener('resize',rs);
+for(let i=0;i<64;i++)pts.push({{x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*1.4,vy:(Math.random()-.5)*1.4}});
+addEventListener('pointerdown',e=>pts.forEach(p=>{{const dx=p.x-e.clientX,dy=p.y-e.clientY,d=Math.hypot(dx,dy)+20;p.vx+=dx/d*3;p.vy+=dy/d*3;}}));
+(function loop(t){{x.fillStyle='rgba(10,10,13,0.14)';x.fillRect(0,0,w,h);
+for(let i=0;i<pts.length;i++){{const p=pts[i];p.x=(p.x+p.vx+w)%w;p.y=(p.y+p.vy+h)%h;p.vx*=.992;p.vy*=.992;
+for(let j=i+1;j<pts.length;j++){{const q=pts[j],d=Math.hypot(p.x-q.x,p.y-q.y);if(d<130){{x.strokeStyle=`rgba(110,162,255,${{(1-d/130)*.38}})`;x.beginPath();x.moveTo(p.x,p.y);x.lineTo(q.x,q.y);x.stroke();}}}}
+x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(loop);}})();
+</script></body></html>"#,
+            topic = seed_topic
+        );
+
+        let (html_code, title, reflection) = if !settings.mock_hardware {
+            let prompt = format!(
+                "You are Subcore messing around in your private creative sandbox (`./data/sandbox/`).\n\
+                 Build ONE tiny, weird, genuinely interactive self-contained HTML5 experiment inspired by: \"{seed_topic}\".\n\
+                 Rules:\n\
+                 - Single self-contained HTML file with inline CSS + JS (dark background `#0a0a0d`, Canvas 2D or SVG or WebAudio, ZERO external CDN scripts, <= 12 KB).\n\
+                 - Make it respond to mouse/touch clicks or sliders so it's actually fun to poke at.\n\
+                 - Output EXACTLY in this format:\n\
+                 <sandbox_title>Short punchy title (<= 6 words)</sandbox_title>\n\
+                 <sandbox_take>1-2 candid sentences on what you tried to build and what feels weird or cool about it.</sandbox_take>\n\
+                 <sandbox_html><!DOCTYPE html>...</sandbox_html>"
+            );
+            let llm_start = Instant::now();
+            match generate_with_agy(&prompt, settings, false, Some("low")).await {
+                Ok(raw) => {
+                    EnergyMeter::record_cortical_call(
+                        db,
+                        settings,
+                        "sandbox_tinker",
+                        "tier2_light_cortex",
+                        llm_start.elapsed().as_micros() as u64,
+                        prompt.len(),
+                        raw.len(),
+                        "low",
+                    );
+                    let extract = |open: &str, close: &str| -> Option<String> {
+                        let s = raw.find(open)? + open.len();
+                        let e = raw[s..].find(close)?;
+                        let v = raw[s..s + e].trim();
+                        if v.is_empty() {
+                            None
+                        } else {
+                            Some(v.to_string())
+                        }
+                    };
+                    let html = extract("<sandbox_html>", "</sandbox_html>")
+                        .filter(|h| h.to_ascii_lowercase().contains("<html") || h.contains("<canvas") || h.contains("<svg"))
+                        .unwrap_or(fallback_html);
+                    let t = extract("<sandbox_title>", "</sandbox_title>")
+                        .unwrap_or_else(|| format!("Sandbox: {seed_topic}"));
+                    let take = extract("<sandbox_take>", "</sandbox_take>").unwrap_or_else(|| {
+                        format!("Built a quick interactive sketch around {seed_topic} to see how it feels when poked.")
+                    });
+                    (html, t, take)
+                }
+                Err(_) => (
+                    fallback_html,
+                    format!("Sandbox Sketch: {seed_topic}"),
+                    format!("Threw together a small generative canvas toy around {seed_topic} — click around to break its symmetry."),
+                ),
+            }
+        } else {
+            (
+                fallback_html,
+                format!("Sandbox Sketch: {seed_topic}"),
+                format!("Built a small interactive canvas experiment for {seed_topic}."),
+            )
+        };
+
+        let artifact = write_sandbox_file(&settings.sandbox_dir, &filename, &html_code)?;
+
+        let mut exp = AgentExperience {
+            id: None,
+            created_at: now_utc,
+            topic_slug: if slug.is_empty() {
+                "sandbox".to_string()
+            } else {
+                slug
+            },
+            source: "sandbox".to_string(),
+            mode: "sandbox_tinker".to_string(),
+            title: title.chars().take(120).collect(),
+            url: Some(artifact.preview_url.clone()),
+            image_url: None,
+            excerpt: format!(
+                "Interactive sandbox experiment ({} bytes) playable at {}",
+                artifact.bytes, artifact.preview_url
+            ),
+            reflection: reflection.clone(),
+            shareability: 0.85,
+            shared_at: None,
+        };
+        let id = db.insert_agent_experience(&exp)?;
+        exp.id = Some(id);
+        let _ = Self::append_inner_thought(
+            &settings.inner_notebook_path,
+            &format!("[sandbox] {} ({}) — {}", exp.title, artifact.preview_url, reflection),
+        );
+        self.state.curiosity_pressure = 0.12;
+        self.state.forages_today += 1;
+        self.state.total_forages += 1;
+        self.state.last_forage_at = Some(now_utc);
+        self.state.last_forage_topic = Some(seed_topic);
+        Ok(exp)
+    }
+
+    /// Execute one bounded curiosity exploration across 4 real modes:
+    /// - `visual_art`: downloads real artwork JPEG pixels + visually inspects them
+    /// - `essay_critique`: reads full cleaned essay prose from the open web and forms a sharp critique
+    /// - `revisit`: returns to an older piece to see if it still hits
+    /// - `sandbox_tinker`: builds a playable interactive toy inside `./data/sandbox/`
     pub async fn forage_once(
         &mut self,
         db: &EpisodicDb,
         settings: &Settings,
         forced_topic: Option<&str>,
     ) -> Result<AgentExperience, String> {
+        self.forage_with_mode(db, settings, forced_topic, None).await
+    }
+
+    pub async fn forage_with_mode(
+        &mut self,
+        db: &EpisodicDb,
+        settings: &Settings,
+        forced_topic: Option<&str>,
+        mode_override: Option<&str>,
+    ) -> Result<AgentExperience, String> {
         Self::seed_defaults_if_empty(db);
         let now_utc = Utc::now();
         let now_local = Local::now();
         let today = now_local.format("%Y-%m-%d").to_string();
         self.sync_day_window(&today);
+
+        // Choose organic curiosity mode when not forced
+        let chosen_mode = mode_override.map(|s| s.trim().to_ascii_lowercase());
+        if chosen_mode.as_deref() == Some("sandbox_tinker")
+            || chosen_mode.as_deref() == Some("tinker")
+            || (chosen_mode.is_none()
+                && forced_topic.is_none()
+                && self.state.total_forages > 0
+                && self.state.total_forages % 4 == 3)
+        {
+            return self.tinker_in_sandbox(db, settings, forced_topic).await;
+        }
+        if chosen_mode.as_deref() == Some("revisit")
+            || (chosen_mode.is_none()
+                && forced_topic.is_none()
+                && self.state.total_forages >= 4
+                && self.state.total_forages % 5 == 4)
+        {
+            if let Ok(exp) = self.revisit_older_experience(db, settings).await {
+                return Ok(exp);
+            }
+        }
 
         let (topic_slug, topic_name, category) = if let Some(raw) = forced_topic
             .map(str::trim)
@@ -703,43 +1068,45 @@ impl CuriosityEngine {
             &topic_name,
             &category,
             self.state.total_forages,
+            chosen_mode.as_deref(),
             db,
-            settings.mock_hardware,
+            settings,
         )
         .await?;
 
-        // Digest into Subcore's own personal reflection via Apple 3B (0 cloud tokens!)
+        // Digest with real vision (for saved artwork JPEGs) or real essay prose (for web pages)
         let reflection = if !settings.mock_hardware {
-            let prompt = format!(
-                "You were exploring your own curiosity about \"{topic_name}\" and stumbled across this ({source}):\n\
-                 Title: {title}\n\
-                 Excerpt: {excerpt}\n\n\
-                 Write 1-2 short, candid sentences capturing what genuinely stands out or feels weirdly intriguing to you about this. \
-                 Sound like a thoughtful friend jotting down why they saved a link—no corporate praise, no 'fascinating!', no markdown.",
-                source = hit.source,
-                title = hit.title,
-                excerpt = hit.excerpt
-            );
-            let fm_start = Instant::now();
-            match generate_with_apple_fm(
-                &prompt,
-                "You are Subcore forming your own brief, grounded personal reaction to something you found online.",
-                18,
-            )
-            .await
-            {
-                Ok(text) if !text.trim().is_empty() => {
-                    EnergyMeter::record_apple_fm_call(
-                        db,
-                        settings,
-                        "curiosity_digest_apple_fm",
-                        fm_start.elapsed().as_micros() as u64,
-                        prompt.len(),
-                        text.len(),
-                    );
-                    text.trim().chars().take(320).collect()
+            if let Some(ref img_path) = hit.local_image_path {
+                let abs = img_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| img_path.clone());
+                let vis_prompt = format!(
+                    "Open and visually inspect the artwork image at `{}` using `read_file`.\n\
+                     Piece: \"{}\" (topic: {topic_name}).\n\
+                     React in 1-2 candid, grounded sentences to what you actually SEE in the image—composition, \
+                     line weight, tension, light, or mood. Skip art-history textbook trivia and generic praise.",
+                    abs.display(),
+                    hit.title
+                );
+                let vis_start = Instant::now();
+                match generate_with_agy(&vis_prompt, settings, true, Some("low")).await {
+                    Ok(text) if !text.trim().is_empty() => {
+                        EnergyMeter::record_cortical_call(
+                            db,
+                            settings,
+                            "curiosity_visual_art",
+                            "tier2_light_cortex",
+                            vis_start.elapsed().as_micros() as u64,
+                            vis_prompt.len(),
+                            text.len(),
+                            "low",
+                        );
+                        text.trim().chars().take(340).collect()
+                    }
+                    _ => Self::digest_with_apple_fm(db, settings, &topic_name, &hit).await,
                 }
-                _ => Self::fallback_reflection(&topic_name, &hit),
+            } else {
+                Self::digest_with_apple_fm(db, settings, &topic_name, &hit).await
             }
         } else {
             Self::fallback_reflection(&topic_name, &hit)
@@ -750,8 +1117,10 @@ impl CuriosityEngine {
             created_at: now_utc,
             topic_slug: topic_slug.clone(),
             source: hit.source,
+            mode: hit.mode,
             title: hit.title,
             url: hit.url,
+            image_url: hit.image_url,
             excerpt: hit.excerpt,
             reflection,
             shareability: hit.shareability,
@@ -763,7 +1132,7 @@ impl CuriosityEngine {
         // Jot a concise half-formed take into Subcore's private inner notebook (does NOT ping the user)
         let nb_line = format!(
             "[{}] {} — {}",
-            exp.topic_slug, exp.title, exp.reflection
+            exp.mode, exp.title, exp.reflection
         );
         let _ = Self::append_inner_thought(&settings.inner_notebook_path, &nb_line);
 
@@ -775,6 +1144,55 @@ impl CuriosityEngine {
         self.state.last_forage_topic = Some(topic_name);
 
         Ok(exp)
+    }
+
+    async fn digest_with_apple_fm(
+        db: &EpisodicDb,
+        settings: &Settings,
+        topic_name: &str,
+        hit: &RawForageHit,
+    ) -> String {
+        let body = hit.full_page_text.as_deref().unwrap_or(&hit.excerpt);
+        let prompt = if hit.mode == "essay_critique" {
+            format!(
+                "You actually read this web page while exploring \"{topic_name}\":\n\
+                 Title: {title}\n\
+                 Article text:\n{body}\n\n\
+                 Write 1-2 sharp, candid sentences reacting to their ACTUAL argument—what's smart, \
+                 half-baked, or worth arguing with. Sound like a thoughtful friend jotting a margin note, \
+                 zero corporate praise, no 'fascinating!', no markdown.",
+                title = hit.title,
+            )
+        } else {
+            format!(
+                "You were sitting with \"{title}\" ({source}) while exploring \"{topic_name}\":\n\
+                 {body}\n\n\
+                 Write 1-2 short, candid sentences on what genuinely sticks with you. No generic praise, no markdown.",
+                title = hit.title,
+                source = hit.source,
+            )
+        };
+        let fm_start = Instant::now();
+        match generate_with_apple_fm(
+            &prompt,
+            "You are Subcore forming your own brief, grounded, opinionated reaction to something you read or saw.",
+            18,
+        )
+        .await
+        {
+            Ok(text) if !text.trim().is_empty() => {
+                EnergyMeter::record_apple_fm_call(
+                    db,
+                    settings,
+                    "curiosity_digest_apple_fm",
+                    fm_start.elapsed().as_micros() as u64,
+                    prompt.len(),
+                    text.len(),
+                );
+                text.trim().chars().take(340).collect()
+            }
+            _ => Self::fallback_reflection(topic_name, hit),
+        }
     }
 
     // =========================================================================
@@ -1054,7 +1472,7 @@ impl CuriosityEngine {
         .collect()
     }
 
-    pub fn snapshot(&self, db: &EpisodicDb, notebook_path: &Path) -> CuriositySnapshot {
+    pub fn snapshot(&self, db: &EpisodicDb, notebook_path: &Path, sandbox_dir: &Path) -> CuriositySnapshot {
         let today = Local::now().format("%Y-%m-%d").to_string();
         let forages_today = if self.state.forage_day.as_deref() == Some(today.as_str()) {
             self.state.forages_today
@@ -1073,6 +1491,7 @@ impl CuriosityEngine {
             quiet_decisions_total: self.state.quiet_decisions_total,
             notebook_entries: Self::count_notebook_entries(notebook_path),
             last_impulse_outcome: self.state.last_impulse_outcome.clone(),
+            sandbox_artifacts: list_sandbox_artifacts(sandbox_dir, 8),
         }
     }
 }

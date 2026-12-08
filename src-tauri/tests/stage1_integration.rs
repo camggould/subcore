@@ -25,6 +25,8 @@ fn temp_test_settings(name: &str, ios_token: Option<&str>) -> (Settings, PathBuf
         scratchpad_path: dir.join("scratchpad.md"),
         persona_memory_path: dir.join("persona_memory.md"),
         inner_notebook_path: dir.join("inner_notebook.md"),
+        sandbox_dir: dir.join("sandbox"),
+        gallery_dir: dir.join("gallery"),
         local_cpu_watts: 0.6,
         api_port: 0,
         tick_interval_sec: 30,

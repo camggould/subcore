@@ -175,8 +175,10 @@ impl EpisodicDb {
                 created_at TEXT NOT NULL,
                 topic_slug TEXT NOT NULL,
                 source TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'forage',
                 title TEXT NOT NULL,
                 url TEXT,
+                image_url TEXT,
                 excerpt TEXT NOT NULL,
                 reflection TEXT NOT NULL,
                 shareability REAL NOT NULL DEFAULT 0.70,
@@ -216,6 +218,8 @@ impl EpisodicDb {
             "ALTER TABLE telemetry_ticks ADD COLUMN training_load REAL",
             "ALTER TABLE telemetry_ticks ADD COLUMN focus_streak_min REAL",
             "ALTER TABLE chat_messages ADD COLUMN engagement_score REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE agent_experiences ADD COLUMN mode TEXT NOT NULL DEFAULT 'forage'",
+            "ALTER TABLE agent_experiences ADD COLUMN image_url TEXT",
         ] {
             let _ = conn.execute(col_sql, []);
         }
@@ -1400,14 +1404,16 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO agent_experiences
-             (created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 exp.created_at.to_rfc3339(),
                 exp.topic_slug,
                 exp.source,
+                exp.mode,
                 exp.title,
                 exp.url,
+                exp.image_url,
                 exp.excerpt,
                 exp.reflection,
                 exp.shareability.clamp(0.0, 1.0),
@@ -1431,17 +1437,19 @@ impl EpisodicDb {
                 .unwrap_or_else(|_| Utc::now())
         };
         let created_raw: String = r.get(1)?;
-        let shared_raw: Option<String> = r.get(9)?;
+        let shared_raw: Option<String> = r.get(11)?;
         Ok(AgentExperience {
             id: Some(r.get(0)?),
             created_at: parse_ts(created_raw),
             topic_slug: r.get(2)?,
             source: r.get(3)?,
-            title: r.get(4)?,
-            url: r.get(5)?,
-            excerpt: r.get(6)?,
-            reflection: r.get(7)?,
-            shareability: r.get(8)?,
+            mode: r.get(4)?,
+            title: r.get(5)?,
+            url: r.get(6)?,
+            image_url: r.get(7)?,
+            excerpt: r.get(8)?,
+            reflection: r.get(9)?,
+            shareability: r.get(10)?,
             shared_at: shared_raw.map(parse_ts),
         })
     }
@@ -1450,7 +1458,7 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at
+                "SELECT id, created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at
                  FROM agent_experiences
                  ORDER BY id DESC
                  LIMIT ?1",
@@ -1485,12 +1493,28 @@ impl EpisodicDb {
     ) -> Result<Option<AgentExperience>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT id, created_at, topic_slug, source, title, url, excerpt, reflection, shareability, shared_at
+            "SELECT id, created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at
              FROM agent_experiences
              WHERE shared_at IS NULL AND shareability >= ?1
              ORDER BY shareability DESC, id DESC
              LIMIT 1",
             params![min_shareability],
+            Self::row_to_experience,
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    /// Pick an older artwork/essay experience to revisit with fresh eyes.
+    pub fn get_oldest_revisitable_experience(&self) -> Result<Option<AgentExperience>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id, created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at
+             FROM agent_experiences
+             WHERE mode != 'revisit'
+             ORDER BY id ASC
+             LIMIT 1",
+            [],
             Self::row_to_experience,
         )
         .optional()

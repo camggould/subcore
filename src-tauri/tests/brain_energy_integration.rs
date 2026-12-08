@@ -23,6 +23,8 @@ fn temp_settings(name: &str) -> (Settings, PathBuf) {
         scratchpad_path: dir.join("scratchpad.md"),
         persona_memory_path: dir.join("persona_memory.md"),
         inner_notebook_path: dir.join("inner_notebook.md"),
+        sandbox_dir: dir.join("sandbox"),
+        gallery_dir: dir.join("gallery"),
         local_cpu_watts: 0.6,
         api_port: 0,
         tick_interval_sec: 30,
@@ -243,6 +245,46 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
         .await
         .unwrap();
     assert_eq!(sr_snap["hourly_curve"].as_array().unwrap().len(), 24);
+
+    // /api/curiosity/forage with mode=sandbox_tinker builds a playable HTML toy in ./data/sandbox/
+    let tinkered: serde_json::Value = client
+        .post(format!("{base}/api/curiosity/forage"))
+        .json(&serde_json::json!({ "topic": "gravity waves", "mode": "sandbox_tinker" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tinkered["mode"], "sandbox_tinker");
+    assert!(tinkered["url"].as_str().unwrap().starts_with("/sandbox/"));
+
+    // /api/sandbox lists the newly created HTML toy and /api/sandbox/run runs isolated JS
+    let sb_list: Vec<serde_json::Value> = client
+        .get(format!("{base}/api/sandbox"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!sb_list.is_empty());
+
+    let sb_run: serde_json::Value = client
+        .post(format!("{base}/api/sandbox/run"))
+        .json(&serde_json::json!({
+            "lang": "node",
+            "filename": "ping.js",
+            "code": "console.log('sandbox-ok-' + (6 * 7));"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sb_run["exit_code"], 0);
+    assert!(sb_run["stdout"].as_str().unwrap().contains("sandbox-ok-42"));
 
     // /api/actuators/totem exposes simulated Totem hub & enforces Tier 2 staging on locks
     let totem_snap: serde_json::Value = client

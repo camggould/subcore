@@ -11,6 +11,9 @@ use tracing::{info, warn};
 
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
+use crate::core::sandbox::{
+    ensure_dir, list_sandbox_artifacts, run_sandbox_script, SandboxArtifact, SandboxRunResult,
+};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, BasalGangliaSnapshot, CompiledSkill, CuriositySnapshot,
@@ -64,6 +67,14 @@ struct VibeCorrectPayload {
 #[derive(Deserialize, Default)]
 struct ForagePayload {
     topic: Option<String>,
+    mode: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SandboxRunPayload {
+    lang: String,
+    filename: String,
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -366,25 +377,45 @@ async fn api_vibe_correct(
 }
 
 async fn api_curiosity(State(state): State<Arc<AppState>>) -> Json<CuriositySnapshot> {
-    Json(
-        state
-            .curiosity
-            .lock()
-            .await
-            .snapshot(&state.db, &state.settings.inner_notebook_path),
-    )
+    Json(state.curiosity.lock().await.snapshot(
+        &state.db,
+        &state.settings.inner_notebook_path,
+        &state.settings.sandbox_dir,
+    ))
 }
 
 async fn api_curiosity_forage(
     State(state): State<Arc<AppState>>,
     body: Option<Json<ForagePayload>>,
 ) -> Result<Json<AgentExperience>, (StatusCode, String)> {
-    let topic = body.and_then(|Json(p)| p.topic);
+    let (topic, mode) = match body {
+        Some(Json(p)) => (p.topic, p.mode),
+        None => (None, None),
+    };
     state
-        .trigger_curiosity_forage(topic.as_deref())
+        .trigger_curiosity_forage(topic.as_deref(), mode.as_deref())
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_sandbox_list(State(state): State<Arc<AppState>>) -> Json<Vec<SandboxArtifact>> {
+    Json(list_sandbox_artifacts(&state.settings.sandbox_dir, 20))
+}
+
+async fn api_sandbox_run(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SandboxRunPayload>,
+) -> Result<Json<SandboxRunResult>, (StatusCode, String)> {
+    run_sandbox_script(
+        &state.settings.sandbox_dir,
+        &body.lang,
+        &body.filename,
+        &body.code,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
@@ -392,6 +423,11 @@ async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhy
 }
 
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
+    let sandbox_dir = app_state.settings.sandbox_dir.clone();
+    let gallery_dir = app_state.settings.gallery_dir.clone();
+    let _ = ensure_dir(&sandbox_dir);
+    let _ = ensure_dir(&gallery_dir);
+
     Router::new()
         .route("/api/snapshot", get(api_snapshot))
         .route("/api/message", post(api_message))
@@ -423,6 +459,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/curiosity", get(api_curiosity))
         .route("/api/curiosity/forage", post(api_curiosity_forage))
         .route("/api/social-rhythm", get(api_social_rhythm))
+        .route("/api/sandbox", get(api_sandbox_list))
+        .route("/api/sandbox/run", post(api_sandbox_run))
+        .nest_service("/sandbox", ServeDir::new(sandbox_dir))
+        .nest_service("/gallery", ServeDir::new(gallery_dir))
         .fallback_service(ServeDir::new("./web"))
         .with_state(app_state)
 }
