@@ -1,0 +1,301 @@
+import SwiftUI
+
+struct ChatView: View {
+    @EnvironmentObject var hub: HubClient
+    let onOpenSettings: () -> Void
+
+    @State private var draft = ""
+    @FocusState private var composerFocused: Bool
+
+    private var activeMode: String {
+        hub.snapshot?.policy.mode ?? "Clear"
+    }
+
+    private var hrLabel: String? {
+        guard let hr = hub.snapshot?.latestTick?.hrBpm else { return nil }
+        return "\(Int(hr.rounded())) bpm"
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                headerBar
+
+                if !hub.isConfigured {
+                    unconfiguredEmptyState
+                } else {
+                    chatStream
+                    composerBar
+                }
+            }
+            .background(SubcoreTheme.canvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
+                Text("Subcore")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+            }
+
+            Spacer()
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { await hub.syncCorosNow() }
+            } label: {
+                HStack(spacing: 6) {
+                    if hub.isSyncing {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(SubcoreTheme.accent)
+                    } else {
+                        Circle()
+                            .fill(hub.isConnected ? SubcoreTheme.vibeColor(for: activeMode) : SubcoreTheme.faint)
+                            .frame(width: 7, height: 7)
+                    }
+                    Text(hrLabel.map { "\(activeMode) · \($0)" } ?? activeMode)
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(SubcoreTheme.fg)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(SubcoreTheme.card, in: Capsule())
+                .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+            }
+            .disabled(!hub.isConfigured || hub.isSyncing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(SubcoreTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(SubcoreTheme.hairline).frame(height: 0.5)
+        }
+    }
+
+    private var unconfiguredEmptyState: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(SubcoreTheme.vibeAssetName(for: "Locked In"))
+                .resizable()
+                .scaledToFill()
+                .frame(width: 112, height: 112)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(SubcoreTheme.hairline, lineWidth: 1)
+                )
+
+            VStack(spacing: 6) {
+                Text("Connect Your Mac Hub")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Text("Enter your Mac's Tailscale URL (e.g. https://your-mac.tailnet.ts.net) to sync live biometrics, vibes, and actuators.")
+                    .font(.subheadline)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+
+            Button {
+                onOpenSettings()
+            } label: {
+                Text("Configure Hub URL")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .background(SubcoreTheme.accent, in: Capsule())
+            }
+            Spacer()
+        }
+    }
+
+    private var chatStream: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Subcore")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                        Text(hub.snapshot?.policy.rationale ?? "Tuned to your live vibe from COROS biometrics and iPhone signals.")
+                            .font(.subheadline)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                    .padding(.top, 8)
+
+                    if let err = hub.lastError, !hub.isConnected {
+                        HStack(spacing: 8) {
+                            Image(systemName: "wifi.exclamationmark")
+                                .foregroundStyle(.orange)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                            Spacer()
+                            Button("Retry") {
+                                Task { await hub.refreshSnapshot() }
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                        .padding(12)
+                        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    }
+
+                    ForEach(hub.snapshot?.chatHistory ?? [], id: \.stableId) { msg in
+                        messageRow(msg)
+                            .id(msg.stableId)
+                    }
+
+                    if hub.isSending {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(SubcoreTheme.accent)
+                            Text("Thinking…")
+                                .font(.footnote)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        .id("sending-indicator")
+                    }
+
+                    Color.clear.frame(height: 4).id("bottom-anchor")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await hub.refreshSnapshot()
+            }
+            .onChange(of: hub.snapshot?.chatHistory.count) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: hub.isSending) { _, sending in
+                if sending {
+                    withAnimation { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageRow(_ msg: ChatMessage) -> some View {
+        if msg.role == "user" {
+            HStack {
+                Spacer(minLength: 48)
+                Text(msg.content)
+                    .font(.system(size: 15))
+                    .foregroundStyle(SubcoreTheme.fg)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(SubcoreTheme.hairline, lineWidth: 1)
+                    )
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                if msg.proactive || msg.mode != nil {
+                    Text(msg.proactive ? "Check-in · \(msg.mode ?? "Subcore")" : (msg.mode ?? "Subcore"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
+                if let md = try? AttributedString(
+                    markdown: msg.content,
+                    options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                ) {
+                    Text(md)
+                        .font(.system(size: 15.5))
+                        .lineSpacing(3)
+                        .foregroundStyle(Color(hex: 0xDCDCE2))
+                        .textSelection(.enabled)
+                } else {
+                    Text(msg.content)
+                        .font(.system(size: 15.5))
+                        .lineSpacing(3)
+                        .foregroundStyle(Color(hex: 0xDCDCE2))
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var composerBar: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 10) {
+                Menu {
+                    Button("/note Log episodic context") {
+                        draft = "/note "
+                        composerFocused = true
+                    }
+                    Button("/sync Sync COROS now") {
+                        Task { await hub.syncCorosNow() }
+                    }
+                    Button("/dream Run sleep consolidation") {
+                        Task { await hub.triggerDreamCycle() }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(SubcoreTheme.elevated, in: Circle())
+                }
+
+                TextField("Ask anything or /note…", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(.system(size: 15))
+                    .foregroundStyle(SubcoreTheme.fg)
+                    .focused($composerFocused)
+                    .submitLabel(.send)
+                    .onSubmit(submit)
+
+                Button(action: submit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending
+                                ? SubcoreTheme.elevated
+                                : SubcoreTheme.accent,
+                            in: Circle()
+                        )
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(SubcoreTheme.hairline, lineWidth: 1)
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(SubcoreTheme.canvas)
+    }
+
+    private func submit() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        draft = ""
+        Task { await hub.sendChatOrCommand(text) }
+    }
+}

@@ -1,0 +1,73 @@
+import SwiftUI
+
+@main
+struct SubcoreApp: App {
+    @StateObject private var hub = HubClient()
+
+    var body: some Scene {
+        WindowGroup {
+            RootTabView()
+                .environmentObject(hub)
+                .preferredColorScheme(.dark)
+                .tint(SubcoreTheme.accent)
+        }
+    }
+}
+
+struct RootTabView: View {
+    @EnvironmentObject var hub: HubClient
+    @State private var selectedTab = 0
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            TabView(selection: $selectedTab) {
+                ChatView(onOpenSettings: { selectedTab = 3 })
+                    .tabItem {
+                        Label("Chat", systemImage: "bubble.left.and.bubble.right.fill")
+                    }
+                    .tag(0)
+
+                VibeView()
+                    .tabItem {
+                        Label("Vibe", systemImage: "waveform.path.ecg")
+                    }
+                    .tag(1)
+
+                ActuatorsView()
+                    .tabItem {
+                        Label("Edge", systemImage: "bolt.circle.fill")
+                    }
+                    .tag(2)
+
+                SettingsView()
+                    .tabItem {
+                        Label("Hub", systemImage: "slider.horizontal.3")
+                    }
+                    .tag(3)
+            }
+
+            if let banner = hub.statusBanner {
+                Text(banner)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SubcoreTheme.fg)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(SubcoreTheme.elevated, in: Capsule())
+                    .overlay(Capsule().stroke(SubcoreTheme.accent.opacity(0.45), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.25), value: hub.statusBanner)
+        .task {
+            await hub.refreshAll()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                if hub.isConfigured {
+                    await hub.refreshSnapshot()
+                }
+            }
+        }
+    }
+}

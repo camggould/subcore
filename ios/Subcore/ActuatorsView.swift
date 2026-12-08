@@ -1,0 +1,194 @@
+import SwiftUI
+
+struct ActuatorsView: View {
+    @EnvironmentObject var hub: HubClient
+    @State private var moodNote = ""
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    iosSignalsSection
+                    motorCortexSection
+                    recentActionsSection
+                }
+                .padding(16)
+            }
+            .background(SubcoreTheme.canvas.ignoresSafeArea())
+            .navigationTitle("Phone & Actuators")
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable {
+                await hub.refreshActuators()
+                await hub.refreshSnapshot()
+            }
+        }
+    }
+
+    private var iosSignalsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Send iPhone Signal to Thalamus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SubcoreTheme.faint)
+                .textCase(.uppercase)
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                actionTile("Arriving Home", "8m ETA · arrival reflex", "car.fill", Color(hex: 0x3B76FF)) {
+                    await hub.sendIosSignal(IosSignalPayload(
+                        eventType: "arriving_home",
+                        locationContext: "commuting",
+                        etaHomeMin: 8,
+                        carplayConnected: true
+                    ))
+                }
+
+                actionTile("Arrived Home", "Transition to home", "house.fill", Color(hex: 0x5EEAD4)) {
+                    await hub.sendIosSignal(IosSignalPayload(
+                        eventType: "arrived_home",
+                        locationContext: "home",
+                        etaHomeMin: 0
+                    ))
+                }
+
+                actionTile("Bedtime Charging", "Wind-down lights", "moon.stars.fill", Color(hex: 0x8B88F8)) {
+                    await hub.sendIosSignal(IosSignalPayload(
+                        eventType: "charging_night",
+                        locationContext: "home",
+                        isCharging: true
+                    ))
+                }
+
+                actionTile("Travel Lock", "Auto-freeze baselines", "airplane", Color(hex: 0xD99B52)) {
+                    await hub.sendIosSignal(IosSignalPayload(
+                        eventType: "state_ping",
+                        locationContext: "travel"
+                    ))
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Quick mood or context ping…", text: $moodNote)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                Button("Send") {
+                    let note = moodNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !note.isEmpty else { return }
+                    moodNote = ""
+                    Task {
+                        await hub.sendIosSignal(IosSignalPayload(eventType: "manual_mood", moodNote: note))
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(SubcoreTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    private var motorCortexSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Motor Cortex Controls")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SubcoreTheme.faint)
+                .textCase(.uppercase)
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                actionTile("Warm Lights", "Tier 0 · WiZ 2700K", "lightbulb.fill", Color(hex: 0xD99B52)) {
+                    await hub.triggerWizScene(brightness: 120, colortemp: 2700)
+                }
+
+                actionTile("DND On", "Tier 1 · iCloud Focus", "moon.fill", Color(hex: 0x8B88F8)) {
+                    await hub.triggerFocusMode(enabled: true)
+                }
+
+                actionTile("DND Off", "Tier 1 · Clear Focus", "sun.max.fill", Color(hex: 0xCBD5E1)) {
+                    await hub.triggerFocusMode(enabled: false)
+                }
+
+                actionTile("Test Push", "Tier 1 · ntfy alert", "bell.badge.fill", Color(hex: 0x3B76FF)) {
+                    await hub.sendTestPush()
+                }
+            }
+        }
+    }
+
+    private var recentActionsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Motor Cortex Audit Log")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SubcoreTheme.faint)
+                .textCase(.uppercase)
+
+            if hub.actuatorActions.isEmpty {
+                Text("No actuator actions logged yet.")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                ForEach(hub.actuatorActions, id: \.stableId) { act in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(act.actuator.replacingOccurrences(of: "_", with: " "))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.fg)
+                            Spacer()
+                            Text("\(act.tierBadge) · \(act.status)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        Text(act.summary)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                    .padding(12)
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                }
+            }
+        }
+    }
+
+    private func actionTile(
+        _ title: String,
+        _ subtitle: String,
+        _ icon: String,
+        _ color: Color,
+        action: @escaping () async -> Void
+    ) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Task { await action() }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(13)
+            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        }
+    }
+}

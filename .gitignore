@@ -32,6 +32,13 @@ target/
 src-tauri/target/
 src-tauri/gen/
 
+# Xcode / iOS build artifacts
+ios/build/
+*.xcarchive
+*.ipa
+xcuserdata/
+DerivedData/
+
 # macOS / Editor
 .DS_Store
 .vscode/

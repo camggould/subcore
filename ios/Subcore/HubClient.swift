@@ -1,0 +1,376 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class HubClient: ObservableObject {
+    private static let urlKey = "subcore.hubBaseURL"
+    private static let tokenAccount = "ios_ingest_token"
+
+    @Published var hubBaseURL: String {
+        didSet {
+            UserDefaults.standard.set(hubBaseURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.urlKey)
+        }
+    }
+
+    @Published var iosIngestToken: String {
+        didSet {
+            KeychainHelper.save(iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines), account: Self.tokenAccount)
+        }
+    }
+
+    @Published var snapshot: LiveSnapshot?
+    @Published var checkins: [ScheduledCheckin] = []
+    @Published var actuatorActions: [ActuatorActionLog] = []
+    @Published var isConnected: Bool = false
+    @Published var isSyncing: Bool = false
+    @Published var isSending: Bool = false
+    @Published var lastError: String?
+    @Published var statusBanner: String?
+
+    private let session: URLSession
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: Self.urlKey) ?? ""
+        self.hubBaseURL = saved
+        self.iosIngestToken = KeychainHelper.load(account: Self.tokenAccount)
+
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 75
+        cfg.timeoutIntervalForResource = 90
+        self.session = URLSession(configuration: cfg)
+    }
+
+    var isConfigured: Bool {
+        normalizedBaseURL != nil
+    }
+
+    var normalizedBaseURL: URL? {
+        var raw = hubBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+            raw = "https://" + raw
+        }
+        while raw.hasSuffix("/") {
+            raw.removeLast()
+        }
+        return URL(string: raw)
+    }
+
+    private func endpoint(_ path: String) throws -> URL {
+        guard let base = normalizedBaseURL,
+              let url = URL(string: base.absoluteString + path)
+        else {
+            throw HubError.notConfigured
+        }
+        return url
+    }
+
+    private func decodeError(_ data: Data, status: Int) -> String {
+        if let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "HTTP \(status): \(text)"
+        }
+        return "HTTP \(status)"
+    }
+
+    func refreshAll() async {
+        guard isConfigured else {
+            isConnected = false
+            return
+        }
+        await refreshSnapshot()
+        await refreshCheckins()
+        await refreshActuators()
+    }
+
+    func refreshSnapshot() async {
+        do {
+            let url = try endpoint("/api/snapshot")
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
+            self.snapshot = decoded
+            self.actuatorActions = decoded.recentActions
+            self.isConnected = true
+            self.lastError = nil
+        } catch {
+            self.isConnected = false
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func syncCorosNow() async {
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            var req = URLRequest(url: try endpoint("/api/sync"))
+            req.httpMethod = "POST"
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
+            self.snapshot = decoded
+            self.isConnected = true
+            self.lastError = nil
+            flashStatus("COROS synced")
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func sendChatOrCommand(_ rawText: String) async {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isSending else { return }
+
+        if trimmed == "/sync" {
+            await syncCorosNow()
+            return
+        }
+        if trimmed == "/dream" {
+            await triggerDreamCycle()
+            return
+        }
+        if trimmed.hasPrefix("/note ") {
+            let note = String(trimmed.dropFirst(6))
+            await logNote(note)
+            return
+        }
+
+        isSending = true
+        defer { isSending = false }
+        do {
+            var req = URLRequest(url: try endpoint("/api/message"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode(["text": trimmed])
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            _ = try JSONDecoder().decode(ChatReply.self, from: data)
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func logNote(_ note: String) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/note"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode(["note": note])
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            flashStatus("Episodic note logged")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func triggerDreamCycle() async {
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            var req = URLRequest(url: try endpoint("/api/dream"))
+            req.httpMethod = "POST"
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let summary = try JSONDecoder().decode(SleepCycleSummary.self, from: data)
+            flashStatus("Dream saved (\(summary.eventsProcessed) events)")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func togglePlasticity() async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/plasticity"))
+            req.httpMethod = "POST"
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw HubError.server("Failed to toggle plasticity")
+            }
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func sendIosSignal(_ payload: IosSignalPayload) async {
+        do {
+            let enriched = IosTelemetryBridge.enrich(payload)
+            var req = URLRequest(url: try endpoint("/api/ingest/ios"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tok.isEmpty {
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+            req.httpBody = try JSONEncoder().encode(enriched)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let res = try JSONDecoder().decode(IosIngestResponse.self, from: data)
+            let fired = res.triggeredActions.count
+            if res.plasticityAutoLocked {
+                flashStatus("Travel lock enabled")
+            } else if fired > 0 {
+                flashStatus("Sent · \(fired) reflex action\(fired == 1 ? "" : "s") fired")
+            } else {
+                flashStatus("iOS signal fused into Thalamus")
+            }
+            await refreshSnapshot()
+            await refreshActuators()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func triggerFocusMode(enabled: Bool) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/actuators/focus"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = ["enabled": enabled, "reason": "Subcore iOS app"]
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
+            flashStatus("Focus (\(log.status))")
+            await refreshActuators()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func sendTestPush() async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/actuators/push"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode([
+                "title": "Subcore iOS Connected",
+                "body": "Your Mac Hub can reach your iPhone proactively.",
+            ])
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
+            flashStatus("Push (\(log.status))")
+            await refreshActuators()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func triggerWizScene(brightness: Int, colortemp: Int) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/actuators/wiz"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = [
+                "brightness": brightness,
+                "colortemp": colortemp,
+                "reason": "Subcore iOS app",
+            ]
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
+            flashStatus("WiZ \(colortemp)K (\(log.status))")
+            await refreshActuators()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func refreshCheckins() async {
+        do {
+            let (data, resp) = try await session.data(from: try endpoint("/api/checkins"))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            self.checkins = try JSONDecoder().decode([ScheduledCheckin].self, from: data)
+        } catch {}
+    }
+
+    func upsertCheckin(_ item: ScheduledCheckin) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/checkins"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode(item)
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            await refreshCheckins()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func deleteCheckin(id: Int) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/checkins/\(id)"))
+            req.httpMethod = "DELETE"
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            await refreshCheckins()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func refreshActuators() async {
+        do {
+            let (data, resp) = try await session.data(from: try endpoint("/api/actuators"))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            self.actuatorActions = try JSONDecoder().decode([ActuatorActionLog].self, from: data)
+        } catch {}
+    }
+
+    func flashStatus(_ message: String) {
+        statusBanner = message
+        Task {
+            try? await Task.sleep(for: .seconds(2.8))
+            if statusBanner == message {
+                statusBanner = nil
+            }
+        }
+    }
+}
+
+enum HubError: LocalizedError {
+    case notConfigured
+    case server(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "Set your Mac Hub Tailscale URL in Settings to connect."
+        case .server(let msg):
+            return msg
+        }
+    }
+}
