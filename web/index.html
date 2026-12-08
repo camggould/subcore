@@ -538,6 +538,18 @@
           </p>
         </div>
 
+        <div class="rounded-xl bg-[#16161c] border border-white/[0.06] p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-[#f0f0f2]">Totem Smart Home</span>
+            <div class="flex items-center gap-2">
+              <span id="totemBadge" class="text-[10.5px] font-mono text-[#7a7a85] bg-white/[0.04] px-2 py-0.5 rounded">checking…</span>
+              <button id="btnTotemRefresh" type="button" class="text-[10.5px] text-[#9ebcff] hover:underline cursor-pointer">Refresh</button>
+            </div>
+          </div>
+          <div id="totemDevicesList" class="grid grid-cols-2 gap-1.5 text-[11.5px]"></div>
+          <div id="totemScenesList" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
         <div class="space-y-2">
           <div class="text-[11.5px] font-medium text-[#8a8a94]">Quick Actuator Tests</div>
           <div class="grid grid-cols-2 gap-2">
@@ -704,6 +716,26 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ topic: args.topic || null }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "get_totem_status") {
+        const r = await fetch("/api/actuators/totem");
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      if (cmd === "trigger_totem_action") {
+        const r = await fetch("/api/actuators/totem", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: args.action,
+            target: args.target,
+            setting: args.setting || null,
+            value: args.value || null,
+            reason: args.reason || null,
+          }),
         });
         if (!r.ok) throw new Error(await r.text());
         return r.json();
@@ -1296,6 +1328,27 @@
       if (!text) return;
       textInput.value = "";
 
+      if (text === "/home") {
+        fitPrompt();
+        try {
+          const t = await invoke("get_totem_status");
+          if (!t.running) {
+            appendMessage("assistant", `Totem hub is not reachable (${t.detail}). Start \`totemd\` on your Mac.`, "Home");
+          } else {
+            const devLines = (t.devices || []).map((d) => `- **${d.room ? `${d.room}/` : ""}${d.name}** — ${d.state}`).join("\n");
+            const sceneBit = (t.scenes || []).length ? `\n\nScenes: ${t.scenes.join(", ")}` : "";
+            appendMessage(
+              "assistant",
+              `Totem hub online at \`${t.hub_url}\` (${t.device_count} devices, ${t.room_count} rooms).\n\n${devLines || "_No devices added yet._"}${sceneBit}`,
+              "Home"
+            );
+          }
+        } catch (err) {
+          appendMessage("assistant", `Totem status check failed: ${err}`, "Home");
+        }
+        return;
+      }
+
       if (text === "/explore" || text.startsWith("/explore ")) {
         fitPrompt();
         const topic = text.slice("/explore".length).trim() || null;
@@ -1473,6 +1526,78 @@
     const modalActionsList = document.getElementById("modalActionsList");
     const actuatorTestStatus = document.getElementById("actuatorTestStatus");
 
+    async function loadTotemStatus() {
+      const badge = document.getElementById("totemBadge");
+      const devList = document.getElementById("totemDevicesList");
+      const scnList = document.getElementById("totemScenesList");
+      if (!badge || !devList || !scnList) return;
+      try {
+        const t = await invoke("get_totem_status");
+        if (t.running) {
+          badge.textContent = `${t.device_count} devices · online`;
+          badge.className = "text-[10.5px] font-mono text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded";
+        } else {
+          badge.textContent = t.installed ? "hub offline" : "not installed";
+          badge.className = "text-[10.5px] font-mono text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded";
+        }
+        devList.innerHTML = "";
+        for (const d of (t.devices || []).slice(0, 8)) {
+          const targetName = d.room ? `${d.room}/${d.name}` : d.name;
+          const isOn = String(d.state || "").toLowerCase().startsWith("on");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "px-2.5 py-2 rounded-lg bg-[#111116] hover:bg-[#1b1b24] border border-white/[0.07] text-left cursor-pointer";
+          btn.innerHTML = `<div class="font-medium text-[#e4e4e7] truncate">${escapeHtml(d.name)}</div><div class="text-[10px] text-[#7a7a85] truncate">${escapeHtml(d.room ? `${d.room} · ${d.state}` : d.state)}</div>`;
+          btn.addEventListener("click", async () => {
+            try {
+              const res = await invoke("trigger_totem_action", {
+                action: isOn ? "off" : "on",
+                target: targetName,
+                reason: "Settings device tap",
+              });
+              showActuatorNote(`${res.summary} (${res.status})`);
+              loadTotemStatus();
+              loadModalActions();
+            } catch (err) {
+              showActuatorNote(`Totem failed: ${err}`);
+            }
+          });
+          devList.appendChild(btn);
+        }
+        if (!(t.devices || []).length) {
+          devList.innerHTML = `<div class="col-span-2 text-[11px] text-[#6e6e77]">${escapeHtml(t.detail)}</div>`;
+        }
+        scnList.innerHTML = "";
+        for (const s of (t.scenes || []).slice(0, 6)) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "px-2.5 py-1 rounded-md bg-[#1a1a24] hover:bg-[#232333] border border-white/[0.08] text-[11px] text-[#c7d7ff] cursor-pointer";
+          chip.textContent = `Scene: ${s}`;
+          chip.addEventListener("click", async () => {
+            try {
+              const res = await invoke("trigger_totem_action", {
+                action: "scene",
+                target: s,
+                reason: "Settings scene tap",
+              });
+              showActuatorNote(`${res.summary} (${res.status})`);
+              loadTotemStatus();
+              loadModalActions();
+            } catch (err) {
+              showActuatorNote(`Totem scene failed: ${err}`);
+            }
+          });
+          scnList.appendChild(chip);
+        }
+      } catch (err) {
+        badge.textContent = "error";
+        devList.innerHTML = `<div class="col-span-2 text-[11px] text-rose-400">${escapeHtml(String(err))}</div>`;
+      }
+    }
+
+    const btnTotemRefresh = document.getElementById("btnTotemRefresh");
+    if (btnTotemRefresh) btnTotemRefresh.addEventListener("click", loadTotemStatus);
+
     async function loadModalActions() {
       try {
         const acts = await invoke("list_actuator_actions");
@@ -1501,7 +1626,10 @@
       tabActuatorsBtn.className = !isCheckins
         ? "px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1c1c24] text-[#f0f0f2] border border-white/[0.08] cursor-pointer"
         : "px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] border border-transparent cursor-pointer";
-      if (!isCheckins) loadModalActions();
+      if (!isCheckins) {
+        loadModalActions();
+        loadTotemStatus();
+      }
     }
 
     tabCheckinsBtn.addEventListener("click", () => setSettingsTab("checkins"));

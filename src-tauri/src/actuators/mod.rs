@@ -1,5 +1,6 @@
 pub mod focus_shortcut;
 pub mod push_ntfy;
+pub mod totem;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,7 @@ use serde_json::json;
 
 use crate::actuators::focus_shortcut::trigger_focus_shortcut;
 use crate::actuators::push_ntfy::send_ntfy_push;
+use crate::actuators::totem::{execute_totem_action, is_sensitive_totem_action};
 use crate::config::Settings;
 use crate::db::EpisodicDb;
 use crate::schemas::{ActuatorActionLog, IosSignalPayload, StateVector, ThalamusSnapshot};
@@ -51,6 +53,14 @@ pub enum ActuatorRequest {
         tags: Vec<String>,
         reason: String,
     },
+    /// Anomaly Totem smart-home action (on/off/toggle/set/scene/routine); security actions stage as Tier 2.
+    TotemAction {
+        action: String,
+        target: String,
+        setting: Option<String>,
+        value: Option<String>,
+        reason: String,
+    },
     /// High-stakes proposal (e.g. budget-checked DoorDash order) — always staged safely.
     StagedProposal {
         category: String,
@@ -65,6 +75,13 @@ impl ActuatorRequest {
     pub fn trust_tier(&self) -> TrustTier {
         match self {
             ActuatorRequest::WizScene { .. } => TrustTier::Tier0SilentReflex,
+            ActuatorRequest::TotemAction { action, .. } => {
+                if is_sensitive_totem_action(action) {
+                    TrustTier::Tier2FinancialCommit
+                } else {
+                    TrustTier::Tier0SilentReflex
+                }
+            }
             ActuatorRequest::FocusMode { .. } | ActuatorRequest::PushNotify { .. } => {
                 TrustTier::Tier1PersonalDevice
             }
@@ -174,6 +191,45 @@ impl MotorCortex {
                     reversible: false,
                 }
             }
+            ActuatorRequest::TotemAction {
+                action,
+                target,
+                setting,
+                value,
+                reason,
+            } => {
+                let res = execute_totem_action(
+                    settings,
+                    &action,
+                    &target,
+                    setting.as_deref(),
+                    value.as_deref(),
+                )
+                .await;
+                let detail_part = match (setting.as_deref(), value.as_deref()) {
+                    (Some(s), Some(v)) => format!(" {s}={v}"),
+                    _ => String::new(),
+                };
+                ActuatorActionLog {
+                    id: None,
+                    timestamp: now,
+                    actuator: "totem_home".to_string(),
+                    tier: tier.as_str().to_string(),
+                    summary: format!("Totem {action} \"{target}\"{detail_part} ({reason})"),
+                    status: res.status,
+                    payload_json: json!({
+                        "action": action,
+                        "target": target,
+                        "setting": setting,
+                        "value": value,
+                        "detail": res.detail,
+                        "raw": res.raw_json,
+                        "reason": reason,
+                    })
+                    .to_string(),
+                    reversible: true,
+                }
+            }
             ActuatorRequest::StagedProposal {
                 category,
                 title,
@@ -248,6 +304,23 @@ impl MotorCortex {
             } else {
                 format!("{} arrival reflex", thalamus.solar_phase)
             };
+
+            // Tier 0: Anomaly Totem arrival scene (if configured)
+            if let Some(scene) = settings.totem_arrival_scene.as_deref() {
+                let totem_log = Self::execute(
+                    ActuatorRequest::TotemAction {
+                        action: "scene".to_string(),
+                        target: scene.to_string(),
+                        setting: None,
+                        value: None,
+                        reason: reason.clone(),
+                    },
+                    settings,
+                    db,
+                )
+                .await;
+                fired.push(totem_log);
+            }
 
             // Tier 0: Warm WiZ arrival lights (0 tokens)
             if settings.mock_hardware || !settings.wiz_bulb_ips.is_empty() {

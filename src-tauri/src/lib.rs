@@ -17,6 +17,7 @@ use tauri::{Emitter, State};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
@@ -112,6 +113,89 @@ fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
         }
     }
     cleaned
+}
+
+fn mentions_smart_home(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "light", "lights", "lamp", "bulb", "dim", "bright", "scene", "totem", "thermostat",
+        "temp", "fan", "blind", "shade", "speaker", "sonos", "tv", "apple tv", "room",
+        "turn on", "turn off", "switch on", "switch off", "smart home", "living room",
+        "bedroom", "office", "kitchen",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+async fn extract_and_apply_totem_actions(
+    reply: &str,
+    settings: &Settings,
+    db: &EpisodicDb,
+) -> String {
+    let mut current = reply.to_string();
+    let mut notes: Vec<String> = Vec::new();
+    let open_prefix = "<totem_action";
+
+    // Parse up to 4 self-closing <totem_action ... /> tags per reply
+    for _ in 0..4 {
+        let Some(start) = current.find(open_prefix) else {
+            break;
+        };
+        let Some(rel_end) = current[start..].find("/>") else {
+            break;
+        };
+        let tag_end = start + rel_end + 2;
+        let tag = current[start..tag_end].to_string();
+
+        let extract_attr = |attr: &str| -> Option<String> {
+            let needle = format!("{attr}=\"");
+            let i = tag.find(&needle)? + needle.len();
+            let j = tag[i..].find('"')?;
+            let v = tag[i..i + j].trim();
+            if v.is_empty() {
+                None
+            } else {
+                Some(v.to_string())
+            }
+        };
+
+        let action = extract_attr("action").unwrap_or_default();
+        let target = extract_attr("target").unwrap_or_default();
+        let setting = extract_attr("setting");
+        let value = extract_attr("value");
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[tag_end..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !action.is_empty() && !target.is_empty() {
+            let log = MotorCortex::execute(
+                ActuatorRequest::TotemAction {
+                    action,
+                    target,
+                    setting,
+                    value,
+                    reason: "chat command".to_string(),
+                },
+                settings,
+                db,
+            )
+            .await;
+            notes.push(format!("_{} ({})_", log.summary, log.status));
+        }
+    }
+
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
+    }
+    current
 }
 
 pub struct AppState {
@@ -1145,7 +1229,7 @@ impl AppState {
             mem_start.elapsed().as_micros() as u64,
         );
 
-        let prompt = build_modulated_prompt(
+        let mut prompt = build_modulated_prompt(
             user_text,
             &state,
             &policy,
@@ -1160,6 +1244,41 @@ impl AppState {
             &recent_messages,
             self.settings.mock_hardware,
         );
+
+        // Inject live Anomaly Totem smart-home inventory only when the user mentions home devices/scenes
+        if mentions_smart_home(user_text) {
+            let totem_snap = read_totem_snapshot(&self.settings).await;
+            if totem_snap.running {
+                let devs = if totem_snap.devices.is_empty() {
+                    "(no devices added to Totem yet)".to_string()
+                } else {
+                    totem_snap
+                        .devices
+                        .iter()
+                        .take(24)
+                        .map(|d| match &d.room {
+                            Some(r) => format!("  - {r}/{} [{}]", d.name, d.state),
+                            None => format!("  - {} [{}]", d.name, d.state),
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let scns = if totem_snap.scenes.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    totem_snap.scenes.join(", ")
+                };
+                prompt.push_str(&format!(
+                    "\n\n=== SMART HOME (ANOMALY TOTEM HUB @ {}) ===\n\
+                     Devices:\n{}\n\
+                     Scenes: {}\n\
+                     To control a safe device/scene, emit a self-closing tag in your reply:\n\
+                     <totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"brightness|color-temp|volume|temperature|mode\" value=\"...\" />\n\
+                     Never claim you changed a device unless you emit the tag (locks/alarms are automatically held for approval).",
+                    totem_snap.hub_url, devs, scns
+                ));
+            }
+        }
 
         let routed_tier = {
             let lc = self.locus_coeruleus.lock().await;
@@ -1213,7 +1332,9 @@ impl AppState {
             }
         };
 
-        let reply_text = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
+        let after_checkin = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
+        let reply_text =
+            extract_and_apply_totem_actions(&after_checkin, &self.settings, &self.db).await;
 
         let _ = self
             .db
@@ -1453,6 +1574,34 @@ async fn get_social_rhythm(
 }
 
 #[tauri::command]
+async fn get_totem_status(app_state: State<'_, Arc<AppState>>) -> Result<TotemHubSnapshot, String> {
+    Ok(read_totem_snapshot(&app_state.settings).await)
+}
+
+#[tauri::command]
+async fn trigger_totem_action(
+    action: String,
+    target: String,
+    setting: Option<String>,
+    value: Option<String>,
+    reason: Option<String>,
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ActuatorActionLog, String> {
+    Ok(MotorCortex::execute(
+        ActuatorRequest::TotemAction {
+            action,
+            target,
+            setting,
+            value,
+            reason: reason.unwrap_or_else(|| "manual trigger".to_string()),
+        },
+        &app_state.settings,
+        &app_state.db,
+    )
+    .await)
+}
+
+#[tauri::command]
 async fn trigger_sleep_cycle(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<SleepCycleSummary, String> {
@@ -1630,6 +1779,8 @@ pub fn run() {
             get_curiosity,
             trigger_curiosity_forage,
             get_social_rhythm,
+            get_totem_status,
+            trigger_totem_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Subcore desktop app");

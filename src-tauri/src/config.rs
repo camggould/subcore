@@ -28,6 +28,11 @@ pub struct Settings {
     pub home_arrival_wiz_temp: i64,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    // Anomaly Totem Smart Home Hub (local Rust CLI + daemon)
+    pub totem_bin: String,
+    pub totem_url: Option<String>,
+    pub totem_token: Option<String>,
+    pub totem_arrival_scene: Option<String>,
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -126,6 +131,11 @@ impl Settings {
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| (-180.0..=180.0).contains(v));
 
+        let totem_bin = non_empty_env("TOTEM_BIN").unwrap_or_else(|| "totem".to_string());
+        let totem_url = non_empty_env("TOTEM_URL");
+        let totem_token = non_empty_env("TOTEM_TOKEN");
+        let totem_arrival_scene = non_empty_env("TOTEM_ARRIVAL_SCENE");
+
         Self {
             mock_hardware,
             db_path,
@@ -151,6 +161,10 @@ impl Settings {
             home_arrival_wiz_temp,
             latitude,
             longitude,
+            totem_bin,
+            totem_url,
+            totem_token,
+            totem_arrival_scene,
         }
     }
 }

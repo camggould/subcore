@@ -43,6 +43,10 @@ fn temp_test_settings(name: &str, ios_token: Option<&str>) -> (Settings, PathBuf
         home_arrival_wiz_temp: 2700,
         latitude: Some(30.2672),
         longitude: Some(-97.7431),
+        totem_bin: "totem".to_string(),
+        totem_url: None,
+        totem_token: None,
+        totem_arrival_scene: None,
     };
     (settings, dir)
 }

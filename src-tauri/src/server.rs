@@ -9,6 +9,7 @@ use serde::Deserialize;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
@@ -69,6 +70,15 @@ struct ForagePayload {
 struct WizPayload {
     brightness: i64,
     colortemp: i64,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TotemActionPayload {
+    action: String,
+    target: String,
+    setting: Option<String>,
+    value: Option<String>,
     reason: Option<String>,
 }
 
@@ -268,6 +278,29 @@ async fn api_actuator_wiz(
     Json(log)
 }
 
+async fn api_actuator_totem_status(State(state): State<Arc<AppState>>) -> Json<TotemHubSnapshot> {
+    Json(read_totem_snapshot(&state.settings).await)
+}
+
+async fn api_actuator_totem_exec(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TotemActionPayload>,
+) -> Json<ActuatorActionLog> {
+    let log = MotorCortex::execute(
+        ActuatorRequest::TotemAction {
+            action: body.action,
+            target: body.target,
+            setting: body.setting,
+            value: body.value,
+            reason: body.reason.unwrap_or_else(|| "API trigger".to_string()),
+        },
+        &state.settings,
+        &state.db,
+    )
+    .await;
+    Json(log)
+}
+
 async fn api_energy(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<EnergySummary>, (StatusCode, String)> {
@@ -371,6 +404,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))
         .route("/api/actuators/wiz", post(api_actuator_wiz))
+        .route(
+            "/api/actuators/totem",
+            get(api_actuator_totem_status).post(api_actuator_totem_exec),
+        )
         .route("/api/energy", get(api_energy))
         .route("/api/memory/search", get(api_memory_search))
         .route("/api/memory/topics", get(api_memory_topics))

@@ -211,6 +211,10 @@ mod tests {
             home_arrival_wiz_temp: 2700,
             latitude: None,
             longitude: None,
+            totem_bin: "totem".to_string(),
+            totem_url: None,
+            totem_token: None,
+            totem_arrival_scene: None,
         };
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);

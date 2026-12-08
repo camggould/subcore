@@ -41,6 +41,10 @@ fn temp_settings(name: &str) -> (Settings, PathBuf) {
         home_arrival_wiz_temp: 2700,
         latitude: Some(30.2672),
         longitude: Some(-97.7431),
+        totem_bin: "totem".to_string(),
+        totem_url: None,
+        totem_token: None,
+        totem_arrival_scene: None,
     };
     (settings, dir)
 }
@@ -238,6 +242,30 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
         .await
         .unwrap();
     assert_eq!(sr_snap["hourly_curve"].as_array().unwrap().len(), 24);
+
+    // /api/actuators/totem exposes simulated Totem hub & enforces Tier 2 staging on locks
+    let totem_snap: serde_json::Value = client
+        .get(format!("{base}/api/actuators/totem"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(totem_snap["running"], true);
+    assert_eq!(totem_snap["devices"].as_array().unwrap().len(), 2);
+
+    let totem_staged: serde_json::Value = client
+        .post(format!("{base}/api/actuators/totem"))
+        .json(&serde_json::json!({ "action": "unlock", "target": "Front Door" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(totem_staged["status"], "staged_pending_approval");
+    assert_eq!(totem_staged["tier"], "tier2_staged");
 
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
