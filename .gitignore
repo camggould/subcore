@@ -1,0 +1,33 @@
+# Environment & secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local runtime state & model artifacts
+data/
+logs/
+*.db
+*.db-shm
+*.db-wal
+*.pt
+*.safetensors
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# macOS / Editor
+.DS_Store
+.vscode/
+.idea/

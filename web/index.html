@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b0e14" />
+  <title>Subcortical Edge</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #141923;
+      --surface-2: #1c2433;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #eef2f8;
+      --muted: #8b97ad;
+      --accent: #5eead4;
+      --accent-2: #818cf8;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      background: radial-gradient(circle at top right, #162033 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      padding: env(safe-area-inset-top) 14px env(safe-area-inset-bottom) 14px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 4px 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      font-size: 1.05rem;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--muted);
+      box-shadow: 0 0 10px rgba(94, 234, 212, 0.2);
+      transition: background 0.25s ease;
+    }
+
+    .dot.live {
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(94, 234, 212, 0.75);
+    }
+
+    .pill {
+      font-size: 0.75rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .pill.locked {
+      color: var(--warn);
+      border-color: rgba(251, 191, 36, 0.35);
+    }
+
+    .video-card {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      max-height: 36dvh;
+      background: #06080c;
+      border-radius: var(--radius);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: block;
+    }
+
+    .video-overlay {
+      position: absolute;
+      inset: auto 10px 10px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .overlay-tag {
+      font-size: 0.72rem;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(11, 14, 20, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .badge {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 8px 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .badge-label {
+      font-size: 0.66rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .badge-val {
+      font-size: 1rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar {
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar > span {
+      display: block;
+      height: 100%;
+      width: 50%;
+      background: linear-gradient(90deg, var(--accent-2), var(--accent));
+      transition: width 0.35s ease;
+    }
+
+    .chat-box {
+      flex: 1;
+      min-height: 140px;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .msg {
+      max-width: 88%;
+      padding: 9px 12px;
+      border-radius: 14px;
+      font-size: 0.92rem;
+      line-height: 1.4;
+      word-wrap: break-word;
+    }
+
+    .msg.agent {
+      align-self: flex-start;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #ffffff;
+    }
+
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-bottom: 8px;
+    }
+
+    .action-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-size: 0.95rem;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: rgba(94, 234, 212, 0.5);
+    }
+
+    button {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.88rem;
+      padding: 11px 13px;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      background: linear-gradient(135deg, #14b8a6, #6366f1);
+      border-color: transparent;
+      color: #061018;
+    }
+
+    button.recording {
+      background: rgba(248, 113, 113, 0.2);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    canvas {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="connDot" class="dot"></span>
+      <span>Subcortical Edge</span>
+    </div>
+    <span id="plasticityPill" class="pill">Plasticity: --</span>
+  </header>
+
+  <section class="video-card">
+    <video id="cameraPreview" playsinline autoplay muted></video>
+    <canvas id="frameCanvas" width="480" height="360"></canvas>
+    <div class="video-overlay">
+      <span id="connLabel" class="overlay-tag">Disconnected</span>
+      <span id="frameLabel" class="overlay-tag">0 FPS</span>
+    </div>
+  </section>
+
+  <section class="state-grid" aria-label="Live StateVector">
+    <div class="badge">
+      <span class="badge-label">Familiarity</span>
+      <span id="valFamiliarity" class="badge-val">--</span>
+      <div class="bar"><span id="barFamiliarity"></span></div>
+    </div>
+    <div class="badge">
+      <span class="badge-label">Energy</span>
+      <span id="valEnergy" class="badge-val">--</span>
+      <div class="bar"><span id="barEnergy"></span></div>
+    </div>
+    <div class="badge">
+      <span class="badge-label">Surprise</span>
+      <span id="valSurprise" class="badge-val">--</span>
+      <div class="bar"><span id="barSurprise"></span></div>
+    </div>
+    <div class="badge">
+      <span class="badge-label">Friction</span>
+      <span id="valFriction" class="badge-val">--</span>
+      <div class="bar"><span id="barFriction"></span></div>
+    </div>
+  </section>
+
+  <main id="chatBox" class="chat-box">
+    <div class="msg agent">
+      Tap <strong>Start Session</strong> to enable camera + mic over Tailscale HTTPS and stream 1 FPS frames to your Mac.
+    </div>
+  </main>
+
+  <section class="controls">
+    <div class="action-row">
+      <button id="startBtn" class="primary" type="button">Start Session</button>
+      <button id="pttBtn" type="button">Hold to Talk</button>
+      <button id="ttsBtn" type="button" title="Toggle spoken replies">TTS: On</button>
+    </div>
+    <form id="textForm" class="input-row">
+      <input id="textInput" type="text" placeholder="Message your companion..." autocomplete="off" />
+      <button type="submit" class="primary">Send</button>
+    </form>
+  </section>
+
+  <script>
+    (() => {
+      const video = document.getElementById("cameraPreview");
+      const canvas = document.getElementById("frameCanvas");
+      const ctx = canvas.getContext("2d");
+      const chatBox = document.getElementById("chatBox");
+      const connDot = document.getElementById("connDot");
+      const connLabel = document.getElementById("connLabel");
+      const frameLabel = document.getElementById("frameLabel");
+      const plasticityPill = document.getElementById("plasticityPill");
+      const startBtn = document.getElementById("startBtn");
+      const pttBtn = document.getElementById("pttBtn");
+      const ttsBtn = document.getElementById("ttsBtn");
+      const textForm = document.getElementById("textForm");
+      const textInput = document.getElementById("textInput");
+
+      let ws = null;
+      let mediaStream = null;
+      let frameTimer = null;
+      let mediaRecorder = null;
+      let audioChunks = [];
+      let activeAgentBubble = null;
+      let ttsEnabled = true;
+
+      function wsUrl() {
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        return `${proto}//${window.location.host}/ws/facetime`;
+      }
+
+      function appendMessage(role, text) {
+        const div = document.createElement("div");
+        div.className = `msg ${role}`;
+        div.textContent = text;
+        chatBox.appendChild(div);
+        chatBox.scrollTop = chatBox.scrollHeight;
+        return div;
+      }
+
+      function updateStateBadges(state) {
+        if (!state) return;
+        const map = [
+          ["Familiarity", state.familiarity],
+          ["Energy", state.energy],
+          ["Surprise", state.surprise],
+          ["Friction", state.friction],
+        ];
+        for (const [name, raw] of map) {
+          const val = Number(raw);
+          if (Number.isNaN(val)) continue;
+          document.getElementById(`val${name}`).textContent = val.toFixed(2);
+          document.getElementById(`bar${name}`).style.width = `${Math.round(val * 100)}%`;
+        }
+        const locked = Boolean(state.plasticity_locked);
+        plasticityPill.textContent = locked ? "Plasticity: Frozen" : "Plasticity: Open";
+        plasticityPill.classList.toggle("locked", locked);
+      }
+
+      function speak(text) {
+        if (!ttsEnabled || !("speechSynthesis" in window) || !text) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.rate = 1.02;
+          window.speechSynthesis.speak(utter);
+        } catch (_) {}
+      }
+
+      function connectWebSocket() {
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          return;
+        }
+        ws = new WebSocket(wsUrl());
+        ws.onopen = () => {
+          connDot.classList.add("live");
+          connLabel.textContent = window.location.protocol === "https:" ? "Live (WSS)" : "Live (WS)";
+        };
+        ws.onclose = () => {
+          connDot.classList.remove("live");
+          connLabel.textContent = "Disconnected";
+        };
+        ws.onerror = () => {
+          connLabel.textContent = "Socket Error";
+        };
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.state) updateStateBadges(msg.state);
+            if (msg.type === "frame_ack") {
+              frameLabel.textContent = `1 FPS (#${msg.frame_count})`;
+            } else if (msg.type === "reply_chunk") {
+              if (!activeAgentBubble) activeAgentBubble = appendMessage("agent", "");
+              activeAgentBubble.textContent += msg.delta;
+              chatBox.scrollTop = chatBox.scrollHeight;
+            } else if (msg.type === "reply_done") {
+              if (!activeAgentBubble) activeAgentBubble = appendMessage("agent", msg.text || "");
+              else activeAgentBubble.textContent = msg.text || activeAgentBubble.textContent;
+              activeAgentBubble = null;
+              speak(msg.text);
+            }
+          } catch (_) {}
+        };
+      }
+
+      function sendFrame() {
+        if (!ws || ws.readyState !== WebSocket.OPEN || !mediaStream || video.readyState < 2) {
+          return;
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+        ws.send(JSON.stringify({ type: "frame", data: dataUrl }));
+      }
+
+      async function startSession() {
+        connectWebSocket();
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user" },
+            audio: true,
+          });
+          video.srcObject = mediaStream;
+          await video.play();
+          if (frameTimer) clearInterval(frameTimer);
+          frameTimer = setInterval(sendFrame, 1000);
+          startBtn.textContent = "Session Active";
+          frameLabel.textContent = "1 FPS";
+        } catch (err) {
+          appendMessage(
+            "agent",
+            `Camera/mic permission unavailable (${err.message}). Text messaging over WebSocket still works.`
+          );
+        }
+      }
+
+      function startRecording() {
+        if (!mediaStream || typeof MediaRecorder === "undefined") {
+          textInput.focus();
+          return;
+        }
+        audioChunks = [];
+        try {
+          const audioOnly = new MediaStream(mediaStream.getAudioTracks());
+          mediaRecorder = new MediaRecorder(audioOnly);
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) audioChunks.push(e.data);
+          };
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const base64 = String(reader.result || "").split(",")[1] || "";
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                appendMessage("user", "[Voice clip sent]");
+                ws.send(JSON.stringify({ type: "audio", text: "", audio_b64: base64 }));
+              }
+            };
+            reader.readAsDataURL(blob);
+          };
+          mediaRecorder.start();
+          pttBtn.classList.add("recording");
+          pttBtn.textContent = "Release to Send";
+        } catch (_) {
+          textInput.focus();
+        }
+      }
+
+      function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+          mediaRecorder.stop();
+        }
+        pttBtn.classList.remove("recording");
+        pttBtn.textContent = "Hold to Talk";
+      }
+
+      startBtn.addEventListener("click", startSession);
+
+      pttBtn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        startRecording();
+      });
+      pttBtn.addEventListener("pointerup", stopRecording);
+      pttBtn.addEventListener("pointercancel", stopRecording);
+
+      ttsBtn.addEventListener("click", () => {
+        ttsEnabled = !ttsEnabled;
+        ttsBtn.textContent = ttsEnabled ? "TTS: On" : "TTS: Off";
+      });
+
+      textForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = textInput.value.trim();
+        if (!text) return;
+        connectWebSocket();
+        appendMessage("user", text);
+        textInput.value = "";
+        const sendPayload = () => {
+          ws.send(JSON.stringify({ type: "message", text }));
+        };
+        if (ws.readyState === WebSocket.OPEN) {
+          sendPayload();
+        } else {
+          ws.addEventListener("open", sendPayload, { once: true });
+        }
+      });
+
+      // Hydrate StateVector immediately via REST on load
+      fetch("/state")
+        .then((r) => (r.ok ? r.json() : null))
+        .then(updateStateBadges)
+        .catch(() => {});
+    })();
+  </script>
+</body>
+</html>
