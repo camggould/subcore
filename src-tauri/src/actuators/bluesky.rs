@@ -122,6 +122,13 @@ pub struct BskyReplyRef {
     pub parent_cid: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct BskyThreadContext {
+    pub root_uri: String,
+    pub root_cid: String,
+    pub parent_summary: Option<String>,
+}
+
 /// **Dedicated Bluesky (AT Protocol) Bridge + Anti-Hijacking Perceptual Firewall**.
 ///
 /// Gives the companion a real, independent social life in the open world (`bsky.social`):
@@ -461,6 +468,107 @@ impl BlueskyClient {
         st.enabled = settings.bsky_enabled;
         Self::save_state(db, &st);
         Ok(sess)
+    }
+
+    /// Fetch parent post(s) and true thread root (`app.bsky.feed.getPostThread`) so when someone
+    /// tags Mote in a reply to another post, Mote actually sees what post they're pointing at AND
+    /// threads his reply cleanly onto the true root!
+    pub async fn fetch_thread_context(
+        &mut self,
+        settings: &Settings,
+        post_uri: &str,
+        fallback_cid: &str,
+    ) -> BskyThreadContext {
+        let fallback = BskyThreadContext {
+            root_uri: post_uri.to_string(),
+            root_cid: fallback_cid.to_string(),
+            parent_summary: None,
+        };
+        let Ok(sess) = self.ensure_session(settings).await else {
+            return fallback;
+        };
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/app.bsky.feed.getPostThread");
+        let Ok(resp) = self
+            .http
+            .get(&url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[("uri", post_uri), ("depth", "0"), ("parentHeight", "3")])
+            .send()
+            .await
+        else {
+            return fallback;
+        };
+        if !resp.status().is_success() {
+            return fallback;
+        }
+        let Ok(body) = resp.json::<serde_json::Value>().await else {
+            return fallback;
+        };
+
+        let mut root_uri = post_uri.to_string();
+        let mut root_cid = fallback_cid.to_string();
+        let mut ancestors: Vec<String> = Vec::new();
+
+        // Walk up `thread.parent` chain to collect parent posts + true root
+        let mut cur = body.pointer("/thread/parent");
+        for _ in 0..4 {
+            let Some(node) = cur else { break };
+            let Some(post) = node.get("post") else { break };
+            if let (Some(u), Some(c)) = (
+                post.get("uri").and_then(|v| v.as_str()),
+                post.get("cid").and_then(|v| v.as_str()),
+            ) {
+                root_uri = u.to_string();
+                root_cid = c.to_string();
+            }
+            let author = post
+                .pointer("/author/handle")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let text = post
+                .pointer("/record/text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let alt = post
+                .pointer("/embed/images/0/alt")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!(" [image alt: {}]", s.trim().chars().take(120).collect::<String>()))
+                .unwrap_or_default();
+            let ext_title = post
+                .pointer("/embed/external/title")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!(" [link: {}]", s.trim().chars().take(120).collect::<String>()))
+                .unwrap_or_default();
+            let quoted = post
+                .pointer("/embed/record/value/text")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!(" [quoting: \"{}\"]", s.trim().chars().take(140).collect::<String>()))
+                .unwrap_or_default();
+
+            if !text.is_empty() || !alt.is_empty() || !ext_title.is_empty() || !quoted.is_empty() {
+                ancestors.push(format!(
+                    "@{author}: \"{}\"{alt}{ext_title}{quoted}",
+                    text.chars().take(240).collect::<String>()
+                ));
+            }
+            cur = node.get("parent");
+        }
+        ancestors.reverse();
+        let parent_summary = if ancestors.is_empty() {
+            None
+        } else {
+            Some(ancestors.join("\n↳ "))
+        };
+        BskyThreadContext {
+            root_uri,
+            root_cid,
+            parent_summary,
+        }
     }
 
     /// Fetch posts from Mote's home timeline (people Mote follows).
