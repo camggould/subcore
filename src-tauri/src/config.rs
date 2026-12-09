@@ -176,8 +176,8 @@ impl Settings {
         let creative_max_steps = env::var("CREATIVE_MAX_STEPS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
-            .map(|v| v.clamp(1, 50))
-            .unwrap_or(20);
+            .map(|v| v.clamp(1, 100))
+            .unwrap_or(40);
 
         Self {
             mock_hardware,

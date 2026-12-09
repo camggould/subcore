@@ -326,6 +326,35 @@ pub async fn try_send_apns_silent_music_poll(
     try_send_apns_custom_payload(settings, db, "background", "5", payload, "music_poll").await
 }
 
+/// Sends a silent background APNs ping telling the iPhone to append new tracks to Mote's Apple Music playlist.
+pub async fn try_send_apns_playlist_sync(
+    settings: &Settings,
+    db: &EpisodicDb,
+    playlist_name: &str,
+    track_ids: &[String],
+) -> Option<PushDeliveryResult> {
+    if track_ids.is_empty() {
+        return None;
+    }
+    let payload = json!({
+        "aps": {
+            "content-available": 1
+        },
+        "subcore_kind": "playlist_sync",
+        "playlist_name": playlist_name,
+        "track_ids": track_ids,
+    });
+    try_send_apns_custom_payload(
+        settings,
+        db,
+        "background",
+        "5",
+        payload,
+        &format!("playlist_sync ({} track(s))", track_ids.len()),
+    )
+    .await
+}
+
 /// Sends an interactive + background-capable Apple Music takeover push to the iPhone.
 #[allow(clippy::too_many_arguments)]
 pub async fn try_send_apns_music_hijack(

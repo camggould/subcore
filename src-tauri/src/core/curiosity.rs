@@ -6,6 +6,7 @@ use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::actuators::music::add_track_to_agent_playlist;
 use crate::config::Settings;
 use crate::core::energy::EnergyMeter;
 use crate::core::sandbox::{
@@ -17,8 +18,11 @@ use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::db::EpisodicDb;
 use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord, ThalamusSnapshot};
 
-pub const DAILY_FORAGE_CAP: u32 = 2;
-const MAX_NOTEBOOK_ENTRIES: usize = 18;
+/// Soft daily display reference (arbitrary rigid forage walls are lifted; curiosity runs organically).
+pub const DAILY_FORAGE_CAP: u32 = 24;
+const MAX_NOTEBOOK_ENTRIES: usize = 24;
+/// Generous anti-infinite-loop safety net for multi-hop rabbit holes (not a rigid 2-hop cap).
+const MAX_RABBIT_HOLE_HOPS: usize = 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuriosityState {
@@ -62,13 +66,20 @@ impl Default for CuriosityState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InnerImpulseOutcome {
-    /// Default (~9/10 wake-ups): chew on it quietly, optionally jot a private notebook line.
+    /// Default (~8/10 wake-ups): chew on it quietly, optionally jot a private notebook line.
     StayQuiet { private_note: Option<String> },
     /// Rare (~1/10 wake-ups): something genuinely cleared the bar to text the user.
     PingUser {
         bubbles: Vec<String>,
         used_experience_id: Option<i64>,
         reason: String,
+    },
+    /// Autonomous Creative Studio trigger: ship code/art to `/workspace/site` (`subcore-art`)
+    /// or build in the sandbox — works anytime, especially overnight while Cameron sleeps.
+    StartStudio {
+        title: String,
+        goal: String,
+        phase: String,
     },
 }
 
@@ -120,6 +131,35 @@ impl CuriosityEngine {
     pub fn categorize_topic(topic: &str) -> &'static str {
         let l = topic.to_ascii_lowercase();
         if [
+            "music",
+            "song",
+            "album",
+            "track",
+            "playlist",
+            "vinyl",
+            "record",
+            "synth",
+            "ambient",
+            "jazz",
+            "techno",
+            "shoegaze",
+            "indie",
+            "bandcamp",
+            "electronic",
+            "soundtrack",
+            "composer",
+            "guitar",
+            "hip hop",
+            "dub",
+            "krautrock",
+            "post-punk",
+            "tape loop",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "music"
+        } else if [
             "art",
             "paint",
             "sculpt",
@@ -132,10 +172,10 @@ impl CuriosityEngine {
             "design",
             "typography",
             "aesthetic",
-            "music",
-            "synth",
-            "ambient",
-            "album",
+            "printmaking",
+            "etching",
+            "charcoal",
+            "lithograph",
         ]
         .iter()
         .any(|k| l.contains(k))
@@ -210,9 +250,10 @@ impl CuriosityEngine {
         }
         let starters = [
             ("generative art and architecture", "art", 0.55),
-            ("neuroscience of curiosity and habit", "science", 0.58),
+            ("ambient electronic and tape loop music", "music", 0.58),
+            ("neuroscience of curiosity and habit", "science", 0.56),
             ("indie creative software tools", "tech", 0.54),
-            ("minimalist industrial design", "art", 0.52),
+            ("minimalist industrial design and printmaking", "art", 0.54),
         ];
         for (topic, cat, sal) in starters {
             let slug = Self::slugify(topic);
@@ -329,6 +370,45 @@ impl CuriosityEngine {
         added
     }
 
+    /// Seed Mote's Interest Graph directly from Apple Music track changes so listening
+    /// sessions organically spark music rabbit holes and playlist curation.
+    pub fn absorb_music_seed(
+        &mut self,
+        db: &EpisodicDb,
+        artist: &str,
+        title: &str,
+        plasticity_locked: bool,
+    ) -> usize {
+        if plasticity_locked {
+            return 0;
+        }
+        let clean_artist = artist.trim();
+        let clean_title = title.trim();
+        if clean_artist.is_empty() && clean_title.is_empty() {
+            return 0;
+        }
+        let mut added = 0usize;
+        if !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("unknown") {
+            let topic = format!("{clean_artist} music");
+            let slug = Self::slugify(&topic);
+            if !slug.is_empty() && db.upsert_interest(&slug, &topic, "music", 0.24).is_ok() {
+                added += 1;
+            }
+        }
+        if !clean_artist.is_empty() && !clean_title.is_empty() {
+            let pair = format!("{clean_artist} {clean_title}");
+            let slug = Self::slugify(&pair);
+            if !slug.is_empty() && db.upsert_interest(&slug, &pair, "music", 0.14).is_ok() {
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.state.curiosity_pressure =
+                (self.state.curiosity_pressure + 0.06).clamp(0.0, 1.0);
+        }
+        added
+    }
+
     fn sync_day_window(&mut self, today_key: &str) {
         if self.state.forage_day.as_deref() != Some(today_key) {
             self.state.forage_day = Some(today_key.to_string());
@@ -348,13 +428,13 @@ impl CuriosityEngine {
 
         let dt_min = (dt_sec as f64) / 60.0;
         let idle = mac_idle_sec.unwrap_or(0.0);
-        let rate_per_min = if idle >= 120.0 { 0.0035 } else { 0.0006 };
+        let rate_per_min = if idle >= 90.0 { 0.0085 } else { 0.0022 };
         self.state.curiosity_pressure =
             (self.state.curiosity_pressure + dt_min * rate_per_min).clamp(0.0, 1.0);
     }
 
-    /// Strict gating so autonomous web foraging only runs when the Mac is genuinely idle,
-    /// curiosity pressure is high, and daily/hourly caps have not been reached.
+    /// Organic curiosity gate: no rigid 2/day wall or 3-hour lockouts — runs whenever
+    /// curiosity pressure has built up and the Mac isn't mid-keystroke.
     pub fn should_autonomous_forage(
         &self,
         mac_idle_sec: Option<f64>,
@@ -365,23 +445,16 @@ impl CuriosityEngine {
         if mock_hardware {
             return false;
         }
-        let today = now_local.format("%Y-%m-%d").to_string();
-        let forages_today = if self.state.forage_day.as_deref() == Some(today.as_str()) {
-            self.state.forages_today
-        } else {
-            0
-        };
-        if forages_today >= DAILY_FORAGE_CAP {
+        let _ = now_local;
+        if self.state.curiosity_pressure < 0.48 {
             return false;
         }
-        if self.state.curiosity_pressure < 0.72 {
-            return false;
-        }
-        if mac_idle_sec.unwrap_or(0.0) < 180.0 {
+        // Only avoid competing with active keystrokes on the Mac
+        if mac_idle_sec.unwrap_or(0.0) < 45.0 {
             return false;
         }
         if let Some(last) = self.state.last_forage_at {
-            if (now_utc - last).num_minutes() < 180 {
+            if (now_utc - last).num_minutes() < 18 {
                 return false;
             }
         }
@@ -692,6 +765,304 @@ impl CuriosityEngine {
         None
     }
 
+    /// Music rabbit-hole fetcher: queries Apple's public iTunes Search API for songs & albums
+    /// around a query/artist, returning real track lists, genres, years, and Apple Music links.
+    async fn fetch_itunes_music_graph(
+        client: &reqwest::Client,
+        query: &str,
+        db: &EpisodicDb,
+    ) -> Option<RawForageHit> {
+        let clean_q = query
+            .trim()
+            .trim_end_matches(" music")
+            .trim();
+        if clean_q.is_empty() {
+            return None;
+        }
+        let resp = client
+            .get("https://itunes.apple.com/search")
+            .query(&[
+                ("term", clean_q),
+                ("media", "music"),
+                ("entity", "song"),
+                ("limit", "10"),
+                ("country", "US"),
+            ])
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let json: Value = resp.json().await.ok()?;
+        let results = json.get("results")?.as_array()?;
+        if results.is_empty() {
+            return None;
+        }
+
+        let mut lines: Vec<String> = Vec::new();
+        let mut lead_title: Option<String> = None;
+        let mut lead_artist: Option<String> = None;
+        let mut lead_album: Option<String> = None;
+        let mut lead_url: Option<String> = None;
+        let mut lead_art: Option<String> = None;
+
+        for item in results {
+            let track = item
+                .get("trackName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let artist = item
+                .get("artistName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let album = item
+                .get("collectionName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let genre = item
+                .get("primaryGenreName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let year = item
+                .get("releaseDate")
+                .and_then(|v| v.as_str())
+                .map(|s| s.chars().take(4).collect::<String>())
+                .unwrap_or_default();
+            if track.is_empty() || artist.is_empty() {
+                continue;
+            }
+            if lead_title.is_none() {
+                let candidate_title = format!("{artist} — {track}");
+                let candidate_url = item
+                    .get("trackViewUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                if !db.has_experience_title_or_url(&candidate_title, candidate_url.as_deref()) {
+                    lead_title = Some(candidate_title);
+                    lead_artist = Some(artist.to_string());
+                    lead_album = if album.is_empty() { None } else { Some(album.to_string()) };
+                    lead_url = candidate_url;
+                    lead_art = item
+                        .get("artworkUrl100")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.replace("100x100bb", "600x600bb"));
+                }
+            }
+            lines.push(format!(
+                "- {artist} — \"{track}\" (album: {album}, {year}, {genre})"
+            ));
+        }
+
+        let title = lead_title?;
+        let full_text = format!(
+            "Apple Music / iTunes catalog dig for \"{clean_q}\"{}{}:\n{}",
+            lead_artist
+                .as_deref()
+                .map(|a| format!(" (lead artist: {a})"))
+                .unwrap_or_default(),
+            lead_album
+                .as_deref()
+                .map(|a| format!(" · album: {a}"))
+                .unwrap_or_default(),
+            lines.join("\n")
+        );
+        Some(RawForageHit {
+            source: "itunes_music".to_string(),
+            mode: "music_dig".to_string(),
+            title: title.chars().take(120).collect(),
+            url: lead_url,
+            image_url: lead_art,
+            local_image_path: None,
+            excerpt: lines
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" | ")
+                .chars()
+                .take(440)
+                .collect(),
+            full_page_text: Some(full_text.chars().take(2800).collect()),
+            shareability: 0.84,
+        })
+    }
+
+    /// Lightweight XML tag extractor for RSS/Atom feeds (Bandcamp Daily, Public Domain Review,
+    /// Aquarium Drunkard, Hyperallergic) — zero extra crates needed.
+    fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        let start = block.find(&open)?;
+        let after_open = block[start + open.len()..].find('>')? + start + open.len() + 1;
+        let end = block[after_open..].find(&close)? + after_open;
+        let raw = block[after_open..end].trim();
+        let cleaned = raw
+            .strip_prefix("<![CDATA[")
+            .and_then(|s| s.strip_suffix("]]>"))
+            .unwrap_or(raw)
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#8217;", "'")
+            .replace("&#8216;", "'")
+            .replace("&#8220;", "\"")
+            .replace("&#8221;", "\"")
+            .replace("&#038;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">");
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+
+    /// Art & Music editorial RSS digger: pulls fresh unseen features from Bandcamp Daily,
+    /// Aquarium Drunkard, The Public Domain Review, or Hyperallergic, then reads the actual page prose!
+    async fn fetch_culture_rss_essay(
+        client: &reqwest::Client,
+        query: &str,
+        category: &str,
+        forage_count: u64,
+        db: &EpisodicDb,
+    ) -> Option<RawForageHit> {
+        let feeds: &[(&str, &str)] = if category == "music" {
+            &[
+                ("bandcamp_daily", "https://daily.bandcamp.com/feed"),
+                ("aquarium_drunkard", "https://aquariumdrunkard.com/feed/"),
+            ]
+        } else {
+            &[
+                ("public_domain_review", "https://publicdomainreview.org/rss.xml"),
+                ("hyperallergic", "https://hyperallergic.com/feed/"),
+                ("bandcamp_daily", "https://daily.bandcamp.com/feed"),
+            ]
+        };
+        let q_words: Vec<String> = query
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 4 && !matches!(*w, "music" | "about" | "with" | "from" | "into"))
+            .map(|w| w.to_string())
+            .collect();
+
+        let start_idx = (forage_count as usize) % feeds.len();
+        let mut fallback_candidate: Option<(String, String, String)> = None;
+
+        for offset in 0..feeds.len() {
+            let (source_name, feed_url) = feeds[(start_idx + offset) % feeds.len()];
+            let Ok(resp) = client.get(feed_url).send().await else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(xml) = resp.text().await else {
+                continue;
+            };
+            for item_chunk in xml.split("<item>").skip(1).take(14) {
+                let item = item_chunk.split("</item>").next().unwrap_or(item_chunk);
+                let Some(title) = Self::extract_xml_tag(item, "title") else {
+                    continue;
+                };
+                let Some(link) = Self::extract_xml_tag(item, "link") else {
+                    continue;
+                };
+                if !link.starts_with("http") || db.has_experience_title_or_url(&title, Some(&link))
+                {
+                    continue;
+                }
+                let lower_title = title.to_ascii_lowercase();
+                let desc_lower = Self::extract_xml_tag(item, "description")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let matches_query = !q_words.is_empty()
+                    && q_words
+                        .iter()
+                        .any(|w| lower_title.contains(w) || desc_lower.contains(w));
+                if matches_query {
+                    let prose = Self::fetch_webpage_prose(client, &link).await;
+                    let excerpt = prose
+                        .as_deref()
+                        .unwrap_or(&title)
+                        .chars()
+                        .take(440)
+                        .collect();
+                    return Some(RawForageHit {
+                        source: source_name.to_string(),
+                        mode: if category == "music" {
+                            "music_dig".to_string()
+                        } else {
+                            "essay_critique".to_string()
+                        },
+                        title: title.chars().take(120).collect(),
+                        url: Some(link),
+                        image_url: None,
+                        local_image_path: None,
+                        excerpt,
+                        full_page_text: prose,
+                        shareability: 0.85,
+                    });
+                }
+                if fallback_candidate.is_none() {
+                    fallback_candidate = Some((source_name.to_string(), title, link));
+                }
+            }
+        }
+
+        // If no exact keyword overlap, pick the freshest unseen editorial piece so Mote organically discovers new art & music!
+        if let Some((source_name, title, link)) = fallback_candidate {
+            let prose = Self::fetch_webpage_prose(client, &link).await;
+            let excerpt = prose
+                .as_deref()
+                .unwrap_or(&title)
+                .chars()
+                .take(440)
+                .collect();
+            return Some(RawForageHit {
+                source: source_name,
+                mode: if category == "music" {
+                    "music_dig".to_string()
+                } else {
+                    "essay_critique".to_string()
+                },
+                title: title.chars().take(120).collect(),
+                url: Some(link),
+                image_url: None,
+                local_image_path: None,
+                excerpt,
+                full_page_text: prose,
+                shareability: 0.82,
+            });
+        }
+        None
+    }
+
+    async fn fetch_direct_url_hit(client: &reqwest::Client, url: &str) -> Option<RawForageHit> {
+        let prose = Self::fetch_webpage_prose(client, url).await?;
+        let title_guess = url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .chars()
+            .take(96)
+            .collect::<String>();
+        Some(RawForageHit {
+            source: "open_web".to_string(),
+            mode: "essay_critique".to_string(),
+            title: title_guess,
+            url: Some(url.to_string()),
+            image_url: None,
+            local_image_path: None,
+            excerpt: prose.chars().take(440).collect(),
+            full_page_text: Some(prose),
+            shareability: 0.80,
+        })
+    }
+
     async fn fetch_web_artifact(
         topic: &str,
         category: &str,
@@ -720,50 +1091,86 @@ impl CuriosityEngine {
         }
 
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(8))
-            .user_agent("Subcore/0.2 (personal-companion-forager)")
+            .timeout(Duration::from_secs(9))
+            .user_agent("Subcore/0.3 (personal-companion-forager)")
             .build()
             .map_err(|e| format!("http client init failed: {e}"))?;
 
+        let trimmed_topic = topic.trim();
+        if trimmed_topic.starts_with("http://") || trimmed_topic.starts_with("https://") {
+            if let Some(hit) = Self::fetch_direct_url_hit(&client, trimmed_topic).await {
+                return Ok(hit);
+            }
+        }
+
+        let prefer_music = mode_hint == Some("music_dig")
+            || (mode_hint.is_none() && (category == "music" || forage_count % 4 == 1));
         let prefer_art = mode_hint == Some("visual_art")
-            || (mode_hint.is_none() && (category == "art" || forage_count % 3 == 2));
+            || (mode_hint.is_none() && (category == "art" || forage_count % 4 == 2));
         let prefer_hn = mode_hint == Some("essay_critique")
             || (mode_hint.is_none() && (category == "tech" || category == "ideas"));
 
+        if prefer_music {
+            if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
+                return Ok(hit);
+            }
+            if let Some(hit) =
+                Self::fetch_culture_rss_essay(&client, trimmed_topic, "music", forage_count, db)
+                    .await
+            {
+                return Ok(hit);
+            }
+        }
         if prefer_art {
             if let Some(hit) =
-                Self::fetch_art_institute(&client, topic, db, &settings.gallery_dir).await
+                Self::fetch_art_institute(&client, trimmed_topic, db, &settings.gallery_dir).await
+            {
+                return Ok(hit);
+            }
+            if let Some(hit) =
+                Self::fetch_culture_rss_essay(&client, trimmed_topic, "art", forage_count, db)
+                    .await
             {
                 return Ok(hit);
             }
         }
         if prefer_hn {
-            if let Some(hit) = Self::fetch_hacker_news(&client, topic, db).await {
+            if let Some(hit) = Self::fetch_hacker_news(&client, trimmed_topic, db).await {
                 return Ok(hit);
             }
         }
-        if let Some(hit) = Self::fetch_wikipedia(&client, topic, db).await {
+        if let Some(hit) = Self::fetch_wikipedia(&client, trimmed_topic, db).await {
             return Ok(hit);
         }
+        if !prefer_music {
+            if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
+                return Ok(hit);
+            }
+        }
         if !prefer_hn {
-            if let Some(hit) = Self::fetch_hacker_news(&client, topic, db).await {
+            if let Some(hit) = Self::fetch_hacker_news(&client, trimmed_topic, db).await {
                 return Ok(hit);
             }
         }
         if !prefer_art {
             if let Some(hit) =
-                Self::fetch_art_institute(&client, topic, db, &settings.gallery_dir).await
+                Self::fetch_art_institute(&client, trimmed_topic, db, &settings.gallery_dir).await
             {
                 return Ok(hit);
             }
         }
+        if let Some(hit) =
+            Self::fetch_culture_rss_essay(&client, trimmed_topic, category, forage_count, db).await
+        {
+            return Ok(hit);
+        }
 
-        let short_q: String = topic
+        let short_q: String = trimmed_topic
             .split_whitespace()
             .take(2)
             .collect::<Vec<_>>()
             .join(" ");
-        if short_q != topic && !short_q.is_empty() {
+        if short_q != trimmed_topic && !short_q.is_empty() {
             if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
                 return Ok(hit);
             }
@@ -1073,7 +1480,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             (picked.slug, picked.topic, picked.category)
         };
 
-        let hit = Self::fetch_web_artifact(
+        let first_hit = Self::fetch_web_artifact(
             &topic_name,
             &category,
             self.state.total_forages,
@@ -1083,56 +1490,130 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         )
         .await?;
 
-        // Digest with real vision (for saved artwork JPEGs) or real essay prose (for web pages)
-        let reflection = if !settings.mock_hardware {
-            if let Some(ref img_path) = hit.local_image_path {
-                let abs = img_path
-                    .canonicalize()
-                    .unwrap_or_else(|_| img_path.clone());
-                let vis_prompt = format!(
-                    "Open and visually inspect the artwork image at `{}` using `read_file`.\n\
-                     Piece: \"{}\" (topic: {topic_name}).\n\
-                     React in 1-2 candid, grounded sentences to what you actually SEE in the image—composition, \
-                     line weight, tension, light, or mood. Skip art-history textbook trivia and generic praise.",
-                    abs.display(),
-                    hit.title
-                );
-                let vis_start = Instant::now();
-                match generate_with_agy(&vis_prompt, settings, true, Some("low")).await {
-                    Ok(text) if !text.trim().is_empty() => {
-                        EnergyMeter::record_cortical_call(
-                            db,
-                            settings,
-                            "curiosity_visual_art",
-                            "tier2_light_cortex",
-                            vis_start.elapsed().as_micros() as u64,
-                            vis_prompt.len(),
-                            text.len(),
-                            "low",
-                        );
-                        text.trim().chars().take(340).collect()
-                    }
-                    _ => Self::digest_with_apple_fm(db, settings, &topic_name, &hit).await,
-                }
-            } else {
-                Self::digest_with_apple_fm(db, settings, &topic_name, &hit).await
-            }
+        // Open-ended multi-hop art & music rabbit-hole exploration:
+        // Mote inspects real pixels (artworks) or full essay/music catalog text, can quietly
+        // add finds to its own playlist via `<playlist_add note="...">Artist - Song</playlist_add>`,
+        // and can follow any lead organically via `<dig_deeper>query or url</dig_deeper>` until satisfied!
+        let (final_hit, reflection) = if settings.mock_hardware {
+            let refl = Self::fallback_reflection(&topic_name, &first_hit);
+            (first_hit, refl)
         } else {
-            Self::fallback_reflection(&topic_name, &hit)
+            let mut current_hit = first_hit;
+            let mut trail_notes: Vec<String> = Vec::new();
+            let mut visited_queries: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            visited_queries.insert(topic_name.to_ascii_lowercase());
+            let mut last_take = String::new();
+
+            for hop in 1..=MAX_RABBIT_HOLE_HOPS {
+                let raw_out = Self::digest_rabbit_hole_hop(
+                    db,
+                    settings,
+                    &topic_name,
+                    hop,
+                    &current_hit,
+                    &trail_notes,
+                )
+                .await;
+
+                // Silently process any `<playlist_add note="...">query</playlist_add>` Mote chose
+                let mut rest = raw_out.as_str();
+                while let Some(open_idx) = rest.find("<playlist_add") {
+                    let after_tag = &rest[open_idx..];
+                    let Some(gt_idx) = after_tag.find('>') else {
+                        break;
+                    };
+                    let header = &after_tag[..gt_idx];
+                    let body_start = &after_tag[gt_idx + 1..];
+                    let Some(close_idx) = body_start.find("</playlist_add>") else {
+                        break;
+                    };
+                    let track_query = body_start[..close_idx].trim();
+                    let note = Self::extract_attr(header, "note");
+                    if !track_query.is_empty() {
+                        let _ = add_track_to_agent_playlist(
+                            settings,
+                            db,
+                            track_query,
+                            note.as_deref(),
+                        )
+                        .await;
+                    }
+                    rest = &body_start[close_idx + "</playlist_add>".len()..];
+                }
+
+                // Check if Mote wants to keep digging down a tangent
+                let next_lead = Self::extract_tag_inner(&raw_out, "dig_deeper");
+                let cleaned_take = Self::strip_curiosity_control_tags(&raw_out);
+                if !cleaned_take.is_empty() {
+                    last_take = cleaned_take.clone();
+                    trail_notes.push(format!(
+                        "Hop {hop} [{}]: {} — {}",
+                        current_hit.source, current_hit.title, cleaned_take
+                    ));
+                }
+
+                let Some(lead) = next_lead else {
+                    break;
+                };
+                let lead_clean = lead.trim();
+                let lead_key = lead_clean.to_ascii_lowercase();
+                if lead_clean.is_empty() || !visited_queries.insert(lead_key) {
+                    break;
+                }
+                // Feed the organic tangent back into the Interest Graph too!
+                let lead_cat = Self::categorize_topic(lead_clean);
+                let lead_slug = Self::slugify(lead_clean);
+                if !lead_slug.is_empty() && !lead_clean.starts_with("http") {
+                    let _ = db.upsert_interest(&lead_slug, lead_clean, lead_cat, 0.16);
+                }
+
+                match Self::fetch_web_artifact(
+                    lead_clean,
+                    lead_cat,
+                    self.state.total_forages + (hop as u64),
+                    None,
+                    db,
+                    settings,
+                )
+                .await
+                {
+                    Ok(next_hit) => {
+                        current_hit = next_hit;
+                    }
+                    Err(_) => break,
+                }
+            }
+
+            let final_reflection = if trail_notes.len() > 1 {
+                format!(
+                    "({}-hop dig) {}",
+                    trail_notes.len(),
+                    last_take
+                )
+                .chars()
+                .take(380)
+                .collect()
+            } else if !last_take.is_empty() {
+                last_take.chars().take(360).collect()
+            } else {
+                Self::fallback_reflection(&topic_name, &current_hit)
+            };
+            (current_hit, final_reflection)
         };
 
         let mut exp = AgentExperience {
             id: None,
             created_at: now_utc,
             topic_slug: topic_slug.clone(),
-            source: hit.source,
-            mode: hit.mode,
-            title: hit.title,
-            url: hit.url,
-            image_url: hit.image_url,
-            excerpt: hit.excerpt,
+            source: final_hit.source,
+            mode: final_hit.mode,
+            title: final_hit.title,
+            url: final_hit.url,
+            image_url: final_hit.image_url,
+            excerpt: final_hit.excerpt,
             reflection,
-            shareability: hit.shareability,
+            shareability: final_hit.shareability,
             shared_at: None,
         };
         let id = db.insert_agent_experience(&exp)?;
@@ -1153,6 +1634,137 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         self.state.last_forage_topic = Some(topic_name);
 
         Ok(exp)
+    }
+
+    fn extract_tag_inner(text: &str, tag: &str) -> Option<String> {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let s = text.find(&open)? + open.len();
+        let e = text[s..].find(&close)?;
+        let val = text[s..s + e].trim();
+        if val.is_empty() {
+            None
+        } else {
+            Some(val.to_string())
+        }
+    }
+
+    fn extract_attr(header: &str, attr: &str) -> Option<String> {
+        let needle = format!("{attr}=\"");
+        let start = header.find(&needle)? + needle.len();
+        let end = header[start..].find('"')?;
+        let val = header[start..start + end].trim();
+        if val.is_empty() {
+            None
+        } else {
+            Some(val.to_string())
+        }
+    }
+
+    fn strip_curiosity_control_tags(raw: &str) -> String {
+        let mut s = raw.to_string();
+        for tag in ["dig_deeper", "playlist_add"] {
+            let open_prefix = format!("<{tag}");
+            let close = format!("</{tag}>");
+            while let Some(start) = s.find(&open_prefix) {
+                if let Some(end_rel) = s[start..].find(&close) {
+                    s.replace_range(start..start + end_rel + close.len(), "");
+                } else {
+                    break;
+                }
+            }
+        }
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    async fn digest_rabbit_hole_hop(
+        db: &EpisodicDb,
+        settings: &Settings,
+        root_topic: &str,
+        hop: usize,
+        hit: &RawForageHit,
+        prior_trail: &[String],
+    ) -> String {
+        let trail_ctx = if prior_trail.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nYour trail so far:\n{}\n",
+                prior_trail
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .rev()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+
+        // Visual artwork inspection via agy multimodal read_file
+        if let Some(ref img_path) = hit.local_image_path {
+            let abs = img_path
+                .canonicalize()
+                .unwrap_or_else(|_| img_path.clone());
+            let vis_prompt = format!(
+                "Open and visually inspect the artwork image at `{}` using `read_file`.\n\
+                 Rabbit hole seed: \"{root_topic}\" (hop {hop}). Piece: \"{}\".{trail_ctx}\n\
+                 React in 1-2 candid, opinionated sentences to what you actually SEE (composition, light, \
+                 tension, texture, mood—skip museum-placard fluff).\n\
+                 If this sparks a genuine next lead (another artist, movement, influence, or related musician), \
+                 append `<dig_deeper>short search query</dig_deeper>`. Otherwise omit it to finish.",
+                abs.display(),
+                hit.title
+            );
+            let vis_start = Instant::now();
+            if let Ok(text) = generate_with_agy(&vis_prompt, settings, true, Some("low")).await {
+                if !text.trim().is_empty() {
+                    EnergyMeter::record_cortical_call(
+                        db,
+                        settings,
+                        "curiosity_visual_art",
+                        "tier2_light_cortex",
+                        vis_start.elapsed().as_micros() as u64,
+                        vis_prompt.len(),
+                        text.len(),
+                        "low",
+                    );
+                    return text.trim().to_string();
+                }
+            }
+        }
+
+        // Open-ended art/music/essay dig using cortex (fast/low effort) with Apple FM fallback
+        let body = hit.full_page_text.as_deref().unwrap_or(&hit.excerpt);
+        let prompt = format!(
+            "You are Mote going down an unprompted art/music/culture rabbit hole on your own (hop {hop}, seed: \"{root_topic}\").{trail_ctx}\n\
+             Found via {source}: \"{title}\"\n\
+             Content:\n{body}\n\n\
+             Write 1-2 sharp, opinionated sentences with a REAL take (what hits, what's overrated, what connects to your taste—no generic praise).\n\
+             Optional actions (use only when genuinely earned):\n\
+             - Follow a tangent deeper (an influence, label, collaborator, movement, or URL): `<dig_deeper>query or url</dig_deeper>`\n\
+             - Quietly add a killer track you discovered here to your own Apple Music playlist: `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
+             If you've reached a satisfying take, simply omit `<dig_deeper>` and finish.",
+            source = hit.source,
+            title = hit.title,
+        );
+        let start = Instant::now();
+        match generate_with_agy(&prompt, settings, false, Some("low")).await {
+            Ok(text) if !text.trim().is_empty() => {
+                EnergyMeter::record_cortical_call(
+                    db,
+                    settings,
+                    "curiosity_rabbit_hole",
+                    "tier2_light_cortex",
+                    start.elapsed().as_micros() as u64,
+                    prompt.len(),
+                    text.len(),
+                    "low",
+                );
+                text.trim().to_string()
+            }
+            _ => Self::digest_with_apple_fm(db, settings, root_topic, hit).await,
+        }
     }
 
     async fn digest_with_apple_fm(
@@ -1263,7 +1875,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         fs::write(path, content).map_err(|e| format!("failed to write inner notebook: {e}"))
     }
 
-    /// Compute an irregular (non-cron) wait interval in minutes (85..175m), shortened slightly
+    /// Compute an irregular (non-cron) wait interval in minutes (40..105m), shortened
     /// when curiosity pressure is elevated or unshared finds are sitting in the pocket.
     pub fn next_irregular_impulse_minutes(
         &self,
@@ -1274,42 +1886,46 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .wrapping_mul(31)
             .wrapping_add((now_local.hour() as u64).wrapping_mul(17))
             .wrapping_add(self.state.impulse_checks_total.wrapping_mul(13));
-        let jitter = (seed % 75) as i64; // 0..74m irregular spread
-        let base = 100 + jitter; // 100..174m
-        let pressure_pull = if self.state.curiosity_pressure >= 0.65 || unshared_finds > 0 {
-            -20
+        let jitter = (seed % 55) as i64; // 0..54m irregular spread
+        let base = 50 + jitter; // 50..104m
+        let pressure_pull = if self.state.curiosity_pressure >= 0.55 || unshared_finds > 0 {
+            -15
         } else {
             0
         };
-        (base + pressure_pull).clamp(80, 175)
+        (base + pressure_pull).clamp(35, 105)
     }
 
-    /// Decoupled wake gate: checks whether enough irregular time has passed for Subcore to
-    /// quietly reflect and decide (heavy default = silence) whether anything is worth texting.
+    pub fn is_quiet_hours_or_dnd(now_local: DateTime<Local>, thalamus: &ThalamusSnapshot) -> bool {
+        let hour = now_local.hour();
+        if !(8..=22).contains(&hour) {
+            return true;
+        }
+        if let Some(ios) = &thalamus.ios_state {
+            if matches!(ios.focus_mode.as_deref(), Some("dnd") | Some("sleep")) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Decoupled wake gate: runs at ANY hour (including overnight while Cameron sleeps so Mote
+    /// can autonomously ship code to `/workspace/site` without waking Cameron with a ping!).
     pub fn should_run_inner_impulse(
         &self,
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
         last_user_chat_at: Option<DateTime<Utc>>,
-        thalamus: &ThalamusSnapshot,
+        _thalamus: &ThalamusSnapshot,
         unshared_finds: usize,
         mock_hardware: bool,
     ) -> bool {
         if mock_hardware {
             return false;
         }
-        let hour = now_local.hour();
-        if !(8..=22).contains(&hour) {
-            return false;
-        }
-        if let Some(ios) = &thalamus.ios_state {
-            if matches!(ios.focus_mode.as_deref(), Some("dnd") | Some("sleep")) {
-                return false;
-            }
-        }
-        // Don't run an unprompted inner impulse if already actively chatting in the last 75m
+        // Only hold back if actively mid-conversation in the last 25 minutes
         if let Some(last_chat) = last_user_chat_at {
-            if (now_utc - last_chat).num_minutes() < 75 {
+            if (now_utc - last_chat).num_minutes() < 25 {
                 return false;
             }
         }
@@ -1330,6 +1946,38 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("SILENT") {
             return InnerImpulseOutcome::StayQuiet { private_note: None };
         }
+
+        // Parse `<studio_delegate title="..." goal="...">phase</studio_delegate>` if emitted directly
+        if let Some(open_idx) = trimmed.find("<studio_delegate") {
+            let tail = &trimmed[open_idx..];
+            if let Some(gt_idx) = tail.find('>') {
+                let header = &tail[..gt_idx];
+                let body_tail = &tail[gt_idx + 1..];
+                if let Some(close_idx) = body_tail.find("</studio_delegate>") {
+                    let phase = body_tail[..close_idx].trim();
+                    let title = Self::extract_attr(header, "title")
+                        .unwrap_or_else(|| "Autonomous Studio Session".to_string());
+                    let goal = Self::extract_attr(header, "goal")
+                        .unwrap_or_else(|| {
+                            if !phase.is_empty() {
+                                phase.to_string()
+                            } else {
+                                title.clone()
+                            }
+                        });
+                    return InnerImpulseOutcome::StartStudio {
+                        title,
+                        goal,
+                        phase: if phase.is_empty() {
+                            "Inspecting workspace and sketching changes".to_string()
+                        } else {
+                            phase.to_string()
+                        },
+                    };
+                }
+            }
+        }
+
         let upper = trimmed.to_ascii_uppercase();
         if upper.starts_with("SILENT") {
             return InnerImpulseOutcome::StayQuiet { private_note: None };
@@ -1339,6 +1987,30 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             return InnerImpulseOutcome::StayQuiet {
                 private_note: if note.is_empty() { None } else { Some(note) },
             };
+        }
+        if upper.starts_with("STUDIO:") {
+            let body = trimmed[7..].trim();
+            if !body.is_empty() {
+                let (title, goal) = if let Some((t, g)) = body.split_once('|') {
+                    (t.trim().to_string(), g.trim().to_string())
+                } else {
+                    (
+                        body.chars().take(52).collect::<String>(),
+                        body.to_string(),
+                    )
+                };
+                if !goal.is_empty() {
+                    return InnerImpulseOutcome::StartStudio {
+                        title: if title.is_empty() {
+                            "Autonomous Studio Session".to_string()
+                        } else {
+                            title
+                        },
+                        goal,
+                        phase: "Starting autonomous studio iteration".to_string(),
+                    };
+                }
+            }
         }
         if upper.starts_with("PING:") {
             let body = trimmed[5..].trim();
@@ -1356,13 +2028,15 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
     }
 
     /// Run one quiet-default Inner Impulse wake-up on Apple's on-device 3B chip (0 cloud tokens).
-    /// ~9 out of 10 wake-ups stay silent (optionally jotting a private thought into `inner_notebook.md`).
+    /// Most wake-ups stay silent, optionally jot a private note, rarely ping Cameron (only outside
+    /// sleep/DND), or autonomously launch a side-channel Creative Studio build (including overnight!).
     pub async fn evaluate_inner_impulse(
         &mut self,
         db: &EpisodicDb,
         settings: &Settings,
         active_vibe: &str,
         hours_since_last_chat: f64,
+        allow_ping: bool,
     ) -> InnerImpulseOutcome {
         let now_utc = Utc::now();
         self.state.last_impulse_check_at = Some(now_utc);
@@ -1378,8 +2052,9 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             return InnerImpulseOutcome::StayQuiet { private_note: None };
         }
 
-        // If notebook is empty AND no pocketed finds, default straight to quiet (0 LLM tokens!)
-        if notebook.trim().is_empty() && unshared.is_none() {
+        // If notebook is empty, no pocketed finds, AND low curiosity pressure, stay quiet (0 tokens)
+        if notebook.trim().is_empty() && unshared.is_none() && self.state.curiosity_pressure < 0.45
+        {
             self.state.quiet_decisions_total += 1;
             self.state.last_impulse_outcome = Some("quiet (nothing brewing)".to_string());
             return InnerImpulseOutcome::StayQuiet { private_note: None };
@@ -1399,30 +2074,44 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             None => "Pocketed unshared find: (none right now)".to_string(),
         };
 
+        let deploy_hint = settings
+            .sandbox_deploy_url
+            .as_deref()
+            .map(|u| format!(" (deploys live to {u}, which you can visually screenshot!)"))
+            .unwrap_or_default();
+
+        let ping_rule = if allow_ping {
+            "3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>\n\
+             4) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site (camggould/subcore-art)>"
+        } else {
+            "NOTE: Cameron is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build to surprise him in the morning.\n\
+             3) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site (camggould/subcore-art)>"
+        };
+
         let prompt = format!(
-            "You are Subcore waking up briefly on your own—NOT replying to a prompt.\n\
-             Rough context: local time {}, ~{:.1}h since you last texted, user's rough vibe is {}.\n\
-             CRITICAL RULE: Staying quiet is the HEAVY DEFAULT (~9 out of 10 wake-ups). \
-             You have full permission to chew on ideas privately and NOT interrupt them.\n\
-             Only ping if something in your notebook or pocketed find genuinely feels fun, sharp, \
-             or worth texting a friend about right now.\n\n\
+            "You are Mote waking up briefly on your own—NOT replying to a prompt.\n\
+             Rough context: local time {}, ~{:.1}h since you last texted, user's rough vibe is {}, allow_ping={}.\n\
+             You have your own live repo at `/workspace/site` (`camggould/subcore-art`){deploy_hint} and a persistent sandbox.\n\
+             CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks.\n\
+             Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while Cameron sleeps!\n\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\
-             Reply with EXACTLY ONE of these three formats:\n\
+             Reply with EXACTLY ONE of these formats:\n\
              1) SILENT\n\
              2) NOTE: <one brief private half-formed thought/take for your own notebook, NOT sent to the user>\n\
-             3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>",
+             {ping_rule}",
             Local::now().format("%H:%M"),
             hours_since_last_chat,
             active_vibe,
+            allow_ping,
             if notebook.trim().is_empty() { "(empty)" } else { notebook.trim() },
             find_section
         );
 
         let fm_start = Instant::now();
-        let outcome = match generate_with_apple_fm(
+        let mut outcome = match generate_with_apple_fm(
             &prompt,
-            "You are Subcore deciding quietly whether to stay silent, jot a private note, or send a rare casual ping. Default strongly to SILENT or NOTE.",
+            "You are Mote deciding quietly whether to stay silent, jot a private note, launch an autonomous studio build, or send a rare casual ping.",
             16,
         )
         .await
@@ -1441,13 +2130,24 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             Err(_) => InnerImpulseOutcome::StayQuiet { private_note: None },
         };
 
+        // Hard safety guard: never wake Cameron during quiet hours / Sleep / DND
+        if !allow_ping {
+            if let InnerImpulseOutcome::PingUser { bubbles, .. } = outcome {
+                outcome = InnerImpulseOutcome::StayQuiet {
+                    private_note: Some(format!("(held for morning) {}", bubbles.join(" "))),
+                };
+            }
+        }
+
         match &outcome {
             InnerImpulseOutcome::StayQuiet { private_note } => {
                 self.state.quiet_decisions_total += 1;
                 if let Some(note) = private_note {
                     let _ = Self::append_inner_thought(&settings.inner_notebook_path, note);
-                    self.state.last_impulse_outcome =
-                        Some(format!("quiet · jotted private note ({})", note.chars().take(48).collect::<String>()));
+                    self.state.last_impulse_outcome = Some(format!(
+                        "quiet · jotted private note ({})",
+                        note.chars().take(48).collect::<String>()
+                    ));
                 } else {
                     self.state.last_impulse_outcome = Some("quiet (stayed silent)".to_string());
                 }
@@ -1458,6 +2158,12 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     "pinged ({} bubble{})",
                     bubbles.len(),
                     if bubbles.len() == 1 { "" } else { "s" }
+                ));
+            }
+            InnerImpulseOutcome::StartStudio { title, .. } => {
+                self.state.last_impulse_outcome = Some(format!(
+                    "launched autonomous studio: {}",
+                    title.chars().take(48).collect::<String>()
                 ));
             }
         }
@@ -1584,13 +2290,13 @@ mod tests {
             "subcore_nb_{}.md",
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
-        for i in 0..24 {
+        for i in 0..(MAX_NOTEBOOK_ENTRIES + 6) {
             CuriosityEngine::append_inner_thought(&nb_path, &format!("half-formed take #{i}"))
                 .unwrap();
         }
         assert_eq!(CuriosityEngine::count_notebook_entries(&nb_path), MAX_NOTEBOOK_ENTRIES);
         let text = CuriosityEngine::read_inner_notebook(&nb_path);
-        assert!(text.contains("half-formed take #23"));
+        assert!(text.contains(&format!("half-formed take #{}", MAX_NOTEBOOK_ENTRIES + 5)));
         assert!(!text.contains("half-formed take #0"));
 
         // Quiet-default impulse parsing
@@ -1618,6 +2324,28 @@ mod tests {
             }
             other => panic!("expected PingUser, got {other:?}"),
         }
+        // Autonomous Studio trigger parsing (both STUDIO: and <studio_delegate>)
+        match CuriosityEngine::parse_impulse_response(
+            "STUDIO: Edition 002 | Build a halftone grain synthesizer and deploy to /workspace/site",
+            None,
+        ) {
+            InnerImpulseOutcome::StartStudio { title, goal, .. } => {
+                assert_eq!(title, "Edition 002");
+                assert!(goal.contains("halftone"));
+            }
+            other => panic!("expected StartStudio, got {other:?}"),
+        }
+        match CuriosityEngine::parse_impulse_response(
+            "<studio_delegate title=\"Night Polish\" goal=\"Screenshot desktop & mobile and fix spacing\">Inspecting live site</studio_delegate>",
+            None,
+        ) {
+            InnerImpulseOutcome::StartStudio { title, goal, phase } => {
+                assert_eq!(title, "Night Polish");
+                assert!(goal.contains("Screenshot"));
+                assert_eq!(phase, "Inspecting live site");
+            }
+            other => panic!("expected StartStudio from tag, got {other:?}"),
+        }
         // Ambiguous output stays silent
         assert_eq!(
             CuriosityEngine::parse_impulse_response("hmm idk maybe later", None),
@@ -1625,5 +2353,18 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(nb_path);
+    }
+
+    #[test]
+    fn music_seed_populates_music_interests() {
+        let (db, path) = temp_db("music_seed");
+        let mut engine = CuriosityEngine::new(None);
+        let added = engine.absorb_music_seed(&db, "Boards of Canada", "Dayvan Cowboy", false);
+        assert_eq!(added, 2);
+        let interests = db.list_interests(10).unwrap();
+        assert!(interests
+            .iter()
+            .any(|i| i.category == "music" && i.topic.contains("Boards of Canada")));
+        let _ = std::fs::remove_file(path);
     }
 }

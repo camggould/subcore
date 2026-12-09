@@ -184,4 +184,93 @@ final class MusicController: ObservableObject {
             await syncNowPlayingToHub()
         }
     }
+
+    // MARK: - Mote's Real Apple Music Playlist Sync
+
+    private static let playlistUUIDMapKey = "subcore.agentPlaylistUUIDs"
+
+    private func playlistUUID(for name: String) -> UUID {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var map = UserDefaults.standard.dictionary(forKey: Self.playlistUUIDMapKey) as? [String: String] ?? [:]
+        if let existing = map[key], let uuid = UUID(uuidString: existing) {
+            return uuid
+        }
+        let fresh = UUID()
+        map[key] = fresh.uuidString
+        UserDefaults.standard.set(map, forKey: Self.playlistUUIDMapKey)
+        return fresh
+    }
+
+    /// Creates or opens Mote's real Apple Music playlist on this iPhone (syncs via iCloud Music Library)
+    /// and quietly appends any unsynced Apple Music catalog track IDs. Returns IDs successfully added.
+    func syncAgentPlaylist(
+        name: String,
+        description: String?,
+        trackIds: [String]
+    ) async -> [String] {
+        refreshLocalState()
+        guard authorizationStatus == .authorized, !trackIds.isEmpty else {
+            return []
+        }
+
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = cleanName.isEmpty ? "Mote's Rotation" : cleanName
+        let uuid = playlistUUID(for: finalName)
+        let meta = MPMediaPlaylistCreationMetadata(name: finalName)
+        meta.authorDisplayName = "Mote"
+        meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? description!
+            : "Quietly curated and mutated by Mote."
+
+        let playlist: MPMediaPlaylist? = await withCheckedContinuation { cont in
+            MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, _ in
+                cont.resume(returning: pl)
+            }
+        }
+        guard let playlist else {
+            lastActionNote = "Could not open Apple Music playlist \"\(finalName)\""
+            return []
+        }
+
+        var synced: [String] = []
+        for trackId in trackIds {
+            let trimmedId = trackId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedId.isEmpty else { continue }
+            let ok: Bool = await withCheckedContinuation { cont in
+                playlist.addItem(withProductID: trimmedId) { err in
+                    cont.resume(returning: err == nil)
+                }
+            }
+            if ok {
+                synced.append(trimmedId)
+            }
+        }
+        if !synced.isEmpty {
+            lastActionNote = "Synced \(synced.count) track\(synced.count == 1 ? "" : "s") to \"\(finalName)\""
+        }
+        return synced
+    }
+
+    /// Plays Mote's curated track list directly via Apple Music starting at `startAtIndex`.
+    func playAgentPlaylist(trackIds: [String], startAtIndex: Int = 0) {
+        refreshLocalState()
+        guard authorizationStatus == .authorized, !trackIds.isEmpty else {
+            lastActionNote = "Apple Music permission required"
+            return
+        }
+        let ordered: [String]
+        if startAtIndex > 0 && startAtIndex < trackIds.count {
+            ordered = Array(trackIds[startAtIndex...]) + Array(trackIds[..<startAtIndex])
+        } else {
+            ordered = trackIds
+        }
+        let descriptor = MPMusicPlayerStoreQueueDescriptor(storeIDs: ordered)
+        player.setQueue(with: descriptor)
+        player.play()
+        lastActionNote = "Playing Mote's playlist (\(ordered.count) tracks)"
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            await syncNowPlayingToHub()
+        }
+    }
 }

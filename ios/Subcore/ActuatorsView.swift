@@ -13,6 +13,7 @@ struct ActuatorsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    motePlaylistSection
                     totemSmartHomeSection
                     iosSignalsSection
                     motorCortexSection
@@ -30,6 +31,112 @@ struct ActuatorsView: View {
                 await hub.refreshTotem()
                 await hub.refreshActuators()
                 await hub.refreshSnapshot()
+            }
+        }
+    }
+
+    private var motePlaylistSection: some View {
+        let playlist = hub.snapshot?.playlist
+        let tracks = playlist?.tracks ?? []
+        let playlistName = playlist?.name ?? "Mote's Rotation"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlistName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.faint)
+                        .textCase(.uppercase)
+                    if let desc = playlist?.description, !desc.isEmpty {
+                        Text(desc)
+                            .font(.caption2)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                if !tracks.isEmpty {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        MusicController.shared.playAgentPlaylist(
+                            trackIds: tracks.map(\.trackId),
+                            startAtIndex: 0
+                        )
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color(hex: 0xFA2D48), in: Capsule())
+                    }
+                }
+            }
+
+            if tracks.isEmpty {
+                Text("No tracks yet — Mote quietly adds finds here during music rabbit holes or chats, and syncs them straight into Apple Music.")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(SubcoreTheme.hairline, lineWidth: 1))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.stableId) { idx, track in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            MusicController.shared.playAgentPlaylist(
+                                trackIds: tracks.map(\.trackId),
+                                startAtIndex: idx
+                            )
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Color(hex: 0xFA2D48))
+                                    .frame(width: 22, height: 22)
+                                    .background(Color(hex: 0xFA2D48).opacity(0.14), in: Circle())
+                                    .padding(.top, 2)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                        .lineLimit(1)
+                                    Text(track.artist)
+                                        .font(.caption)
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                        .lineLimit(1)
+                                    if let note = track.note, !note.isEmpty {
+                                        Text(note)
+                                            .font(.caption2)
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                            .lineLimit(2)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                Image(systemName: track.syncedToIos ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                                    .font(.caption)
+                                    .foregroundStyle(track.syncedToIos ? Color(hex: 0x6EE7B7) : SubcoreTheme.faint)
+                                    .padding(.top, 4)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if idx < min(tracks.count, 10) - 1 {
+                            Divider()
+                                .overlay(SubcoreTheme.hairline)
+                                .padding(.leading, 44)
+                        }
+                    }
+                }
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
             }
         }
     }

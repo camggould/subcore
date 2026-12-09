@@ -154,6 +154,23 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             }
             return
         }
+        if kind == "playlist_sync",
+           let trackIds = userInfo["track_ids"] as? [String],
+           !trackIds.isEmpty {
+            let playlistName = userInfo["playlist_name"] as? String ?? "Mote's Rotation"
+            Task { @MainActor in
+                let synced = await MusicController.shared.syncAgentPlaylist(
+                    name: playlistName,
+                    description: nil,
+                    trackIds: trackIds
+                )
+                if !synced.isEmpty, let hub = MusicController.shared.hubClient {
+                    await hub.markPlaylistSynced(synced)
+                }
+                completionHandler(synced.isEmpty ? .noData : .newData)
+            }
+            return
+        }
         if kind == "music_hijack",
            let trackId = userInfo["track_id"] as? String {
             let title = userInfo["track_title"] as? String ?? "Track"

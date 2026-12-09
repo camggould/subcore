@@ -145,6 +145,9 @@ final class HubClient: ObservableObject {
             self.actuatorActions = decoded.recentActions
             self.isConnected = true
             self.lastError = nil
+            if let pl = decoded.playlist, !pl.unsyncedTrackIds.isEmpty {
+                Task { await self.syncAgentPlaylistIfNeeded(pl) }
+            }
         } catch {
             self.isConnected = false
             self.lastError = error.localizedDescription
@@ -410,6 +413,34 @@ final class HubClient: ObservableObject {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             _ = try await session.data(for: req)
         } catch {}
+    }
+
+    func markPlaylistSynced(_ trackIds: [String]) async {
+        guard !trackIds.isEmpty else { return }
+        do {
+            var req = URLRequest(url: try endpoint("/api/playlist/mark-synced"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tok.isEmpty {
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+            req.httpBody = try JSONEncoder().encode(["track_ids": trackIds])
+            _ = try await session.data(for: req)
+        } catch {}
+    }
+
+    func syncAgentPlaylistIfNeeded(_ playlist: AgentPlaylistSnapshot?) async {
+        guard let playlist, !playlist.unsyncedTrackIds.isEmpty else { return }
+        let synced = await MusicController.shared.syncAgentPlaylist(
+            name: playlist.name,
+            description: playlist.description,
+            trackIds: playlist.unsyncedTrackIds
+        )
+        if !synced.isEmpty {
+            await markPlaylistSynced(synced)
+            flashStatus("Synced \(synced.count) track\(synced.count == 1 ? "" : "s") to Apple Music")
+        }
     }
 
     func sendTestPush() async {

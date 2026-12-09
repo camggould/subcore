@@ -514,6 +514,42 @@ pub struct StudioLoopStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentPlaylistTrack {
+    pub id: Option<i64>,
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub added_at: DateTime<Utc>,
+    #[serde(default)]
+    pub synced_to_ios: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentPlaylistSnapshot {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub tracks: Vec<AgentPlaylistTrack>,
+    #[serde(default)]
+    pub unsynced_track_ids: Vec<String>,
+}
+
+impl Default for AgentPlaylistSnapshot {
+    fn default() -> Self {
+        Self {
+            name: "Mote's Rotation".to_string(),
+            description: Some("Tracks Mote quietly collects and edits over time.".to_string()),
+            tracks: Vec::new(),
+            unsynced_track_ids: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
     pub policy: ModulationPolicy,
@@ -536,4 +572,6 @@ pub struct LiveSnapshot {
     pub now_playing: Option<NowPlayingState>,
     #[serde(default)]
     pub studio: StudioLoopStatus,
+    #[serde(default)]
+    pub playlist: AgentPlaylistSnapshot,
 }

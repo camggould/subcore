@@ -436,6 +436,41 @@ struct StudioLoopStatus: Codable {
     }
 }
 
+struct AgentPlaylistTrack: Codable, Identifiable {
+    let id: Int?
+    let trackId: String
+    let title: String
+    let artist: String
+    let album: String?
+    let note: String?
+    let addedAt: String
+    let syncedToIos: Bool
+
+    var stableId: String {
+        if let id { return "\(id)-\(trackId)" }
+        return trackId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, artist, album, note
+        case trackId = "track_id"
+        case addedAt = "added_at"
+        case syncedToIos = "synced_to_ios"
+    }
+}
+
+struct AgentPlaylistSnapshot: Codable {
+    let name: String
+    let description: String?
+    let tracks: [AgentPlaylistTrack]
+    let unsyncedTrackIds: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case name, description, tracks
+        case unsyncedTrackIds = "unsynced_track_ids"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -451,9 +486,10 @@ struct LiveSnapshot: Codable {
     let curiosity: CuriositySnapshot?
     let identity: AgentIdentity?
     let studio: StudioLoopStatus?
+    let playlist: AgentPlaylistSnapshot?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity, studio
+        case state, policy, thalamus, style, curiosity, identity, studio, playlist
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"
         case chatHistory = "chat_history"

@@ -18,8 +18,11 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::actuators::music::{
-    dispatch_music_takeover, is_actively_listening, load_now_playing, read_mac_apple_music,
+    add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
+    load_playlist_snapshot, read_mac_apple_music, remove_track_from_agent_playlist,
+    save_now_playing, set_playlist_meta,
 };
+use crate::actuators::push_apns::try_send_apns_silent_music_poll;
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
@@ -31,7 +34,8 @@ use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context}
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
 use crate::core::sandbox::{
-    exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script, write_sandbox_file,
+    capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
+    write_sandbox_file,
 };
 use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
@@ -79,6 +83,91 @@ fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
     if let Ok(json) = serde_json::to_string(id) {
         let _ = db.set_kv(AGENT_IDENTITY_KV_KEY, &json);
     }
+}
+
+async fn extract_and_apply_playlist_tags(
+    reply: &str,
+    settings: &Settings,
+    db: &EpisodicDb,
+) -> String {
+    let mut current = reply.to_string();
+
+    // 1. <playlist_rename>New Name</playlist_rename>
+    if let Some(start) = current.find("<playlist_rename>") {
+        let body_start = start + "<playlist_rename>".len();
+        if let Some(rel_end) = current[body_start..].find("</playlist_rename>") {
+            let new_name = current[body_start..body_start + rel_end].trim().to_string();
+            let after = body_start + rel_end + "</playlist_rename>".len();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+            if !new_name.is_empty() {
+                let _ = set_playlist_meta(db, &new_name, None);
+            }
+        }
+    }
+
+    // 2. <playlist_add note="...">Artist - Track</playlist_add>
+    for _ in 0..6 {
+        let Some(start) = current.find("<playlist_add") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</playlist_add>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let header = current[start..body_start].to_string();
+        let query = current[body_start..body_start + rel_end].trim().to_string();
+        let note = parse_tag_attr(&header, "note");
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !query.is_empty() {
+            let _ = add_track_to_agent_playlist(settings, db, &query, note.as_deref()).await;
+        }
+    }
+
+    // 3. <playlist_remove>Song or Artist</playlist_remove>
+    for _ in 0..4 {
+        let Some(start) = current.find("<playlist_remove>") else {
+            break;
+        };
+        let body_start = start + "<playlist_remove>".len();
+        let close_tag = "</playlist_remove>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let query = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !query.is_empty() {
+            let _ = remove_track_from_agent_playlist(db, &query);
+        }
+    }
+
+    current
 }
 
 async fn extract_and_apply_music_tags(
@@ -489,7 +578,9 @@ struct SandboxTagResult {
     cleaned_reply: String,
     execution_log: String,
     had_actions: bool,
+    wrote_files: bool,
     playable_urls: Vec<String>,
+    captured_screenshots: Vec<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -793,11 +884,14 @@ fn is_creative_work_request(text: &str) -> bool {
 async fn extract_and_apply_sandbox_tags_with_log(
     reply: &str,
     sandbox_dir: &std::path::Path,
+    gallery_dir: &std::path::Path,
 ) -> SandboxTagResult {
     let mut current = reply.to_string();
     let mut exec_logs: Vec<String> = Vec::new();
     let mut playable_urls: Vec<String> = Vec::new();
+    let mut captured_screenshots: Vec<std::path::PathBuf> = Vec::new();
     let mut had_actions = false;
+    let mut wrote_files = false;
 
     // 1. <sandbox_write path="project/file.ext">...</sandbox_write> and <sandbox_create filename="...">...</sandbox_create>
     for (open_prefix, close_tag) in [
@@ -837,6 +931,7 @@ async fn extract_and_apply_sandbox_tags_with_log(
 
             if !body.is_empty() {
                 had_actions = true;
+                wrote_files = true;
                 match write_sandbox_file(sandbox_dir, &fname, &body) {
                     Ok(art) => {
                         if art.is_playable && !playable_urls.contains(&art.preview_url) {
@@ -903,8 +998,8 @@ async fn extract_and_apply_sandbox_tags_with_log(
                         run.lang,
                         run.exit_code,
                         run.timed_out,
-                        run.stdout.chars().take(1200).collect::<String>(),
-                        run.stderr.chars().take(800).collect::<String>()
+                        run.stdout.chars().take(4000).collect::<String>(),
+                        run.stderr.chars().take(2000).collect::<String>()
                     ));
                 }
                 Err(err) => {
@@ -938,15 +1033,29 @@ async fn extract_and_apply_sandbox_tags_with_log(
 
         if !shell_cmd.is_empty() {
             had_actions = true;
+            let cmd_low = shell_cmd.to_ascii_lowercase();
+            if cmd_low.contains(" > ")
+                || cmd_low.contains(">>")
+                || cmd_low.contains("tee ")
+                || cmd_low.contains("sed -i")
+                || cmd_low.contains("git commit")
+                || cmd_low.contains("git push")
+                || cmd_low.contains("npm run build")
+                || cmd_low.contains("vite build")
+                || cmd_low.contains("python")
+                || cmd_low.contains("node ")
+            {
+                wrote_files = true;
+            }
             match exec_in_sandbox(sandbox_dir, &shell_cmd, "exec", "sh", 45).await {
                 Ok(run) => {
                     exec_logs.push(format!(
                         "EXEC `{}` (exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
-                        shell_cmd.chars().take(160).collect::<String>(),
+                        shell_cmd.chars().take(180).collect::<String>(),
                         run.exit_code,
                         run.timed_out,
-                        run.stdout.chars().take(1500).collect::<String>(),
-                        run.stderr.chars().take(900).collect::<String>()
+                        run.stdout.chars().take(8000).collect::<String>(),
+                        run.stderr.chars().take(2500).collect::<String>()
                     ));
                 }
                 Err(err) => {
@@ -997,6 +1106,57 @@ async fn extract_and_apply_sandbox_tags_with_log(
         }
     }
 
+    // 5. <sandbox_screenshot url="https://..." viewport="desktop|mobile|both" />
+    for _ in 0..3 {
+        let Some(start) = current.find("<sandbox_screenshot") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let tag_end = start + rel_gt + 1;
+        let header = current[start..tag_end].to_string();
+        let url = parse_tag_attr(&header, "url").unwrap_or_default();
+        let viewport = parse_tag_attr(&header, "viewport").unwrap_or_else(|| "both".to_string());
+        let after = if header.ends_with("/>") {
+            tag_end
+        } else if let Some(rel_close) = current[tag_end..].find("</sandbox_screenshot>") {
+            tag_end + rel_close + "</sandbox_screenshot>".len()
+        } else {
+            tag_end
+        };
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !url.is_empty() {
+            had_actions = true;
+            wrote_files = true;
+            match capture_webpage_screenshot(gallery_dir, &url, &viewport).await {
+                Ok(shots) => {
+                    for s in shots {
+                        exec_logs.push(format!(
+                            "SCREENSHOT CAPTURED ({}, {}): inspect visually with `read_file` at `{}` (web URL {})",
+                            s.viewport,
+                            s.url,
+                            s.local_path.display(),
+                            s.gallery_url
+                        ));
+                        captured_screenshots.push(s.local_path);
+                    }
+                }
+                Err(err) => {
+                    exec_logs.push(format!("SCREENSHOT FAILED ({url}): {err}"));
+                }
+            }
+        }
+    }
+
     // Keep chat bubbles 100% clean human prose — never dump raw shell stdout or exit codes!
     // Only surface a playable /sandbox/*.html|svg link if the agent didn't already mention it.
     let unmentioned_playable: Vec<String> = playable_urls
@@ -1015,7 +1175,9 @@ async fn extract_and_apply_sandbox_tags_with_log(
         cleaned_reply: current,
         execution_log: exec_logs.join("\n---\n"),
         had_actions,
+        wrote_files,
         playable_urls,
+        captured_screenshots,
     }
 }
 
@@ -1043,6 +1205,8 @@ pub struct AppState {
     pub studio_status: Arc<Mutex<StudioLoopStatus>>,
     pub studio_cancel: Arc<AtomicBool>,
     pub studio_inbox: Arc<Mutex<Vec<String>>>,
+    pub last_music_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
+    pub music_reaction_in_flight: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -1153,6 +1317,8 @@ impl AppState {
             studio_status: Arc::new(Mutex::new(initial_studio)),
             studio_cancel: Arc::new(AtomicBool::new(false)),
             studio_inbox: Arc::new(Mutex::new(Vec::new())),
+            last_music_poll_at: Mutex::new(None),
+            music_reaction_in_flight: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -1356,6 +1522,30 @@ impl AppState {
             }
         }
 
+        // Song-change brain signal: check local Mac Apple Music & send gentle periodic silent iOS music polls
+        if !self.settings.mock_hardware {
+            if let Some(mac_np) = read_mac_apple_music().await {
+                let prev = load_now_playing(&self.db);
+                let _ = save_now_playing(&self.db, &mac_np);
+                self.on_music_state_updated(prev.as_ref(), &mac_np).await;
+            }
+            let should_silent_poll = {
+                let last_poll = self.last_music_poll_at.lock().await;
+                let elapsed_ok = last_poll
+                    .map(|t| (now_utc - t).num_minutes() >= 12)
+                    .unwrap_or(true);
+                let aux_enabled = load_now_playing(&self.db)
+                    .and_then(|np| np.aux_mode)
+                    .map(|m| !m.eq_ignore_ascii_case("off"))
+                    .unwrap_or(true);
+                elapsed_ok && aux_enabled
+            };
+            if should_silent_poll {
+                *self.last_music_poll_at.lock().await = Some(now_utc);
+                let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
+            }
+        }
+
         // Decoupled Quiet-Default Inner Impulse Check (~9/10 wake-ups stay silent, 0 cloud tokens!)
         let last_user_chat_at = self.social_rhythm.lock().await.state.last_user_chat_at;
         let unshared_finds = self.db.count_unshared_experiences();
@@ -1374,10 +1564,17 @@ impl AppState {
             let hours_since_chat = last_user_chat_at
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
                 .unwrap_or(6.0);
+            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
             let outcome = {
                 let mut cur = self.curiosity.lock().await;
                 let res = cur
-                    .evaluate_inner_impulse(&self.db, &self.settings, &policy.mode, hours_since_chat)
+                    .evaluate_inner_impulse(
+                        &self.db,
+                        &self.settings,
+                        &policy.mode,
+                        hours_since_chat,
+                        allow_ping,
+                    )
                     .await;
                 if let Ok(json) = serde_json::to_string(&cur.state) {
                     let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
@@ -1396,6 +1593,25 @@ impl AppState {
                         "Inner impulse stayed silent (private_note={}).",
                         private_note.is_some()
                     );
+                }
+                InnerImpulseOutcome::StartStudio {
+                    title,
+                    goal,
+                    phase,
+                } => {
+                    info!(
+                        "Inner impulse autonomously launched side-channel Creative Studio: {title}"
+                    );
+                    let _ = self
+                        .spawn_creative_studio_loop(
+                            goal,
+                            Some(title),
+                            phase,
+                            Some(0.05),
+                            String::new(),
+                            Vec::new(),
+                        )
+                        .await;
                 }
                 InnerImpulseOutcome::PingUser {
                     bubbles,
@@ -1840,6 +2056,7 @@ impl AppState {
             existing => read_mac_apple_music().await.or(existing),
         };
         let studio = self.studio_status.lock().await.clone();
+        let playlist = load_playlist_snapshot(&self.db);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -1859,6 +2076,7 @@ impl AppState {
             identity,
             now_playing,
             studio,
+            playlist,
         })
     }
 
@@ -2168,6 +2386,8 @@ impl AppState {
             let mut final_message: Option<String> = None;
             let mut idle_steps = 0usize;
             let mut consecutive_timeouts = 0usize;
+            let mut consecutive_readonly_steps = 0usize;
+            let mut pending_screenshots: Vec<std::path::PathBuf> = Vec::new();
 
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
@@ -2224,30 +2444,71 @@ impl AppState {
                 let recent_trace = history_log
                     .iter()
                     .rev()
-                    .take(6)
+                    .take(10)
                     .rev()
                     .cloned()
                     .collect::<Vec<_>>()
                     .join("\n\n");
+
+                // Automatically snapshot `/workspace/site` git state so Mote never wastes steps re-checking git
+                let live_git_status = if settings.sandbox_github_repo.is_some() {
+                    exec_in_sandbox(
+                        &settings.sandbox_dir,
+                        "if [ -d /workspace/site/.git ]; then cd /workspace/site && git status -sb && git log -n 1 --oneline; fi",
+                        "git_probe",
+                        "sh",
+                        6,
+                    )
+                    .await
+                    .ok()
+                    .map(|r| r.stdout.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                } else {
+                    None
+                };
+                let git_block = live_git_status
+                    .map(|g| format!("\nLIVE `/workspace/site` GIT STATE:\n{g}\n"))
+                    .unwrap_or_default();
+
+                let vision_block = if pending_screenshots.is_empty() {
+                    String::new()
+                } else {
+                    let paths = pending_screenshots
+                        .iter()
+                        .map(|p| format!("  - `{}`", p.display()))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    format!(
+                        "\nFRESH DEPLOY SCREENSHOTS READY FOR VISUAL INSPECTION (call `read_file` on these PNGs right now and critique what you actually see!):\n{paths}\n"
+                    )
+                };
+
+                let anti_spin_nudge = if consecutive_readonly_steps >= 3 {
+                    "\nNUDGE: You have inspected files for 3+ consecutive steps without writing or building. Stop auditing and actually write code, run a build, capture a `<sandbox_screenshot>`, or commit & push now.\n"
+                } else {
+                    ""
+                };
 
                 let step_prompt = format!(
                     "You are {name}'s dedicated SIDE-CHANNEL Creative Studio Worker (step {step}/{max_steps}, effort={effort}).\n\
                      The main chat thread stays completely separate so Cameron can keep chatting freely without interrupting you.\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {repo_block}\n\n\
+                     {repo_block}{git_block}{vision_block}{anti_spin_nudge}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to Cameron (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
                      - `<sandbox_run lang=\"node|python|bash\" filename=\"...\">...</sandbox_run>` — run a script.\n\
-                     - `<sandbox_exec>shell command</sandbox_exec>` — run builds, tests, npm/pip installs, inspect files, `git add/commit/push`.\n\
+                     - `<sandbox_exec>shell command</sandbox_exec>` — run builds, tests, npm/pip installs, inspect files, `git add/commit/push` (stdout up to 8000 chars).\n\
                      - `<sandbox_bg>command</sandbox_bg>` — launch detached daemon/server on `0.0.0.0:9000..9009`.\n\
-                     - `<studio_finish summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when you are completely finished and ready to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
+                     - `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome desktop/mobile PNG screenshots of your live Vercel deploy or local preview (`http://127.0.0.1:9000`) so you can visually inspect your own pixels with `read_file` on the next step!\n\
+                     - `<studio_finish summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when you are completely finished (and after verifying build + push + visual check if deploying) to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
-                     - Keep individual steps focused (write 1-2 files or run 1 build/test per step so you never hit a single-step timeout).\n\
+                     - Keep individual steps focused and decisive (write files, run builds, screenshot deploys, fix visual flaws, commit & push).\n\
                      - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
+                     - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
                      - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
                     name = identity.name,
                     trace = if recent_trace.is_empty() {
@@ -2258,11 +2519,15 @@ impl AppState {
                     repo_name = settings.sandbox_github_repo.as_deref().unwrap_or("your sandbox"),
                 );
 
+                // Enable multimodal `read_file` tool access when screenshots are waiting to be visually inspected!
+                let needs_vision_tools = !pending_screenshots.is_empty();
+                pending_screenshots.clear();
+
                 let llm_start = Instant::now();
                 let raw_step = match generate_with_agy_custom(
                     &step_prompt,
                     &settings,
-                    false,
+                    needs_vision_tools,
                     Some(&effort),
                     Some(timeout_sec),
                 )
@@ -2312,9 +2577,22 @@ impl AppState {
                 );
                 let after_priv =
                     extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
-                let sb_res =
-                    extract_and_apply_sandbox_tags_with_log(&after_priv, &settings.sandbox_dir)
-                        .await;
+                let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
+                let sb_res = extract_and_apply_sandbox_tags_with_log(
+                    &after_pl,
+                    &settings.sandbox_dir,
+                    &settings.gallery_dir,
+                )
+                .await;
+
+                if sb_res.wrote_files {
+                    consecutive_readonly_steps = 0;
+                } else if sb_res.had_actions {
+                    consecutive_readonly_steps += 1;
+                }
+                if !sb_res.captured_screenshots.is_empty() {
+                    pending_screenshots.extend(sb_res.captured_screenshots.clone());
+                }
 
                 // Update live Studio UI card state cleanly
                 {
@@ -2458,6 +2736,196 @@ impl AppState {
         });
 
         true
+    }
+
+    /// Song-change brain signal: whenever a new song starts playing on iPhone or Mac,
+    /// log it into episodic memory + Interest Graph and give Mote a live, non-blocking
+    /// opportunity to stay quiet (heavy default), text a reaction, hijack/queue the aux,
+    /// or quietly save a gem to its own Apple Music playlist!
+    pub async fn on_music_state_updated(
+        &self,
+        prev: Option<&crate::schemas::NowPlayingState>,
+        current: &crate::schemas::NowPlayingState,
+    ) {
+        if !current.is_playing || self.settings.mock_hardware {
+            return;
+        }
+        let Some(title) = current.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let artist = current
+            .artist
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Unknown Artist");
+
+        let same_as_prev = prev.is_some_and(|p| {
+            p.is_playing
+                && p.title
+                    .as_deref()
+                    .map(|t| t.eq_ignore_ascii_case(title))
+                    .unwrap_or(false)
+                && p.artist
+                    .as_deref()
+                    .map(|a| a.eq_ignore_ascii_case(artist))
+                    .unwrap_or(false)
+        });
+        if same_as_prev {
+            return;
+        }
+
+        info!("Music track changed signal: \"{title}\" — {artist} ({})", current.source);
+
+        let _ = self.db.insert_episodic_event(
+            "music_listening",
+            &serde_json::json!({
+                "title": title,
+                "artist": artist,
+                "album": current.album,
+                "source": current.source,
+            })
+            .to_string(),
+        );
+
+        // Seed artist into Curiosity Engine's Interest Graph for organic music rabbit holes
+        {
+            let locked = self.plasticity_gate.is_locked();
+            let mut cur = self.curiosity.lock().await;
+            let _ = cur.absorb_music_seed(&self.db, artist, title, locked);
+        }
+
+        // Prevent overlapping reactions if tracks are rapidly skipped
+        if self
+            .music_reaction_in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+
+        let settings = self.settings.clone();
+        let policy_mode = self.current_policy.lock().await.mode.clone();
+        let aux_mode = current
+            .aux_mode
+            .clone()
+            .unwrap_or_else(|| "queue_next".to_string());
+        let title_owned = title.to_string();
+        let artist_owned = artist.to_string();
+        let album_owned = current.album.clone();
+        let in_flight = Arc::clone(&self.music_reaction_in_flight);
+        let state_snapshot = self.current_state.lock().await.clone();
+        let thalamus_snapshot = self.current_thalamus.lock().await.clone();
+
+        // Check Basal Ganglia Go/NoGo gate (suppresses during DND / high-strain focus)
+        let bg_go = {
+            let mut bg = self.basal_ganglia.lock().await;
+            let dec = bg.decide_proactive_wake(
+                "music_track_changed",
+                &state_snapshot,
+                &thalamus_snapshot,
+                0.0,
+                Utc::now(),
+            );
+            dec.go
+        };
+
+        tokio::spawn(async move {
+            struct Guard(Arc<AtomicBool>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = Guard(in_flight);
+
+            let Ok(db) = EpisodicDb::open(&settings.db_path) else {
+                return;
+            };
+            let identity = load_agent_identity(&db);
+            let playlist = load_playlist_snapshot(&db);
+            let recent_pl = playlist
+                .tracks
+                .iter()
+                .take(6)
+                .map(|t| format!("  - \"{}\" — {}", t.title, t.artist))
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            let react_prompt = format!(
+                "You are {name}. A new song just came on Cameron's Apple Music RIGHT NOW:\n\
+                 Track: \"{title_owned}\" by {artist_owned}{album_bit}\n\
+                 Cameron's live vibe: {policy_mode} | iPhone Aux toggle: {aux_mode} | Interruptions allowed right now: {bg_go}\n\
+                 Your playlist ({pl_name}, {pl_count} tracks):\n{pl_list}\n\n\
+                 You have complete agency on how to respond to this song change:\n\
+                 1. STAY SILENT (normal heavy default — don't react to every single song!): output `SILENT` (optionally with `<private_note>...</private_note>` or `<playlist_add note=\"...\">Artist - Song</playlist_add>` if you want to quietly save something without texting!).\n\
+                 2. REACT / TEXT CAMERON (only if Interruptions allowed = true AND you have a genuinely sharp, natural take or music tangent — 1-2 short casual texting bubbles, separate with `<next/>`).\n\
+                 3. HIJACK / QUEUE THE AUX (only if Aux toggle != off AND you know a killer track that fits or playfully swerves off \"{title_owned}\"): emit `<music_play note=\"short cheeky note\">Artist - Song</music_play>` (if Aux toggle is `direct_hijack`) or `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>`.\n\
+                 4. QUIETLY EDIT YOUR PLAYLIST: `<playlist_add note=\"why it hits\">Artist - Song</playlist_add>`.\n\
+                 Zero corporate filler, zero sycophancy. Be a friend with real music taste.",
+                name = identity.name,
+                album_bit = album_owned
+                    .as_deref()
+                    .map(|a| format!(" (album: {a})"))
+                    .unwrap_or_default(),
+                pl_name = playlist.name,
+                pl_count = playlist.tracks.len(),
+                pl_list = if recent_pl.is_empty() {
+                    "  (empty yet)".to_string()
+                } else {
+                    recent_pl
+                },
+            );
+
+            let Ok(raw) = generate_with_agy_custom(&react_prompt, &settings, false, Some("low"), Some(45)).await else {
+                return;
+            };
+
+            let after_priv = extract_and_apply_private_notes(&raw, &settings.inner_notebook_path);
+            let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
+            let after_music = if bg_go && !aux_mode.eq_ignore_ascii_case("off") {
+                extract_and_apply_music_tags(&after_pl, &settings, &db, true).await
+            } else {
+                after_pl
+            };
+
+            let cleaned = after_music.trim();
+            if !bg_go
+                || cleaned.is_empty()
+                || cleaned.eq_ignore_ascii_case("SILENT")
+                || cleaned.to_ascii_uppercase().starts_with("SILENT")
+            {
+                return;
+            }
+
+            let bubbles = {
+                let parsed = StyleLearner::split_chat_bubbles(cleaned);
+                if parsed.is_empty() { vec![cleaned.to_string()] } else { parsed }
+            };
+            for b in &bubbles {
+                let _ = db.insert_chat_message("assistant", b, Some(&policy_mode), true);
+            }
+            if crate::actuators::has_iphone_push_channel(&settings, &db) {
+                let preview = bubbles.join("\n");
+                let clipped: String = if preview.chars().count() > 220 {
+                    format!("{}…", preview.chars().take(219).collect::<String>())
+                } else {
+                    preview
+                };
+                let _ = MotorCortex::execute(
+                    ActuatorRequest::PushNotify {
+                        title: identity.name,
+                        body: clipped,
+                        priority: 3,
+                        tags: vec!["musical_note".to_string()],
+                        reason: format!("reacted to {title_owned} — {artist_owned}"),
+                    },
+                    &settings,
+                    &db,
+                )
+                .await;
+            }
+        });
     }
 
     pub async fn process_user_message(
@@ -2658,6 +3126,29 @@ impl AppState {
                 mode_str,
             ));
         }
+
+        // Inject Mote's own curated playlist glimpse so it remembers what's already in rotation
+        let pl_snap = load_playlist_snapshot(&self.db);
+        let pl_preview = if pl_snap.tracks.is_empty() {
+            "  (empty — add tracks anytime with <playlist_add note=\"...\">Artist - Song</playlist_add>)".to_string()
+        } else {
+            pl_snap
+                .tracks
+                .iter()
+                .take(8)
+                .map(|t| match t.note.as_deref() {
+                    Some(n) => format!("  - \"{}\" — {} ({n})", t.title, t.artist),
+                    None => format!("  - \"{}\" — {}", t.title, t.artist),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        prompt.push_str(&format!(
+            "\n\n=== YOUR PLAYLIST: \"{}\" ({} tracks, synced to Cameron's Apple Music) ===\n{}",
+            pl_snap.name,
+            pl_snap.tracks.len(),
+            pl_preview
+        ));
 
         // Inject repo-scoped GitHub / Vercel deploy repo when bound inside the sandbox
         if let Some(repo) = self.settings.sandbox_github_repo.as_deref() {
@@ -2876,15 +3367,24 @@ impl AppState {
                 cleaned_reply: stripped,
                 execution_log: String::new(),
                 had_actions: false,
+                wrote_files: false,
                 playable_urls: Vec::new(),
+                captured_screenshots: Vec::new(),
             }
         } else {
-            extract_and_apply_sandbox_tags_with_log(&after_private, &self.settings.sandbox_dir)
-                .await
+            extract_and_apply_sandbox_tags_with_log(
+                &after_private,
+                &self.settings.sandbox_dir,
+                &self.settings.gallery_dir,
+            )
+            .await
         };
 
+        let after_playlist =
+            extract_and_apply_playlist_tags(&sandbox_res.cleaned_reply, &self.settings, &self.db)
+                .await;
         let after_music = extract_and_apply_music_tags(
-            &sandbox_res.cleaned_reply,
+            &after_playlist,
             &self.settings,
             &self.db,
             false,

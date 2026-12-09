@@ -12,8 +12,8 @@ use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
 use crate::actuators::music::{
-    dispatch_music_takeover, is_actively_listening, load_now_playing, read_mac_apple_music,
-    save_now_playing,
+    add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
+    load_playlist_snapshot, read_mac_apple_music, save_now_playing,
 };
 use crate::actuators::push_apns::{
     is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
@@ -85,6 +85,23 @@ struct MusicTakeoverPayload {
     note: Option<String>,
     #[serde(default)]
     require_active_listening: bool,
+}
+
+#[derive(Deserialize)]
+struct PlaylistAddPayload {
+    query: String,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlaylistSyncedPayload {
+    track_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ScreenshotPayload {
+    url: String,
+    viewport: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -366,12 +383,58 @@ async fn api_ios_music_state(
         artist: payload.artist.filter(|s| !s.trim().is_empty()),
         album: payload.album.filter(|s| !s.trim().is_empty()),
         source: "ios".to_string(),
-        aux_mode: payload.aux_mode.or_else(|| prev.and_then(|p| p.aux_mode)),
+        aux_mode: payload.aux_mode.or_else(|| prev.as_ref().and_then(|p| p.aux_mode.clone())),
         updated_at: chrono::Utc::now(),
     };
     save_now_playing(&state.db, &record)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    // Song change is a live sensory signal for the brain!
+    state.on_music_state_updated(prev.as_ref(), &record).await;
     Ok(Json(record))
+}
+
+async fn api_playlist_get(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::schemas::AgentPlaylistSnapshot> {
+    Json(load_playlist_snapshot(&state.db))
+}
+
+async fn api_playlist_add(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<PlaylistAddPayload>,
+) -> Result<Json<crate::schemas::AgentPlaylistTrack>, (StatusCode, String)> {
+    add_track_to_agent_playlist(&state.settings, &state.db, &payload.query, payload.note.as_deref())
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_playlist_mark_synced(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<PlaylistSyncedPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let updated = state
+        .db
+        .mark_playlist_tracks_synced(&payload.track_ids)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "marked_synced": updated })))
+}
+
+async fn api_sandbox_screenshot(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<ScreenshotPayload>,
+) -> Result<Json<Vec<crate::core::sandbox::CapturedScreenshot>>, (StatusCode, String)> {
+    crate::core::sandbox::capture_webpage_screenshot(
+        &state.settings.gallery_dir,
+        &payload.url,
+        payload.viewport.as_deref().unwrap_or("both"),
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn api_music_now_playing(
@@ -749,6 +812,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/ios/music-poll", post(api_ios_music_poll))
         .route("/api/music/now-playing", get(api_music_now_playing))
         .route("/api/actuators/music", post(api_actuator_music))
+        .route("/api/playlist", get(api_playlist_get))
+        .route("/api/playlist/add", post(api_playlist_add))
+        .route("/api/playlist/mark-synced", post(api_playlist_mark_synced))
+        .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

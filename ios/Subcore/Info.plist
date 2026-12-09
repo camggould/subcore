@@ -29,8 +29,14 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Subcore reads what you are currently listening to on Apple Music and lets your companion queue or swap songs when Aux Access is enabled.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Subcore connects to your Mac Hub over Tailscale or your local Wi-Fi network.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

@@ -6,12 +6,140 @@ use serde_json::json;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use crate::actuators::push_apns::try_send_apns_music_hijack;
+use crate::actuators::push_apns::{try_send_apns_music_hijack, try_send_apns_playlist_sync};
 use crate::config::Settings;
 use crate::db::EpisodicDb;
-use crate::schemas::{ActuatorActionLog, NowPlayingState};
+use crate::schemas::{
+    ActuatorActionLog, AgentPlaylistSnapshot, AgentPlaylistTrack, NowPlayingState,
+};
 
 pub const MUSIC_NOW_PLAYING_KV_KEY: &str = "music_now_playing_v1";
+pub const AGENT_PLAYLIST_META_KV_KEY: &str = "agent_playlist_meta_v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PlaylistMeta {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+pub fn load_playlist_snapshot(db: &EpisodicDb) -> AgentPlaylistSnapshot {
+    let meta: PlaylistMeta = db
+        .get_kv(AGENT_PLAYLIST_META_KV_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| {
+            let agent = crate::load_agent_identity(db).name;
+            PlaylistMeta {
+                name: format!("{agent}'s Rotation"),
+                description: Some("Tracks collected and edited autonomously over time.".to_string()),
+            }
+        });
+    let tracks = db.list_playlist_tracks(100).unwrap_or_default();
+    let unsynced_track_ids = tracks
+        .iter()
+        .filter(|t| !t.synced_to_ios)
+        .map(|t| t.track_id.clone())
+        .collect();
+    AgentPlaylistSnapshot {
+        name: meta.name,
+        description: meta.description,
+        tracks,
+        unsynced_track_ids,
+    }
+}
+
+pub fn set_playlist_meta(
+    db: &EpisodicDb,
+    name: &str,
+    description: Option<&str>,
+) -> Result<(), String> {
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err("Playlist name cannot be empty".to_string());
+    }
+    let cur = load_playlist_snapshot(db);
+    let meta = PlaylistMeta {
+        name: clean_name.chars().take(60).collect(),
+        description: description
+            .map(|s| s.trim().chars().take(180).collect())
+            .or(cur.description),
+    };
+    let json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
+    db.set_kv(AGENT_PLAYLIST_META_KV_KEY, &json)
+}
+
+/// Resolves a track query via Apple's iTunes Search API, adds it to Mote's canonical SQLite
+/// playlist, and quietly fires a silent APNs `playlist_sync` ping so the iPhone appends it to
+/// Mote's real Apple Music playlist.
+pub async fn add_track_to_agent_playlist(
+    settings: &Settings,
+    db: &EpisodicDb,
+    query: &str,
+    note: Option<&str>,
+) -> Result<AgentPlaylistTrack, String> {
+    let resolved = if settings.mock_hardware {
+        ResolvedAppleMusicTrack {
+            track_id: format!("mock_{}", query.len()),
+            title: query.trim().to_string(),
+            artist: "Mock Artist".to_string(),
+            album: None,
+        }
+    } else {
+        resolve_apple_music_track(query).await?
+    };
+
+    let clean_note = note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(200).collect::<String>());
+    let saved = db.upsert_playlist_track(
+        &resolved.track_id,
+        &resolved.title,
+        &resolved.artist,
+        resolved.album.as_deref(),
+        clean_note.as_deref(),
+    )?;
+
+    let snap = load_playlist_snapshot(db);
+    if !snap.unsynced_track_ids.is_empty() {
+        let _ = try_send_apns_playlist_sync(
+            settings,
+            db,
+            &snap.name,
+            &snap.unsynced_track_ids,
+        )
+        .await;
+    }
+
+    let log = ActuatorActionLog {
+        id: None,
+        timestamp: Utc::now(),
+        actuator: "agent_playlist".to_string(),
+        tier: "tier0_reflex".to_string(),
+        summary: format!(
+            "Added \"{}\" — {} to {}",
+            saved.title, saved.artist, snap.name
+        ),
+        status: "executed".to_string(),
+        payload_json: json!({
+            "playlist": snap.name,
+            "track_id": saved.track_id,
+            "title": saved.title,
+            "artist": saved.artist,
+            "note": saved.note,
+        })
+        .to_string(),
+        reversible: true,
+    };
+    let _ = db.insert_actuator_action(&log);
+    Ok(saved)
+}
+
+pub fn remove_track_from_agent_playlist(db: &EpisodicDb, query: &str) -> Result<usize, String> {
+    db.remove_playlist_track_matching(query)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolvedAppleMusicTrack {
@@ -349,5 +477,42 @@ mod tests {
             percent_encode_query("Radiohead - Weird Fishes/Arpeggi"),
             "Radiohead+-+Weird+Fishes%2FArpeggi"
         );
+    }
+
+    #[tokio::test]
+    async fn agent_playlist_persists_tracks_and_tracks_ios_sync_state() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_playlist_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let mut settings = Settings::load();
+        settings.mock_hardware = true;
+
+        set_playlist_meta(&db, "Late Night Ink", Some("Quiet midnight finds.")).unwrap();
+        let added = add_track_to_agent_playlist(
+            &settings,
+            &db,
+            "Boards of Canada - Dayvan Cowboy",
+            Some("warm analog haze"),
+        )
+        .await
+        .unwrap();
+        assert!(!added.synced_to_ios);
+
+        let snap = load_playlist_snapshot(&db);
+        assert_eq!(snap.name, "Late Night Ink");
+        assert_eq!(snap.tracks.len(), 1);
+        assert_eq!(snap.unsynced_track_ids, vec![added.track_id.clone()]);
+
+        let marked = db.mark_playlist_tracks_synced(&[added.track_id.clone()]).unwrap();
+        assert_eq!(marked, 1);
+        assert!(load_playlist_snapshot(&db).unsynced_track_ids.is_empty());
+
+        let removed = remove_track_from_agent_playlist(&db, "Dayvan Cowboy").unwrap();
+        assert_eq!(removed, 1);
+        assert!(load_playlist_snapshot(&db).tracks.is_empty());
+
+        let _ = std::fs::remove_file(path);
     }
 }

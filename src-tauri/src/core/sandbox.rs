@@ -687,6 +687,101 @@ pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
     collapsed.chars().take(max_chars).collect()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapturedScreenshot {
+    pub viewport: String,
+    pub url: String,
+    pub local_path: PathBuf,
+    pub gallery_url: String,
+}
+
+fn resolve_chrome_binary() -> Option<PathBuf> {
+    for candidate in [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for bin in ["google-chrome", "chromium", "chromium-browser"] {
+        if let Ok(found) = which::which(bin) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Captures a real headless-Chrome screenshot of any `http://` or `https://` URL
+/// (e.g. Mote's live Vercel deploy `https://subcore-art-5npo.vercel.app` or local sandbox preview)
+/// into `./data/gallery/` so Mote can visually inspect its own pixels with multimodal vision.
+pub async fn capture_webpage_screenshot(
+    gallery_dir: &Path,
+    url: &str,
+    viewport: &str,
+) -> Result<Vec<CapturedScreenshot>, String> {
+    let clean_url = url.trim();
+    if !(clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
+        return Err(format!(
+            "Screenshot URL must start with http:// or https:// (got {clean_url:?})"
+        ));
+    }
+    let chrome = resolve_chrome_binary()
+        .ok_or_else(|| "Headless Chrome/Chromium binary not found on Mac".to_string())?;
+    ensure_dir(gallery_dir)?;
+
+    let targets: Vec<(&str, &str)> = match viewport.trim().to_ascii_lowercase().as_str() {
+        "mobile" | "phone" | "iphone" => vec![("mobile", "390,844")],
+        "both" | "all" => vec![("desktop", "1440,900"), ("mobile", "390,844")],
+        _ => vec![("desktop", "1440,900")],
+    };
+
+    let ts = Utc::now().timestamp_millis();
+    let mut shots = Vec::new();
+    for (vp_label, win_size) in targets {
+        let fname = format!("deploy-{vp_label}-{ts}.png");
+        let dest = gallery_dir.join(&fname);
+        let out = timeout(
+            Duration::from_secs(20),
+            Command::new(&chrome)
+                .args([
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--virtual-time-budget=4500",
+                    &format!("--window-size={win_size}"),
+                    &format!("--screenshot={}", dest.display()),
+                    clean_url,
+                ])
+                .output(),
+        )
+        .await
+        .map_err(|_| format!("Chrome screenshot timed out for {clean_url} ({vp_label})"))?
+        .map_err(|e| format!("Failed to spawn Chrome screenshot: {e}"))?;
+
+        if !out.status.success() || !dest.is_file() {
+            let err_txt = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "Chrome screenshot failed ({vp_label}, exit {:?}): {}",
+                out.status.code(),
+                err_txt.chars().take(300).collect::<String>()
+            ));
+        }
+        let abs = dest.canonicalize().unwrap_or(dest);
+        shots.push(CapturedScreenshot {
+            viewport: vp_label.to_string(),
+            url: clean_url.to_string(),
+            local_path: abs,
+            gallery_url: format!("/gallery/{fname}"),
+        });
+    }
+    Ok(shots)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,5 +844,14 @@ mod tests {
             res.stderr
         );
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn screenshot_rejects_non_http_schemes() {
+        let dir = std::env::temp_dir().join("subcore_ss_test");
+        let err = capture_webpage_screenshot(&dir, "file:///etc/passwd", "desktop")
+            .await
+            .unwrap_err();
+        assert!(err.contains("http://") || err.contains("https://"));
     }
 }

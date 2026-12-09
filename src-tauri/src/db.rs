@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, BeliefRecord, ChatMessage, CompiledSkill, EnergySummary,
-    EpisodicEvent, FtsHit, InterestRecord, IosSignalPayload, MemoryTopic, ScheduledCheckin,
-    StateVector, TelemetryTick, VoiceAnchor,
+    ActuatorActionLog, AgentExperience, AgentPlaylistTrack, BeliefRecord, ChatMessage,
+    CompiledSkill, EnergySummary, EpisodicEvent, FtsHit, InterestRecord, IosSignalPayload,
+    MemoryTopic, ScheduledCheckin, StateVector, TelemetryTick, VoiceAnchor,
 };
 
 pub struct EpisodicDb {
@@ -183,6 +183,16 @@ impl EpisodicDb {
                 reflection TEXT NOT NULL,
                 shareability REAL NOT NULL DEFAULT 0.70,
                 shared_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS agent_playlist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_id TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT,
+                note TEXT,
+                added_at TEXT NOT NULL,
+                synced_to_ios INTEGER NOT NULL DEFAULT 0
             );
             ",
         )
@@ -1560,5 +1570,104 @@ impl EpisodicDb {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn list_playlist_tracks(&self, limit: usize) -> Result<Vec<AgentPlaylistTrack>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, track_id, title, artist, album, note, added_at, synced_to_ios
+                 FROM agent_playlist
+                 ORDER BY added_at DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                let ts_str: String = r.get(6)?;
+                let added_at = DateTime::parse_from_rfc3339(&ts_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                let synced: i64 = r.get(7)?;
+                Ok(AgentPlaylistTrack {
+                    id: Some(r.get(0)?),
+                    track_id: r.get(1)?,
+                    title: r.get(2)?,
+                    artist: r.get(3)?,
+                    album: r.get(4)?,
+                    note: r.get(5)?,
+                    added_at,
+                    synced_to_ios: synced != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows.flatten() {
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_playlist_track(
+        &self,
+        track_id: &str,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        note: Option<&str>,
+    ) -> Result<AgentPlaylistTrack, String> {
+        let now = Utc::now();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO agent_playlist (track_id, title, artist, album, note, added_at, synced_to_ios)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+             ON CONFLICT(track_id) DO UPDATE SET
+               title = excluded.title,
+               artist = excluded.artist,
+               album = COALESCE(excluded.album, agent_playlist.album),
+               note = COALESCE(excluded.note, agent_playlist.note),
+               added_at = excluded.added_at",
+            params![track_id, title, artist, album, note, now.to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = conn.last_insert_rowid();
+        Ok(AgentPlaylistTrack {
+            id: Some(id),
+            track_id: track_id.to_string(),
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.map(|s| s.to_string()),
+            note: note.map(|s| s.to_string()),
+            added_at: now,
+            synced_to_ios: false,
+        })
+    }
+
+    pub fn remove_playlist_track_matching(&self, query: &str) -> Result<usize, String> {
+        let needle = format!("%{}%", query.trim().to_ascii_lowercase());
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "DELETE FROM agent_playlist
+                 WHERE lower(title) LIKE ?1 OR lower(artist) LIKE ?1 OR track_id = ?2",
+                params![needle, query.trim()],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed)
+    }
+
+    pub fn mark_playlist_tracks_synced(&self, track_ids: &[String]) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut total = 0usize;
+        for tid in track_ids {
+            let n = conn
+                .execute(
+                    "UPDATE agent_playlist SET synced_to_ios = 1 WHERE track_id = ?1",
+                    params![tid],
+                )
+                .map_err(|e| e.to_string())?;
+            total += n;
+        }
+        Ok(total)
     }
 }
