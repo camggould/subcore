@@ -40,7 +40,17 @@ Before implementing any new feature, explicitly answer:
 3. **Does this move intelligence *down* the power hierarchy** (Cloud LLM → Local Small Model → Fixed-Size Rust Math / Learned Weights)?
 4. **Is the companion self-aware of it?** Any genuine change to the body or senses must flow automatically into `HarnessSelfModel` and `README.md`.
 
-## 5. Local-First & Private by Construction
+## 5. Symmetry Breaking Over Averaging (Evolve a Sharp Personality)
+
+**General primitives must never collapse into bland, gray-soup averages.**
+
+- A generic architecture starts neutral, but it must be **dynamically capable of path-dependent specialization**—developing unmistakable tastes, habits, obsessions, and pet peeves from lived experience.
+- Build **anti-averaging mechanisms directly into the general math** (never via hardcoded personality scripts):
+  1. **Surprise-gated plasticity:** High prediction-error / strongly felt outcomes bend weights sharply; bland everyday noise barely washes out acquired character.
+  2. **Soft lateral inhibition (winner-take-most):** When an action or preference succeeds strongly in a context, rival actions in that same context receive a gentle inhibitory nudge—creating clear directional identity rather than every option hovering around `0.5`.
+  3. **Path-dependent efficiency (`PlasticCapacity`):** Practiced behaviors become metabolically cheaper and easier to enter flow on, forming genuine attractors over time.
+
+## 6. Local-First & Private by Construction
 
 - All telemetry, memory, voiceprints, learned weights, and sandbox state stay 100% local (`./data/`, gitignored).
 - Zero personal identifiers, credentials, private hostnames, or tokens ever enter tracked code or documentation.

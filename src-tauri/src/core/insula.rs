@@ -320,12 +320,13 @@ impl Insula {
             .unwrap_or_else(|| self.policy_features());
         let mut field = self.as_action_value_field();
         field.observe_outcome(action, &x, reward, plasticity_locked);
-        if let Some(updated) = field.weights.get(action) {
+        // Sync ALL arms (including lateral-inhibition nudges on rival arms!) back to state
+        for (arm_name, updated) in field.weights {
             let mut arr = [0.0; POLICY_FEATURE_DIM];
             for (dst, src) in arr.iter_mut().zip(updated.iter()) {
                 *dst = src.clamp(-1.5, 1.5);
             }
-            self.state.policy_weights.insert(action.to_string(), arr);
+            self.state.policy_weights.insert(arm_name, arr);
         }
         self.state.policy_updates = field.updates_total;
     }

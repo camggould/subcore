@@ -104,12 +104,27 @@ impl LinUcbArm {
 /// as a named arm with an arbitrary weight vector over the organism's shared state vector,
 /// compete cleanly under shared energy/cost tradeoffs, and adapt its own reward curve online
 /// from lived outcomes.
+///
+/// Includes two domain-agnostic **anti-averaging / symmetry-breaking** mechanisms (`PRINCIPLES.md` #5):
+/// 1. **Surprise-gated plasticity:** Vivid hits/misses (large $|r - \hat{r}|$) bend weights
+///    significantly more than bland neutral outcomes, preventing routine noise from erasing
+///    developed taste and character.
+/// 2. **Soft lateral inhibition (winner-take-most):** When an arm earns a strong positive
+///    surprise in state $\mathbf{s}$, rival arms receive a gentle inhibitory nudge in that same
+///    context—so identical blank-slate brains naturally diverge into distinct, opinionated
+///    behavioral attractors instead of averaging out to lukewarm uniformity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionValueField {
     pub feature_dim: usize,
     pub weights: BTreeMap<String, Vec<f64>>,
     pub updates_total: u64,
     pub learning_rate: f64,
+    #[serde(default = "default_lateral_inhibition")]
+    pub lateral_inhibition: f64,
+}
+
+fn default_lateral_inhibition() -> f64 {
+    0.18
 }
 
 impl ActionValueField {
@@ -119,6 +134,7 @@ impl ActionValueField {
             weights: BTreeMap::new(),
             updates_total: 0,
             learning_rate: learning_rate.clamp(0.005, 0.5),
+            lateral_inhibition: default_lateral_inhibition(),
         }
     }
 
@@ -157,18 +173,42 @@ impl ActionValueField {
         out
     }
 
-    /// Online semi-gradient TD / linear reward update for `arm` in state `s`.
+    /// Online surprise-gated TD / linear reward update with soft lateral inhibition.
+    ///
+    /// - Strong positive/negative surprises bend weights sharply; bland near-zero noise barely
+    ///   washes out established character.
+    /// - Strong positive outcomes gently inhibit rival arms in the same state $\mathbf{s}$ so
+    ///   distinct, opinionated preferences crystallize rather than regressing to the mean.
     pub fn observe_outcome(&mut self, arm: &str, s: &[f64], reward: f64, plasticity_locked: bool) {
         if plasticity_locked || s.len() != self.feature_dim {
             return;
         }
         self.ensure_arm(arm, None);
         let pred = self.score_arm(arm, s);
-        let err = reward.clamp(-1.0, 1.0) - pred;
-        let lr = self.learning_rate;
+        let r = reward.clamp(-1.0, 1.0);
+        let err = r - pred;
+
+        // Surprise-gated effective learning rate: vivid surprises shape identity; bland noise doesn't erase it.
+        let surprise_gain = 0.45 + 1.35 * err.abs().min(1.0);
+        let eff_lr = (self.learning_rate * surprise_gain).clamp(0.002, 0.45);
+
         if let Some(w) = self.weights.get_mut(arm) {
             for (wi, si) in w.iter_mut().zip(s.iter()) {
-                *wi = (*wi + lr * err * si).clamp(-2.5, 2.5);
+                *wi = (*wi + eff_lr * err * si).clamp(-2.5, 2.5);
+            }
+        }
+
+        // Soft lateral inhibition across rival arms when this arm wins positively (symmetry breaking!)
+        let inhib = self.lateral_inhibition.clamp(0.0, 0.5);
+        if r > 0.25 && err > 0.05 && inhib > 0.0 && self.weights.len() > 1 {
+            let rival_step = eff_lr * inhib * err / ((self.weights.len() - 1) as f64).max(1.0);
+            for (other_arm, w) in self.weights.iter_mut() {
+                if other_arm == arm {
+                    continue;
+                }
+                for (wi, si) in w.iter_mut().zip(s.iter()) {
+                    *wi = (*wi - rival_step * si).clamp(-2.5, 2.5);
+                }
             }
         }
         self.updates_total += 1;
@@ -204,5 +244,36 @@ mod tests {
         let ranked = field.score_all(&state, &BTreeMap::new());
         assert_eq!(ranked[0].0, "comfort");
         assert!(ranked[0].1 > ranked[1].1);
+    }
+
+    #[test]
+    fn identical_blank_fields_break_symmetry_into_distinct_opinionated_personalities() {
+        // Two completely identical neutral blank slates
+        let mut maker_mind = ActionValueField::new(4, 0.10);
+        let mut wanderer_mind = ActionValueField::new(4, 0.10);
+        for arm in ["make", "wander", "rest"] {
+            maker_mind.ensure_arm(arm, None);
+            wanderer_mind.ensure_arm(arm, None);
+        }
+        let s = [1.0, 0.8, 0.6, 0.5];
+
+        // Different lived peak experiences -> sharp divergence via surprise gating + lateral inhibition
+        for _ in 0..5 {
+            maker_mind.observe_outcome("make", &s, 0.90, false);
+            wanderer_mind.observe_outcome("wander", &s, 0.90, false);
+        }
+        // Even after bland neutral noise on rival arms, their core character stays distinct (no gray soup!)
+        for _ in 0..3 {
+            maker_mind.observe_outcome("rest", &s, 0.05, false);
+            wanderer_mind.observe_outcome("rest", &s, 0.05, false);
+        }
+
+        let m_rank = maker_mind.score_all(&s, &BTreeMap::new());
+        let w_rank = wanderer_mind.score_all(&s, &BTreeMap::new());
+        assert_eq!(m_rank[0].0, "make");
+        assert_eq!(w_rank[0].0, "wander");
+        // Lateral inhibition should also suppress the unchosen rival below zero
+        assert!(maker_mind.score_arm("wander", &s) < 0.0);
+        assert!(wanderer_mind.score_arm("make", &s) < 0.0);
     }
 }
