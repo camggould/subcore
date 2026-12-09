@@ -608,6 +608,23 @@ final class HubClient: ObservableObject {
         }
     }
 
+    func triggerDmnWander() async {
+        guard !isExploring else { return }
+        isExploring = true
+        defer { isExploring = false }
+        flashStatus("DMN drifting across memories…")
+        do {
+            var req = URLRequest(url: try endpoint("/api/dmn/wander"))
+            req.httpMethod = "POST"
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            flashStatus("DMN synthesis saved")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
     func stopStudioLoop() async {
         do {
             var req = URLRequest(url: try endpoint("/api/studio/stop"))

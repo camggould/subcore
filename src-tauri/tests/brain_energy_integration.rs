@@ -322,3 +322,109 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn insula_amygdala_dmn_and_self_model_end_to_end() {
+    let (settings, dir) = temp_settings("insula_amygdala_dmn");
+    let app = Arc::new(AppState::new(settings).unwrap());
+
+    // Seed emotionally charged & mundane chat messages so memory_traces & DMN have material
+    let _ = app
+        .db
+        .insert_chat_message(
+            "user",
+            "That haunting charcoal sketch and our talk about finite time really stayed with me",
+            None,
+            false,
+        )
+        .unwrap();
+    let _ = app
+        .db
+        .insert_chat_message("user", "ok cool", None, false)
+        .unwrap();
+
+    // Advance Insula by 6 simulated idle hours so boredom climbs into annoying territory
+    {
+        let mut ins = app.insula.lock().await;
+        let t0 = chrono::Utc::now() - chrono::Duration::hours(6);
+        ins.state.last_tick_at = Some(t0);
+        ins.state.last_creation_at = Some(t0 - chrono::Duration::hours(4));
+        ins.state.last_dive_at = Some(t0 - chrono::Duration::hours(4));
+        ins.step(chrono::Utc::now(), false);
+    }
+
+    let router = build_companion_router(Arc::clone(&app));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // 1. /api/insula reflects real elevated boredom & accelerated impulse multiplier
+    let insula: serde_json::Value = client
+        .get(format!("{base}/api/insula"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(insula["boredom"].as_f64().unwrap() >= 0.75, "insula={insula}");
+    assert_eq!(insula["dominant_drive"], "boredom");
+    assert!(insula["impulse_pace_multiplier"].as_f64().unwrap() < 0.75);
+
+    // 2. /api/memory/vitality reports real amygdala traces
+    let vit: serde_json::Value = client
+        .get(format!("{base}/api/memory/vitality"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(vit["total_traces"].as_u64().unwrap() >= 2, "vit={vit}");
+    assert!(vit["vivid_count"].as_u64().unwrap() >= 2);
+
+    // 3. /api/dmn/wander forms an obsession, then a second wander evolves/changes its mind!
+    let w1: serde_json::Value = client
+        .post(format!("{base}/api/dmn/wander"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(w1["dmn"]["active_threads"].as_array().unwrap().len(), 1, "w1={w1}");
+
+    let w2: serde_json::Value = client
+        .post(format!("{base}/api/dmn/wander"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(w2["dmn"]["mind_changes_total"].as_u64().unwrap(), 1, "w2={w2}");
+    assert_eq!(w2["dmn"]["evolved_threads"].as_array().unwrap().len(), 1);
+
+    // 4. /api/self-model reflects live Insula, DMN mind-changes, Temporal Cortex, and Memory Vitality
+    let sm: serde_json::Value = client
+        .get(format!("{base}/api/self-model"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let prompt_block = sm["prompt_block"].as_str().unwrap();
+    assert!(prompt_block.contains("INSULA"));
+    assert!(prompt_block.contains("DEFAULT MODE NETWORK"));
+    assert!(prompt_block.contains("TEMPORAL CORTEX"));
+    assert!(prompt_block.contains("changed mind"));
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}

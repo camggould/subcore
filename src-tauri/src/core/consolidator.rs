@@ -1,6 +1,7 @@
 use chrono::{Local, Timelike, Utc};
 
 use crate::config::Settings;
+use crate::core::amygdala::Amygdala;
 use crate::core::memory::rewrite_persona_memory;
 use crate::db::EpisodicDb;
 use crate::schemas::{BeliefRecord, MemoryTopic};
@@ -27,6 +28,7 @@ pub fn run_zero_token_consolidation(
     let (beliefs_decayed, beliefs_pruned) = if plasticity_locked {
         (0, 0)
     } else {
+        let _ = Amygdala::run_decay_pass(db, Utc::now());
         db.decay_and_prune_beliefs(0.92, 0.25)?
     };
 

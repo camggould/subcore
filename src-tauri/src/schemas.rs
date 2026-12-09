@@ -549,6 +549,68 @@ impl Default for AgentPlaylistSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MemoryVitalitySnapshot {
+    pub total_traces: usize,
+    pub vivid_count: usize,
+    pub blurred_count: usize,
+    pub faded_count: usize,
+    pub avg_emotional_weight: f64,
+    pub reconsolidations_total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmnThread {
+    pub slug: String,
+    pub thesis: String,
+    pub status: String, // active | evolved | released
+    pub conviction: f64,
+    pub emotional_charge: f64,
+    pub revision_count: u64,
+    pub stance_history: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DmnSnapshot {
+    pub total_wanderings: u64,
+    pub mind_changes_total: u64,
+    pub last_wander_at: Option<DateTime<Utc>>,
+    pub last_synthesis: Option<String>,
+    pub active_threads: Vec<DmnThread>,
+    pub evolved_threads: Vec<DmnThread>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InsulaSnapshot {
+    pub boredom: f64,
+    pub creative_itch: f64,
+    pub curiosity_debt: f64,
+    pub social_saturation: f64,
+    pub boredom_annoyance: f64,
+    pub studio_urge: f64,
+    pub impulse_pace_multiplier: f64,
+    pub dominant_drive: String,
+    pub felt_texture: String,
+}
+
+impl Default for InsulaSnapshot {
+    fn default() -> Self {
+        Self {
+            boredom: 0.34,
+            creative_itch: 0.38,
+            curiosity_debt: 0.42,
+            social_saturation: 0.30,
+            boredom_annoyance: 0.0,
+            studio_urge: 0.36,
+            impulse_pace_multiplier: 1.0,
+            dominant_drive: "equilibrium".to_string(),
+            felt_texture: "settled and alert — no internal drive screaming right now".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
@@ -574,4 +636,10 @@ pub struct LiveSnapshot {
     pub studio: StudioLoopStatus,
     #[serde(default)]
     pub playlist: AgentPlaylistSnapshot,
+    #[serde(default)]
+    pub insula: InsulaSnapshot,
+    #[serde(default)]
+    pub memory_vitality: MemoryVitalitySnapshot,
+    #[serde(default)]
+    pub dmn: DmnSnapshot,
 }

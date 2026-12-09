@@ -5,10 +5,11 @@ use std::sync::Mutex;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::core::amygdala::{Amygdala, MemoryTrace};
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentPlaylistTrack, BeliefRecord, ChatMessage,
-    CompiledSkill, EnergySummary, EpisodicEvent, FtsHit, InterestRecord, IosSignalPayload,
-    MemoryTopic, ScheduledCheckin, StateVector, TelemetryTick, VoiceAnchor,
+    CompiledSkill, DmnThread, EnergySummary, EpisodicEvent, FtsHit, InterestRecord,
+    IosSignalPayload, MemoryTopic, ScheduledCheckin, StateVector, TelemetryTick, VoiceAnchor,
 };
 
 pub struct EpisodicDb {
@@ -193,6 +194,30 @@ impl EpisodicDb {
                 note TEXT,
                 added_at TEXT NOT NULL,
                 synced_to_ios INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS memory_traces (
+                source_table TEXT NOT NULL,
+                source_id INTEGER NOT NULL,
+                emotional_weight REAL NOT NULL DEFAULT 0.35,
+                valence REAL NOT NULL DEFAULT 0.0,
+                emotion_tag TEXT NOT NULL DEFAULT 'neutral',
+                retention_strength REAL NOT NULL DEFAULT 1.0,
+                recall_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                last_recalled_at TEXT NOT NULL,
+                recalled_mood_drift TEXT,
+                PRIMARY KEY (source_table, source_id)
+            );
+            CREATE TABLE IF NOT EXISTS dmn_threads (
+                slug TEXT PRIMARY KEY,
+                thesis TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                conviction REAL NOT NULL DEFAULT 0.60,
+                emotional_charge REAL NOT NULL DEFAULT 0.50,
+                revision_count INTEGER NOT NULL DEFAULT 1,
+                stance_history_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
             ",
         )
@@ -405,9 +430,17 @@ impl EpisodicDb {
         )
         .map_err(|e| e.to_string())?;
         let id = conn.last_insert_rowid();
+        let fts_body = format!("{event_type} {payload_json}");
         let _ = conn.execute(
             "INSERT INTO memory_fts (source_table, source_id, content) VALUES ('episodic_events', ?1, ?2)",
-            params![id, format!("{event_type} {payload_json}")],
+            params![id, fts_body],
+        );
+        let (ew, val, tag) = Amygdala::score_emotion(&fts_body, None);
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO memory_traces
+             (source_table, source_id, emotional_weight, valence, emotion_tag, retention_strength, recall_count, created_at, last_recalled_at)
+             VALUES ('episodic_events', ?1, ?2, ?3, ?4, 1.0, 0, ?5, ?5)",
+            params![id, ew, val, tag, now.to_rfc3339()],
         );
         Ok(EpisodicEvent {
             id: Some(id),
@@ -522,6 +555,13 @@ impl EpisodicDb {
         let _ = conn.execute(
             "INSERT INTO memory_fts (source_table, source_id, content) VALUES ('chat_messages', ?1, ?2)",
             params![id, format!("{role}: {content}")],
+        );
+        let (ew, val, tag) = Amygdala::score_emotion(content, None);
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO memory_traces
+             (source_table, source_id, emotional_weight, valence, emotion_tag, retention_strength, recall_count, created_at, last_recalled_at)
+             VALUES ('chat_messages', ?1, ?2, ?3, ?4, 1.0, 0, ?5, ?5)",
+            params![id, ew, val, tag, now.to_rfc3339()],
         );
         Ok(ChatMessage {
             id: Some(id),
@@ -1437,6 +1477,13 @@ impl EpisodicDb {
             "INSERT INTO memory_fts (source_table, source_id, content) VALUES ('agent_experiences', ?1, ?2)",
             params![id, fts_text],
         );
+        let (ew, val, tag) = Amygdala::score_emotion(&fts_text, None);
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO memory_traces
+             (source_table, source_id, emotional_weight, valence, emotion_tag, retention_strength, recall_count, created_at, last_recalled_at)
+             VALUES ('agent_experiences', ?1, ?2, ?3, ?4, 1.0, 0, ?5, ?5)",
+            params![id, ew.max(0.45), val, tag, exp.created_at.to_rfc3339()],
+        );
         Ok(id)
     }
 
@@ -1726,5 +1773,335 @@ impl EpisodicDb {
             .ok();
         raw.and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
             .map(|d| d.with_timezone(&Utc))
+    }
+
+    // =========================================================================
+    // Amygdala Memory Traces (Salience, Forgetting, Reconsolidation)
+    // =========================================================================
+
+    pub fn get_memory_trace(&self, source_table: &str, source_id: i64) -> Option<MemoryTrace> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT source_table, source_id, emotional_weight, valence, emotion_tag,
+                    retention_strength, recall_count, created_at, last_recalled_at, recalled_mood_drift
+             FROM memory_traces
+             WHERE source_table = ?1 AND source_id = ?2",
+            params![source_table, source_id],
+            Self::row_to_memory_trace,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub fn upsert_memory_trace(&self, trace: &MemoryTrace) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO memory_traces
+             (source_table, source_id, emotional_weight, valence, emotion_tag,
+              retention_strength, recall_count, created_at, last_recalled_at, recalled_mood_drift)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(source_table, source_id) DO UPDATE SET
+              emotional_weight = excluded.emotional_weight,
+              valence = excluded.valence,
+              emotion_tag = excluded.emotion_tag,
+              retention_strength = excluded.retention_strength,
+              recall_count = excluded.recall_count,
+              last_recalled_at = excluded.last_recalled_at,
+              recalled_mood_drift = excluded.recalled_mood_drift",
+            params![
+                trace.source_table,
+                trace.source_id,
+                trace.emotional_weight.clamp(0.0, 1.0),
+                trace.valence.clamp(-1.0, 1.0),
+                trace.emotion_tag,
+                trace.retention_strength.clamp(0.0, 1.0),
+                trace.recall_count as i64,
+                trace.created_at.to_rfc3339(),
+                trace.last_recalled_at.to_rfc3339(),
+                trace.recalled_mood_drift,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_memory_trace_retention(
+        &self,
+        source_table: &str,
+        source_id: i64,
+        retention_strength: f64,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE memory_traces SET retention_strength = ?3 WHERE source_table = ?1 AND source_id = ?2",
+            params![source_table, source_id, retention_strength.clamp(0.0, 1.0)],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// One-time zero-token backfill for pre-existing databases so Mote's lived history
+    /// immediately has emotional salience and real chronological age in `memory_traces`.
+    pub fn backfill_memory_traces_if_empty(&self) -> usize {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        let existing: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memory_traces", [], |r| r.get(0))
+            .unwrap_or(0);
+        if existing > 0 {
+            return 0;
+        }
+        let mut inserted = 0usize;
+
+        // Backfill recent 300 chat messages
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, timestamp, content FROM chat_messages ORDER BY id DESC LIMIT 300",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                let items: Vec<(i64, String, String)> = rows.flatten().collect();
+                for (id, ts, content) in items {
+                    let (ew, val, tag) = Amygdala::score_emotion(&content, None);
+                    if conn
+                        .execute(
+                            "INSERT OR IGNORE INTO memory_traces
+                             (source_table, source_id, emotional_weight, valence, emotion_tag, retention_strength, recall_count, created_at, last_recalled_at)
+                             VALUES ('chat_messages', ?1, ?2, ?3, ?4, 1.0, 0, ?5, ?5)",
+                            params![id, ew, val, tag, ts],
+                        )
+                        .is_ok()
+                    {
+                        inserted += 1;
+                    }
+                }
+            }
+        }
+
+        // Backfill agent experiences
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, created_at, title, reflection FROM agent_experiences ORDER BY id DESC LIMIT 120",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                let items: Vec<(i64, String, String, String)> = rows.flatten().collect();
+                for (id, ts, title, refl) in items {
+                    let combined = format!("{title} {refl}");
+                    let (ew, val, tag) = Amygdala::score_emotion(&combined, None);
+                    if conn
+                        .execute(
+                            "INSERT OR IGNORE INTO memory_traces
+                             (source_table, source_id, emotional_weight, valence, emotion_tag, retention_strength, recall_count, created_at, last_recalled_at)
+                             VALUES ('agent_experiences', ?1, ?2, ?3, ?4, 1.0, 0, ?5, ?5)",
+                            params![id, ew.max(0.45), val, tag, ts],
+                        )
+                        .is_ok()
+                    {
+                        inserted += 1;
+                    }
+                }
+            }
+        }
+
+        inserted
+    }
+
+    pub fn list_memory_traces(&self, limit: usize) -> Result<Vec<MemoryTrace>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT source_table, source_id, emotional_weight, valence, emotion_tag,
+                        retention_strength, recall_count, created_at, last_recalled_at, recalled_mood_drift
+                 FROM memory_traces
+                 ORDER BY last_recalled_at DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], Self::row_to_memory_trace)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    fn row_to_memory_trace(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryTrace> {
+        let parse_ts = |s: String| {
+            DateTime::parse_from_rfc3339(&s)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now())
+        };
+        let created_raw: String = r.get(7)?;
+        let recalled_raw: String = r.get(8)?;
+        Ok(MemoryTrace {
+            source_table: r.get(0)?,
+            source_id: r.get(1)?,
+            emotional_weight: r.get(2)?,
+            valence: r.get(3)?,
+            emotion_tag: r.get(4)?,
+            retention_strength: r.get(5)?,
+            recall_count: r.get::<_, i64>(6)?.max(0) as u64,
+            created_at: parse_ts(created_raw),
+            last_recalled_at: parse_ts(recalled_raw),
+            recalled_mood_drift: r.get(9)?,
+        })
+    }
+
+    /// Sample older emotionally-charged or distant memories for the Default Mode Network
+    /// to stitch across time into evolving obsessions or changed minds.
+    pub fn sample_distant_memories_for_dmn(&self, limit: usize) -> Vec<(String, String, DateTime<Utc>, String)> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, String, DateTime<Utc>, String)> = Vec::new();
+
+        // 1. Pull older high-salience experiences & reflections
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT e.created_at, e.title, e.reflection, COALESCE(t.emotion_tag, 'curiosity')
+             FROM agent_experiences e
+             LEFT JOIN memory_traces t ON t.source_table = 'agent_experiences' AND t.source_id = e.id
+             WHERE COALESCE(t.retention_strength, 0.7) >= 0.16
+             ORDER BY COALESCE(t.emotional_weight, 0.5) DESC, e.created_at ASC
+             LIMIT ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![(limit / 2).max(2) as i64], |r| {
+                let ts_s: String = r.get(0)?;
+                let title: String = r.get(1)?;
+                let refl: String = r.get(2)?;
+                let tag: String = r.get(3)?;
+                let ts = DateTime::parse_from_rfc3339(&ts_s)
+                    .map(|d| d.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                Ok((format!("experience ({tag})"), format!("{title} — {refl}"), ts, tag))
+            }) {
+                for r in rows.flatten() {
+                    out.push(r);
+                }
+            }
+        }
+
+        // 2. Pull emotionally salient past chat turns (not just the last 2 messages)
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT m.timestamp, m.role, m.content, COALESCE(t.emotion_tag, 'neutral')
+             FROM chat_messages m
+             LEFT JOIN memory_traces t ON t.source_table = 'chat_messages' AND t.source_id = m.id
+             WHERE length(m.content) >= 24 AND COALESCE(t.retention_strength, 0.6) >= 0.16
+             ORDER BY COALESCE(t.emotional_weight, 0.3) DESC, m.id ASC
+             LIMIT ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![limit.max(3) as i64], |r| {
+                let ts_s: String = r.get(0)?;
+                let role: String = r.get(1)?;
+                let content: String = r.get(2)?;
+                let tag: String = r.get(3)?;
+                let ts = DateTime::parse_from_rfc3339(&ts_s)
+                    .map(|d| d.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                let who = if role == "user" { "Cameron" } else { "Mote" };
+                let snippet: String = content.chars().take(180).collect();
+                Ok((format!("chat/{who} ({tag})"), snippet, ts, tag))
+            }) {
+                for r in rows.flatten() {
+                    out.push(r);
+                }
+            }
+        }
+
+        out.truncate(limit);
+        out
+    }
+
+    // =========================================================================
+    // Default Mode Network (Evolving Stances, Mind-Changes & Long-Arc Obsessions)
+    // =========================================================================
+
+    pub fn list_dmn_threads(&self, limit: usize) -> Result<Vec<DmnThread>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT slug, thesis, status, conviction, emotional_charge, revision_count,
+                        stance_history_json, created_at, updated_at
+                 FROM dmn_threads
+                 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'evolved' THEN 1 ELSE 2 END,
+                          conviction DESC, updated_at DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                let parse_ts = |s: String| {
+                    DateTime::parse_from_rfc3339(&s)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now())
+                };
+                let hist_raw: String = r.get(6)?;
+                let stance_history: Vec<String> =
+                    serde_json::from_str(&hist_raw).unwrap_or_default();
+                let created_raw: String = r.get(7)?;
+                let updated_raw: String = r.get(8)?;
+                Ok(DmnThread {
+                    slug: r.get(0)?,
+                    thesis: r.get(1)?,
+                    status: r.get(2)?,
+                    conviction: r.get(3)?,
+                    emotional_charge: r.get(4)?,
+                    revision_count: r.get::<_, i64>(5)?.max(0) as u64,
+                    stance_history,
+                    created_at: parse_ts(created_raw),
+                    updated_at: parse_ts(updated_raw),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_dmn_thread(&self, thread: &DmnThread) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let hist_json = serde_json::to_string(&thread.stance_history).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "INSERT INTO dmn_threads
+             (slug, thesis, status, conviction, emotional_charge, revision_count,
+              stance_history_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(slug) DO UPDATE SET
+              thesis = excluded.thesis,
+              status = excluded.status,
+              conviction = excluded.conviction,
+              emotional_charge = excluded.emotional_charge,
+              revision_count = excluded.revision_count,
+              stance_history_json = excluded.stance_history_json,
+              updated_at = excluded.updated_at",
+            params![
+                thread.slug,
+                thread.thesis,
+                thread.status,
+                thread.conviction.clamp(0.0, 1.0),
+                thread.emotional_charge.clamp(0.0, 1.0),
+                thread.revision_count as i64,
+                hist_json,
+                thread.created_at.to_rfc3339(),
+                thread.updated_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }

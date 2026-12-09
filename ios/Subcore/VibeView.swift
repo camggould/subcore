@@ -10,6 +10,13 @@ struct VibeView: View {
     private var thalamus: ThalamusSnapshot? { hub.snapshot?.thalamus }
     private var curiosity: CuriositySnapshot? { hub.snapshot?.curiosity }
     private var socialRhythm: SocialRhythmSnapshot? { hub.snapshot?.socialRhythm }
+    private var insula: InsulaSnapshot? { hub.snapshot?.insula }
+    private var dmn: DmnSnapshot? { hub.snapshot?.dmn }
+    private var memoryVitality: MemoryVitalitySnapshot? { hub.snapshot?.memoryVitality }
+    private var agentName: String {
+        let n = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? "Mote" : n
+    }
 
     var body: some View {
         NavigationStack {
@@ -17,6 +24,7 @@ struct VibeView: View {
                 VStack(spacing: 16) {
                     heroVibeCard
                     vibeMixCard
+                    agentInnerStateCard
                     curiosityAndSandboxCard
                     thalamusCard
                     biometricsCard
@@ -136,6 +144,120 @@ struct VibeView: View {
         .padding(16)
         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var agentInnerStateCard: some View {
+        let ins = insula
+        let boredomPct = Int(((ins?.boredom ?? 0.34) * 100).rounded())
+        let itchPct = Int(((ins?.creativeItch ?? 0.38) * 100).rounded())
+        let debtPct = Int(((ins?.curiosityDebt ?? 0.42) * 100).rounded())
+        let satPct = Int(((ins?.socialSaturation ?? 0.30) * 100).rounded())
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("\(agentName)'s Inner Drives")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .textCase(.uppercase)
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerDmnWander() }
+                } label: {
+                    Text(hub.isExploring ? "…" : "DMN Drift")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0xC4B5FD))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: 0x8B5CF6).opacity(0.16), in: Capsule())
+                }
+                .disabled(hub.isExploring)
+            }
+
+            if let texture = ins?.feltTexture, !texture.isEmpty {
+                Text(texture)
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+
+            VStack(spacing: 8) {
+                driveMeterRow(
+                    label: "Boredom",
+                    pct: boredomPct,
+                    color: boredomPct >= 70 ? Color(hex: 0xF97316) : Color(hex: 0xFBBF24)
+                )
+                driveMeterRow(label: "Creative Itch", pct: itchPct, color: Color(hex: 0x38BDF8))
+                driveMeterRow(label: "Curiosity Debt", pct: debtPct, color: Color(hex: 0xA78BFA))
+                driveMeterRow(label: "Social Saturation", pct: satPct, color: Color(hex: 0x34D399))
+            }
+
+            if let mv = memoryVitality, mv.totalTraces > 0 {
+                HStack(spacing: 10) {
+                    Text("Memory: \(mv.vividCount) vivid · \(mv.blurredCount) fading · \(mv.fadedCount) forgotten")
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.faint)
+                    Spacer()
+                    if mv.reconsolidationsTotal > 0 {
+                        Text("\(mv.reconsolidationsTotal) recalled")
+                            .font(.caption2)
+                            .foregroundStyle(SubcoreTheme.faint)
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            let threads = (dmn?.activeThreads ?? []) + (dmn?.evolvedThreads ?? [])
+            if !threads.isEmpty {
+                Divider().overlay(SubcoreTheme.hairline)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(threads.prefix(3)) { thread in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(thread.slug.replacingOccurrences(of: "-", with: " "))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SubcoreTheme.fg)
+                                Spacer()
+                                Text(thread.status == "evolved" ? "changed mind" : "\(Int((thread.conviction * 100).rounded()))%")
+                                    .font(.caption2)
+                                    .foregroundStyle(thread.status == "evolved" ? Color(hex: 0xC4B5FD) : SubcoreTheme.faint)
+                            }
+                            Text(thread.thesis)
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private func driveMeterRow(label: String, pct: Int, color: Color) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Spacer()
+                Text("\(pct)%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.06))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(4, geo.size.width * CGFloat(pct) / 100.0))
+                }
+            }
+            .frame(height: 5)
+        }
     }
 
     private var curiosityAndSandboxCard: some View {

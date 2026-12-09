@@ -423,6 +423,35 @@ async fn api_playlist_mark_synced(
     Ok(Json(serde_json::json!({ "marked_synced": updated })))
 }
 
+async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
+    let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
+    Json(snap)
+}
+
+async fn api_dmn(State(state): State<Arc<AppState>>) -> Json<crate::schemas::DmnSnapshot> {
+    let snap = state.dmn.lock().await.snapshot(&state.db);
+    Json(snap)
+}
+
+async fn api_dmn_wander(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (decision, snapshot) = state
+        .trigger_dmn_wander()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "decision": decision,
+        "dmn": snapshot,
+    })))
+}
+
+async fn api_memory_vitality(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::schemas::MemoryVitalitySnapshot> {
+    Json(crate::core::amygdala::Amygdala::vitality_snapshot(&state.db))
+}
+
 async fn api_self_model(
     State(state): State<Arc<AppState>>,
 ) -> Json<crate::core::self_model::HarnessSelfModel> {
@@ -843,6 +872,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/playlist/mark-synced", post(api_playlist_mark_synced))
         .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
         .route("/api/self-model", get(api_self_model))
+        .route("/api/insula", get(api_insula))
+        .route("/api/dmn", get(api_dmn))
+        .route("/api/dmn/wander", post(api_dmn_wander))
+        .route("/api/memory/vitality", get(api_memory_vitality))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

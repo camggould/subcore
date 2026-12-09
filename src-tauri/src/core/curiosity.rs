@@ -10,6 +10,7 @@ use crate::actuators::music::add_track_to_agent_playlist;
 use crate::config::Settings;
 use crate::core::chronos::TemporalCortex;
 use crate::core::energy::EnergyMeter;
+use crate::core::insula::Insula;
 use crate::core::sandbox::{
     ensure_dir, extract_readable_text_from_html, list_sandbox_artifacts, write_sandbox_file,
 };
@@ -17,7 +18,9 @@ use crate::core::style_learner::StyleLearner;
 use crate::cortex::agy::{generate_with_agy, generate_with_agy_custom};
 use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::db::EpisodicDb;
-use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord, ThalamusSnapshot};
+use crate::schemas::{
+    AgentExperience, CuriositySnapshot, InsulaSnapshot, InterestRecord, ThalamusSnapshot,
+};
 
 /// Soft daily display reference (arbitrary rigid forage walls are lifted; curiosity runs organically).
 pub const DAILY_FORAGE_CAP: u32 = 24;
@@ -435,7 +438,7 @@ impl CuriosityEngine {
     }
 
     /// Organic curiosity gate: no rigid 2/day wall or 3-hour lockouts — runs whenever
-    /// curiosity pressure has built up and the Mac isn't mid-keystroke.
+    /// curiosity pressure + Insula boredom/curiosity_debt crosses threshold and Mac isn't mid-keystroke.
     pub fn should_autonomous_forage(
         &self,
         mac_idle_sec: Option<f64>,
@@ -443,19 +446,42 @@ impl CuriosityEngine {
         now_utc: DateTime<Utc>,
         mock_hardware: bool,
     ) -> bool {
+        self.should_autonomous_forage_with_insula(mac_idle_sec, now_local, now_utc, mock_hardware, None)
+    }
+
+    pub fn should_autonomous_forage_with_insula(
+        &self,
+        mac_idle_sec: Option<f64>,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        mock_hardware: bool,
+        insula: Option<&InsulaSnapshot>,
+    ) -> bool {
         if mock_hardware {
             return false;
         }
         let _ = now_local;
-        if self.state.curiosity_pressure < 0.48 {
+        let insula_boost = insula
+            .map(|ins| {
+                let b = (ins.boredom - 0.50).max(0.0) * 0.34;
+                let d = (ins.curiosity_debt - 0.50).max(0.0) * 0.40;
+                (b + d).clamp(0.0, 0.38)
+            })
+            .unwrap_or(0.0);
+        if self.state.curiosity_pressure + insula_boost < 0.48 {
             return false;
         }
         // Only avoid competing with active keystrokes on the Mac
         if mac_idle_sec.unwrap_or(0.0) < 45.0 {
             return false;
         }
+        let cooldown_mins = if insula.map(|i| i.boredom >= 0.78).unwrap_or(false) {
+            10
+        } else {
+            18
+        };
         if let Some(last) = self.state.last_forage_at {
-            if (now_utc - last).num_minutes() < 18 {
+            if (now_utc - last).num_minutes() < cooldown_mins {
                 return false;
             }
         }
@@ -1926,7 +1952,29 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
 
     /// Decoupled wake gate: runs at ANY hour (including overnight while Cameron sleeps so Mote
     /// can autonomously ship code to `/workspace/site` without waking Cameron with a ping!).
+    /// High Insula boredom shrinks the wait interval by up to 58%, making boredom genuinely impatient.
     pub fn should_run_inner_impulse(
+        &self,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        last_user_chat_at: Option<DateTime<Utc>>,
+        thalamus: &ThalamusSnapshot,
+        unshared_finds: usize,
+        mock_hardware: bool,
+    ) -> bool {
+        self.should_run_inner_impulse_with_insula(
+            now_local,
+            now_utc,
+            last_user_chat_at,
+            thalamus,
+            unshared_finds,
+            mock_hardware,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn should_run_inner_impulse_with_insula(
         &self,
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
@@ -1934,17 +1982,26 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         _thalamus: &ThalamusSnapshot,
         unshared_finds: usize,
         mock_hardware: bool,
+        insula: Option<&InsulaSnapshot>,
     ) -> bool {
         if mock_hardware {
             return false;
         }
-        // Only hold back if actively mid-conversation in the last 25 minutes
+        let chat_hold_mins = if insula.map(|i| i.boredom >= 0.80).unwrap_or(false) {
+            12
+        } else {
+            25
+        };
         if let Some(last_chat) = last_user_chat_at {
-            if (now_utc - last_chat).num_minutes() < 25 {
+            if (now_utc - last_chat).num_minutes() < chat_hold_mins {
                 return false;
             }
         }
-        let needed_mins = self.next_irregular_impulse_minutes(now_local, unshared_finds);
+        let base_mins = self.next_irregular_impulse_minutes(now_local, unshared_finds) as f64;
+        let mult = insula
+            .map(|i| i.impulse_pace_multiplier.clamp(0.42, 1.35))
+            .unwrap_or(1.0);
+        let needed_mins = (base_mins * mult).round().clamp(18.0, 130.0) as i64;
         if let Some(prev) = self.state.last_impulse_check_at {
             if (now_utc - prev).num_minutes() < needed_mins {
                 return false;
@@ -2052,6 +2109,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         active_vibe: &str,
         hours_since_last_chat: f64,
         allow_ping: bool,
+        insula: Option<&InsulaSnapshot>,
     ) -> InnerImpulseOutcome {
         let now_utc = Utc::now();
         self.state.last_impulse_check_at = Some(now_utc);
@@ -2067,8 +2125,15 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             return InnerImpulseOutcome::StayQuiet { private_note: None };
         }
 
-        // If notebook is empty, no pocketed finds, AND low curiosity pressure, stay quiet (0 tokens)
-        if notebook.trim().is_empty() && unshared.is_none() && self.state.curiosity_pressure < 0.45
+        let insula_pressure_high = insula
+            .map(|i| i.boredom >= 0.65 || i.studio_urge >= 0.65)
+            .unwrap_or(false);
+
+        // If notebook is empty, no pocketed finds, low curiosity, AND calm Insula, stay quiet (0 tokens)
+        if notebook.trim().is_empty()
+            && unshared.is_none()
+            && self.state.curiosity_pressure < 0.45
+            && !insula_pressure_high
         {
             self.state.quiet_decisions_total += 1;
             self.state.last_impulse_outcome = Some("quiet (nothing brewing)".to_string());
@@ -2115,11 +2180,20 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         let time_line =
             TemporalCortex::snapshot(db, Local::now(), now_utc, settings.latitude, None)
                 .to_compact_line();
+        let insula_section = insula
+            .map(|i| format!("\n{}\n", Insula::format_prompt_block(i)))
+            .unwrap_or_default();
+        let friction_directive = if insula.map(|i| i.boredom >= 0.72 || i.studio_urge >= 0.72).unwrap_or(false) {
+            "HOMEOSATIC PRESSURE IS HIGH RIGHT NOW: Staying silent will let your boredom/creative itch keep climbing. You have genuine permission to break the quiet—launch a `STUDIO:` build/experiment or (if allow_ping=true and social saturation is low) send a sharp `PING:`."
+        } else {
+            "CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks."
+        };
         let prompt = format!(
             "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
              {time_line} | ~{:.1}h since last chat | user's rough vibe: {} | allow_ping={}.\n\
              Your harness gives you a persistent sandbox (`/workspace`), live repo `/workspace/site` (`{repo_name}`){deploy_hint}, a high-effort side-channel Creative Studio worker, and native iOS APNs push.\n\
-             CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks.\n\
+             {insula_section}\
+             {friction_directive}\n\
              Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while Cameron sleeps!\n\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\

@@ -471,6 +471,89 @@ struct AgentPlaylistSnapshot: Codable {
     }
 }
 
+struct InsulaSnapshot: Codable {
+    let boredom: Double
+    let creativeItch: Double
+    let curiosityDebt: Double
+    let socialSaturation: Double
+    let boredomAnnoyance: Double
+    let studioUrge: Double
+    let impulsePaceMultiplier: Double
+    let dominantDrive: String
+    let feltTexture: String
+
+    enum CodingKeys: String, CodingKey {
+        case boredom
+        case creativeItch = "creative_itch"
+        case curiosityDebt = "curiosity_debt"
+        case socialSaturation = "social_saturation"
+        case boredomAnnoyance = "boredom_annoyance"
+        case studioUrge = "studio_urge"
+        case impulsePaceMultiplier = "impulse_pace_multiplier"
+        case dominantDrive = "dominant_drive"
+        case feltTexture = "felt_texture"
+    }
+}
+
+struct MemoryVitalitySnapshot: Codable {
+    let totalTraces: Int
+    let vividCount: Int
+    let blurredCount: Int
+    let fadedCount: Int
+    let avgEmotionalWeight: Double
+    let reconsolidationsTotal: Int
+
+    enum CodingKeys: String, CodingKey {
+        case totalTraces = "total_traces"
+        case vividCount = "vivid_count"
+        case blurredCount = "blurred_count"
+        case fadedCount = "faded_count"
+        case avgEmotionalWeight = "avg_emotional_weight"
+        case reconsolidationsTotal = "reconsolidations_total"
+    }
+}
+
+struct DmnThread: Codable, Identifiable {
+    let slug: String
+    let thesis: String
+    let status: String
+    let conviction: Double
+    let emotionalCharge: Double
+    let revisionCount: Int
+    let stanceHistory: [String]
+    let createdAt: String
+    let updatedAt: String
+
+    var id: String { slug }
+
+    enum CodingKeys: String, CodingKey {
+        case slug, thesis, status, conviction
+        case emotionalCharge = "emotional_charge"
+        case revisionCount = "revision_count"
+        case stanceHistory = "stance_history"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct DmnSnapshot: Codable {
+    let totalWanderings: Int
+    let mindChangesTotal: Int
+    let lastWanderAt: String?
+    let lastSynthesis: String?
+    let activeThreads: [DmnThread]
+    let evolvedThreads: [DmnThread]
+
+    enum CodingKeys: String, CodingKey {
+        case totalWanderings = "total_wanderings"
+        case mindChangesTotal = "mind_changes_total"
+        case lastWanderAt = "last_wander_at"
+        case lastSynthesis = "last_synthesis"
+        case activeThreads = "active_threads"
+        case evolvedThreads = "evolved_threads"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -487,9 +570,13 @@ struct LiveSnapshot: Codable {
     let identity: AgentIdentity?
     let studio: StudioLoopStatus?
     let playlist: AgentPlaylistSnapshot?
+    let insula: InsulaSnapshot?
+    let memoryVitality: MemoryVitalitySnapshot?
+    let dmn: DmnSnapshot?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity, studio, playlist
+        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn
+        case memoryVitality = "memory_vitality"
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"
         case chatHistory = "chat_history"

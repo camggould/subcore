@@ -26,10 +26,13 @@ use crate::actuators::push_apns::try_send_apns_silent_music_poll;
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
+use crate::core::amygdala::Amygdala;
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
 use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
+use crate::core::dmn::{DefaultModeNetwork, DmnState};
 use crate::core::energy::EnergyMeter;
+use crate::core::insula::{Insula, InsulaState};
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
@@ -72,6 +75,8 @@ const VIBE_LEARNER_KV_KEY: &str = "vibe_learner_v1";
 const STYLE_LEARNER_KV_KEY: &str = "style_learner_v1";
 const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
 const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
+const INSULA_STATE_KV_KEY: &str = "insula_state_v1";
+const DMN_STATE_KV_KEY: &str = "dmn_state_v1";
 const AGENT_IDENTITY_KV_KEY: &str = "agent_identity_v1";
 
 pub(crate) fn load_agent_identity(db: &EpisodicDb) -> AgentIdentity {
@@ -1196,6 +1201,9 @@ pub struct AppState {
     pub style_learner: Mutex<StyleLearner>,
     pub social_rhythm: Mutex<SocialRhythm>,
     pub curiosity: Mutex<CuriosityEngine>,
+    pub insula: Arc<Mutex<Insula>>,
+    pub dmn: Mutex<DefaultModeNetwork>,
+    pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub foraging_in_progress: AtomicBool,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
@@ -1218,6 +1226,9 @@ impl AppState {
         let db = EpisodicDb::open(&settings.db_path)?;
         ensure_memory_initialized(&settings, &db);
         CuriosityEngine::seed_defaults_if_empty(&db);
+        if db.backfill_memory_traces_if_empty() > 0 {
+            let _ = Amygdala::run_decay_pass(&db, Utc::now());
+        }
         let initial_state = db.get_latest_state()?.unwrap_or_default();
         let persisted_learned: Option<LearnedPatternState> = db
             .get_kv(LEARNED_STATE_KV_KEY)?
@@ -1243,6 +1254,12 @@ impl AppState {
         let persisted_curiosity: Option<CuriosityState> = db
             .get_kv(CURIOSITY_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_insula: Option<InsulaState> = db
+            .get_kv(INSULA_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_dmn: Option<DmnState> = db
+            .get_kv(DMN_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
         if let Ok(last_wid) = db.get_last_known_workout_id() {
@@ -1259,6 +1276,8 @@ impl AppState {
         let style_learner = StyleLearner::new(persisted_style);
         let social_rhythm = SocialRhythm::new(persisted_social);
         let curiosity = CuriosityEngine::new(persisted_curiosity);
+        let insula = Insula::new(persisted_insula);
+        let dmn = DefaultModeNetwork::new(persisted_dmn);
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
         let init_style = style_learner.compute_policy("Clear", &initial_state);
@@ -1308,6 +1327,9 @@ impl AppState {
             style_learner: Mutex::new(style_learner),
             social_rhythm: Mutex::new(social_rhythm),
             curiosity: Mutex::new(curiosity),
+            insula: Arc::new(Mutex::new(insula)),
+            dmn: Mutex::new(dmn),
+            last_decay_pass_at: Mutex::new(None),
             foraging_in_progress: AtomicBool::new(false),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
@@ -1502,18 +1524,73 @@ impl AppState {
         let today_local = now_local.format("%Y-%m-%d").to_string();
         let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Companion Core: accumulate curiosity pressure & run bounded idle-only web foraging (max 2/day)
+        // Step Mote's own Insula (0-token homeostatic drift: boredom, creative itch, curiosity debt, social saturation)
+        let studio_active_now = self.studio_status.lock().await.active;
+        let insula_snap = {
+            let mut ins = self.insula.lock().await;
+            ins.step(now_utc, studio_active_now);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+            ins.snapshot(now_utc)
+        };
+
+        // Periodic zero-token Amygdala memory forgetting / decay pass (~hourly)
+        {
+            let mut last_decay = self.last_decay_pass_at.lock().await;
+            let should_decay = last_decay
+                .map(|t| (now_utc - t).num_minutes() >= 60)
+                .unwrap_or(true);
+            if should_decay && !self.plasticity_gate.is_locked() {
+                *last_decay = Some(now_utc);
+                let decayed = Amygdala::run_decay_pass(&self.db, now_utc);
+                if decayed > 0 {
+                    info!("Amygdala forgetting pass decayed {decayed} memory traces.");
+                }
+            }
+        }
+
+        // Default Mode Network (DMN): idle cross-temporal memory stitching & mind-changes
+        let last_user_chat_for_dmn = self.social_rhythm.lock().await.state.last_user_chat_at;
+        let should_dmn_wander = {
+            let dmn = self.dmn.lock().await;
+            dmn.should_wander(
+                composite.mac_idle_sec,
+                now_utc,
+                last_user_chat_for_dmn,
+                Some(&insula_snap),
+                self.settings.mock_hardware,
+            )
+        };
+        if should_dmn_wander {
+            let mut dmn = self.dmn.lock().await;
+            match dmn
+                .wander_once(&self.db, &self.settings, Some(&insula_snap))
+                .await
+            {
+                Ok(decision) => {
+                    if let Ok(json) = serde_json::to_string(&dmn.state) {
+                        let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
+                    }
+                    info!("DMN wander completed: {decision:?}");
+                }
+                Err(err) => warn!("DMN wander skipped: {err}"),
+            }
+        }
+
+        // Companion Core: accumulate curiosity pressure & run organic idle foraging biased by Insula
         let should_forage = {
             let mut cur = self.curiosity.lock().await;
             cur.step_pressure(self.settings.tick_interval_sec, composite.mac_idle_sec, now_local);
             if let Ok(json) = serde_json::to_string(&cur.state) {
                 let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
             }
-            cur.should_autonomous_forage(
+            cur.should_autonomous_forage_with_insula(
                 composite.mac_idle_sec,
                 now_local,
                 now_utc,
                 self.settings.mock_hardware,
+                Some(&insula_snap),
             )
         };
         if should_forage {
@@ -1555,13 +1632,14 @@ impl AppState {
         let unshared_finds = self.db.count_unshared_experiences();
         let should_impulse = {
             let cur = self.curiosity.lock().await;
-            cur.should_run_inner_impulse(
+            cur.should_run_inner_impulse_with_insula(
                 now_local,
                 now_utc,
                 last_user_chat_at,
                 &thalamus_snap,
                 unshared_finds,
                 self.settings.mock_hardware,
+                Some(&insula_snap),
             )
         };
         if should_impulse {
@@ -1578,6 +1656,7 @@ impl AppState {
                         &policy.mode,
                         hours_since_chat,
                         allow_ping,
+                        Some(&insula_snap),
                     )
                     .await;
                 if let Ok(json) = serde_json::to_string(&cur.state) {
@@ -1639,6 +1718,13 @@ impl AppState {
                         dec
                     };
                     if bg_decision.go {
+                        {
+                            let mut ins = self.insula.lock().await;
+                            ins.on_proactive_ping(Utc::now());
+                            if let Ok(json) = serde_json::to_string(&ins.state) {
+                                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                            }
+                        }
                         for b in &bubbles {
                             let _ = self.db.insert_chat_message(
                                 "assistant",
@@ -2061,6 +2147,9 @@ impl AppState {
         };
         let studio = self.studio_status.lock().await.clone();
         let playlist = load_playlist_snapshot(&self.db);
+        let insula = self.insula.lock().await.snapshot(Utc::now());
+        let memory_vitality = Amygdala::vitality_snapshot(&self.db);
+        let dmn = self.dmn.lock().await.snapshot(&self.db);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -2081,6 +2170,9 @@ impl AppState {
             now_playing,
             studio,
             playlist,
+            insula,
+            memory_vitality,
+            dmn,
         })
     }
 
@@ -2109,7 +2201,28 @@ impl AppState {
             res
         };
         self.foraging_in_progress.store(false, Ordering::SeqCst);
+        if result.is_ok() {
+            let mut ins = self.insula.lock().await;
+            ins.on_curiosity_dive(2, Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
         result
+    }
+
+    /// Manually or autonomously trigger one Default Mode Network memory-stitching wander.
+    pub async fn trigger_dmn_wander(&self) -> Result<(String, crate::schemas::DmnSnapshot), String> {
+        let insula_snap = self.insula.lock().await.snapshot(Utc::now());
+        let mut dmn = self.dmn.lock().await;
+        let dec = dmn
+            .wander_once(&self.db, &self.settings, Some(&insula_snap))
+            .await?;
+        if let Ok(json) = serde_json::to_string(&dmn.state) {
+            let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
+        }
+        let snap = dmn.snapshot(&self.db);
+        Ok((format!("{dec:?}"), snap))
     }
 
     /// Build the live proprioceptive HarnessSelfModel reflecting all currently wired
@@ -2121,7 +2234,18 @@ impl AppState {
     ) -> HarnessSelfModel {
         let identity = load_agent_identity(&self.db);
         let studio = self.studio_status.lock().await.clone();
-        HarnessSelfModel::build(&self.settings, &self.db, identity, &studio, live_music, totem)
+        let insula = self.insula.lock().await.snapshot(Utc::now());
+        let dmn = self.dmn.lock().await.snapshot(&self.db);
+        HarnessSelfModel::build(
+            &self.settings,
+            &self.db,
+            identity,
+            &studio,
+            Some(&insula),
+            Some(&dmn),
+            live_music,
+            totem,
+        )
     }
 
     /// Online LVQ Vibe correction: teaches the VibeLearner what `target_vibe` feels like
@@ -2383,6 +2507,7 @@ impl AppState {
         let studio_status = Arc::clone(&self.studio_status);
         let studio_cancel = Arc::clone(&self.studio_cancel);
         let studio_inbox = Arc::clone(&self.studio_inbox);
+        let insula_arc = Arc::clone(&self.insula);
 
         tokio::spawn(async move {
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
@@ -2403,6 +2528,7 @@ impl AppState {
             let mut idle_steps = 0usize;
             let mut consecutive_timeouts = 0usize;
             let mut consecutive_readonly_steps = 0usize;
+            let mut wrote_any_files = false;
             let mut pending_screenshots: Vec<std::path::PathBuf> = Vec::new();
 
             for step in 1..=max_steps {
@@ -2442,8 +2568,17 @@ impl AppState {
 
                 let identity = load_agent_identity(&db);
                 let studio_snap = studio_status.lock().await.clone();
-                let studio_self_model =
-                    HarnessSelfModel::build(&settings, &db, identity.clone(), &studio_snap, None, None);
+                let insula_snap = insula_arc.lock().await.snapshot(Utc::now());
+                let studio_self_model = HarnessSelfModel::build(
+                    &settings,
+                    &db,
+                    identity.clone(),
+                    &studio_snap,
+                    Some(&insula_snap),
+                    None,
+                    None,
+                    None,
+                );
                 let studio_self_block = studio_self_model.to_studio_prompt_block();
 
                 let recent_trace = history_log
@@ -2590,6 +2725,7 @@ impl AppState {
                 .await;
 
                 if sb_res.wrote_files {
+                    wrote_any_files = true;
                     consecutive_readonly_steps = 0;
                 } else if sb_res.had_actions {
                     consecutive_readonly_steps += 1;
@@ -2706,6 +2842,13 @@ impl AppState {
                 st.phase = Some("Finished".to_string());
                 st.last_note = Some("Finished".to_string());
             }
+            {
+                let mut ins = insula_arc.lock().await;
+                ins.on_studio_finished(wrote_any_files, Utc::now());
+                if let Ok(json) = serde_json::to_string(&ins.state) {
+                    let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
+                }
+            }
 
             if let Some(msg) = final_message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
                 let bubbles = {
@@ -2821,6 +2964,16 @@ impl AppState {
         let state_snapshot = self.current_state.lock().await.clone();
         let thalamus_snapshot = self.current_thalamus.lock().await.clone();
 
+        // Update Mote's own Insula on song change
+        let insula_snap_for_music = {
+            let mut ins = self.insula.lock().await;
+            ins.on_music_signal(Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+            ins.snapshot(Utc::now())
+        };
+
         // Check Basal Ganglia Go/NoGo gate (suppresses during DND / high-strain focus)
         let bg_go = {
             let mut bg = self.basal_ganglia.lock().await;
@@ -2866,6 +3019,8 @@ impl AppState {
                     recent_steps: Vec::new(),
                     artifacts: Vec::new(),
                 },
+                Some(&insula_snap_for_music),
+                None,
                 None,
                 None,
             )
@@ -3015,6 +3170,16 @@ impl AppState {
             }
             (sl.compute_turn_policy(user_text, &policy.mode, &state), recent_asst)
         };
+
+        // Update Mote's own Insula on incoming chat turn (substantive turns relieve boredom;
+        // quick small talk nudges social saturation without curing boredom)
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_chat_turn(user_text, Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
 
         // Update Learned Circadian Social Rhythm (0 tokens)
         {
@@ -3367,6 +3532,14 @@ impl AppState {
             )
             .await
         };
+
+        if sandbox_res.wrote_files {
+            let mut ins = self.insula.lock().await;
+            ins.on_sandbox_write(Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
 
         let after_playlist =
             extract_and_apply_playlist_tags(&sandbox_res.cleaned_reply, &self.settings, &self.db)

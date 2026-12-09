@@ -537,6 +537,19 @@
               <span class="text-[#7a7a85]">Curiosity</span>
               <span id="valCuriosity" class="tabular text-[#e4e4e7]">--</span>
             </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Insula</span>
+              <span id="valInsula" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Memory</span>
+              <span id="valMemoryVitality" class="tabular text-[#e4e4e7]">--</span>
+            </div>
+          </div>
+
+          <div id="dmnSection" class="hidden space-y-1.5 pt-1">
+            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">DMN obsessions &amp; shifts</div>
+            <div id="dmnList" class="space-y-1 text-[11px]"></div>
           </div>
 
           <div id="curiositySection" class="space-y-1.5 pt-1">
@@ -1687,6 +1700,32 @@
         const nb = cur.notebook_entries ? ` · ${cur.notebook_entries} notes` : "";
         const q = cur.quiet_decisions_total ? ` · ${cur.quiet_decisions_total} quiet` : "";
         curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% · ${cur.forages_today}/${cur.daily_cap}${nb}${q}`;
+      }
+      const ins = snap.insula;
+      const insEl = document.getElementById("valInsula");
+      if (ins && insEl) {
+        insEl.textContent = `B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}% · D ${Math.round(ins.curiosity_debt * 100)}% · S ${Math.round(ins.social_saturation * 100)}%`;
+        insEl.title = `${ins.dominant_drive}: ${ins.felt_texture}`;
+      }
+      const mv = snap.memory_vitality;
+      const mvEl = document.getElementById("valMemoryVitality");
+      if (mv && mvEl) {
+        mvEl.textContent = `${mv.vivid_count} vivid · ${mv.blurred_count} fading · ${mv.faded_count} forgotten`;
+      }
+      const dmn = snap.dmn;
+      const dmnSec = document.getElementById("dmnSection");
+      const dmnList = document.getElementById("dmnList");
+      if (dmn && dmnSec && dmnList) {
+        const items = [...(dmn.active_threads || []), ...(dmn.evolved_threads || [])].slice(0, 3);
+        if (items.length > 0) {
+          dmnSec.classList.remove("hidden");
+          dmnList.innerHTML = items.map((t) => {
+            const tag = t.status === "evolved" ? "changed mind" : `${Math.round(t.conviction * 100)}%`;
+            return `<div class="rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-1.5"><div class="flex justify-between text-[#d4d4d8] font-medium"><span>${escapeHtml(t.slug.replaceAll("-", " "))}</span><span class="text-[10px] text-[#a78bfa]">${tag}</span></div><div class="text-[#8a8a94] leading-snug">${escapeHtml(t.thesis)}</div></div>`;
+          }).join("");
+        } else {
+          dmnSec.classList.add("hidden");
+        }
       }
       const chipsEl = document.getElementById("interestsChips");
       if (cur && chipsEl) {

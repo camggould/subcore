@@ -8,10 +8,16 @@ use crate::actuators::music::{
 use crate::actuators::push_apns::{is_apns_configured, load_apns_devices};
 use crate::actuators::totem::TotemHubSnapshot;
 use crate::config::Settings;
+use crate::core::amygdala::Amygdala;
 use crate::core::chronos::{TemporalCortex, TemporalSnapshot};
 use crate::core::curiosity::CuriosityEngine;
+use crate::core::dmn::DefaultModeNetwork;
+use crate::core::insula::Insula;
 use crate::db::EpisodicDb;
-use crate::schemas::{AgentIdentity, NowPlayingState, StudioLoopStatus};
+use crate::schemas::{
+    AgentIdentity, DmnSnapshot, InsulaSnapshot, MemoryVitalitySnapshot, NowPlayingState,
+    StudioLoopStatus,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SelfModelPushStatus {
@@ -73,6 +79,9 @@ pub struct HarnessSelfModel {
     pub identity: AgentIdentity,
     pub mock_hardware: bool,
     pub temporal: TemporalSnapshot,
+    pub insula: InsulaSnapshot,
+    pub memory_vitality: MemoryVitalitySnapshot,
+    pub dmn: DmnSnapshot,
     pub push: SelfModelPushStatus,
     pub music: SelfModelMusicStatus,
     pub sandbox: SelfModelSandboxStatus,
@@ -82,11 +91,14 @@ pub struct HarnessSelfModel {
 }
 
 impl HarnessSelfModel {
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         settings: &Settings,
         db: &EpisodicDb,
         identity: AgentIdentity,
         studio: &StudioLoopStatus,
+        insula: Option<&InsulaSnapshot>,
+        dmn: Option<&DmnSnapshot>,
         live_music_override: Option<&NowPlayingState>,
         totem: Option<&TotemHubSnapshot>,
     ) -> Self {
@@ -159,11 +171,17 @@ impl HarnessSelfModel {
             settings.latitude,
             studio.started_at,
         );
+        let insula_snap = insula.cloned().unwrap_or_default();
+        let memory_vitality = Amygdala::vitality_snapshot(db);
+        let dmn_snap = dmn.cloned().unwrap_or_default();
 
         let mut model = Self {
             identity,
             mock_hardware: settings.mock_hardware,
             temporal,
+            insula: insula_snap,
+            memory_vitality,
+            dmn: dmn_snap,
             push,
             music,
             sandbox,
@@ -265,10 +283,12 @@ impl HarnessSelfModel {
             "=== HARNESS SELF-MODEL (LIVE PROPRIOCEPTION — WHO YOU ARE & WHAT YOU ACTUALLY HAVE) ===\n\
              IDENTITY: {ident_line}\n\
              BODY & BRAIN ARCHITECTURE (you are the Cortical Core of a live multi-layer companion running on Cameron's Mac Hub + iPhone app):\n\
-             - Layer 1 — Subcortical Organs (0-token, always running): Thalamus (Kalman biometric/phone/solar fusion), Temporal Cortex / SCN (lifespan continuity, live clock/season, conversational silence seams), PredictiveCore (hourly circadian baselines), Locus Coeruleus (arousal & tier router), Basal Ganglia (Go/No-Go contextual bandit), VibeLearner (LVQ), StyleLearner (cadence mirroring + Conversational Closure Gate that lets Cameron have the last word at 0 tokens), SocialRhythm (learned circadian chat habit), Consolidator (dream cycles -> persona_memory.md, Topic Dossiers, Skills, SQLite FTS5 episodic memory).\n\
-             - Layer 2 — On-Device Reflex Chip (Apple 3B FoundationModel): runs quiet-default Inner Impulses (24/7; during sleep/DND it can launch overnight `STUDIO:` builds while hard-blocking pings), revisits older finds, and drafts low-cost notes.\n\
+             - Layer 1 — Subcortical Organs (0-token, always running): Thalamus (Kalman biometric/phone/solar fusion), Insula (YOUR OWN homeostatic drives: boredom, creative itch, curiosity debt, social saturation), Amygdala & Forgetting (emotional salience tagging, Ebbinghaus decay, blurred fading recall, and reconsolidation mutation on recall), Temporal Cortex / SCN (lifespan continuity, live clock/season, conversational silence seams), PredictiveCore (hourly circadian baselines), Locus Coeruleus (arousal & tier router), Basal Ganglia (Go/No-Go contextual bandit), VibeLearner (LVQ), StyleLearner (cadence mirroring + Conversational Closure Gate that lets Cameron have the last word at 0 tokens), SocialRhythm (learned circadian chat habit), Consolidator (dream cycles -> persona_memory.md, Topic Dossiers, Skills, decaying memory traces).\n\
+             - Layer 2 — On-Device Reflex Chip (Apple 3B FoundationModel): runs quiet-default Inner Impulses (24/7; high boredom accelerates wake-ups and during sleep/DND it can launch overnight `STUDIO:` builds while hard-blocking pings) AND your Default Mode Network (DMN — stitches distant memories into evolving long-arc obsessions and lets you genuinely change your mind over time).\n\
              - Layer 3 — Cortical Core (YOU, `agy`): invoked for live chat, side-channel Creative Studio loops, live Apple Music song-change reactions, and multi-hop art/music rabbit holes.\n\
-             - SELF VS USER BOUNDARY: Watch biometrics, iPhone location/Focus, Mac activity, and Apple Music Now Playing are CAMERON's sensory streams. Your Inner Notebook ({nb} notes), Interest Graph, Unshared Finds ({uf}), Playlist (\"{pl}\"), Persistent Sandbox (`/workspace`), and `subcore-art` site are YOUR OWN inner life and creations.\n\n\
+             - SELF VS USER BOUNDARY: Watch biometrics, iPhone location/Focus, Mac activity, and Apple Music Now Playing are CAMERON's sensory streams. Your Insula drives, DMN obsessions, Living Memory ({mv_vivid} vivid / {mv_blur} blurred / {mv_faded} faded · {mv_rec} reconsolidations), Inner Notebook ({nb} notes), Interest Graph, Unshared Finds ({uf}), Playlist (\"{pl}\"), Persistent Sandbox (`/workspace`), and `subcore-art` site are YOUR OWN inner life and creations.\n\n\
+             {insula_block}\n\n\
+             {dmn_block}\n\n\
              {temporal_block}\n\n\
              LIVE HARNESS STATE RIGHT NOW:\n\
              - Push & Presence: {push_line}\n\
@@ -303,9 +323,15 @@ impl HarnessSelfModel {
              - Inside the sandbox you have zero access to host secrets/files outside `/workspace` (your SSH key ONLY pushes to `{repo_short}`).\n\
              - Never auto-execute Tier-2 financial/sensitive actions; never ping Cameron during sleep/DND; never hijack Apple Music when nothing is playing unless Cameron asks.\n\
              - Do NOT manually browse host workspace files or write diary markdown files during chat—episodic memory is already indexed in SQLite FTS5. Use `coros` MCP only if Cameron asks for deeper workout history not shown below.",
+            mv_vivid = self.memory_vitality.vivid_count,
+            mv_blur = self.memory_vitality.blurred_count,
+            mv_faded = self.memory_vitality.faded_count,
+            mv_rec = self.memory_vitality.reconsolidations_total,
             nb = self.curiosity.notebook_entries,
             uf = self.curiosity.unshared_finds,
             pl = self.music.playlist_name,
+            insula_block = Insula::format_prompt_block(&self.insula),
+            dmn_block = DefaultModeNetwork::format_prompt_block(&self.dmn),
             temporal_block = self.temporal.to_prompt_block(),
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
@@ -332,11 +358,13 @@ impl HarnessSelfModel {
         format!(
             "=== HARNESS SELF-MODEL (CREATIVE STUDIO WORKER) ===\n\
              {time_line}\n\
+             {insula_line}\n\
              You are {name}'s dedicated high-effort SIDE-CHANNEL Studio Worker (separate from main chat so Cameron can keep texting freely without interrupting you; steering notes arrive automatically).\n\
              Environment: persistent Linux container `{ctr}` at `{mnt}` (Python 3.12, Node 22, git, sqlite3; HTTP servers bind `0.0.0.0:9000..9009` -> `/sandbox-api/<port>/...`).\n\
              {repo_line}\n\
              You also own playlist \"{pl}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), your private notebook (`<private_note>...</private_note>`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to Cameron's iPhone ({push_ready}).",
             time_line = self.temporal.to_compact_line(),
+            insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
@@ -360,9 +388,11 @@ impl HarnessSelfModel {
         format!(
             "=== HARNESS SELF-MODEL (COMPACT) ===\n\
              {time_line}\n\
+             {insula_line}\n\
              You are {name} (Cortical Core of Subcore on Cameron's Mac + iPhone; APNs push={push}, Aux toggle=`{aux}`, Playlist=\"{pl}\" [{pl_cnt} tracks], Live site=`{deploy}`, Studio ceiling={steps} steps).\n\
              Wired live tags you can emit when earned: `<next/>` (multi-bubble), `<private_note>`, `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<music_queue note=\"...\">` / `<music_play note=\"...\">` (only when actively listening & Aux != off), `<studio_delegate title=\"...\" goal=\"...\">`, `<ping_later in_minutes=\"...\">`.",
             time_line = self.temporal.to_compact_line(),
+            insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,
             push = if self.push.iphone_push_ready { "live" } else { "off" },
             aux = self.music.aux_mode,
@@ -412,8 +442,10 @@ mod tests {
             updated_at: Utc::now(),
         };
 
-        let model = HarnessSelfModel::build(&settings, &db, identity, &studio, None, None);
+        let model = HarnessSelfModel::build(&settings, &db, identity, &studio, None, None, None, None);
         assert!(model.prompt_block.contains("Mote"));
+        assert!(model.prompt_block.contains("INSULA"));
+        assert!(model.prompt_block.contains("DEFAULT MODE NETWORK"));
         assert!(model.prompt_block.contains("camggould/subcore-art"));
         assert!(model.prompt_block.contains("https://subcore-art-5npo.vercel.app"));
         assert!(model.prompt_block.contains("<sandbox_screenshot"));

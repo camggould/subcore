@@ -4,6 +4,7 @@ use std::path::Path;
 use chrono::Utc;
 
 use crate::config::Settings;
+use crate::core::amygdala::Amygdala;
 use crate::db::EpisodicDb;
 use crate::schemas::{CompiledSkill, FtsHit, MemoryTopic, ThalamusSnapshot};
 
@@ -246,8 +247,17 @@ pub fn retrieve_selective_context(
         .max_by_key(|(hits, _)| *hits)
         .map(|(_, sk)| sk);
 
-    // 3. Zero-token SQLite FTS5 search over raw past experience
-    let fts_hits = db.search_past_experience(user_text, 3).unwrap_or_default();
+    // 3. Amygdala-weighted FTS5 recall with real forgetting (<0.14), blurring (0.14..0.42),
+    // and reconsolidation on re-retrieval (strengthening + subtle affective drift)
+    let (_, cur_val, cur_tag) = Amygdala::score_emotion(user_text, None);
+    let fts_hits = Amygdala::recall_with_forgetting_and_reconsolidation(
+        db,
+        user_text,
+        3,
+        cur_tag,
+        cur_val,
+        Utc::now(),
+    );
 
     RetrievedMemoryContext {
         persona_memory,
