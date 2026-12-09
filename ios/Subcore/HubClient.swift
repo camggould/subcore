@@ -6,11 +6,22 @@ import UIKit
 final class HubClient: ObservableObject {
     private static let urlKey = "subcore.hubBaseURL"
     private static let tokenAccount = "ios_ingest_token"
+    private static let bubbleColorKey = "subcore.agentBubbleColorHex"
 
     @Published var hubBaseURL: String {
         didSet {
             UserDefaults.standard.set(hubBaseURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.urlKey)
         }
+    }
+
+    @Published var agentBubbleColorHex: String {
+        didSet {
+            UserDefaults.standard.set(agentBubbleColorHex, forKey: Self.bubbleColorKey)
+        }
+    }
+
+    var agentBubbleColor: Color {
+        Color(hexString: agentBubbleColorHex)
     }
 
     @Published var iosIngestToken: String {
@@ -36,6 +47,7 @@ final class HubClient: ObservableObject {
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.urlKey) ?? ""
         self.hubBaseURL = saved
+        self.agentBubbleColorHex = UserDefaults.standard.string(forKey: Self.bubbleColorKey) ?? SubcoreTheme.defaultAgentBubbleHex
         self.iosIngestToken = KeychainHelper.load(account: Self.tokenAccount)
 
         let cfg = URLSessionConfiguration.default
@@ -122,6 +134,13 @@ final class HubClient: ObservableObject {
             }
             let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
             self.snapshot = decoded
+            // Clear optimistic pending bubble as soon as the server history already contains it.
+            if let pending = self.pendingOutgoingMessage,
+               let lastMsg = decoded.chatHistory.last,
+               lastMsg.role == "user",
+               lastMsg.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending {
+                self.pendingOutgoingMessage = nil
+            }
             self.actuatorActions = decoded.recentActions
             self.isConnected = true
             self.lastError = nil

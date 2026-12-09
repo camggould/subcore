@@ -125,6 +125,70 @@ struct SettingsView: View {
                     .disabled(!hub.isConnected || newLabel.isEmpty || newPrompt.isEmpty)
                 }
 
+                Section("Appearance") {
+                    let previewName = hub.snapshot?.identity?.name ?? "Subcore"
+                    let previewAvatar = hub.snapshot?.identity?.avatarUrl.flatMap { hub.resolvedAssetURL($0) }
+                    let bubbleColor = hub.agentBubbleColor
+
+                    HStack(alignment: .bottom, spacing: 8) {
+                        AgentAvatarView(
+                            url: previewAvatar,
+                            fallbackTint: SubcoreTheme.accent,
+                            size: 28
+                        )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(previewName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .padding(.leading, 4)
+                            Text("hey — how does this bubble look?")
+                                .font(.subheadline)
+                                .foregroundStyle(bubbleColor.contrastingForeground)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .background(bubbleColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(SubcoreTheme.bubblePresets) { preset in
+                                let selected = hub.agentBubbleColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    hub.agentBubbleColorHex = preset.hex
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hexString: preset.hex))
+                                        .frame(width: 28, height: 28)
+                                        .overlay(
+                                            Circle()
+                                                .stroke(Color.white, lineWidth: selected ? 2.5 : 0)
+                                                .padding(-3)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(preset.name)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 2)
+                    }
+
+                    ColorPicker(
+                        "Custom Bubble Color",
+                        selection: Binding(
+                            get: { hub.agentBubbleColor },
+                            set: { newColor in
+                                hub.agentBubbleColorHex = newColor.toHexString()
+                            }
+                        ),
+                        supportsOpacity: false
+                    )
+                }
+
                 Section("Native iOS Notifications") {
                     HStack {
                         Text("APNs Status")

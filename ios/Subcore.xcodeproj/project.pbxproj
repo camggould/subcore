@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35AD4694343BFBFC7631E2F /* ChatView.swift */; };
 		0F68CFA5CF41E0286ADAA833 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4F03BD4242AEA2C31BCDEB /* Theme.swift */; };
+		3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */; };
 		6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED7CDD22903FFB845E486A /* SettingsView.swift */; };
 		803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */; };
 		80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8508B11E5784112A24CCCF76 /* KeychainHelper.swift */; };
@@ -27,6 +28,7 @@
 		24DEFC8EE806360E064F443E /* PushManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushManager.swift; sourceTree = "<group>"; };
 		4292E2ECF93CFDDD3BF07611 /* Subcore.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Subcore.entitlements; sourceTree = "<group>"; };
 		4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcoreApp.swift; sourceTree = "<group>"; };
+		4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAvatarView.swift; sourceTree = "<group>"; };
 		4B4F03BD4242AEA2C31BCDEB /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		4CDB1A92B6315747D5741AE8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		58F309612C4F19D91C098D52 /* HubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubClient.swift; sourceTree = "<group>"; };
@@ -54,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */,
+				4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */,
 				91E270047AAD27E079A402E7 /* Assets.xcassets */,
 				D35AD4694343BFBFC7631E2F /* ChatView.swift */,
 				58F309612C4F19D91C098D52 /* HubClient.swift */,
@@ -152,6 +155,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */,
+				3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */,
 				02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */,
 				9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */,
 				E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */,

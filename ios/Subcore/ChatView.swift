@@ -42,25 +42,33 @@ struct ChatView: View {
         return n.isEmpty ? "Subcore" : n
     }
 
+    private var agentAvatarURL: URL? {
+        guard let avPath = hub.snapshot?.identity?.avatarUrl else { return nil }
+        return hub.resolvedAssetURL(avPath)
+    }
+
+    private var isAgentThinking: Bool {
+        hub.isSending || hub.isExploring
+    }
+
+    private var shouldShowPendingOutgoing: Bool {
+        guard let pending = hub.pendingOutgoingMessage else { return false }
+        if let last = hub.snapshot?.chatHistory.last,
+           last.role == "user",
+           last.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending {
+            return false
+        }
+        return true
+    }
+
     private var headerBar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                if let avPath = hub.snapshot?.identity?.avatarUrl,
-                   let avUrl = hub.resolvedAssetURL(avPath) {
-                    AsyncImage(url: avUrl) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "brain.head.profile")
-                            .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
-                    }
-                    .frame(width: 26, height: 26)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
-                } else {
-                    Image(systemName: "brain.head.profile")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
-                }
+                AgentAvatarView(
+                    url: agentAvatarURL,
+                    fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
+                    size: 28
+                )
                 Text(agentName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(SubcoreTheme.fg)
@@ -172,41 +180,47 @@ struct ChatView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(SubcoreTheme.hairline, lineWidth: 1))
                     }
 
-                    ForEach(hub.snapshot?.chatHistory ?? [], id: \.stableId) { msg in
-                        messageRow(msg)
-                            .id(msg.stableId)
+                    let messages = hub.snapshot?.chatHistory ?? []
+                    ForEach(Array(messages.enumerated()), id: \.element.stableId) { idx, msg in
+                        let prevRole = idx > 0 ? messages[idx - 1].role : nil
+                        let nextRole = idx + 1 < messages.count ? messages[idx + 1].role : nil
+                        let isFirstInGroup = prevRole != msg.role
+                        let isLastInGroup = nextRole != msg.role
+                        messageRow(
+                            msg,
+                            showSenderLabel: isFirstInGroup,
+                            showAvatar: isLastInGroup
+                        )
+                        .id(msg.stableId)
                     }
 
-                    if let pending = hub.pendingOutgoingMessage {
+                    if shouldShowPendingOutgoing, let pending = hub.pendingOutgoingMessage {
                         HStack {
                             Spacer(minLength: 48)
                             Text(pending)
                                 .font(.system(size: 15))
-                                .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
+                                .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
-                                .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .background(Color(hex: 0x22222A), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(SubcoreTheme.accent.opacity(0.35), lineWidth: 1)
+                                        .stroke(SubcoreTheme.hairline, lineWidth: 1)
                                 )
                         }
                         .id("pending-outgoing")
                     }
 
-                    if hub.isSending {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(SubcoreTheme.accent)
-                            Text("Thinking…")
-                                .font(.footnote)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                        }
+                    if isAgentThinking {
+                        ImessageTypingIndicator(
+                            avatarURL: agentAvatarURL,
+                            fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
+                            bubbleTint: hub.agentBubbleColor
+                        )
                         .id("sending-indicator")
                     }
 
-                    Color.clear.frame(height: 4).id("bottom-anchor")
+                    Color.clear.frame(height: 14).id("bottom-anchor")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -229,16 +243,16 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ msg: ChatMessage) -> some View {
+    private func messageRow(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         if msg.role == "user" {
             HStack {
-                Spacer(minLength: 48)
+                Spacer(minLength: 52)
                 Text(msg.content)
                     .font(.system(size: 15))
                     .foregroundStyle(SubcoreTheme.fg)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(Color(hex: 0x22222A), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(SubcoreTheme.hairline, lineWidth: 1)
@@ -247,54 +261,77 @@ struct ChatView: View {
         } else {
             let cleaned = sanitizedDisplayText(msg.content)
             let sandboxPaths = extractSandboxPaths(from: msg.content)
-            VStack(alignment: .leading, spacing: 6) {
-                if msg.proactive || msg.mode != nil {
-                    Text(msg.proactive ? "Check-in · \(msg.mode ?? "Subcore")" : (msg.mode ?? "Subcore"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(SubcoreTheme.faint)
-                }
-                if let md = try? AttributedString(
-                    markdown: cleaned,
-                    options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                ) {
-                    Text(md)
-                        .font(.system(size: 15.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(Color(hex: 0xDCDCE2))
-                        .textSelection(.enabled)
+            let bubbleBg = hub.agentBubbleColor
+            let bubbleFg = bubbleBg.contrastingForeground
+
+            HStack(alignment: .bottom, spacing: 8) {
+                if showAvatar {
+                    AgentAvatarView(
+                        url: agentAvatarURL,
+                        fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
+                        size: 26
+                    )
                 } else {
-                    Text(cleaned)
-                        .font(.system(size: 15.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(Color(hex: 0xDCDCE2))
-                        .textSelection(.enabled)
+                    Color.clear.frame(width: 26, height: 1)
                 }
 
-                if !sandboxPaths.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(sandboxPaths, id: \.self) { path in
-                                if let url = hub.resolvedAssetURL(path) {
-                                    let label = path.replacingOccurrences(of: "/sandbox/", with: "")
-                                    Button {
-                                        activeSandbox = SandboxTarget(title: label, url: url)
-                                    } label: {
-                                        Label("Play \(label)", systemImage: "play.circle.fill")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(Color(hex: 0x6EE7B7))
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 6)
-                                            .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
-                                            .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 5) {
+                    if showSenderLabel || msg.proactive {
+                        Text(msg.proactive ? "\(agentName) · Check-in" : agentName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.secondary)
+                            .padding(.leading, 4)
+                    }
+
+                    Group {
+                        if let md = try? AttributedString(
+                            markdown: cleaned,
+                            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                        ) {
+                            Text(md)
+                        } else {
+                            Text(cleaned)
+                        }
+                    }
+                    .font(.system(size: 15.5))
+                    .lineSpacing(2.5)
+                    .foregroundStyle(bubbleFg)
+                    .tint(bubbleFg.opacity(0.9))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(bubbleBg)
+                    )
+
+                    if !sandboxPaths.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(sandboxPaths, id: \.self) { path in
+                                    if let url = hub.resolvedAssetURL(path) {
+                                        let label = path.replacingOccurrences(of: "/sandbox/", with: "")
+                                        Button {
+                                            activeSandbox = SandboxTarget(title: label, url: url)
+                                        } label: {
+                                            Label("Play \(label)", systemImage: "play.circle.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(Color(hex: 0x6EE7B7))
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 6)
+                                                .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
+                                                .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
+                                        }
                                     }
                                 }
                             }
                         }
+                        .padding(.top, 2)
                     }
-                    .padding(.top, 2)
                 }
+
+                Spacer(minLength: 40)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -325,7 +362,17 @@ struct ChatView: View {
     }
 
     private var composerBar: some View {
-        VStack(spacing: 8) {
+        ZStack(alignment: .topLeading) {
+            // Snapchat-style peeking PFP behind the top rim of the chat box when present / thinking
+            if hub.isConnected {
+                peekingAgentAvatar
+                    .padding(.leading, 22)
+                    .offset(y: isAgentThinking ? -27 : -18)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.68), value: isAgentThinking)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(0)
+            }
+
             HStack(alignment: .bottom, spacing: 10) {
                 Menu {
                     Button("/tinker Build a sandbox toy") {
@@ -355,7 +402,7 @@ struct ChatView: View {
                         .background(SubcoreTheme.elevated, in: Circle())
                 }
 
-                TextField("Ask anything or /note…", text: $draft, axis: .vertical)
+                TextField("Message \(agentName) or /note…", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: 15))
                     .foregroundStyle(SubcoreTheme.fg)
@@ -366,12 +413,16 @@ struct ChatView: View {
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(
+                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending
+                                ? Color.white
+                                : hub.agentBubbleColor.contrastingForeground
+                        )
                         .frame(width: 32, height: 32)
                         .background(
                             draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending
                                 ? SubcoreTheme.elevated
-                                : SubcoreTheme.accent,
+                                : hub.agentBubbleColor,
                             in: Circle()
                         )
                 }
@@ -382,13 +433,49 @@ struct ChatView: View {
             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(SubcoreTheme.hairline, lineWidth: 1)
+                    .stroke(isAgentThinking ? hub.agentBubbleColor.opacity(0.42) : SubcoreTheme.hairline, lineWidth: 1)
             )
+            .zIndex(1)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.top, hub.isConnected ? 24 : 8)
         .padding(.bottom, 10)
         .background(SubcoreTheme.canvas)
+        .animation(.spring(response: 0.35, dampingFraction: 0.78), value: hub.isConnected)
+    }
+
+    private var peekingAgentAvatar: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let bob = isAgentThinking ? sin(t * 4.4) * 2.4 : sin(t * 1.7) * 1.1
+            let tilt = isAgentThinking ? sin(t * 2.8) * 5.5 : sin(t * 1.1) * 1.8
+
+            ZStack(alignment: .topTrailing) {
+                AgentAvatarView(
+                    url: agentAvatarURL,
+                    fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
+                    size: 40
+                )
+                .overlay(
+                    Circle().stroke(
+                        isAgentThinking ? hub.agentBubbleColor : Color.white.opacity(0.22),
+                        lineWidth: isAgentThinking ? 1.8 : 1.1
+                    )
+                )
+                .shadow(color: (isAgentThinking ? hub.agentBubbleColor : .black).opacity(0.45), radius: 8, y: 2)
+
+                Circle()
+                    .fill(isAgentThinking ? hub.agentBubbleColor : Color(hex: 0x34D399))
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
+                    .offset(x: 1, y: 1)
+            }
+            .rotationEffect(.degrees(tilt))
+            .offset(y: bob)
+        }
+        .onTapGesture {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        }
     }
 
     private func submit() {

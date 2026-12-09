@@ -64,6 +64,110 @@
       font-size: 14px;
     }
 
+    :root {
+      --agent-bubble-bg: #0A84FF;
+      --agent-bubble-fg: #ffffff;
+    }
+
+    .agent-bubble {
+      background: var(--agent-bubble-bg);
+      color: var(--agent-bubble-fg);
+      border-radius: 18px;
+      padding: 10px 14px;
+      max-width: 82%;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+    }
+    .agent-bubble .md-prose {
+      color: var(--agent-bubble-fg);
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+    .agent-bubble .md-prose code {
+      background: rgba(0, 0, 0, 0.22);
+      color: var(--agent-bubble-fg);
+      border-color: rgba(255, 255, 255, 0.16);
+    }
+    .agent-bubble .md-prose a {
+      color: var(--agent-bubble-fg);
+      text-decoration: underline;
+    }
+
+    /* Snapchat-style peeking PFP over composer */
+    .composer-peek-wrap {
+      position: relative;
+      max-width: 42rem;
+      margin-inline: auto;
+      padding-top: 22px;
+    }
+    .peek-avatar {
+      position: absolute;
+      left: 22px;
+      top: 6px;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      object-fit: cover;
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      background: #14141a;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+      z-index: 0;
+      transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, opacity 220ms ease;
+      animation: peekIdleBob 3.4s ease-in-out infinite;
+    }
+    .composer-peek-wrap.is-thinking .peek-avatar {
+      top: -2px;
+      border-color: var(--agent-bubble-bg);
+      box-shadow: 0 4px 16px color-mix(in srgb, var(--agent-bubble-bg) 45%, transparent);
+      animation: peekThinkBob 1.35s ease-in-out infinite;
+    }
+    .composer-peek-wrap > form {
+      position: relative;
+      z-index: 1;
+    }
+    @keyframes peekIdleBob {
+      0%, 100% { transform: translateY(0px) rotate(-1.5deg); }
+      50% { transform: translateY(-2px) rotate(1.5deg); }
+    }
+    @keyframes peekThinkBob {
+      0%, 100% { transform: translateY(0px) rotate(-5deg); }
+      50% { transform: translateY(-4px) rotate(5deg); }
+    }
+
+    /* iMessage 3-dot typing indicator */
+    .imessage-typing-bubble {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #22222a;
+      border: 1px solid color-mix(in srgb, var(--agent-bubble-bg) 30%, transparent);
+      border-radius: 18px;
+      padding: 11px 14px;
+    }
+    .imessage-typing-bubble::before {
+      content: "";
+      position: absolute;
+      left: -2px;
+      bottom: -1px;
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #22222a;
+    }
+    .imessage-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.6);
+      animation: imessageBounce 1.2s ease-in-out infinite;
+    }
+    .imessage-dot:nth-child(2) { animation-delay: 0.18s; }
+    .imessage-dot:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes imessageBounce {
+      0%, 60%, 100% { transform: translateY(0) scale(0.88); opacity: 0.45; }
+      30% { transform: translateY(-3.5px) scale(1.08); opacity: 0.98; }
+    }
+
     .vibe-track {
       height: 3px;
       width: 100%;
@@ -439,9 +543,11 @@
         </div>
       </div>
 
-      <!-- Verbatim designs.here Prompt Box -->
-      <div class="pt-3 pb-1 shrink-0">
-        <form id="textForm" class="dh-prompt dh-prompt-full">
+      <!-- Verbatim designs.here Prompt Box with Snapchat-style peeking PFP -->
+      <div class="pt-1 pb-1 shrink-0">
+        <div id="composerPeekWrap" class="composer-peek-wrap">
+          <img id="composerPeekAvatar" src="" alt="" class="peek-avatar hidden" />
+          <form id="textForm" class="dh-prompt dh-prompt-full">
           <textarea id="textInput" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
           <div class="dh-prompt-bar">
             <button id="noteBtn" class="dh-prompt-tool" type="button" aria-label="Log an episodic note" title="Log /note">
@@ -469,6 +575,7 @@
             </button>
           </div>
         </form>
+        </div>
       </div>
     </main>
 
@@ -536,6 +643,14 @@
 
       <!-- Tab 2: Phone & Motor Cortex Actuators -->
       <div id="panelActuators" class="hidden flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+        <div class="rounded-xl bg-[#16161c] border border-white/[0.06] p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-[#f0f0f2]">Agent Bubble Color</span>
+            <input id="bubbleColorPicker" type="color" value="#0A84FF" class="w-7 h-6 rounded bg-transparent border-0 cursor-pointer" title="Pick custom bubble color" />
+          </div>
+          <div id="bubbleColorSwatches" class="flex items-center gap-2"></div>
+        </div>
+
         <div class="rounded-xl bg-[#16161c] border border-white/[0.06] p-3.5 space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-[12.5px] font-medium text-[#f0f0f2]">iPhone Shortcuts Webhook</span>
@@ -1017,27 +1132,107 @@
       }
     });
 
+    let currentAgentName = "Subcore";
+    let currentAgentAvatarUrl = "";
+    const BUBBLE_PRESETS = ["#0A84FF", "#5E5CE6", "#10B981", "#D97757", "#FF5E57", "#BF5AF2", "#2E2E38"];
+
+    function computeContrastFg(hex) {
+      const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+      if (!m) return "#ffffff";
+      const n = parseInt(m[1], 16);
+      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      return lum > 0.68 ? "#0d0d12" : "#ffffff";
+    }
+
+    function applyAgentBubbleColor(hex) {
+      const clean = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#0A84FF";
+      document.documentElement.style.setProperty("--agent-bubble-bg", clean);
+      document.documentElement.style.setProperty("--agent-bubble-fg", computeContrastFg(clean));
+      try { localStorage.setItem("subcore.agentBubbleColor", clean); } catch (_) {}
+      const picker = document.getElementById("bubbleColorPicker");
+      if (picker) picker.value = clean;
+    }
+
+    (function initBubbleColorUI() {
+      let saved = "#0A84FF";
+      try { saved = localStorage.getItem("subcore.agentBubbleColor") || "#0A84FF"; } catch (_) {}
+      applyAgentBubbleColor(saved);
+      const picker = document.getElementById("bubbleColorPicker");
+      if (picker) picker.addEventListener("input", (e) => applyAgentBubbleColor(e.target.value));
+      const wrap = document.getElementById("bubbleColorSwatches");
+      if (wrap) {
+        BUBBLE_PRESETS.forEach((hex) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "w-6 h-6 rounded-full border border-white/25 cursor-pointer hover:scale-110 transition-transform";
+          btn.style.background = hex;
+          btn.title = hex;
+          btn.addEventListener("click", () => applyAgentBubbleColor(hex));
+          wrap.appendChild(btn);
+        });
+      }
+    })();
+
+    function createAvatarNode(sizeClass = "w-7 h-7") {
+      if (currentAgentAvatarUrl) {
+        const img = document.createElement("img");
+        img.src = currentAgentAvatarUrl;
+        img.alt = currentAgentName;
+        img.className = `${sizeClass} rounded-full object-cover border border-white/[0.16] bg-[#14141a] shrink-0`;
+        return img;
+      }
+      const fallback = document.createElement("div");
+      fallback.className = `${sizeClass} rounded-full bg-[#1a1a22] border border-white/[0.12] text-[#9a9aa3] text-[11px] font-semibold flex items-center justify-center shrink-0`;
+      fallback.textContent = (currentAgentName || "S").slice(0, 1).toUpperCase();
+      return fallback;
+    }
+
+    function createImessageTypingRow() {
+      const row = document.createElement("div");
+      row.className = "flex items-end gap-2.5 py-1";
+      row.appendChild(createAvatarNode("w-7 h-7"));
+      const stack = document.createElement("div");
+      stack.className = "space-y-1";
+      const bubble = document.createElement("div");
+      bubble.className = "imessage-typing-bubble";
+      bubble.innerHTML = `<span class="imessage-dot"></span><span class="imessage-dot"></span><span class="imessage-dot"></span>`;
+      stack.appendChild(bubble);
+      const steps = document.createElement("div");
+      steps.className = "work-steps space-y-1 pl-1 text-[11.5px] text-[#6e6e77] hidden";
+      stack.appendChild(steps);
+      row.appendChild(stack);
+      return row;
+    }
+
     function appendMessage(role, text, mode, proactive = false) {
       const el = document.createElement("div");
       if (role === "user") {
         el.className = "flex justify-end";
         const bubble = document.createElement("div");
-        bubble.className = "max-w-[78%] bg-[#18181d] border border-white/[0.08] text-[#f0f0f2] text-[14px] leading-relaxed px-4 py-2.5 rounded-2xl";
+        bubble.className = "max-w-[78%] bg-[#22222a] border border-white/[0.08] text-[#f0f0f2] text-[14px] leading-relaxed px-4 py-2.5 rounded-2xl";
         bubble.textContent = text;
         el.appendChild(bubble);
       } else {
-        el.className = "space-y-1";
-        if (mode || proactive) {
-          const meta = document.createElement("div");
-          meta.className = "text-[11px] text-[#7a7a85]";
-          meta.textContent = proactive ? `Check-in · ${mode || "Subcore"}` : mode;
-          el.appendChild(meta);
-        }
+        el.className = "flex items-end gap-2.5";
+        el.appendChild(createAvatarNode("w-7 h-7"));
+
+        const col = document.createElement("div");
+        col.className = "flex-1 min-w-0 space-y-1";
+
+        const meta = document.createElement("div");
+        meta.className = "text-[11px] font-medium text-[#9a9aa3] pl-1";
+        meta.textContent = proactive ? `${currentAgentName} · Check-in` : currentAgentName;
+        col.appendChild(meta);
+
+        const bubble = document.createElement("div");
+        bubble.className = "agent-bubble";
         const body = document.createElement("div");
         body.className = "md-prose";
         body.innerHTML = renderMarkdownHtml(text);
         wireFileLinks(body);
-        el.appendChild(body);
+        bubble.appendChild(body);
+        col.appendChild(bubble);
 
         if (proactive) {
           const fb = document.createElement("div");
@@ -1061,8 +1256,9 @@
           dnBtn.addEventListener("click", () => sendFb(false));
           fb.appendChild(upBtn);
           fb.appendChild(dnBtn);
-          el.appendChild(fb);
+          col.appendChild(fb);
         }
+        el.appendChild(col);
       }
       chatList.appendChild(el);
       chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -1091,6 +1287,7 @@
 
       const ident = snap.identity;
       if (ident) {
+        if (ident.name) currentAgentName = ident.name;
         const nameEl = document.getElementById("agentNameTitle");
         if (nameEl && ident.name) {
           nameEl.textContent = ident.name;
@@ -1101,14 +1298,22 @@
           tagEl.textContent = ident.tagline;
         }
         const avEl = document.getElementById("agentAvatarImg");
-        if (avEl) {
-          if (ident.avatar_url) {
-            const avSrc = resolveHubAssetUrl(ident.avatar_url);
+        const peekEl = document.getElementById("composerPeekAvatar");
+        if (ident.avatar_url) {
+          const avSrc = resolveHubAssetUrl(ident.avatar_url);
+          currentAgentAvatarUrl = avSrc;
+          if (avEl) {
             if (avEl.getAttribute("src") !== avSrc) avEl.setAttribute("src", avSrc);
             avEl.classList.remove("hidden");
-          } else {
-            avEl.classList.add("hidden");
           }
+          if (peekEl) {
+            if (peekEl.getAttribute("src") !== avSrc) peekEl.setAttribute("src", avSrc);
+            peekEl.classList.remove("hidden");
+          }
+        } else {
+          currentAgentAvatarUrl = "";
+          if (avEl) avEl.classList.add("hidden");
+          if (peekEl) peekEl.classList.add("hidden");
         }
       }
 
@@ -1541,19 +1746,13 @@
       appendMessage("user", text);
       lastRenderedMsgCount += 1;
       textForm.classList.add("is-busy");
+      const peekWrap = document.getElementById("composerPeekWrap");
+      if (peekWrap) peekWrap.classList.add("is-thinking");
       sendBtn.disabled = false;
       showIsland("busy", "Thinking…");
 
-      // Insert live inline thinking / tool-use indicator in chat
-      const workingEl = document.createElement("div");
-      workingEl.className = "space-y-1.5 py-1";
-      workingEl.innerHTML = `
-        <div class="inline-flex items-center gap-2 text-[12.5px] text-[#9a9aa3]">
-          <span class="dh-spinner" style="width:12px;height:12px;color:#3b76ff;"></span>
-          <span class="work-label">Thinking…</span>
-        </div>
-        <div class="work-steps space-y-1 pl-5 text-[11.5px] text-[#6e6e77] hidden"></div>
-      `;
+      // Insert iMessage-style 3-dot typing indicator with agent PFP on the left
+      const workingEl = createImessageTypingRow();
       chatList.appendChild(workingEl);
       chatScroll.scrollTop = chatScroll.scrollHeight;
       activeWorkingEl = workingEl;
@@ -1580,9 +1779,7 @@
             appendMessage("assistant", bubbles[0], reply.policy?.mode);
             lastRenderedMsgCount += 1;
             for (let i = 1; i < bubbles.length; i++) {
-              const typingEl = document.createElement("div");
-              typingEl.className = "inline-flex items-center gap-2 text-[12px] text-[#7a7a85] py-0.5";
-              typingEl.innerHTML = `<span class="dh-spinner" style="width:10px;height:10px;color:#3b76ff;"></span><span>typing…</span>`;
+              const typingEl = createImessageTypingRow();
               chatList.appendChild(typingEl);
               chatScroll.scrollTop = chatScroll.scrollHeight;
               showIsland("busy", "typing…");
@@ -1606,6 +1803,7 @@
         showIsland("rest", "Error");
       } finally {
         textForm.classList.remove("is-busy");
+        if (peekWrap) peekWrap.classList.remove("is-thinking");
         fitPrompt();
       }
     });

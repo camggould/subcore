@@ -1,0 +1,217 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+/// In-memory cache + SVG/raster image loader so custom SVGs created by the agent
+/// (like `/gallery/avatar-*.svg`) render at crisp Retina quality and animate at 120fps.
+@MainActor
+final class AvatarImageLoader: ObservableObject {
+    private static var cache: [URL: UIImage] = [:]
+    private static var inFlight: [URL: Task<UIImage?, Never>] = [:]
+
+    @Published var image: UIImage?
+    private var loadedURL: URL?
+
+    func load(url: URL?) {
+        guard let url else {
+            self.image = nil
+            self.loadedURL = nil
+            return
+        }
+        if loadedURL == url, image != nil {
+            return
+        }
+        loadedURL = url
+
+        if let cached = Self.cache[url] {
+            self.image = cached
+            return
+        }
+
+        Task {
+            let rendered = await Self.fetchAndRender(url: url)
+            if self.loadedURL == url {
+                self.image = rendered
+            }
+        }
+    }
+
+    private static func fetchAndRender(url: URL) async -> UIImage? {
+        if let cached = cache[url] { return cached }
+        if let existing = inFlight[url] { return await existing.value }
+
+        let task = Task<UIImage?, Never> {
+            do {
+                let (data, resp) = try await URLSession.shared.data(from: url)
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    return nil
+                }
+
+                // Try native raster decode first (PNG/JPEG/WebP/GIF)
+                if let raster = UIImage(data: data) {
+                    return raster
+                }
+
+                // Fallback: SVG -> render once via offscreen WKWebView into a crisp Retina UIImage
+                let isSvg = url.pathExtension.lowercased() == "svg"
+                    || (String(data: data.prefix(256), encoding: .utf8)?.lowercased().contains("<svg") == true)
+                if isSvg, let svgText = String(data: data, encoding: .utf8) {
+                    return await SVGSnapshotRenderer.render(svg: svgText, size: CGSize(width: 128, height: 128))
+                }
+            } catch {
+                return nil
+            }
+            return nil
+        }
+
+        inFlight[url] = task
+        let img = await task.value
+        inFlight[url] = nil
+        if let img {
+            cache[url] = img
+        }
+        return img
+    }
+}
+
+@MainActor
+private final class SVGSnapshotRenderer: NSObject, WKNavigationDelegate {
+    private var webView: WKWebView?
+    private var continuation: CheckedContinuation<UIImage?, Never>?
+    private let size: CGSize
+
+    private init(size: CGSize) {
+        self.size = size
+    }
+
+    static func render(svg: String, size: CGSize) async -> UIImage? {
+        let renderer = SVGSnapshotRenderer(size: size)
+        return await renderer.run(svg: svg)
+    }
+
+    private func run(svg: String) async -> UIImage? {
+        await withCheckedContinuation { cont in
+            self.continuation = cont
+            let cfg = WKWebViewConfiguration()
+            let wv = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: cfg)
+            wv.isOpaque = false
+            wv.backgroundColor = .clear
+            wv.scrollView.backgroundColor = .clear
+            wv.navigationDelegate = self
+            self.webView = wv
+
+            let html = """
+            <!doctype html>
+            <html>
+            <head>
+            <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+            <style>
+              html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+              svg { width: 100%; height: 100%; display: block; }
+            </style>
+            </head>
+            <body>\(svg)</body>
+            </html>
+            """
+            wv.loadHTMLString(html, baseURL: nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let snapConfig = WKSnapshotConfiguration()
+        snapConfig.rect = CGRect(origin: .zero, size: size)
+        snapConfig.snapshotWidth = NSNumber(value: Double(size.width))
+        webView.takeSnapshot(with: snapConfig) { [weak self] img, _ in
+            guard let self else { return }
+            self.continuation?.resume(returning: img)
+            self.continuation = nil
+            self.webView = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        continuation?.resume(returning: nil)
+        continuation = nil
+        self.webView = nil
+    }
+}
+
+struct AgentAvatarView: View {
+    let url: URL?
+    let fallbackTint: Color
+    var size: CGFloat = 28
+
+    @StateObject private var loader = AvatarImageLoader()
+
+    var body: some View {
+        Group {
+            if let uiImage = loader.image {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(SubcoreTheme.elevated)
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: size * 0.5, weight: .semibold))
+                        .foregroundStyle(fallbackTint)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .onAppear { loader.load(url: url) }
+        .onChange(of: url) { _, newURL in
+            loader.load(url: newURL)
+        }
+    }
+}
+
+/// Classic iMessage 3-dot animated typing indicator bubble with agent PFP on the left.
+struct ImessageTypingIndicator: View {
+    let avatarURL: URL?
+    let fallbackTint: Color
+    let bubbleTint: Color
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            AgentAvatarView(url: avatarURL, fallbackTint: fallbackTint, size: 28)
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        let wave = sin(t * 5.2 - Double(idx) * 0.85)
+                        let lift = max(0, wave)
+                        Circle()
+                            .fill(Color.white.opacity(0.45 + 0.50 * lift))
+                            .frame(width: 7.5, height: 7.5)
+                            .scaleEffect(0.86 + 0.22 * lift)
+                            .offset(y: -3.2 * lift)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color(hex: 0x22222A))
+                        // Subtle iMessage tail nub on bottom-left
+                        Circle()
+                            .fill(Color(hex: 0x22222A))
+                            .frame(width: 10, height: 10)
+                            .offset(x: -2, y: 1)
+                    }
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(bubbleTint.opacity(0.28), lineWidth: 1)
+                )
+            }
+
+            Spacer(minLength: 48)
+        }
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
