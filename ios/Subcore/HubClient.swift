@@ -432,6 +432,7 @@ final class HubClient: ObservableObject {
 
     func syncAgentPlaylistIfNeeded(_ playlist: AgentPlaylistSnapshot?) async {
         guard let playlist, !playlist.unsyncedTrackIds.isEmpty else { return }
+        guard !MusicController.shared.isSyncingPlaylist else { return }
         let synced = await MusicController.shared.syncAgentPlaylist(
             name: playlist.name,
             description: playlist.description,
@@ -440,6 +441,7 @@ final class HubClient: ObservableObject {
         if !synced.isEmpty {
             await markPlaylistSynced(synced)
             flashStatus("Synced \(synced.count) track\(synced.count == 1 ? "" : "s") to Apple Music")
+            await refreshSnapshot()
         }
     }
 

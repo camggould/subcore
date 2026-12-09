@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ActuatorsView: View {
     @EnvironmentObject var hub: HubClient
+    @ObservedObject private var music = MusicController.shared
     @State private var moodNote = ""
 
     private let columns = [
@@ -55,22 +56,52 @@ struct ActuatorsView: View {
                     }
                 }
                 Spacer()
-                if !tracks.isEmpty {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        MusicController.shared.playAgentPlaylist(
-                            trackIds: tracks.map(\.trackId),
-                            startAtIndex: 0
-                        )
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color(hex: 0xFA2D48), in: Capsule())
+                HStack(spacing: 8) {
+                    if let pl = playlist, !pl.unsyncedTrackIds.isEmpty {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Task {
+                                await hub.syncAgentPlaylistIfNeeded(pl)
+                                await hub.refreshSnapshot()
+                            }
+                        } label: {
+                            Label(music.isSyncingPlaylist ? "Syncing" : "Sync", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color(hex: 0x8AB4FF))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(SubcoreTheme.accent.opacity(0.16), in: Capsule())
+                        }
+                        .disabled(music.isSyncingPlaylist)
+                    }
+
+                    if !tracks.isEmpty {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            MusicController.shared.playAgentPlaylist(
+                                trackIds: tracks.map(\.trackId),
+                                startAtIndex: 0
+                            )
+                        } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color(hex: 0xFA2D48), in: Capsule())
+                        }
                     }
                 }
+            }
+
+            if let syncErr = music.lastSyncError, !syncErr.isEmpty {
+                Text("Apple Music sync: \(syncErr)")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
             }
 
             if tracks.isEmpty {

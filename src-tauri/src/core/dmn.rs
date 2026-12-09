@@ -99,8 +99,14 @@ impl DefaultModeNetwork {
 
         let split_pair = |rest: &str| -> Option<(String, String)> {
             let (left, right) = rest.split_once('|')?;
-            let slug = CuriosityEngine::slugify(left.trim());
-            let body = right.trim().chars().take(280).collect::<String>();
+            let slug = CuriosityEngine::slugify(left.trim().trim_matches(|c| c == '<' || c == '>' || c == '`'));
+            let body = right
+                .trim()
+                .trim_matches(|c| c == '<' || c == '>' || c == '"')
+                .trim()
+                .chars()
+                .take(280)
+                .collect::<String>();
             if slug.is_empty() || body.is_empty() {
                 None
             } else {

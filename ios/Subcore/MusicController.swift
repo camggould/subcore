@@ -47,10 +47,14 @@ final class MusicController: ObservableObject {
     @Published var currentArtist: String?
     @Published var currentAlbum: String?
     @Published var lastActionNote: String?
+    @Published var isSyncingPlaylist: Bool = false
+    @Published var lastSyncError: String?
 
     weak var hubClient: HubClient?
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var observersRegistered = false
+    private var lastReportedMusicKey: String?
+    private var lastReportedMusicAt: Date = .distantPast
 
     private init() {
         let saved = UserDefaults.standard.string(forKey: Self.auxModeKey) ?? AuxAccessMode.queueNext.rawValue
@@ -118,9 +122,16 @@ final class MusicController: ObservableObject {
         }
     }
 
-    func syncNowPlayingToHub() async {
+    func syncNowPlayingToHub(force: Bool = false) async {
         refreshLocalState()
         guard let hub = hubClient, hub.isConfigured else { return }
+        let key = "\(isPlaying)|\(currentTitle ?? "")|\(currentArtist ?? "")|\(auxMode.rawValue)"
+        let now = Date()
+        if !force && key == lastReportedMusicKey && now.timeIntervalSince(lastReportedMusicAt) < 2.5 {
+            return
+        }
+        lastReportedMusicKey = key
+        lastReportedMusicAt = now
         await hub.reportIosMusicState(
             isPlaying: isPlaying,
             title: currentTitle,
@@ -201,8 +212,18 @@ final class MusicController: ObservableObject {
         return fresh
     }
 
+    private func findExistingPlaylist(named name: String) -> MPMediaPlaylist? {
+        let query = MPMediaQuery.playlists()
+        let playlists = (query.collections as? [MPMediaPlaylist]) ?? []
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return playlists.first {
+            ($0.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == target
+        }
+    }
+
     /// Creates or opens Mote's real Apple Music playlist on this iPhone (syncs via iCloud Music Library)
-    /// and quietly appends any unsynced Apple Music catalog track IDs. Returns IDs successfully added.
+    /// and appends any unsynced Apple Music catalog track IDs sequentially with pacing & retry so
+    /// iCloud Music Library doesn't drop tracks #2+ on concurrent writes. Returns IDs successfully synced.
     func syncAgentPlaylist(
         name: String,
         description: String?,
@@ -212,39 +233,104 @@ final class MusicController: ObservableObject {
         guard authorizationStatus == .authorized, !trackIds.isEmpty else {
             return []
         }
+        // Prevent concurrent syncs from colliding on Apple Music's library writer
+        guard !isSyncingPlaylist else { return [] }
+        isSyncingPlaylist = true
+        defer { isSyncingPlaylist = false }
 
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = cleanName.isEmpty ? "Mote's Rotation" : cleanName
         let uuid = playlistUUID(for: finalName)
-        let meta = MPMediaPlaylistCreationMetadata(name: finalName)
-        meta.authorDisplayName = "Mote"
-        meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            ? description!
-            : "Quietly curated and mutated by Mote."
 
-        let playlist: MPMediaPlaylist? = await withCheckedContinuation { cont in
-            MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, _ in
+        // 1. Prefer an existing playlist by UUID (without re-passing creationMetadata) or by name
+        var playlist: MPMediaPlaylist? = await withCheckedContinuation { cont in
+            MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: nil) { pl, _ in
                 cont.resume(returning: pl)
             }
         }
+        if playlist == nil {
+            playlist = findExistingPlaylist(named: finalName)
+        }
+        if playlist == nil {
+            let meta = MPMediaPlaylistCreationMetadata(name: finalName)
+            meta.authorDisplayName = "Mote"
+            meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? description!
+                : "Quietly curated and mutated by Mote."
+            let (created, createErr): (MPMediaPlaylist?, Error?) = await withCheckedContinuation { cont in
+                MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, err in
+                    cont.resume(returning: (pl, err))
+                }
+            }
+            playlist = created
+            if let createErr {
+                lastSyncError = "Create failed: \(createErr.localizedDescription)"
+            }
+            // Give Apple Music a moment to settle a newly created playlist before adding items
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+
         guard let playlist else {
             lastActionNote = "Could not open Apple Music playlist \"\(finalName)\""
             return []
         }
 
+        let existingStoreIDs = Set(playlist.items.map { $0.playbackStoreID }.filter { !$0.isEmpty })
         var synced: [String] = []
-        for trackId in trackIds {
-            let trimmedId = trackId.trimmingCharacters(in: .whitespacesAndNewlines)
+        var firstErrorMsg: String?
+
+        for (index, rawId) in trackIds.enumerated() {
+            let trimmedId = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedId.isEmpty else { continue }
-            let ok: Bool = await withCheckedContinuation { cont in
+
+            // Already inside the Apple Music playlist — mark synced without duplicating
+            if existingStoreIDs.contains(trimmedId) {
+                synced.append(trimmedId)
+                continue
+            }
+
+            // Pace sequential Apple Music library mutations so iCloud Music Library doesn't choke
+            if index > 0 {
+                try? await Task.sleep(for: .milliseconds(650))
+            }
+
+            var addErr: Error? = await withCheckedContinuation { cont in
                 playlist.addItem(withProductID: trimmedId) { err in
-                    cont.resume(returning: err == nil)
+                    cont.resume(returning: err)
                 }
             }
-            if ok {
+
+            // If attempt 1 fails, resolve the catalog item in the library first, wait, and retry once
+            if addErr != nil {
+                let _: Error? = await withCheckedContinuation { cont in
+                    MPMediaLibrary.default().addItem(withProductID: trimmedId) { _, err in
+                        cont.resume(returning: err)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(900))
+                addErr = await withCheckedContinuation { cont in
+                    playlist.addItem(withProductID: trimmedId) { err in
+                        cont.resume(returning: err)
+                    }
+                }
+            }
+
+            if let err = addErr {
+                let ns = err as NSError
+                if firstErrorMsg == nil {
+                    firstErrorMsg = "\(trimmedId): \(ns.localizedDescription) (\(ns.domain) #\(ns.code))"
+                }
+            } else {
                 synced.append(trimmedId)
             }
         }
+
+        if let firstErrorMsg {
+            lastSyncError = firstErrorMsg
+        } else if !synced.isEmpty {
+            lastSyncError = nil
+        }
+
         if !synced.isEmpty {
             lastActionNote = "Synced \(synced.count) track\(synced.count == 1 ? "" : "s") to \"\(finalName)\""
         }
