@@ -218,7 +218,7 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
             .args([
                 "inspect",
                 "-f",
-                "{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"/workspace\"}}{{.Source}}{{end}}{{end}}",
+                "{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"/workspace\"}}{{.Source}}{{end}}{{end}}|{{with index .NetworkSettings.Ports \"9000/tcp\"}}ok{{end}}",
                 PERSISTENT_CONTAINER_NAME,
             ])
             .output(),
@@ -229,10 +229,9 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
 
     if let Some(o) = inspect_out {
         let info = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        if let Some((running, mount_src)) = info.split_once('|') {
-            if running == "true" && mount_src == path_str {
-                return true;
-            }
+        let parts: Vec<&str> = info.split('|').collect();
+        if parts.len() == 3 && parts[0] == "true" && parts[1] == path_str && parts[2] == "ok" {
+            return true;
         }
     }
 
@@ -260,6 +259,8 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
                 "--pids-limit=256",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
+                "-p",
+                "127.0.0.1:9000-9009:9000-9009",
                 "-v",
                 &format!("{}:/workspace", abs_dir.display()),
                 "-w",
@@ -433,6 +434,61 @@ pub async fn run_sandbox_script(
         }
     };
     exec_in_sandbox(sandbox_dir, &shell_cmd, &artifact.filename, canonical_lang, 30).await
+}
+
+/// Start a truly detached background daemon or HTTP server inside the persistent `subcore-playground`
+/// container using `docker exec -d` (returns immediately, never hangs stdout/stderr pipes).
+pub async fn exec_bg_in_sandbox(
+    sandbox_dir: &Path,
+    shell_command: &str,
+) -> Result<SandboxRunResult, String> {
+    ensure_dir(sandbox_dir)?;
+    let abs_dir = sandbox_dir
+        .canonicalize()
+        .unwrap_or_else(|_| sandbox_dir.to_path_buf());
+    let backend = detect_sandbox_backend().await;
+
+    if matches!(backend, SandboxBackend::DockerMicroVm)
+        && ensure_persistent_docker_playground(&abs_dir).await
+    {
+        let out = timeout(
+            Duration::from_secs(6),
+            Command::new("docker")
+                .args([
+                    "exec",
+                    "-d",
+                    "-w",
+                    "/workspace",
+                    PERSISTENT_CONTAINER_NAME,
+                    "sh",
+                    "-lc",
+                    shell_command,
+                ])
+                .output(),
+        )
+        .await
+        .map_err(|_| "Timed out launching background daemon in sandbox".to_string())?
+        .map_err(|e| format!("Failed to start background daemon: {e}"))?;
+
+        return Ok(SandboxRunResult {
+            backend: backend.as_str().to_string(),
+            filename: "background".to_string(),
+            lang: "sh".to_string(),
+            exit_code: out.status.code(),
+            timed_out: false,
+            stdout: if out.status.success() {
+                "started detached inside subcore-playground".to_string()
+            } else {
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            },
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+
+    Err(format!(
+        "Detached background daemons require the persistent Docker/OrbStack sandbox (active: {})",
+        backend.as_str()
+    ))
 }
 
 pub async fn get_sandbox_status(sandbox_dir: &Path) -> SandboxStatus {

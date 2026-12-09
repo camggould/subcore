@@ -27,7 +27,9 @@ use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusSt
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
-use crate::core::sandbox::{exec_in_sandbox, run_sandbox_script, write_sandbox_file};
+use crate::core::sandbox::{
+    exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script, write_sandbox_file,
+};
 use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
@@ -405,6 +407,42 @@ async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Pa
                     ));
                 }
                 Err(err) => notes.push(format!("_Sandbox exec failed: {err}_")),
+            }
+        }
+    }
+
+    // 4. <sandbox_bg>command</sandbox_bg> — truly detached background daemon/server (`docker exec -d`)
+    for _ in 0..2 {
+        let Some(start) = current.find("<sandbox_bg>") else {
+            break;
+        };
+        let body_start = start + "<sandbox_bg>".len();
+        let close_tag = "</sandbox_bg>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            notes.push("_Sandbox background tag was cut off before closing._".to_string());
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let bg_cmd = current[body_start..body_end].trim().to_string();
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !bg_cmd.is_empty() {
+            match exec_bg_in_sandbox(sandbox_dir, &bg_cmd).await {
+                Ok(run) => notes.push(format!(
+                    "_Sandbox [{}] daemon: {} (exit {:?})_",
+                    run.backend,
+                    if run.stdout.is_empty() { &run.stderr } else { &run.stdout },
+                    run.exit_code
+                )),
+                Err(err) => notes.push(format!("_Sandbox daemon failed: {err}_")),
             }
         }
     }

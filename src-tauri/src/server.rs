@@ -1,9 +1,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{delete, get, post};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::Response;
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use tower_http::services::ServeDir;
@@ -432,10 +434,99 @@ async fn api_sandbox_exec(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SandboxExecPayload>,
 ) -> Result<Json<SandboxRunResult>, (StatusCode, String)> {
-    exec_in_sandbox(&state.settings.sandbox_dir, &body.command, "exec", "sh", 15)
+    exec_in_sandbox(&state.settings.sandbox_dir, &body.command, "exec", "sh", 45)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// Same-origin reverse proxy for full-stack HTTP backends running inside `subcore-playground`
+/// on ports 9000..=9009. Works seamlessly on Mac desktop AND iPhone over Tailscale with zero CORS!
+async fn proxy_sandbox_port(
+    port: u16,
+    subpath: String,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, (StatusCode, String)> {
+    if !(9000..=9009).contains(&port) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Sandbox proxy only forwards ports 9000..=9009".to_string(),
+        ));
+    }
+    let clean_sub = subpath.trim_start_matches('/');
+    let query_part = uri
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let target_url = format!("http://127.0.0.1:{port}/{clean_sub}{query_part}");
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let mut req = client.request(req_method, &target_url);
+    if let Some(ct) = headers.get("content-type").and_then(|v| v.to_str().ok()) {
+        req = req.header("content-type", ct);
+    }
+    if let Some(acc) = headers.get("accept").and_then(|v| v.to_str().ok()) {
+        req = req.header("accept", acc);
+    }
+    if !body.is_empty() {
+        req = req.body(body.to_vec());
+    }
+
+    let upstream = req.send().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Sandbox backend on port {port} unreachable: {e}"),
+        )
+    })?;
+
+    let status = StatusCode::from_u16(upstream.status().as_u16())
+        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let ct = upstream
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let resp_bytes = upstream
+        .bytes()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    Response::builder()
+        .status(status)
+        .header("content-type", ct)
+        .header("cache-control", "no-store")
+        .body(axum::body::Body::from(resp_bytes))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn api_sandbox_proxy_root(
+    AxumPath(port): AxumPath<u16>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, (StatusCode, String)> {
+    proxy_sandbox_port(port, String::new(), method, uri, headers, body).await
+}
+
+async fn api_sandbox_proxy_path(
+    AxumPath((port, rest)): AxumPath<(u16, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, (StatusCode, String)> {
+    proxy_sandbox_port(port, rest, method, uri, headers, body).await
 }
 
 async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
@@ -483,6 +574,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/status", get(api_sandbox_status))
         .route("/api/sandbox/run", post(api_sandbox_run))
         .route("/api/sandbox/exec", post(api_sandbox_exec))
+        .route("/sandbox-api/{port}", any(api_sandbox_proxy_root))
+        .route("/sandbox-api/{port}/{*rest}", any(api_sandbox_proxy_path))
         .nest_service("/sandbox", ServeDir::new(sandbox_dir))
         .nest_service("/gallery", ServeDir::new(gallery_dir))
         .fallback_service(ServeDir::new("./web"))
