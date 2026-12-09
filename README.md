@@ -25,7 +25,9 @@
 
 ## ✨ What Is Subcore?
 
-**Subcore** is an experiment in building an autonomous, high-agency AI companion that feels less like a stateless chatbot and more like a living nervous system running locally on your Mac (with a native SwiftUI iOS companion app over Tailscale).
+**Subcore** is an experiment in growing an autonomous, high-agency AI companion that feels less like a stateless chatbot and more like a living nervous system running locally on your Mac (with a native SwiftUI iOS companion app over Tailscale).
+
+> **Design Doctrine:** See [PRINCIPLES.md](PRINCIPLES.md) — *grow an evolved brain from general learned mechanisms rather than engineering an org chart of hardwired heuristics.*
 
 Instead of routing every perception, memory lookup, and habit decision through an expensive cloud LLM, Subcore offloads continuous sensing, affective drives, memory decay, speaker recognition, and impulse gating onto lightweight **0-token Rust subcortical organs** and **Apple's on-device ~3B Foundation Model**—reserving the heavy cortical LLM (`agy`) for genuine conversation, creative studio builds, and deep curiosity dives.
 
