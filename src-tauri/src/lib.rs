@@ -326,12 +326,142 @@ async fn extract_and_apply_bluesky_tags(
             let mut client = bluesky.lock().await;
             match client.create_post(settings, db, &body, None, None).await {
                 Ok(post) => {
-                    let handle = settings.bsky_handle.as_deref().unwrap_or("bluesky");
-                    notes.push(format!("*Posted to Bluesky (@{handle}): \"{}\" *", post.text));
+                    let handle = settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
+                    notes.push(BlueskyClient::format_chat_card_marker(
+                        handle,
+                        &post.text,
+                        &post.uri,
+                        post.created_at,
+                    ));
                 }
                 Err(err) => {
                     warn!("Bluesky post tag failed: {err}");
                     notes.push(format!("*Bluesky post skipped: {err}*"));
+                }
+            }
+        }
+    }
+    // <bluesky_reply uri="..." cid="..." handle="...">reply text</bluesky_reply>
+    for _ in 0..2 {
+        let Some(start) = current.find("<bluesky_reply") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</bluesky_reply>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let header = current[start..body_start].to_string();
+        let reply_text = current[body_start..body_start + rel_end].trim().to_string();
+        let uri = parse_tag_attr(&header, "uri").unwrap_or_default();
+        let cid = parse_tag_attr(&header, "cid").unwrap_or_default();
+        let target_handle = parse_tag_attr(&header, "handle");
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !reply_text.is_empty() && !uri.is_empty() && !cid.is_empty() && settings.bluesky_configured() && settings.bsky_enabled {
+            let mut client = bluesky.lock().await;
+            let rref = BskyReplyRef {
+                root_uri: uri.clone(),
+                root_cid: cid.clone(),
+                parent_uri: uri,
+                parent_cid: cid,
+            };
+            match client
+                .create_post(settings, db, &reply_text, Some(rref), target_handle.clone())
+                .await
+            {
+                Ok(post) => {
+                    let my_handle = settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
+                    notes.push(BlueskyClient::format_chat_card_marker(
+                        my_handle,
+                        &post.text,
+                        &post.uri,
+                        post.created_at,
+                    ));
+                }
+                Err(err) => warn!("Bluesky reply tag failed: {err}"),
+            }
+        }
+    }
+
+    // Self-closing <bluesky_like uri="..." cid="..." /> and <bluesky_repost uri="..." cid="..." />
+    for (prefix, is_like) in [("<bluesky_like", true), ("<bluesky_repost", false)] {
+        for _ in 0..3 {
+            let Some(start) = current.find(prefix) else {
+                break;
+            };
+            let Some(rel_gt) = current[start..].find('>') else {
+                break;
+            };
+            let end = start + rel_gt + 1;
+            let header = current[start..end].to_string();
+            let uri = parse_tag_attr(&header, "uri").unwrap_or_default();
+            let cid = parse_tag_attr(&header, "cid").unwrap_or_default();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[end..].trim_start()
+            )
+            .trim()
+            .to_string();
+            if !uri.is_empty() && !cid.is_empty() && settings.bluesky_configured() && settings.bsky_enabled {
+                let mut client = bluesky.lock().await;
+                if is_like {
+                    if client.like_post(settings, db, &uri, &cid).await.is_ok() {
+                        notes.push("*Liked post on Bluesky*".to_string());
+                    }
+                } else if client.repost_post(settings, db, &uri, &cid).await.is_ok() {
+                    notes.push("*Reposted on Bluesky*".to_string());
+                }
+            }
+        }
+    }
+
+    for (open_tag, close_tag, is_follow) in [
+        ("<bluesky_follow>", "</bluesky_follow>", true),
+        ("<bluesky_unfollow>", "</bluesky_unfollow>", false),
+    ] {
+        for _ in 0..3 {
+            let Some(start) = current.find(open_tag) else {
+                break;
+            };
+            let body_start = start + open_tag.len();
+            let Some(rel_end) = current[body_start..].find(close_tag) else {
+                break;
+            };
+            let handle = current[body_start..body_start + rel_end]
+                .trim()
+                .trim_start_matches('@')
+                .to_string();
+            let after = body_start + rel_end + close_tag.len();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+            if !handle.is_empty() && settings.bluesky_configured() && settings.bsky_enabled {
+                let mut client = bluesky.lock().await;
+                if is_follow {
+                    match client.follow_handle(settings, db, &handle).await {
+                        Ok(_) => notes.push(format!("*Followed @{handle} on Bluesky*")),
+                        Err(err) => warn!("Bluesky follow failed: {err}"),
+                    }
+                } else {
+                    match client.unfollow_handle(settings, db, &handle).await {
+                        Ok(_) => notes.push(format!("*Unfollowed @{handle} on Bluesky*")),
+                        Err(err) => warn!("Bluesky unfollow failed: {err}"),
+                    }
                 }
             }
         }
@@ -2875,8 +3005,10 @@ impl AppState {
         let (notifs, feed_posts) = {
             let mut client = self.bluesky.lock().await;
             let _ = client.verify_login(&self.settings, &self.db).await?;
-            let notifs = client.fetch_notifications(&self.settings, 15).await.unwrap_or_default();
-            let mut posts = client.fetch_timeline(&self.settings, 10).await.unwrap_or_default();
+            let (notifs, mut posts) = client
+                .refresh_inbox_cache(&self.settings, &self.db)
+                .await
+                .unwrap_or_default();
             if posts.len() < 4 {
                 // Broad, rotating real-world topics so he's never stuck in one narrow niche
                 let topics = [
@@ -3020,70 +3152,163 @@ impl AppState {
             .await;
         }
 
-        // Absorb 1-2 fresh external posts into associative memory / inner notebook
-        let feed_excerpt: String = feed_posts
+        // Absorb fresh external posts into perception & let Mote choose any authentic social action:
+        // POST, LIKE, REPOST, REPLY, FOLLOW, UNFOLLOW, or QUIET!
+        let feed_slice: Vec<_> = feed_posts.iter().take(6).cloned().collect();
+        let feed_excerpt: String = feed_slice
             .iter()
-            .take(5)
-            .map(|p| format!("- @{}: {}", p.author_handle, p.text.chars().take(160).collect::<String>()))
+            .enumerate()
+            .map(|(idx, p)| {
+                format!(
+                    "[{}] @{}: {}",
+                    idx + 1,
+                    p.author_handle,
+                    p.text.chars().take(160).collect::<String>()
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
-        // Optional autonomous original Bluesky post (at most once every 90m when energized & sparked)
         let mut original_posted: Option<String> = None;
+        let mut social_actions: Vec<String> = Vec::new();
         let post_gap_ok = st
             .last_post_at
-            .map(|t| (now_utc - t).num_minutes() >= 90)
+            .map(|t| (now_utc - t).num_minutes() >= 75)
             .unwrap_or(true);
         let energy_now = self.insula.lock().await.state.energy;
 
         BlueskyClient::save_state(&self.db, &st);
 
-        if post_gap_ok && energy_now >= 0.45 && !feed_excerpt.is_empty() {
+        if energy_now >= 0.35 && !feed_excerpt.is_empty() {
             let notebook_tail = CuriosityEngine::read_inner_notebook(&self.settings.inner_notebook_path);
             let post_prompt = format!(
                 "You are {agent_name}, browsing your Bluesky feed on your own.\n\
-                 Recent posts you just saw out in the world:\n{feed_excerpt}\n\n\
+                 Live posts you just saw out in the world:\n{feed_excerpt}\n\n\
                  Recent scraps in your own notebook:\n{}\n\n\
-                 If something genuinely sparks a sharp, real, human Bluesky post (<= 240 chars, NO hashtags, NO cringe AI self-referential jargon, NO mention of any private person), output:\n\
-                 POST: <your post>\n\
-                 Otherwise output exactly: QUIET",
-                notebook_tail.chars().take(500).collect::<String>()
+                 Pick 0 to 2 genuine actions (one per line), or just `QUIET` if nothing hits:\n\
+                 - `LIKE: <number>` (like a post above that genuinely hits)\n\
+                 - `REPOST: <number>` (repost something worth boosting)\n\
+                 - `FOLLOW: @<handle>` (follow someone interesting you want in your feed)\n\
+                 - `UNFOLLOW: @<handle>` (unfollow someone you're done seeing)\n\
+                 - `REPLY: <number> | <brief human reply <= 240 chars>`\n\
+                 - `POST: <original authentic thought <= 240 chars, NO hashtags, NO AI jargon, NO private user info>`{}\n\
+                 Stay natural and selective—don't spam.",
+                notebook_tail.chars().take(450).collect::<String>(),
+                if post_gap_ok { "" } else { " (you posted recently, so prefer LIKE/FOLLOW/REPLY/QUIET)" }
             );
             if let Ok((raw, _)) = SmallModel::generate(
                 &self.settings,
                 &post_prompt,
-                "Write one authentic, concise human-sounding Bluesky post, or QUIET.",
-                15,
+                "Act selectively on Bluesky like a real person browsing their feed, or output QUIET.",
+                18,
             )
             .await
             {
-                let trimmed = raw.trim();
-                if let Some(rest) = trimmed
-                    .strip_prefix("POST:")
-                    .or_else(|| trimmed.strip_prefix("post:"))
-                {
-                    let text = rest.trim();
-                    if text.len() >= 12 {
-                        let mut client = self.bluesky.lock().await;
-                        if let Ok(pub_post) = client
-                            .create_post(&self.settings, &self.db, text, None, None)
-                            .await
-                        {
-                            original_posted = Some(pub_post.text.clone());
-                            let mut ins = self.insula.lock().await;
-                            ins.train_muscle("public_social", 0.04, now_utc);
-                            ins.spend_domain_energy("public_social", 0.015);
-                            if let Ok(json) = serde_json::to_string(&ins.state) {
-                                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(3) {
+                    let upper = line.to_ascii_uppercase();
+                    if upper == "QUIET" {
+                        break;
+                    }
+                    if let Some(rest) = line.strip_prefix("LIKE:").or_else(|| line.strip_prefix("like:")) {
+                        if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                            if let Some(target) = idx.checked_sub(1).and_then(|i| feed_slice.get(i)) {
+                                let mut client = self.bluesky.lock().await;
+                                if client.like_post(&self.settings, &self.db, &target.uri, &target.cid).await.is_ok() {
+                                    social_actions.push(format!("liked @{}", target.author_handle));
+                                }
                             }
-                            self.emit_activation(
-                                "social",
-                                0.78,
-                                0.45,
-                                "Posted to Bluesky",
-                                pub_post.text,
-                            )
-                            .await;
+                        }
+                    } else if let Some(rest) = line.strip_prefix("REPOST:").or_else(|| line.strip_prefix("repost:")) {
+                        if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                            if let Some(target) = idx.checked_sub(1).and_then(|i| feed_slice.get(i)) {
+                                let mut client = self.bluesky.lock().await;
+                                if client.repost_post(&self.settings, &self.db, &target.uri, &target.cid).await.is_ok() {
+                                    social_actions.push(format!("reposted @{}", target.author_handle));
+                                }
+                            }
+                        }
+                    } else if let Some(rest) = line.strip_prefix("FOLLOW:").or_else(|| line.strip_prefix("follow:")) {
+                        let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
+                        if !h.is_empty() && h.contains('.') {
+                            let mut client = self.bluesky.lock().await;
+                            if client.follow_handle(&self.settings, &self.db, h).await.is_ok() {
+                                social_actions.push(format!("followed @{h}"));
+                            }
+                        }
+                    } else if let Some(rest) = line.strip_prefix("UNFOLLOW:").or_else(|| line.strip_prefix("unfollow:")) {
+                        let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
+                        if !h.is_empty() && h.contains('.') {
+                            let mut client = self.bluesky.lock().await;
+                            if client.unfollow_handle(&self.settings, &self.db, h).await.is_ok() {
+                                social_actions.push(format!("unfollowed @{h}"));
+                            }
+                        }
+                    } else if let Some(rest) = line.strip_prefix("REPLY:").or_else(|| line.strip_prefix("reply:")) {
+                        if let Some((num_part, reply_text)) = rest.split_once('|') {
+                            if let Ok(idx) = num_part.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                                let body = reply_text.trim();
+                                if body.len() >= 4 {
+                                    if let Some(target) = idx.checked_sub(1).and_then(|i| feed_slice.get(i)) {
+                                        let mut client = self.bluesky.lock().await;
+                                        let rref = BskyReplyRef {
+                                            root_uri: target.uri.clone(),
+                                            root_cid: target.cid.clone(),
+                                            parent_uri: target.uri.clone(),
+                                            parent_cid: target.cid.clone(),
+                                        };
+                                        if client.create_post(&self.settings, &self.db, body, Some(rref), Some(target.author_handle.clone())).await.is_ok() {
+                                            replies_sent += 1;
+                                            social_actions.push(format!("replied to @{}", target.author_handle));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if post_gap_ok
+                        && original_posted.is_none()
+                        && (line.starts_with("POST:") || line.starts_with("post:"))
+                    {
+                        let text = line[5..].trim();
+                        if text.len() >= 12 {
+                            let mut client = self.bluesky.lock().await;
+                            if let Ok(pub_post) = client
+                                .create_post(&self.settings, &self.db, text, None, None)
+                                .await
+                            {
+                                let handle = self
+                                    .settings
+                                    .bsky_handle
+                                    .as_deref()
+                                    .unwrap_or("subcortical.org");
+                                let card_marker = BlueskyClient::format_chat_card_marker(
+                                    handle,
+                                    &pub_post.text,
+                                    &pub_post.uri,
+                                    pub_post.created_at,
+                                );
+                                let _ = self.db.insert_chat_message(
+                                    "assistant",
+                                    &card_marker,
+                                    Some("Bluesky"),
+                                    true,
+                                );
+                                original_posted = Some(pub_post.text.clone());
+                                social_actions.push("posted".to_string());
+                                let mut ins = self.insula.lock().await;
+                                ins.train_muscle("public_social", 0.04, now_utc);
+                                ins.spend_domain_energy("public_social", 0.015);
+                                if let Ok(json) = serde_json::to_string(&ins.state) {
+                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                }
+                                self.emit_activation(
+                                    "social",
+                                    0.78,
+                                    0.45,
+                                    "Posted to Bluesky",
+                                    pub_post.text,
+                                )
+                                .await;
+                            }
                         }
                     }
                 }
@@ -3096,6 +3321,7 @@ impl AppState {
             "replies_sent": replies_sent,
             "hijacks_blocked": hijacks_blocked,
             "original_posted": original_posted,
+            "social_actions": social_actions,
         }))
     }
 
@@ -3120,6 +3346,18 @@ impl AppState {
         totem: Option<&TotemHubSnapshot>,
     ) -> HarnessSelfModel {
         let identity = load_agent_identity(&self.db);
+        // Keep Bluesky mentions & timeline fresh in real time whenever Mote thinks or chats!
+        if self.settings.bluesky_configured() && self.settings.bsky_enabled && !self.settings.mock_hardware {
+            let st_bsky = BlueskyClient::load_state(&self.db);
+            let stale = st_bsky
+                .last_poll_at
+                .map(|t| (Utc::now() - t).num_seconds() >= 60)
+                .unwrap_or(true);
+            if stale || st_bsky.recent_notifications.is_empty() {
+                let mut client = self.bluesky.lock().await;
+                let _ = client.refresh_inbox_cache(&self.settings, &self.db).await;
+            }
+        }
         let studio = self.studio_status.lock().await.clone();
         let insula = self.insula.lock().await.snapshot(Utc::now());
         let dmn = self.dmn.lock().await.snapshot(&self.db);

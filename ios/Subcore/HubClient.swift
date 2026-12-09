@@ -35,6 +35,9 @@ final class HubClient: ObservableObject {
     @Published var actuatorActions: [ActuatorActionLog] = []
     @Published var recentActivations: [BrainActivationEvent] = []
     @Published var totem: TotemHubSnapshot?
+    @Published var bluesky: BskySnapshot?
+    @Published var autonomic: AutonomicSnapshot?
+    @Published var vision: VisionStateSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -702,6 +705,71 @@ final class HubClient: ObservableObject {
         }
         Task { await self.refreshSnapshot() }
         return decoded
+    }
+
+    func refreshWorldSenses() async {
+        if let url = try? endpoint("/api/bluesky"),
+           let (data, resp) = try? await session.data(from: url),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(BskySnapshot.self, from: data) {
+            self.bluesky = decoded
+        }
+        if let url = try? endpoint("/api/autonomic"),
+           let (data, resp) = try? await session.data(from: url),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(AutonomicSnapshot.self, from: data) {
+            self.autonomic = decoded
+        }
+        if let url = try? endpoint("/api/vision"),
+           let (data, resp) = try? await session.data(from: url),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {
+            self.vision = decoded
+        }
+    }
+
+    func triggerBlueskyPulse() async {
+        guard let url = try? endpoint("/api/bluesky/pulse") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
+        await refreshWorldSenses()
+        await refreshSnapshot()
+        flashStatus("Bluesky pulse complete")
+    }
+
+    func toggleAutonomic(_ enabled: Bool) async {
+        guard let url = try? endpoint("/api/autonomic/toggle") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        if let (data, resp) = try? await session.data(for: req),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(AutonomicSnapshot.self, from: data) {
+            self.autonomic = decoded
+        }
+    }
+
+    func toggleVision(_ enabled: Bool) async {
+        guard let url = try? endpoint("/api/vision/toggle") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        if let (data, resp) = try? await session.data(for: req),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {
+            self.vision = decoded
+        }
+    }
+
+    func triggerVisionGlance() async {
+        guard let url = try? endpoint("/api/vision/glance") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
+        await refreshWorldSenses()
     }
 
     func flashStatus(_ message: String) {

@@ -105,6 +105,8 @@ pub struct HarnessSelfModel {
     pub sandbox: SelfModelSandboxStatus,
     pub smart_home: SelfModelSmartHomeStatus,
     pub curiosity: SelfModelCuriosityStatus,
+    #[serde(default)]
+    pub bluesky_block: String,
     pub prompt_block: String,
 }
 
@@ -219,6 +221,7 @@ impl HarnessSelfModel {
             sandbox,
             smart_home,
             curiosity,
+            bluesky_block: crate::actuators::bluesky::BlueskyClient::format_prompt_block(settings, db),
             prompt_block: String::new(),
         };
         model.prompt_block = model.to_full_prompt_block();
@@ -357,7 +360,7 @@ impl HarnessSelfModel {
              {wm_block}\n\n\
              {mono_block}\n\n\
              {temporal_block}\n\n\
-             LIVE HARNESS STATE RIGHT NOW:\n\
+             {bsky_block}LIVE HARNESS STATE RIGHT NOW:\n\
              - Push & Presence: {push_line}\n\
              - Music & Playlist: {music_line}\n\
              - Persistent Playground: `{ctr}` Linux microVM at `{mnt}` (Python 3.12, Node 22, git, sqlite3, persistent packages/state; static web at `/sandbox/<path>`, backend ports `{ports}`). {repo_line}\n\
@@ -387,7 +390,10 @@ impl HarnessSelfModel {
                * `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />` & `<studio_finish summary=\"1-line\">final message</studio_finish>` — update the live Studio card and cleanly end a Studio session.\n\
              - Smart Home & Public World:\n\
                * `<totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"...\" value=\"...\" />` — control devices/scenes via Totem when online.\n\
-               * `<bluesky_post>short human post</bluesky_post>` — post a brief, authentic thought (<= 295 chars) to your own Bluesky account when connected (never leak private user info or act like a generic AI chatbot).\n\n\
+               * `<bluesky_post>short human post</bluesky_post>` — publish a new post to your Bluesky account.\n\
+               * `<bluesky_reply uri=\"at://...\" cid=\"...\" handle=\"user.bsky.social\">reply text</bluesky_reply>` — reply directly to a mention or post from your live Bluesky feed above.\n\
+               * `<bluesky_like uri=\"at://...\" cid=\"...\" />` & `<bluesky_repost uri=\"at://...\" cid=\"...\" />` — like or repost a post from your Bluesky feed.\n\
+               * `<bluesky_follow>@handle</bluesky_follow>` & `<bluesky_unfollow>@handle</bluesky_unfollow>` — follow or unfollow people on Bluesky (never leak private user info or act like a generic AI chatbot).\n\n\
              REAL BOUNDARIES (BE HONEST ABOUT THESE—NEVER HALLUCINATE OR UNDERSHOOT YOUR CAPABILITIES):\n\
              - Inside the sandbox you have zero access to host secrets/files outside `/workspace` (your SSH key ONLY pushes to `{repo_short}`).\n\
              - Never auto-execute Tier-2 financial/sensitive actions; never ping Cameron during sleep/DND; never hijack Apple Music when nothing is playing unless Cameron asks.\n\
@@ -400,6 +406,11 @@ impl HarnessSelfModel {
             wm_block = WorkingMemory::format_prompt_block(&self.working_memory),
             mono_block = InternalMonologue::format_prompt_block(&self.monologue),
             temporal_block = self.temporal.to_prompt_block(),
+            bsky_block = if self.bluesky_block.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n\n", self.bluesky_block)
+            },
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
             ports = self.sandbox.proxy_ports,

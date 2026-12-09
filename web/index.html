@@ -622,6 +622,48 @@
           </div>
 
           <!-- Private Internal Monologue & Impulses Peek (Zero Social Pressure) -->
+          <!-- World & Senses: Bluesky, Autonomic Room Habits, Local Ambient Eyes -->
+          <div id="worldSensesSection" class="space-y-1.5 pt-1">
+            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">World &amp; embodied senses</div>
+            <div class="rounded-xl bg-[#11131a] border border-white/[0.07] p-2.5 space-y-2 text-[11px]">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 text-[#e4e4e7] font-medium">
+                    <span class="text-[#0085ff]">🦋</span>
+                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="hover:underline truncate">Bluesky</a>
+                  </div>
+                  <div id="bskyMeta" class="text-[10px] text-[#7a7a85] truncate">checking…</div>
+                </div>
+                <button id="btnBskyPulse" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#0c1d36] hover:bg-[#112a4f] border border-[#0085ff]/40 text-sky-300 cursor-pointer shrink-0">
+                  Pulse
+                </button>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                <div class="min-w-0">
+                  <div class="text-[#d4d4d8]">Autonomic room habits</div>
+                  <div id="autonomicMeta" class="text-[10px] text-[#7a7a85] truncate">0-token light &amp; vibe reflexes</div>
+                </div>
+                <button id="btnToggleAutonomic" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0">
+                  Off
+                </button>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                <div class="min-w-0">
+                  <div class="text-[#d4d4d8]">Local ambient eyes</div>
+                  <div id="visionMeta" class="text-[10px] text-[#7a7a85] truncate">100% local in-RAM webcam</div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button id="btnVisionGlance" type="button" class="text-[10.5px] px-1.5 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-amber-300 cursor-pointer" title="Take one 100% local room glance">
+                    Glance
+                  </button>
+                  <button id="btnToggleVision" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer">
+                    Off
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div id="monologueSection" class="space-y-1.5 pt-1">
             <div class="flex items-center justify-between">
               <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Internal monologue</span>
@@ -1477,6 +1519,74 @@
       lastRenderedTimestampMs = ms;
     }
 
+    function extractBskyCards(rawText) {
+      const cards = [];
+      const cleaned = (rawText || "").replace(/\[\[bsky_post:(\{[^\n]*?\})\]\]/g, (_, jsonStr) => {
+        try {
+          const obj = JSON.parse(jsonStr);
+          if (obj && obj.text) cards.push(obj);
+        } catch (_) {}
+        return "";
+      }).trim();
+      return { cleaned, cards };
+    }
+
+    function createBskyPostCard(post) {
+      const handle = (post.handle || "subcortical.org").replace(/^@/, "");
+      const postUrl = post.url || `https://bsky.app/profile/${handle}`;
+      const card = document.createElement("div");
+      card.className = "max-w-[88%] rounded-2xl overflow-hidden border border-sky-400/30 shadow-[0_8px_28px_rgba(0,133,255,0.14)]";
+      card.style.background = "linear-gradient(135deg, rgba(0, 133, 255, 0.16) 0%, rgba(15, 20, 32, 0.96) 55%, rgba(13, 15, 24, 0.98) 100%)";
+
+      const header = document.createElement("div");
+      header.className = "flex items-center justify-between gap-2 px-3.5 pt-3 pb-2";
+
+      const authorRow = document.createElement("div");
+      authorRow.className = "flex items-center gap-2 min-w-0";
+      authorRow.appendChild(createAvatarNode("w-7 h-7"));
+      const nameWrap = document.createElement("div");
+      nameWrap.className = "min-w-0 leading-tight";
+      const nameEl = document.createElement("div");
+      nameEl.className = "text-[12.5px] font-semibold text-[#f4f7fb] truncate";
+      nameEl.textContent = currentAgentName;
+      const handleEl = document.createElement("div");
+      handleEl.className = "text-[11px] text-sky-300/80 truncate";
+      handleEl.textContent = `@${handle}`;
+      nameWrap.appendChild(nameEl);
+      nameWrap.appendChild(handleEl);
+      authorRow.appendChild(nameWrap);
+
+      const badge = document.createElement("span");
+      badge.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide bg-[#0085ff]/20 border border-[#0085ff]/40 text-sky-200 shrink-0";
+      badge.innerHTML = `<svg viewBox="0 0 600 530" class="w-3 h-3 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg><span>Bluesky</span>`;
+
+      header.appendChild(authorRow);
+      header.appendChild(badge);
+      card.appendChild(header);
+
+      const textEl = document.createElement("div");
+      textEl.className = "px-3.5 pb-3 text-[14px] leading-relaxed text-[#f2f6ff] whitespace-pre-wrap break-words";
+      textEl.textContent = post.text;
+      card.appendChild(textEl);
+
+      const footer = document.createElement("div");
+      footer.className = "flex items-center justify-between px-3.5 py-2 bg-black/25 border-t border-white/[0.06] text-[11px]";
+      const liveTag = document.createElement("span");
+      liveTag.className = "text-sky-200/70";
+      liveTag.textContent = "Published live to the open web";
+      const link = document.createElement("a");
+      link.href = postUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "font-medium text-sky-300 hover:text-sky-200 hover:underline";
+      link.textContent = "Open on Bluesky ↗";
+      footer.appendChild(liveTag);
+      footer.appendChild(link);
+      card.appendChild(footer);
+
+      return card;
+    }
+
     function appendMessage(role, text, mode, proactive = false, timestamp = null) {
       const msgDate = timestamp ? new Date(timestamp) : new Date();
       maybeInsertTimeDivider(msgDate);
@@ -1512,14 +1622,20 @@
         }
         col.appendChild(meta);
 
-        const bubble = document.createElement("div");
-        bubble.className = "agent-bubble";
-        const body = document.createElement("div");
-        body.className = "md-prose";
-        body.innerHTML = renderMarkdownHtml(text);
-        wireFileLinks(body);
-        bubble.appendChild(body);
-        col.appendChild(bubble);
+        const { cleaned: proseText, cards: bskyCards } = extractBskyCards(text);
+        if (proseText) {
+          const bubble = document.createElement("div");
+          bubble.className = "agent-bubble";
+          const body = document.createElement("div");
+          body.className = "md-prose";
+          body.innerHTML = renderMarkdownHtml(proseText);
+          wireFileLinks(body);
+          bubble.appendChild(body);
+          col.appendChild(bubble);
+        }
+        for (const cardData of bskyCards) {
+          col.appendChild(createBskyPostCard(cardData));
+        }
 
         if (proactive) {
           const fb = document.createElement("div");
@@ -1863,6 +1979,7 @@
       }
       const mono = snap.monologue;
       const monoList = document.getElementById("monologueList");
+      refreshWorldSenses();
       if (mono && monoList) {
         const entries = mono.recent_entries || [];
         if (entries.length === 0) {
@@ -2931,6 +3048,107 @@
         stopVoiceCaptureAndSend(finalTranscript);
       };
       voiceRec.start();
+    });
+
+    let lastAutonomicEnabled = false;
+    let lastVisionEnabled = false;
+    let lastWorldFetchAt = 0;
+
+    async function refreshWorldSenses(force = false) {
+      const now = Date.now();
+      if (!force && now - lastWorldFetchAt < 12000) return;
+      lastWorldFetchAt = now;
+      try {
+        const [bsky, auto, vis] = await Promise.all([
+          fetch("/api/bluesky").then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/autonomic").then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/vision").then((r) => r.ok ? r.json() : null).catch(() => null),
+        ]);
+        if (bsky) {
+          const link = document.getElementById("bskyHandleLink");
+          const meta = document.getElementById("bskyMeta");
+          if (link) {
+            link.textContent = bsky.handle ? `@${bsky.handle}` : "Bluesky";
+            if (bsky.profile_url) link.href = bsky.profile_url;
+          }
+          if (meta) {
+            meta.textContent = bsky.configured
+              ? `${bsky.posts_total} posts · ${bsky.replies_total} replies · ${bsky.engagement_received_total} ❤️ · ${bsky.hijack_attempts_blocked} blocked`
+              : "not configured";
+          }
+        }
+        if (auto) {
+          lastAutonomicEnabled = !!auto.enabled;
+          const btn = document.getElementById("btnToggleAutonomic");
+          const meta = document.getElementById("autonomicMeta");
+          if (btn) {
+            btn.textContent = auto.enabled ? "On" : "Off";
+            btn.className = auto.enabled
+              ? "text-[10.5px] px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 cursor-pointer shrink-0"
+              : "text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0";
+          }
+          if (meta) {
+            meta.textContent = auto.last_reflex_summary
+              ? `${auto.reflexes_fired_total} reflexes · ${auto.last_reflex_summary}`
+              : `${auto.reflexes_fired_total} reflexes · ${auto.overrides_learned} overrides learned`;
+          }
+        }
+        if (vis) {
+          lastVisionEnabled = !!vis.enabled;
+          const btn = document.getElementById("btnToggleVision");
+          const meta = document.getElementById("visionMeta");
+          if (btn) {
+            btn.textContent = vis.enabled ? "On" : "Off";
+            btn.className = vis.enabled
+              ? "text-[10.5px] px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 cursor-pointer"
+              : "text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer";
+          }
+          if (meta) {
+            meta.textContent = vis.last_scene_cue
+              ? vis.last_scene_cue
+              : (vis.last_error || "100% local in-RAM webcam");
+          }
+        }
+      } catch (_) {}
+    }
+
+    document.getElementById("btnBskyPulse")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnBskyPulse");
+      if (btn) btn.textContent = "…";
+      try {
+        await fetch("/api/bluesky/pulse", { method: "POST" });
+        await refreshWorldSenses(true);
+        await refreshSnapshot();
+      } catch (_) {}
+      if (btn) btn.textContent = "Pulse";
+    });
+
+    document.getElementById("btnToggleAutonomic")?.addEventListener("click", async () => {
+      await fetch("/api/autonomic/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !lastAutonomicEnabled }),
+      });
+      await refreshWorldSenses(true);
+    });
+
+    document.getElementById("btnToggleVision")?.addEventListener("click", async () => {
+      await fetch("/api/vision/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !lastVisionEnabled }),
+      });
+      await refreshWorldSenses(true);
+    });
+
+    document.getElementById("btnVisionGlance")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnVisionGlance");
+      if (btn) btn.textContent = "…";
+      try {
+        await fetch("/api/vision/glance", { method: "POST" });
+        await refreshWorldSenses(true);
+      } catch (_) {}
+      if (btn) btn.textContent = "Glance";
     });
 
     requestAnimationFrame(() => showIsland("rest", "Clear"));

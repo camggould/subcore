@@ -817,3 +817,83 @@ struct IosIngestResponse: Codable {
         case triggeredActions = "triggered_actions"
     }
 }
+
+struct BskyPostCardPayload: Codable, Identifiable {
+    var id: String { "\(url ?? handle)-\(text.prefix(24))" }
+    let handle: String
+    let text: String
+    let url: String?
+    let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case handle, text, url
+        case createdAt = "created_at"
+    }
+}
+
+struct BskySnapshot: Codable {
+    let configured: Bool
+    let enabled: Bool
+    let handle: String?
+    let did: String?
+    let profileUrl: String?
+    let postsTotal: Int
+    let repliesTotal: Int
+    let likesGivenTotal: Int
+    let repostsGivenTotal: Int?
+    let followsTotal: Int
+    let unfollowsTotal: Int?
+    let engagementReceivedTotal: Int
+    let hijackAttemptsBlocked: Int
+
+    enum CodingKeys: String, CodingKey {
+        case configured, enabled, handle, did
+        case profileUrl = "profile_url"
+        case postsTotal = "posts_total"
+        case repliesTotal = "replies_total"
+        case likesGivenTotal = "likes_given_total"
+        case repostsGivenTotal = "reposts_given_total"
+        case followsTotal = "follows_total"
+        case unfollowsTotal = "unfollows_total"
+        case engagementReceivedTotal = "engagement_received_total"
+        case hijackAttemptsBlocked = "hijack_attempts_blocked"
+    }
+}
+
+struct AutonomicSnapshot: Codable {
+    let enabled: Bool
+    let reflexesFiredTotal: Int
+    let overridesLearned: Int
+    let confirmationsLearned: Int
+    let policyUpdates: Int
+    let lastReflexSummary: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case reflexesFiredTotal = "reflexes_fired_total"
+        case overridesLearned = "overrides_learned"
+        case confirmationsLearned = "confirmations_learned"
+        case policyUpdates = "policy_updates"
+        case lastReflexSummary = "last_reflex_summary"
+    }
+}
+
+struct VisionStateSnapshot: Codable {
+    let enabled: Bool
+    let deviceIndex: String
+    let lastLuma: Double?
+    let lastWarmth: Double?
+    let lastMotion: Double?
+    let lastSceneCue: String?
+    let lastError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case deviceIndex = "device_index"
+        case lastLuma = "last_luma"
+        case lastWarmth = "last_warmth"
+        case lastMotion = "last_motion"
+        case lastSceneCue = "last_scene_cue"
+        case lastError = "last_error"
+    }
+}

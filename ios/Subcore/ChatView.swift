@@ -368,7 +368,9 @@ struct ChatView: View {
                     )
             }
         } else {
-            let cleaned = sanitizedDisplayText(msg.content)
+            let parsed = extractBskyCards(from: sanitizedDisplayText(msg.content))
+            let cleaned = parsed.cleaned
+            let bskyCards = parsed.cards
             let sandboxPaths = extractSandboxPaths(from: msg.content)
             let bubbleBg = hub.agentBubbleColor
             let bubbleFg = bubbleBg.contrastingForeground
@@ -384,7 +386,7 @@ struct ChatView: View {
                     Color.clear.frame(width: 26, height: 1)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     if showSenderLabel || msg.proactive {
                         Text(msg.proactive ? "\(agentName) · Check-in" : agentName)
                             .font(.caption2.weight(.semibold))
@@ -392,27 +394,33 @@ struct ChatView: View {
                             .padding(.leading, 4)
                     }
 
-                    Group {
-                        if let md = try? AttributedString(
-                            markdown: cleaned,
-                            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                        ) {
-                            Text(md)
-                        } else {
-                            Text(cleaned)
+                    if !cleaned.isEmpty {
+                        Group {
+                            if let md = try? AttributedString(
+                                markdown: cleaned,
+                                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                            ) {
+                                Text(md)
+                            } else {
+                                Text(cleaned)
+                            }
                         }
+                        .font(.system(size: 15.5))
+                        .lineSpacing(2.5)
+                        .foregroundStyle(bubbleFg)
+                        .tint(bubbleFg.opacity(0.9))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(bubbleBg)
+                        )
                     }
-                    .font(.system(size: 15.5))
-                    .lineSpacing(2.5)
-                    .foregroundStyle(bubbleFg)
-                    .tint(bubbleFg.opacity(0.9))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(bubbleBg)
-                    )
+
+                    ForEach(bskyCards) { card in
+                        blueskyPostCardView(card)
+                    }
 
                     if !sandboxPaths.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -442,6 +450,110 @@ struct ChatView: View {
                 Spacer(minLength: 40)
             }
         }
+    }
+
+    private func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
+        let pattern = #"\[\[bsky_post:(\{[^\n]*?\})\]\]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return (raw, [])
+        }
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty { return (raw, []) }
+
+        var cards: [BskyPostCardPayload] = []
+        let mutable = NSMutableString(string: raw)
+        for m in matches.reversed() {
+            if m.numberOfRanges >= 2 {
+                let jsonStr = ns.substring(with: m.range(at: 1))
+                if let data = jsonStr.data(using: .utf8),
+                   let payload = try? JSONDecoder().decode(BskyPostCardPayload.self, from: data) {
+                    cards.insert(payload, at: 0)
+                }
+            }
+            mutable.replaceCharacters(in: m.range, with: "")
+        }
+        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned, cards)
+    }
+
+    private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
+        let handle = card.handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        let urlStr = card.url ?? "https://bsky.app/profile/\(handle)"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 9) {
+                AgentAvatarView(
+                    url: agentAvatarURL,
+                    fallbackTint: Color(hex: 0x0085FF),
+                    size: 30
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agentName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text("@\(handle)")
+                        .font(.caption)
+                        .foregroundStyle(Color(hex: 0x7DD3FC))
+                }
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Bluesky")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(Color(hex: 0xBAE6FD))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color(hex: 0x0085FF).opacity(0.24), in: Capsule())
+                .overlay(Capsule().stroke(Color(hex: 0x38BDF8).opacity(0.45), lineWidth: 1))
+            }
+
+            Text(card.text)
+                .font(.system(size: 15.5))
+                .lineSpacing(3)
+                .foregroundStyle(Color(hex: 0xF1F5F9))
+                .textSelection(.enabled)
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            HStack {
+                Text("Live on the open web")
+                    .font(.caption2)
+                    .foregroundStyle(Color(hex: 0x7DD3FC).opacity(0.75))
+                Spacer()
+                if let url = URL(string: urlStr) {
+                    Link(destination: url) {
+                        HStack(spacing: 3) {
+                            Text("Open on Bluesky")
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(hex: 0x0085FF).opacity(0.20),
+                    Color(hex: 0x0F1524),
+                    Color(hex: 0x0C101A),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color(hex: 0x38BDF8).opacity(0.34), lineWidth: 1)
+        )
+        .shadow(color: Color(hex: 0x0085FF).opacity(0.18), radius: 12, x: 0, y: 6)
     }
 
     private func sanitizedDisplayText(_ raw: String) -> String {

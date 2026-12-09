@@ -59,7 +59,11 @@ pub struct BskyState {
     #[serde(default)]
     pub likes_given_total: u64,
     #[serde(default)]
+    pub reposts_given_total: u64,
+    #[serde(default)]
     pub follows_total: u64,
+    #[serde(default)]
+    pub unfollows_total: u64,
     #[serde(default)]
     pub engagement_received_total: u64,
     #[serde(default)]
@@ -70,6 +74,10 @@ pub struct BskyState {
     pub seen_notif_uris: VecDeque<String>,
     #[serde(default)]
     pub recent_posts: Vec<BskyPublishedPost>,
+    #[serde(default)]
+    pub recent_notifications: Vec<BskyNotificationItem>,
+    #[serde(default)]
+    pub recent_feed: Vec<BskyPostSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,7 +90,9 @@ pub struct BskySnapshot {
     pub posts_total: u64,
     pub replies_total: u64,
     pub likes_given_total: u64,
+    pub reposts_given_total: u64,
     pub follows_total: u64,
+    pub unfollows_total: u64,
     pub engagement_received_total: u64,
     pub hijack_attempts_blocked: u64,
     pub last_poll_at: Option<DateTime<Utc>>,
@@ -145,6 +155,106 @@ impl BlueskyClient {
         }
     }
 
+    pub fn post_web_url(handle: &str, uri: &str) -> String {
+        let clean_handle = handle.trim().trim_start_matches('@');
+        if let Some(rkey) = uri.rsplit('/').next().filter(|s| !s.is_empty()) {
+            format!("https://bsky.app/profile/{clean_handle}/post/{rkey}")
+        } else {
+            format!("https://bsky.app/profile/{clean_handle}")
+        }
+    }
+
+    /// Structured inline chat card marker rendered as a rich Bluesky Post Card in Web & iOS chat.
+    pub fn format_chat_card_marker(
+        handle: &str,
+        text: &str,
+        uri: &str,
+        created_at: DateTime<Utc>,
+    ) -> String {
+        let clean_handle = handle.trim().trim_start_matches('@');
+        let url = Self::post_web_url(clean_handle, uri);
+        let payload = serde_json::json!({
+            "handle": clean_handle,
+            "text": text,
+            "url": url,
+            "created_at": created_at.to_rfc3339(),
+        });
+        format!("[[bsky_post:{}]]", payload)
+    }
+
+    /// Fast 0-token refresh of Mote's Bluesky inbox (mentions, replies, likes, follows) & home feed
+    /// so Mote can actually SEE mentions and his feed live inside chat!
+    pub async fn refresh_inbox_cache(
+        &mut self,
+        settings: &Settings,
+        db: &EpisodicDb,
+    ) -> Result<(Vec<BskyNotificationItem>, Vec<BskyPostSummary>), String> {
+        let sess = self.ensure_session(settings).await?;
+        let notifs = self.fetch_notifications(settings, 12).await.unwrap_or_default();
+        let feed = self.fetch_timeline(settings, 8).await.unwrap_or_default();
+        let mut st = Self::load_state(db);
+        st.configured_handle = Some(sess.handle);
+        st.did = Some(sess.did);
+        st.enabled = settings.bsky_enabled;
+        st.recent_notifications = notifs.iter().take(10).cloned().collect();
+        st.recent_feed = feed.iter().take(6).cloned().collect();
+        Self::save_state(db, &st);
+        Ok((notifs, feed))
+    }
+
+    /// Live Bluesky feed & mention visibility block injected into Mote's SelfModel.
+    pub fn format_prompt_block(settings: &Settings, db: &EpisodicDb) -> String {
+        if !settings.bluesky_configured() || !settings.bsky_enabled {
+            return String::new();
+        }
+        let st = Self::load_state(db);
+        let handle = settings
+            .bsky_handle
+            .as_deref()
+            .or(st.configured_handle.as_deref())
+            .unwrap_or("subcortical.org")
+            .trim_start_matches('@');
+
+        let mut lines = vec![format!(
+            "=== YOUR LIVE BLUESKY FEED & MENTIONS (@{handle}) ===",
+        )];
+
+        if st.recent_notifications.is_empty() {
+            lines.push("Recent mentions/notifications: (none yet)".to_string());
+        } else {
+            lines.push("Recent notifications & mentions (you can reply, like, repost, or follow directly):".to_string());
+            for n in st.recent_notifications.iter().take(8) {
+                if let Some(txt) = &n.text {
+                    lines.push(format!(
+                        "  - [{}] @{}: \"{}\" (uri=\"{}\" cid=\"{}\")",
+                        n.reason,
+                        n.author_handle,
+                        txt.chars().take(180).collect::<String>(),
+                        n.uri,
+                        n.cid
+                    ));
+                } else {
+                    lines.push(format!("  - [{}] @{}", n.reason, n.author_handle));
+                }
+            }
+        }
+
+        if !st.recent_feed.is_empty() {
+            lines.push("Recent posts on your timeline:".to_string());
+            for p in st.recent_feed.iter().take(5) {
+                lines.push(format!(
+                    "  - @{}: \"{}\" (uri=\"{}\" cid=\"{}\")",
+                    p.author_handle,
+                    p.text.chars().take(160).collect::<String>(),
+                    p.uri,
+                    p.cid
+                ));
+            }
+        }
+
+        lines.join("\n")
+    }
+
     pub fn load_state(db: &EpisodicDb) -> BskyState {
         db.get_kv(BSKY_STATE_KV_KEY)
             .ok()
@@ -178,7 +288,9 @@ impl BlueskyClient {
             posts_total: st.posts_total,
             replies_total: st.replies_total,
             likes_given_total: st.likes_given_total,
+            reposts_given_total: st.reposts_given_total,
             follows_total: st.follows_total,
+            unfollows_total: st.unfollows_total,
             engagement_received_total: st.engagement_received_total,
             hijack_attempts_blocked: st.hijack_attempts_blocked,
             last_poll_at: st.last_poll_at,
@@ -616,6 +728,149 @@ impl BlueskyClient {
         }
         let mut st = Self::load_state(db);
         st.likes_given_total += 1;
+        Self::save_state(db, &st);
+        Ok(())
+    }
+
+    pub async fn resolve_handle(
+        &mut self,
+        settings: &Settings,
+        handle: &str,
+    ) -> Result<String, String> {
+        let clean = handle.trim().trim_start_matches('@');
+        if clean.starts_with("did:") {
+            return Ok(clean.to_string());
+        }
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/com.atproto.identity.resolveHandle");
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[("handle", clean)])
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky resolveHandle failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Could not resolve @{clean} (HTTP {})", resp.status()));
+        }
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        body.get("did")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("No DID found for @{clean}"))
+    }
+
+    pub async fn repost_post(
+        &mut self,
+        settings: &Settings,
+        db: &EpisodicDb,
+        uri: &str,
+        cid: &str,
+    ) -> Result<(), String> {
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/com.atproto.repo.createRecord");
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&sess.access_jwt)
+            .json(&serde_json::json!({
+                "repo": sess.did,
+                "collection": "app.bsky.feed.repost",
+                "record": {
+                    "$type": "app.bsky.feed.repost",
+                    "subject": { "uri": uri, "cid": cid },
+                    "createdAt": Utc::now().to_rfc3339(),
+                }
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky repost failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Bluesky repost HTTP {}", resp.status()));
+        }
+        let mut st = Self::load_state(db);
+        st.reposts_given_total += 1;
+        Self::save_state(db, &st);
+        Ok(())
+    }
+
+    pub async fn follow_handle(
+        &mut self,
+        settings: &Settings,
+        db: &EpisodicDb,
+        handle: &str,
+    ) -> Result<String, String> {
+        let did = self.resolve_handle(settings, handle).await?;
+        self.follow_did(settings, db, &did).await?;
+        Ok(did)
+    }
+
+    pub async fn unfollow_handle(
+        &mut self,
+        settings: &Settings,
+        db: &EpisodicDb,
+        handle: &str,
+    ) -> Result<(), String> {
+        let target_did = self.resolve_handle(settings, handle).await?;
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        // Find the follow record rkey in Mote's own repo
+        let list_url = format!("{pds}/xrpc/com.atproto.repo.listRecords");
+        let resp = self
+            .http
+            .get(&list_url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[
+                ("repo", sess.did.as_str()),
+                ("collection", "app.bsky.graph.follow"),
+                ("limit", "100"),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky listRecords failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Bluesky listRecords HTTP {}", resp.status()));
+        }
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let rkey = body
+            .get("records")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find_map(|rec| {
+                    let subj = rec.pointer("/value/subject").and_then(|s| s.as_str())?;
+                    if subj == target_did {
+                        rec.get("uri")
+                            .and_then(|u| u.as_str())
+                            .and_then(|u| u.rsplit('/').next())
+                            .map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .ok_or_else(|| format!("Not currently following @{handle}"))?;
+
+        let del_url = format!("{pds}/xrpc/com.atproto.repo.deleteRecord");
+        let del_resp = self
+            .http
+            .post(&del_url)
+            .bearer_auth(&sess.access_jwt)
+            .json(&serde_json::json!({
+                "repo": sess.did,
+                "collection": "app.bsky.graph.follow",
+                "rkey": rkey,
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky unfollow failed: {e}"))?;
+        if !del_resp.status().is_success() {
+            return Err(format!("Bluesky unfollow HTTP {}", del_resp.status()));
+        }
+        let mut st = Self::load_state(db);
+        st.unfollows_total += 1;
         Self::save_state(db, &st);
         Ok(())
     }

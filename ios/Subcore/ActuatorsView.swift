@@ -14,6 +14,7 @@ struct ActuatorsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    worldAndSensesSection
                     motePlaylistSection
                     totemSmartHomeSection
                     iosSignalsSection
@@ -27,13 +28,125 @@ struct ActuatorsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 await hub.refreshTotem()
+                await hub.refreshWorldSenses()
             }
             .refreshable {
                 await hub.refreshTotem()
+                await hub.refreshWorldSenses()
                 await hub.refreshActuators()
                 await hub.refreshSnapshot()
             }
         }
+    }
+
+    private var worldAndSensesSection: some View {
+        let bsky = hub.bluesky
+        let auto = hub.autonomic
+        let vis = hub.vision
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("World & Embodied Senses")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SubcoreTheme.faint)
+                .textCase(.uppercase)
+
+            // Bluesky live presence card
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("🦋")
+                        if let handle = bsky?.handle, let pUrl = bsky?.profileUrl, let url = URL(string: pUrl) {
+                            Link("@\(handle)", destination: url)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(hex: 0x38BDF8))
+                        } else {
+                            Text("Bluesky")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.fg)
+                        }
+                    }
+                    if let b = bsky, b.configured {
+                        Text("\(b.postsTotal) posts · \(b.repliesTotal) replies · \(b.followsTotal) following · \(b.likesGivenTotal) likes · \(b.hijackAttemptsBlocked) blocked")
+                            .font(.caption2)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    } else {
+                        Text("Waiting for Bluesky credentials on Mac Hub")
+                            .font(.caption2)
+                            .foregroundStyle(SubcoreTheme.faint)
+                    }
+                }
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerBlueskyPulse() }
+                } label: {
+                    Text("Pulse")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x7DD3FC))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color(hex: 0x0085FF).opacity(0.20), in: Capsule())
+                }
+            }
+
+            Divider().overlay(SubcoreTheme.hairline)
+
+            // 0-Token Autonomic Room Habits toggle
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Autonomic Room Habits")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text(auto?.lastReflexSummary ?? "\(auto?.reflexesFiredTotal ?? 0) reflexes · \(auto?.overridesLearned ?? 0) overrides learned")
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { auto?.enabled ?? false },
+                    set: { next in Task { await hub.toggleAutonomic(next) } }
+                ))
+                .labelsHidden()
+                .tint(Color(hex: 0x10B981))
+            }
+
+            Divider().overlay(SubcoreTheme.hairline)
+
+            // 100% Local Ambient Webcam Eyes toggle + Glance
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Local Ambient Eyes")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text(vis?.lastSceneCue ?? vis?.lastError ?? "100% local in-RAM webcam perception")
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerVisionGlance() }
+                } label: {
+                    Text("Glance")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0xFCD34D))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: 0xF59E0B).opacity(0.16), in: Capsule())
+                }
+                Toggle("", isOn: Binding(
+                    get: { vis?.enabled ?? false },
+                    set: { next in Task { await hub.toggleVision(next) } }
+                ))
+                .labelsHidden()
+                .tint(Color(hex: 0xF59E0B))
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
     private var motePlaylistSection: some View {
