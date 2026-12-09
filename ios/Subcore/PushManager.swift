@@ -35,6 +35,7 @@ final class PushNotificationManager: ObservableObject {
 
     func requestPermissionAndRegister() {
         let center = UNUserNotificationCenter.current()
+        registerNotificationCategories(center: center)
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             Task { @MainActor in
                 self.refreshAuthorizationStatus()
@@ -48,6 +49,31 @@ final class PushNotificationManager: ObservableObject {
                 }
             }
         }
+    }
+
+    func registerNotificationCategories(center: UNUserNotificationCenter = .current()) {
+        let playNow = UNNotificationAction(
+            identifier: "MUSIC_PLAY_NOW",
+            title: "Play Now",
+            options: [.foreground]
+        )
+        let queueNext = UNNotificationAction(
+            identifier: "MUSIC_QUEUE_NEXT",
+            title: "Queue Next",
+            options: []
+        )
+        let pass = UNNotificationAction(
+            identifier: "MUSIC_PASS",
+            title: "Nah",
+            options: [.destructive]
+        )
+        let musicCategory = UNNotificationCategory(
+            identifier: "SUBCORE_MUSIC_HIJACK",
+            actions: [playNow, queueNext, pass],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([musicCategory])
     }
 
     func handleDeviceToken(_ tokenData: Data) {
@@ -114,6 +140,40 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         }
     }
 
+    // Handle silent background APNs pushes (music Now Playing polls + live aux takeovers)
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let kind = userInfo["subcore_kind"] as? String
+        if kind == "music_poll" {
+            Task { @MainActor in
+                await MusicController.shared.syncNowPlayingToHub()
+                completionHandler(.newData)
+            }
+            return
+        }
+        if kind == "music_hijack",
+           let trackId = userInfo["track_id"] as? String {
+            let title = userInfo["track_title"] as? String ?? "Track"
+            let artist = userInfo["track_artist"] as? String ?? ""
+            let reqMode = userInfo["requested_mode"] as? String ?? "queue_next"
+            Task { @MainActor in
+                MusicController.shared.handleTakeover(
+                    trackId: trackId,
+                    title: title,
+                    artist: artist,
+                    requestedMode: reqMode,
+                    fromUserTap: false
+                )
+                completionHandler(.newData)
+            }
+            return
+        }
+        completionHandler(.noData)
+    }
+
     // Suppress redundant banners for normal chat replies while already active inside the app,
     // but always show proactive pings, test pushes, and any notification when backgrounded/locked.
     func userNotificationCenter(
@@ -121,7 +181,8 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let kind = notification.request.content.userInfo["subcore_kind"] as? String
+        let userInfo = notification.request.content.userInfo
+        let kind = userInfo["subcore_kind"] as? String
         if kind == "chat_reply" && UIApplication.shared.applicationState == .active {
             completionHandler([])
             return
@@ -129,12 +190,38 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         completionHandler([.banner, .sound, .list])
     }
 
-    // Tapping a notification opens straight to the Chat tab and refreshes the thread.
+    // Tapping a notification opens straight to Chat, or executes Apple Music lock-screen actions.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let userInfo = response.notification.request.content.userInfo
+        let actionId = response.actionIdentifier
+
+        if actionId == "MUSIC_PLAY_NOW" || actionId == "MUSIC_QUEUE_NEXT",
+           let trackId = userInfo["track_id"] as? String {
+            let title = userInfo["track_title"] as? String ?? "Track"
+            let artist = userInfo["track_artist"] as? String ?? ""
+            let mode = actionId == "MUSIC_PLAY_NOW" ? "play_now" : "queue_next"
+            Task { @MainActor in
+                MusicController.shared.handleTakeover(
+                    trackId: trackId,
+                    title: title,
+                    artist: artist,
+                    requestedMode: mode,
+                    fromUserTap: true
+                )
+            }
+            completionHandler()
+            return
+        }
+
+        if actionId == "MUSIC_PASS" {
+            completionHandler()
+            return
+        }
+
         Task { @MainActor in
             NotificationCenter.default.post(name: .subcoreDidTapPushNotification, object: nil)
         }

@@ -41,6 +41,9 @@ pub struct Settings {
     pub totem_url: Option<String>,
     pub totem_token: Option<String>,
     pub totem_arrival_scene: Option<String>,
+    // Repo-scoped GitHub / Vercel deploy repo mounted inside sandbox
+    pub sandbox_github_repo: Option<String>,
+    pub sandbox_deploy_url: Option<String>,
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -158,6 +161,8 @@ impl Settings {
         let totem_url = non_empty_env("TOTEM_URL");
         let totem_token = non_empty_env("TOTEM_TOKEN");
         let totem_arrival_scene = non_empty_env("TOTEM_ARRIVAL_SCENE");
+        let sandbox_github_repo = non_empty_env("SANDBOX_GITHUB_REPO");
+        let sandbox_deploy_url = non_empty_env("SANDBOX_DEPLOY_URL");
 
         Self {
             mock_hardware,
@@ -195,6 +200,8 @@ impl Settings {
             totem_url,
             totem_token,
             totem_arrival_scene,
+            sandbox_github_repo,
+            sandbox_deploy_url,
         }
     }
 }

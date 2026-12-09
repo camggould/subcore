@@ -13,6 +13,8 @@ struct SubcoreApp: App {
                 .tint(SubcoreTheme.accent)
                 .onAppear {
                     PushNotificationManager.shared.hubClient = hub
+                    MusicController.shared.hubClient = hub
+                    MusicController.shared.startObservingIfAuthorized()
                 }
         }
     }
@@ -74,11 +76,14 @@ struct RootTabView: View {
                 Task {
                     await hub.refreshSnapshot()
                     await PushNotificationManager.shared.syncTokenToHubIfPossible(force: false)
+                    await MusicController.shared.syncNowPlayingToHub()
                 }
             }
         }
         .task {
             PushNotificationManager.shared.hubClient = hub
+            MusicController.shared.hubClient = hub
+            MusicController.shared.startObservingIfAuthorized()
             PushNotificationManager.shared.requestPermissionAndRegister()
             await hub.refreshAll()
             while !Task.isCancelled {

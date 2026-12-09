@@ -54,6 +54,8 @@ fn temp_test_settings(name: &str, ios_token: Option<&str>) -> (Settings, PathBuf
         totem_url: None,
         totem_token: None,
         totem_arrival_scene: None,
+        sandbox_github_repo: None,
+        sandbox_deploy_url: None,
     };
     (settings, dir)
 }

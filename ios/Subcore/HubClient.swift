@@ -118,6 +118,7 @@ final class HubClient: ObservableObject {
         if isConnected {
             flashStatus("Connected to Mac Hub")
             await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
+            await MusicController.shared.syncNowPlayingToHub()
             await refreshCheckins()
             await refreshActuators()
             await refreshTotem()
@@ -382,6 +383,33 @@ final class HubClient: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    func reportIosMusicState(
+        isPlaying: Bool,
+        title: String?,
+        artist: String?,
+        album: String?,
+        auxMode: String
+    ) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/ios/music-state"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tok.isEmpty {
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+            var body: [String: Any] = [
+                "is_playing": isPlaying,
+                "aux_mode": auxMode,
+            ]
+            if let title, !title.isEmpty { body["title"] = title }
+            if let artist, !artist.isEmpty { body["artist"] = artist }
+            if let album, !album.isEmpty { body["album"] = album }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            _ = try await session.data(for: req)
+        } catch {}
     }
 
     func sendTestPush() async {

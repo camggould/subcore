@@ -11,8 +11,13 @@ use serde::Deserialize;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+use crate::actuators::music::{
+    dispatch_music_takeover, is_actively_listening, load_now_playing, read_mac_apple_music,
+    save_now_playing,
+};
 use crate::actuators::push_apns::{
     is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
+    try_send_apns_silent_music_poll,
 };
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
@@ -62,6 +67,24 @@ struct DeviceTokenPayload {
     device_token: String,
     environment: Option<String>,
     device_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IosMusicStatePayload {
+    is_playing: bool,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    aux_mode: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MusicTakeoverPayload {
+    query: String,
+    mode: Option<String>,
+    note: Option<String>,
+    #[serde(default)]
+    require_active_listening: bool,
 }
 
 #[derive(Deserialize)]
@@ -327,6 +350,65 @@ async fn api_ios_push_status(
         "registered_devices": devices.len(),
         "environment": devices.first().map(|d| d.environment.as_str()),
         "ntfy_fallback": state.settings.ntfy_topic_url.is_some(),
+    }))
+}
+
+async fn api_ios_music_state(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<IosMusicStatePayload>,
+) -> Result<Json<crate::schemas::NowPlayingState>, (StatusCode, String)> {
+    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let prev = load_now_playing(&state.db);
+    let record = crate::schemas::NowPlayingState {
+        is_playing: payload.is_playing,
+        title: payload.title.filter(|s| !s.trim().is_empty()),
+        artist: payload.artist.filter(|s| !s.trim().is_empty()),
+        album: payload.album.filter(|s| !s.trim().is_empty()),
+        source: "ios".to_string(),
+        aux_mode: payload.aux_mode.or_else(|| prev.and_then(|p| p.aux_mode)),
+        updated_at: chrono::Utc::now(),
+    };
+    save_now_playing(&state.db, &record)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(record))
+}
+
+async fn api_music_now_playing(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    let np = match load_now_playing(&state.db) {
+        Some(n) if is_actively_listening(&n) => Some(n),
+        existing => read_mac_apple_music().await.or(existing),
+    };
+    Json(serde_json::json!({
+        "now_playing": np,
+        "actively_listening": np.as_ref().is_some_and(is_actively_listening),
+    }))
+}
+
+async fn api_actuator_music(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<MusicTakeoverPayload>,
+) -> Json<crate::actuators::music::MusicTakeoverResult> {
+    let mode = payload.mode.as_deref().unwrap_or("queue_next");
+    let res = dispatch_music_takeover(
+        &state.settings,
+        &state.db,
+        &payload.query,
+        mode,
+        payload.note.as_deref(),
+        payload.require_active_listening,
+    )
+    .await;
+    Json(res)
+}
+
+async fn api_ios_music_poll(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let res = try_send_apns_silent_music_poll(&state.settings, &state.db).await;
+    Json(serde_json::json!({
+        "status": res.as_ref().map(|r| r.status.as_str()).unwrap_or("skipped"),
+        "detail": res.as_ref().map(|r| r.detail.as_str()).unwrap_or("No iPhone APNs device registered"),
     }))
 }
 
@@ -652,6 +734,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/ingest/ios", post(api_ingest_ios))
         .route("/api/ios/device-token", post(api_register_ios_device_token))
         .route("/api/ios/push-status", get(api_ios_push_status))
+        .route("/api/ios/music-state", post(api_ios_music_state))
+        .route("/api/ios/music-poll", post(api_ios_music_poll))
+        .route("/api/music/now-playing", get(api_music_now_playing))
+        .route("/api/actuators/music", post(api_actuator_music))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

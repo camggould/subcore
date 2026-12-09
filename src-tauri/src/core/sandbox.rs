@@ -244,7 +244,7 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
     )
     .await;
 
-    timeout(
+    let started = timeout(
         Duration::from_secs(8),
         Command::new("docker")
             .args([
@@ -275,7 +275,66 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
     .ok()
     .and_then(|r| r.ok())
     .map(|o| o.status.success())
-    .unwrap_or(false)
+    .unwrap_or(false);
+
+    if started {
+        install_repo_scoped_deploy_key(abs_dir).await;
+    }
+    started
+}
+
+/// Copies ONLY the dedicated repo-scoped SSH deploy key (`./data/sandbox-ssh/id_ed25519`, if present)
+/// into the container at `/home/sandbox/.ssh/id_ed25519` (mode 600). Host `~/.ssh` and `gh` tokens
+/// are NEVER exposed to the sandbox.
+async fn install_repo_scoped_deploy_key(abs_sandbox_dir: &Path) {
+    let Some(data_dir) = abs_sandbox_dir.parent() else {
+        return;
+    };
+    let key_path = data_dir.join("sandbox-ssh").join("id_ed25519");
+    if !key_path.exists() {
+        return;
+    }
+    let _ = timeout(
+        Duration::from_secs(4),
+        Command::new("docker")
+            .args([
+                "cp",
+                &key_path.to_string_lossy(),
+                &format!("{PERSISTENT_CONTAINER_NAME}:/home/sandbox/.ssh/id_ed25519"),
+            ])
+            .output(),
+    )
+    .await;
+    let _ = timeout(
+        Duration::from_secs(4),
+        Command::new("docker")
+            .args([
+                "exec",
+                "-u",
+                "0",
+                PERSISTENT_CONTAINER_NAME,
+                "sh",
+                "-lc",
+                "chown 1000:1000 /home/sandbox/.ssh/id_ed25519 && chmod 600 /home/sandbox/.ssh/id_ed25519",
+            ])
+            .output(),
+    )
+    .await;
+    let _ = timeout(
+        Duration::from_secs(4),
+        Command::new("docker")
+            .args([
+                "exec",
+                PERSISTENT_CONTAINER_NAME,
+                "git",
+                "config",
+                "--global",
+                "core.sshCommand",
+                "ssh -i /home/sandbox/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new",
+            ])
+            .output(),
+    )
+    .await;
 }
 
 /// Execute an arbitrary shell command inside Subcore's persistent hardware/OS-isolated playground.

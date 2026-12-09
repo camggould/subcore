@@ -17,6 +17,9 @@ use tauri::{Emitter, State};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::actuators::music::{
+    dispatch_music_takeover, is_actively_listening, load_now_playing, read_mac_apple_music,
+};
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
@@ -73,6 +76,76 @@ fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
     if let Ok(json) = serde_json::to_string(id) {
         let _ = db.set_kv(AGENT_IDENTITY_KV_KEY, &json);
     }
+}
+
+async fn extract_and_apply_music_tags(
+    reply: &str,
+    settings: &Settings,
+    db: &EpisodicDb,
+    require_active_listening: bool,
+) -> String {
+    let mut current = reply.to_string();
+    let mut notes: Vec<String> = Vec::new();
+
+    for (open_prefix, close_tag, mode) in [
+        ("<music_queue", "</music_queue>", "queue_next"),
+        ("<music_play", "</music_play>", "play_now"),
+    ] {
+        for _ in 0..2 {
+            let Some(start) = current.find(open_prefix) else {
+                break;
+            };
+            let Some(rel_gt) = current[start..].find('>') else {
+                break;
+            };
+            let body_start = start + rel_gt + 1;
+            let Some(rel_end) = current[body_start..].find(close_tag) else {
+                break;
+            };
+            let body_end = body_start + rel_end;
+            let header = current[start..body_start].to_string();
+            let query = current[body_start..body_end].trim().to_string();
+
+            let note = header.find("note=\"").and_then(|i| {
+                let rest = &header[i + 6..];
+                rest.find('"').map(|j| rest[..j].trim().to_string())
+            });
+
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[body_end + close_tag.len()..].trim_start()
+            )
+            .trim()
+            .to_string();
+
+            if !query.is_empty() {
+                let res = dispatch_music_takeover(
+                    settings,
+                    db,
+                    &query,
+                    mode,
+                    note.as_deref(),
+                    require_active_listening,
+                )
+                .await;
+                if let Some(t) = res.track {
+                    let verb = if mode == "play_now" { "Swapped to" } else { "Queued next" };
+                    notes.push(format!("*{verb}: **{}** — {} ({})*", t.title, t.artist, res.status));
+                } else if res.status == "skipped" {
+                    notes.push(format!("*Aux skipped: {}*", res.detail));
+                }
+            }
+        }
+    }
+
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
+    }
+    current
 }
 
 fn extract_and_apply_ping_later(reply: &str, db: &EpisodicDb) -> String {
@@ -1431,6 +1504,10 @@ impl AppState {
             &self.settings.sandbox_dir,
         );
         let identity = load_agent_identity(&self.db);
+        let now_playing = match load_now_playing(&self.db) {
+            Some(np) if is_actively_listening(&np) => Some(np),
+            existing => read_mac_apple_music().await.or(existing),
+        };
         Ok(LiveSnapshot {
             state,
             policy,
@@ -1448,6 +1525,7 @@ impl AppState {
             social_rhythm,
             curiosity,
             identity,
+            now_playing,
         })
     }
 
@@ -1838,6 +1916,44 @@ impl AppState {
             ));
         }
 
+        // Inject live Apple Music Now Playing state (iPhone or Mac) so the agent can talk about or swap tracks
+        let live_music = match load_now_playing(&self.db) {
+            Some(np) if is_actively_listening(&np) => Some(np),
+            existing => read_mac_apple_music().await.or(existing),
+        };
+        if let Some(np) = live_music {
+            let track_desc = match (np.title.as_deref(), np.artist.as_deref()) {
+                (Some(t), Some(a)) => format!("\"{t}\" by {a}"),
+                (Some(t), None) => format!("\"{t}\""),
+                _ => "(no track metadata)".to_string(),
+            };
+            let active = is_actively_listening(&np);
+            let mode_str = np.aux_mode.as_deref().unwrap_or("queue_next");
+            prompt.push_str(&format!(
+                "\n\n=== APPLE MUSIC (NOW PLAYING) ===\nStatus: {} ({}) | Track: {} | iPhone Aux Toggle: {}",
+                if active { "ACTIVELY PLAYING" } else { "PAUSED / NOT PLAYING" },
+                if np.source.is_empty() { "ios" } else { np.source.as_str() },
+                track_desc,
+                mode_str,
+            ));
+        }
+
+        // Inject repo-scoped GitHub / Vercel deploy repo when bound inside the sandbox
+        if let Some(repo) = self.settings.sandbox_github_repo.as_deref() {
+            let url_bit = self
+                .settings
+                .sandbox_deploy_url
+                .as_deref()
+                .map(|u| format!(" | Live Vercel URL: {u}"))
+                .unwrap_or_default();
+            prompt.push_str(&format!(
+                "\n\n=== LIVE WEB DEPLOY REPO (SANDBOX-SCOPED) ===\n\
+                 GitHub Repo: `{repo}` (cloned at `/workspace/site` inside `subcore-playground`, wired to Vercel auto-deploy){url_bit}\n\
+                 - Your sandbox has a dedicated write deploy key strictly restricted to ONLY this one repo.\n\
+                 - Use `<sandbox_exec>cd /workspace/site && git add -A && git commit -m \"...\" && git push origin main</sandbox_exec>` anytime you want to publish a new build or experiment to the live web."
+            ));
+        }
+
         // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts
         let notebook_text = CuriosityEngine::read_inner_notebook(&self.settings.inner_notebook_path);
         let notebook_tail: Vec<&str> = notebook_text
@@ -1952,8 +2068,15 @@ impl AppState {
             extract_and_apply_private_notes(&after_identity, &self.settings.inner_notebook_path);
         let after_sandbox =
             extract_and_apply_sandbox_tags(&after_private, &self.settings.sandbox_dir).await;
+        let after_music = extract_and_apply_music_tags(
+            &after_sandbox,
+            &self.settings,
+            &self.db,
+            false,
+        )
+        .await;
         let reply_text =
-            extract_and_apply_totem_actions(&after_sandbox, &self.settings, &self.db).await;
+            extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
 
         let bubbles = {
             let parsed = StyleLearner::split_chat_bubbles(&reply_text);

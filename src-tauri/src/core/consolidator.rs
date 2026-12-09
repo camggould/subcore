@@ -222,6 +222,8 @@ mod tests {
             totem_url: None,
             totem_token: None,
             totem_arrival_scene: None,
+            sandbox_github_repo: None,
+            sandbox_deploy_url: None,
         };
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);

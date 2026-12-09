@@ -464,6 +464,24 @@ impl Default for AgentIdentity {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NowPlayingState {
+    pub is_playing: bool,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    /// "ios" or "mac"
+    #[serde(default)]
+    pub source: String,
+    /// "off" | "ask" | "queue_next" | "direct_hijack"
+    #[serde(default)]
+    pub aux_mode: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
     pub policy: ModulationPolicy,
@@ -482,4 +500,6 @@ pub struct LiveSnapshot {
     pub curiosity: CuriositySnapshot,
     #[serde(default)]
     pub identity: AgentIdentity,
+    #[serde(default)]
+    pub now_playing: Option<NowPlayingState>,
 }

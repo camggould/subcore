@@ -137,6 +137,8 @@ async fn post_apns_once(
     device_token: &str,
     jwt: &str,
     bundle_id: &str,
+    push_type: &str,
+    priority: &str,
     payload: &serde_json::Value,
 ) -> Result<(u16, String), String> {
     let url = format!("{}/3/device/{device_token}", apns_host(environment));
@@ -144,8 +146,8 @@ async fn post_apns_once(
         .post(&url)
         .header("authorization", format!("bearer {jwt}"))
         .header("apns-topic", bundle_id)
-        .header("apns-push-type", "alert")
-        .header("apns-priority", "10")
+        .header("apns-push-type", push_type)
+        .header("apns-priority", priority)
         .json(payload)
         .send()
         .await
@@ -156,27 +158,15 @@ async fn post_apns_once(
     Ok((status, body))
 }
 
-/// Sends a native iOS push notification directly via Apple Push Notification service (APNs).
-/// Returns `None` if APNs is not configured or no iOS device has registered a token yet,
-/// allowing callers to gracefully fall back to `ntfy` if desired.
-pub async fn try_send_apns_push(
+/// Low-level APNs sender for custom payloads (alert pushes, interactive music hijack pushes,
+/// or silent `content-available: 1` background polls).
+pub async fn try_send_apns_custom_payload(
     settings: &Settings,
     db: &EpisodicDb,
-    title: &str,
-    body: &str,
-) -> Option<PushDeliveryResult> {
-    try_send_apns_push_with_kind(settings, db, title, body, None).await
-}
-
-/// Sends a native iOS APNs notification with an optional `subcore_kind` tag in `userInfo`
-/// (e.g. `"chat_reply"` so the iOS app suppresses foreground banners while still notifying
-/// when backgrounded or locked).
-pub async fn try_send_apns_push_with_kind(
-    settings: &Settings,
-    db: &EpisodicDb,
-    title: &str,
-    body: &str,
-    kind: Option<&str>,
+    push_type: &str,
+    priority: &str,
+    payload: serde_json::Value,
+    summary_label: &str,
 ) -> Option<PushDeliveryResult> {
     if !is_apns_configured(settings) {
         return None;
@@ -190,7 +180,10 @@ pub async fn try_send_apns_push_with_kind(
     if settings.mock_hardware {
         return Some(PushDeliveryResult {
             status: "simulated".to_string(),
-            detail: format!("Simulated native iOS APNs push to {} device(s): {title}", devices.len()),
+            detail: format!(
+                "Simulated native iOS APNs ({push_type}) to {} device(s): {summary_label}",
+                devices.len()
+            ),
         });
     }
 
@@ -231,20 +224,6 @@ pub async fn try_send_apns_push_with_kind(
         }
     };
 
-    let mut payload = json!({
-        "aps": {
-            "alert": {
-                "title": title,
-                "body": body,
-            },
-            "sound": "default",
-            "interruption-level": "active",
-        }
-    });
-    if let Some(k) = kind {
-        payload["subcore_kind"] = json!(k);
-    }
-
     let mut delivered = 0usize;
     let mut last_error: Option<String> = None;
     let mut mutated_devices = false;
@@ -257,6 +236,8 @@ pub async fn try_send_apns_push_with_kind(
             &device.device_token,
             &jwt,
             &settings.apns_bundle_id,
+            push_type,
+            priority,
             &payload,
         )
         .await
@@ -265,7 +246,6 @@ pub async fn try_send_apns_push_with_kind(
                 delivered += 1;
             }
             Ok((400, ref text)) if text.contains("BadDeviceToken") => {
-                // Retry automatically against the opposite APNs environment (sandbox <-> production).
                 let alt_env = opposite_env(&device.environment);
                 match post_apns_once(
                     &client,
@@ -273,6 +253,8 @@ pub async fn try_send_apns_push_with_kind(
                     &device.device_token,
                     &jwt,
                     &settings.apns_bundle_id,
+                    push_type,
+                    priority,
                     &payload,
                 )
                 .await
@@ -320,7 +302,7 @@ pub async fn try_send_apns_push_with_kind(
     if delivered > 0 {
         Some(PushDeliveryResult {
             status: "executed".to_string(),
-            detail: format!("Delivered native iOS APNs push to {delivered} device(s): {title}"),
+            detail: format!("Delivered native iOS APNs ({push_type}) to {delivered} device(s): {summary_label}"),
         })
     } else {
         Some(PushDeliveryResult {
@@ -328,6 +310,108 @@ pub async fn try_send_apns_push_with_kind(
             detail: last_error.unwrap_or_else(|| "APNs delivery failed".to_string()),
         })
     }
+}
+
+/// Sends a silent background APNs wakeup asking the iPhone to report its live Apple Music track.
+pub async fn try_send_apns_silent_music_poll(
+    settings: &Settings,
+    db: &EpisodicDb,
+) -> Option<PushDeliveryResult> {
+    let payload = json!({
+        "aps": {
+            "content-available": 1
+        },
+        "subcore_kind": "music_poll"
+    });
+    try_send_apns_custom_payload(settings, db, "background", "5", payload, "music_poll").await
+}
+
+/// Sends an interactive + background-capable Apple Music takeover push to the iPhone.
+#[allow(clippy::too_many_arguments)]
+pub async fn try_send_apns_music_hijack(
+    settings: &Settings,
+    db: &EpisodicDb,
+    agent_name: &str,
+    track_id: &str,
+    track_title: &str,
+    track_artist: &str,
+    requested_mode: &str,
+    note: Option<&str>,
+) -> Option<PushDeliveryResult> {
+    let title = format!("{agent_name} · Aux");
+    let verb = if requested_mode == "play_now" {
+        "Swapping to"
+    } else {
+        "Up next:"
+    };
+    let body = match note.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => format!("{verb} \"{track_title}\" by {track_artist} — {n}"),
+        None => format!("{verb} \"{track_title}\" by {track_artist}"),
+    };
+    let payload = json!({
+        "aps": {
+            "alert": {
+                "title": title,
+                "body": body,
+            },
+            "sound": "default",
+            "category": "SUBCORE_MUSIC_HIJACK",
+            "content-available": 1,
+            "interruption-level": "active",
+        },
+        "subcore_kind": "music_hijack",
+        "track_id": track_id,
+        "track_title": track_title,
+        "track_artist": track_artist,
+        "requested_mode": requested_mode,
+    });
+    try_send_apns_custom_payload(
+        settings,
+        db,
+        "alert",
+        "10",
+        payload,
+        &format!("{track_title} — {track_artist}"),
+    )
+    .await
+}
+
+/// Sends a native iOS push notification directly via Apple Push Notification service (APNs).
+/// Returns `None` if APNs is not configured or no iOS device has registered a token yet,
+/// allowing callers to gracefully fall back to `ntfy` if desired.
+pub async fn try_send_apns_push(
+    settings: &Settings,
+    db: &EpisodicDb,
+    title: &str,
+    body: &str,
+) -> Option<PushDeliveryResult> {
+    try_send_apns_push_with_kind(settings, db, title, body, None).await
+}
+
+/// Sends a native iOS APNs notification with an optional `subcore_kind` tag in `userInfo`
+/// (e.g. `"chat_reply"` so the iOS app suppresses foreground banners while still notifying
+/// when backgrounded or locked).
+pub async fn try_send_apns_push_with_kind(
+    settings: &Settings,
+    db: &EpisodicDb,
+    title: &str,
+    body: &str,
+    kind: Option<&str>,
+) -> Option<PushDeliveryResult> {
+    let mut payload = json!({
+        "aps": {
+            "alert": {
+                "title": title,
+                "body": body,
+            },
+            "sound": "default",
+            "interruption-level": "active",
+        }
+    });
+    if let Some(k) = kind {
+        payload["subcore_kind"] = json!(k);
+    }
+    try_send_apns_custom_payload(settings, db, "alert", "10", payload, title).await
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 pub mod focus_shortcut;
+pub mod music;
 pub mod push_apns;
 pub mod push_ntfy;
 pub mod totem;

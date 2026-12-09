@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var hub: HubClient
     @ObservedObject private var pushManager = PushNotificationManager.shared
+    @ObservedObject private var music = MusicController.shared
     @State private var newLabel = ""
     @State private var newTime = "20:30"
     @State private var newPrompt = ""
@@ -187,6 +188,50 @@ struct SettingsView: View {
                         ),
                         supportsOpacity: false
                     )
+                }
+
+                Section {
+                    Picker("Aux Access", selection: $music.auxMode) {
+                        ForEach(AuxAccessMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
+                    HStack {
+                        Text("Now Playing")
+                        Spacer()
+                        if music.isPlaying, let title = music.currentTitle {
+                            Text(music.currentArtist.map { "\(title) · \($0)" } ?? title)
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                                .lineLimit(1)
+                        } else {
+                            Text(music.authorizationStatus == .authorized ? "Not playing" : "Permission needed")
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                    }
+
+                    if let note = music.lastActionNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+
+                    if music.authorizationStatus != .authorized {
+                        Button("Allow Apple Music Access") {
+                            music.requestPermission()
+                        }
+                    } else {
+                        Button("Sync Now Playing") {
+                            Task { await music.syncNowPlayingToHub() }
+                        }
+                        .disabled(!hub.isConnected)
+                    }
+                } header: {
+                    Text("Apple Music Aux")
+                } footer: {
+                    Text(music.auxMode.description + " Takeovers only run while Apple Music is actively playing.")
                 }
 
                 Section("Native iOS Notifications") {
