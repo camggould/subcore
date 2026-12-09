@@ -172,7 +172,7 @@ impl Settings {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&v| v >= 30)
-            .unwrap_or(180);
+            .unwrap_or(300);
         let creative_max_steps = env::var("CREATIVE_MAX_STEPS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())

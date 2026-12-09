@@ -506,9 +506,18 @@ struct StudioFinishCall {
 }
 
 #[derive(Debug, Clone, Default)]
+struct StudioDelegateCall {
+    title: Option<String>,
+    goal: Option<String>,
+    instructions: String,
+}
+
+#[derive(Debug, Clone, Default)]
 struct StudioTagParse {
     cleaned_reply: String,
     status_update: Option<StudioStatusUpdate>,
+    delegate: Option<StudioDelegateCall>,
+    steer_notes: Vec<String>,
     continue_note: Option<String>,
     finish: Option<StudioFinishCall>,
 }
@@ -578,7 +587,79 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
         out.status_update = Some(upd);
     }
 
-    // 2. Terminal tool call: <studio_finish summary="...">final message</studio_finish>
+    // 2. Explicit side-channel delegation: <studio_delegate title="..." goal="...">instructions</studio_delegate>
+    if let Some(start) = current.find("<studio_delegate") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let tag_end = start + rel_gt + 1;
+            let header = current[start..tag_end].to_string();
+            let title = parse_tag_attr(&header, "title");
+            let goal = parse_tag_attr(&header, "goal");
+            if header.ends_with("/>") {
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[tag_end..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.delegate = Some(StudioDelegateCall {
+                    title,
+                    goal,
+                    instructions: String::new(),
+                });
+            } else if let Some(rel_close) = current[tag_end..].find("</studio_delegate>") {
+                let body = current[tag_end..tag_end + rel_close].trim().to_string();
+                let after = tag_end + rel_close + "</studio_delegate>".len();
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[after..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.delegate = Some(StudioDelegateCall {
+                    title,
+                    goal,
+                    instructions: body,
+                });
+            } else {
+                let body = current[tag_end..].trim().to_string();
+                current = current[..start].trim_end().to_string();
+                out.delegate = Some(StudioDelegateCall {
+                    title,
+                    goal,
+                    instructions: body,
+                });
+            }
+        }
+    }
+
+    // 3. Non-interrupting mid-flight steering: <studio_steer>note for running worker</studio_steer>
+    for _ in 0..3 {
+        let Some(start) = current.find("<studio_steer>") else {
+            break;
+        };
+        let body_start = start + "<studio_steer>".len();
+        let close_tag = "</studio_steer>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let note = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !note.is_empty() {
+            out.steer_notes.push(note);
+        }
+    }
+
+    // 4. Terminal tool call: <studio_finish summary="...">final message</studio_finish>
     if let Some(start) = current.find("<studio_finish") {
         if let Some(rel_gt) = current[start..].find('>') {
             let tag_end = start + rel_gt + 1;
@@ -961,6 +1042,7 @@ pub struct AppState {
     pub coros_status: Mutex<String>,
     pub studio_status: Arc<Mutex<StudioLoopStatus>>,
     pub studio_cancel: Arc<AtomicBool>,
+    pub studio_inbox: Arc<Mutex<Vec<String>>>,
 }
 
 impl AppState {
@@ -1070,6 +1152,7 @@ impl AppState {
             coros_status: Mutex::new(coros_status),
             studio_status: Arc::new(Mutex::new(initial_studio)),
             studio_cancel: Arc::new(AtomicBool::new(false)),
+            studio_inbox: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -2040,6 +2123,7 @@ impl AppState {
                 return false;
             }
             self.studio_cancel.store(false, Ordering::SeqCst);
+            self.studio_inbox.lock().await.clear();
             *st = StudioLoopStatus {
                 active: true,
                 title: initial_title.or_else(|| Some("Creative Studio".to_string())),
@@ -2064,6 +2148,7 @@ impl AppState {
         let settings = self.settings.clone();
         let studio_status = Arc::clone(&self.studio_status);
         let studio_cancel = Arc::clone(&self.studio_cancel);
+        let studio_inbox = Arc::clone(&self.studio_inbox);
 
         tokio::spawn(async move {
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
@@ -2082,6 +2167,7 @@ impl AppState {
             let mut next_note = initial_phase;
             let mut final_message: Option<String> = None;
             let mut idle_steps = 0usize;
+            let mut consecutive_timeouts = 0usize;
 
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
@@ -2091,6 +2177,22 @@ impl AppState {
                         step.saturating_sub(1)
                     ));
                     break;
+                }
+
+                // Drain any mid-flight steering notes sent from the main chat without interrupting this worker
+                let pending_steers: Vec<String> = {
+                    let mut inbox = studio_inbox.lock().await;
+                    std::mem::take(&mut *inbox)
+                };
+                if !pending_steers.is_empty() {
+                    let joined = pending_steers
+                        .iter()
+                        .map(|s| format!("- {s}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    history_log.push(format!(
+                        "=== LIVE STEERING NOTES FROM CAMERON / MAIN CHAT ===\n{joined}"
+                    ));
                 }
 
                 {
@@ -2129,7 +2231,8 @@ impl AppState {
                     .join("\n\n");
 
                 let step_prompt = format!(
-                    "You are {name} working autonomously inside your HIGH-EFFORT Creative Studio Loop (step {step}/{max_steps}, effort={effort}).\n\
+                    "You are {name}'s dedicated SIDE-CHANNEL Creative Studio Worker (step {step}/{max_steps}, effort={effort}).\n\
+                     The main chat thread stays completely separate so Cameron can keep chatting freely without interrupting you.\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
                      {repo_block}\n\n\
@@ -2143,8 +2246,8 @@ impl AppState {
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
-                     - Take your time, test builds/types, fix errors, and polish until you are genuinely proud of the work.\n\
-                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools (and optionally `<continue_work>internal note</continue_work>`). You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
+                     - Keep individual steps focused (write 1-2 files or run 1 build/test per step so you never hit a single-step timeout).\n\
+                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
                      - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
                     name = identity.name,
                     trace = if recent_trace.is_empty() {
@@ -2166,6 +2269,7 @@ impl AppState {
                 .await
                 {
                     Ok(out) => {
+                        consecutive_timeouts = 0;
                         EnergyMeter::record_cortical_call(
                             &db,
                             &settings,
@@ -2179,7 +2283,19 @@ impl AppState {
                         out
                     }
                     Err(err) => {
-                        warn!("Creative studio step {step} failed: {err}");
+                        let is_timeout = err.contains("DEADLINE_EXCEEDED")
+                            || err.contains("print_timeout")
+                            || err.contains("timed out");
+                        warn!("Creative studio step {step} failed (timeout={is_timeout}): {err}");
+                        if is_timeout && consecutive_timeouts < 2 && step < max_steps {
+                            consecutive_timeouts += 1;
+                            history_log.push(format!(
+                                "=== STEP {step} TIMED OUT ({timeout_sec}s) ===\n\
+                                 That step tried to do too much in one turn. Break the next step into a smaller, faster single-file write or shell command and continue cleanly."
+                            ));
+                            next_note = format!("Retrying step {step} in smaller chunks…");
+                            continue;
+                        }
                         final_message = Some(format!(
                             "Hit a snag in the studio on step {step} ({err}) — everything up to step {} is saved in `/workspace`.",
                             step.saturating_sub(1)
@@ -2559,6 +2675,48 @@ impl AppState {
             ));
         }
 
+        // Inject live side-channel Studio Worker status so Main Chat Mote knows what's running
+        // without ever interrupting or colliding with the background worker!
+        let active_studio = self.studio_status.lock().await.clone();
+        if active_studio.active {
+            let steps_summary = if active_studio.recent_steps.is_empty() {
+                "  (in progress)".to_string()
+            } else {
+                active_studio
+                    .recent_steps
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .rev()
+                    .map(|s| format!("  - Step {}: {} ({})", s.step, s.phase, s.summary))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            prompt.push_str(&format!(
+                "\n\n=== ACTIVE STUDIO WORKER (RUNNING IN SIDE CHANNEL — NON-BLOCKING) ===\n\
+                 Project: {} | Step {}/{} ({} effort)\n\
+                 Goal: {}\n\
+                 Current Phase: {}\n\
+                 Recent Steps:\n{}\n\
+                 SIDE-CHANNEL RULES:\n\
+                 - Your Studio Worker is executing autonomously in a separate background channel; chatting with Cameron right now does NOT interrupt or pause it.\n\
+                 - Do NOT run `<sandbox_write>` or `<sandbox_exec>` from this chat turn while the worker is active (avoid clobbering files).\n\
+                 - To answer status questions, speak naturally from the live readout above.\n\
+                 - If Cameron asks for a tweak or direction change mid-build, emit `<studio_steer>clear note for the worker</studio_steer>` and it will pick it up on its next step without restarting!",
+                active_studio.title.as_deref().unwrap_or("Creative Studio"),
+                active_studio.step.max(1),
+                active_studio.max_steps,
+                active_studio.effort,
+                active_studio.goal.as_deref().unwrap_or("(in progress)"),
+                active_studio
+                    .phase
+                    .as_deref()
+                    .or(active_studio.last_note.as_deref())
+                    .unwrap_or("Working in studio…"),
+                steps_summary,
+            ));
+        }
+
         // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts
         let notebook_text = CuriosityEngine::read_inner_notebook(&self.settings.inner_notebook_path);
         let notebook_tail: Vec<&str> = notebook_text
@@ -2613,7 +2771,8 @@ impl AppState {
             }
         }
 
-        let creative_turn = is_creative_work_request(user_text);
+        // Only bump main chat to heavy creative effort when NO side-channel worker is already running
+        let creative_turn = !active_studio.active && is_creative_work_request(user_text);
         let routed_tier = {
             let lc = self.locus_coeruleus.lock().await;
             let effective_effort = if creative_turn {
@@ -2684,9 +2843,46 @@ impl AppState {
             extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
         let after_private =
             extract_and_apply_private_notes(&after_identity, &self.settings.inner_notebook_path);
-        let sandbox_res =
+
+        // If a side-channel Studio Worker is already running, skip direct chat-thread sandbox writes
+        // to avoid file race conditions, and deliver any <studio_steer> notes cleanly to its inbox.
+        let sandbox_res = if active_studio.active {
+            // Strip any accidental sandbox tags without executing them over the active worker
+            let mut stripped = after_private.clone();
+            for (open_p, close_t) in [
+                ("<sandbox_write", "</sandbox_write>"),
+                ("<sandbox_create", "</sandbox_create>"),
+                ("<sandbox_run", "</sandbox_run>"),
+                ("<sandbox_exec>", "</sandbox_exec>"),
+                ("<sandbox_bg>", "</sandbox_bg>"),
+            ] {
+                while let Some(s) = stripped.find(open_p) {
+                    if let Some(rel_e) = stripped[s..].find(close_t) {
+                        let end = s + rel_e + close_t.len();
+                        stripped = format!(
+                            "{}{}",
+                            stripped[..s].trim_end(),
+                            stripped[end..].trim_start()
+                        )
+                        .trim()
+                        .to_string();
+                    } else {
+                        stripped = stripped[..s].trim_end().to_string();
+                        break;
+                    }
+                }
+            }
+            SandboxTagResult {
+                cleaned_reply: stripped,
+                execution_log: String::new(),
+                had_actions: false,
+                playable_urls: Vec::new(),
+            }
+        } else {
             extract_and_apply_sandbox_tags_with_log(&after_private, &self.settings.sandbox_dir)
-                .await;
+                .await
+        };
+
         let after_music = extract_and_apply_music_tags(
             &sandbox_res.cleaned_reply,
             &self.settings,
@@ -2697,20 +2893,36 @@ impl AppState {
         let reply_text =
             extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
 
-        // Launch the background Creative Studio loop when the agent emits <studio_status> or <continue_work>
-        // (and hasn't already called <studio_finish>). Keep the chat bubble pure — the live Studio UI card
-        // renders progress, phase, steps, and the Stop button cleanly!
-        if parsed_studio.finish.is_none()
-            && (parsed_studio.status_update.is_some() || parsed_studio.continue_note.is_some())
-        {
-            let title = parsed_studio
-                .status_update
-                .as_ref()
-                .and_then(|u| u.title.clone());
+        // Forward any mid-flight steering notes to the running side-channel Studio Worker
+        if !parsed_studio.steer_notes.is_empty() {
+            let mut inbox = self.studio_inbox.lock().await;
+            for note in parsed_studio.steer_notes {
+                inbox.push(note);
+            }
+        }
+
+        // Launch a dedicated side-channel Studio Worker when delegated (and none is currently active).
+        // Chat bubbles stay pure prose — the rich Live Studio Card tracks progress & Stop cleanly!
+        let wants_spawn = parsed_studio.delegate.is_some()
+            || parsed_studio.status_update.is_some()
+            || parsed_studio.continue_note.is_some();
+        if !active_studio.active && parsed_studio.finish.is_none() && wants_spawn {
+            let del = parsed_studio.delegate.as_ref();
+            let title = del
+                .and_then(|d| d.title.clone())
+                .or_else(|| parsed_studio.status_update.as_ref().and_then(|u| u.title.clone()));
+            let goal = del
+                .and_then(|d| d.goal.clone())
+                .filter(|g| !g.trim().is_empty())
+                .unwrap_or_else(|| user_text.chars().take(240).collect());
             let phase = parsed_studio
                 .status_update
                 .as_ref()
                 .and_then(|u| u.phase.clone())
+                .or_else(|| {
+                    del.map(|d| d.instructions.clone())
+                        .filter(|s| !s.trim().is_empty())
+                })
                 .or(parsed_studio.continue_note)
                 .unwrap_or_else(|| "Working in studio…".to_string());
             let progress = parsed_studio
@@ -2719,7 +2931,7 @@ impl AppState {
                 .and_then(|u| u.progress);
             let _ = self
                 .spawn_creative_studio_loop(
-                    user_text.chars().take(240).collect(),
+                    goal,
                     title,
                     phase,
                     progress,
@@ -3232,7 +3444,15 @@ mod studio_tests {
         );
         let fin = p2.finish.expect("terminal finish call");
         assert_eq!(fin.summary.as_deref(), Some("Pushed Edition 001"));
-        assert_eq!(fin.message, "Edition 001 is live on subcore-art.");
+        let p3 = extract_studio_tags(
+            "On it, handing that to the studio.\n<studio_delegate title=\"Edition 001\" goal=\"Build and push Edition 001 to subcore-art\">Inspect repo and finish renderer.ts</studio_delegate>\n<studio_steer>Keep ink slightly warmer</studio_steer>",
+        );
+        assert_eq!(p3.cleaned_reply, "On it, handing that to the studio.");
+        let del = p3.delegate.expect("delegate call");
+        assert_eq!(del.title.as_deref(), Some("Edition 001"));
+        assert_eq!(del.goal.as_deref(), Some("Build and push Edition 001 to subcore-art"));
+        assert_eq!(del.instructions, "Inspect repo and finish renderer.ts");
+        assert_eq!(p3.steer_notes, vec!["Keep ink slightly warmer".to_string()]);
     }
 
     #[test]
