@@ -20,6 +20,8 @@ pub struct VoiceTurnRequest {
     #[serde(default)]
     pub speaker_name_hint: Option<String>,
     #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
     pub skip_tts: bool,
 }
 
@@ -83,23 +85,145 @@ pub fn insula_speech_rate_wpm(insula: &InsulaSnapshot) -> u32 {
     (base + excitement * 24.0).round().clamp(162.0, 212.0) as u32
 }
 
-/// Synthesize speech 100% locally on macOS (`say` -> `afconvert` -> M4A/AAC base64, zero cloud cost).
-/// Uses a clean native macOS voice (env `SUBCORE_LOCAL_VOICE` overrides, default `Samantha`).
+/// Compute Kokoro-82M neural speech speed multiplier (`0.94..1.12`) modulated by Insula.
+pub fn insula_kokoro_speed(insula: &InsulaSnapshot) -> f64 {
+    let excitement = (insula.creative_itch * 0.5 + insula.curiosity_debt * 0.5
+        - insula.social_saturation * 0.35)
+        .clamp(-0.5, 0.8);
+    ((1.02 + excitement * 0.12) * 100.0).round() / 100.0
+}
+
+/// Try local **Kokoro-82M** neural TTS first (warm daemon on `127.0.0.1:8089`, or one-shot
+/// `./data/tts-venv/bin/python scripts/kokoro_tts.py`), converting the 24kHz WAV to compact
+/// AAC M4A for Safari/iOS. Falls back to macOS `say` only if Kokoro isn't installed.
 pub async fn synthesize_local_speech_m4a(
     text: &str,
     insula: &InsulaSnapshot,
+    requested_voice: Option<&str>,
 ) -> Result<(String, String, String, u32), String> {
     let spoken = clean_for_speech(text);
     if spoken.is_empty() {
         return Err("Empty speech text".to_string());
     }
 
+    let rate = insula_speech_rate_wpm(insula);
+    let kokoro_voice = requested_voice
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            std::env::var("SUBCORE_KOKORO_VOICE")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "am_michael".to_string());
+    let kokoro_speed = insula_kokoro_speed(insula);
+
+    // 1. Try warm local Kokoro-82M HTTP daemon (127.0.0.1:8089, ~150-350ms latency, 0 cloud cost)
+    let kokoro_url = std::env::var("SUBCORE_KOKORO_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8089/synthesize".to_string());
+
+    let wav_bytes_opt: Option<Vec<u8>> = if let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+    {
+        match client
+            .post(&kokoro_url)
+            .json(&serde_json::json!({
+                "text": spoken,
+                "voice": kokoro_voice,
+                "speed": kokoro_speed,
+            }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp.bytes().await.ok().map(|b| b.to_vec()),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    // 2. Fallback: one-shot local Kokoro-82M CLI if venv + weights exist locally
+    let wav_bytes_opt = match wav_bytes_opt {
+        Some(b) if b.len() > 100 => Some(b),
+        _ => {
+            let py = std::path::Path::new("./data/tts-venv/bin/python");
+            let script = std::path::Path::new("./scripts/kokoro_tts.py");
+            let model = std::path::Path::new("./data/tts-models/kokoro-v1.0.onnx");
+            if py.is_file() && script.is_file() && model.is_file() {
+                let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                let wav_tmp = std::env::temp_dir().join(format!("subcore_kokoro_{stamp}.wav"));
+                let out = Command::new(py)
+                    .arg(script)
+                    .arg("--text")
+                    .arg(&spoken)
+                    .arg("--voice")
+                    .arg(&kokoro_voice)
+                    .arg("--speed")
+                    .arg(format!("{kokoro_speed:.2}"))
+                    .arg("--out")
+                    .arg(&wav_tmp)
+                    .output()
+                    .await;
+                if matches!(out, Ok(ref o) if o.status.success()) {
+                    let bytes = tokio::fs::read(&wav_tmp).await.ok();
+                    let _ = tokio::fs::remove_file(&wav_tmp).await;
+                    bytes.filter(|b| b.len() > 100)
+                } else {
+                    let _ = tokio::fs::remove_file(&wav_tmp).await;
+                    None
+                }
+            } else {
+                None
+            }
+        }
+    };
+
+    if let Some(wav_bytes) = wav_bytes_opt {
+        // Convert 24kHz WAV -> compact AAC M4A for fast iPhone / Safari streaming
+        let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let wav_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.wav"));
+        let m4a_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.m4a"));
+        if tokio::fs::write(&wav_path, &wav_bytes).await.is_ok() {
+            let conv = Command::new("/usr/bin/afconvert")
+                .args(["-f", "m4af", "-d", "aac"])
+                .arg(&wav_path)
+                .arg(&m4a_path)
+                .output()
+                .await;
+            let _ = tokio::fs::remove_file(&wav_path).await;
+            if matches!(conv, Ok(ref o) if o.status.success()) {
+                if let Ok(m4a_bytes) = tokio::fs::read(&m4a_path).await {
+                    let _ = tokio::fs::remove_file(&m4a_path).await;
+                    return Ok((
+                        B64.encode(m4a_bytes),
+                        "audio/mp4".to_string(),
+                        format!("kokoro:{kokoro_voice}"),
+                        rate,
+                    ));
+                }
+            }
+            let _ = tokio::fs::remove_file(&m4a_path).await;
+        }
+        // If afconvert ever failed, serve WAV directly
+        return Ok((
+            B64.encode(wav_bytes),
+            "audio/wav".to_string(),
+            format!("kokoro:{kokoro_voice}"),
+            rate,
+        ));
+    }
+
+    // 3. Last-resort fallback: macOS `say` -> `afconvert` M4A
     let voice = std::env::var("SUBCORE_LOCAL_VOICE")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Samantha".to_string());
-    let rate = insula_speech_rate_wpm(insula);
 
     let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let aiff_path = std::env::temp_dir().join(format!("subcore_tts_{stamp}.aiff"));
@@ -119,7 +243,6 @@ pub async fn synthesize_local_speech_m4a(
 
     if !say_out.status.success() {
         let _ = tokio::fs::remove_file(&aiff_path).await;
-        // Fallback without -v in case configured voice isn't installed
         let fallback_out = Command::new("/usr/bin/say")
             .arg("-r")
             .arg(rate.to_string())
@@ -139,7 +262,6 @@ pub async fn synthesize_local_speech_m4a(
         }
     }
 
-    // Convert AIFF -> compact AAC M4A (plays natively in Safari, Chrome, and iOS AVAudioPlayer)
     let conv_out = Command::new("/usr/bin/afconvert")
         .arg("-f")
         .arg("m4af")

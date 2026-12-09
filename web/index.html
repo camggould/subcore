@@ -750,6 +750,15 @@
           <button id="btnVoiceReplay" type="button" class="hidden px-2.5 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-[12px] font-medium cursor-pointer shrink-0">
             ▶ Play
           </button>
+          <select id="voiceModelSelect" aria-label="Kokoro voice" class="bg-[#1b1c26] border border-white/[0.08] rounded-full px-2 py-1 text-[11px] text-[#d4d4dc] cursor-pointer shrink-0">
+            <option value="am_michael">Michael</option>
+            <option value="am_fenrir">Fenrir</option>
+            <option value="bm_fable">Fable</option>
+            <option value="bm_george">George</option>
+            <option value="af_heart">Heart</option>
+            <option value="af_bella">Bella</option>
+            <option value="bf_emma">Emma</option>
+          </select>
           <div class="min-w-0 flex-1">
             <div id="voiceStatusLine" class="text-[12px] text-[#e4e4e7] truncate">100% Local Voice ready — tap Speak to talk</div>
             <div id="voiceSpeakerLine" class="text-[10.5px] text-[#8a8a94] truncate">Acoustic voiceprint + local Mac Hub voice</div>
@@ -2813,6 +2822,8 @@
       }
       if (statusEl) statusEl.textContent = `Heard: "${cleanTx}" — thinking…`;
       try {
+        const voiceSel = document.getElementById("voiceModelSelect");
+        const selectedVoice = voiceSel ? voiceSel.value : "am_michael";
         const r = await fetch("/api/voice/turn", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2820,6 +2831,7 @@
             transcript: cleanTx,
             pcm16_base64: pcmB64,
             sample_rate: 16000,
+            voice: selectedVoice,
           }),
         });
         if (!r.ok) throw new Error(await r.text());

@@ -3636,7 +3636,7 @@ impl AppState {
                 crate::core::voice::insula_speech_rate_wpm(&insula_snap),
             )
         } else {
-            match synthesize_local_speech_m4a(&reply_text, &insula_snap).await {
+            match synthesize_local_speech_m4a(&reply_text, &insula_snap, req.voice.as_deref()).await {
                 Ok((b64, mime, voice, rate)) => (Some(b64), Some(mime), voice, rate),
                 Err(err) => {
                     warn!("Local TTS failed (returning text only): {err}");
