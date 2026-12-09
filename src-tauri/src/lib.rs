@@ -27,6 +27,7 @@ use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
+use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::energy::EnergyMeter;
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
@@ -37,6 +38,7 @@ use crate::core::sandbox::{
     capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
     write_sandbox_file,
 };
+use crate::core::self_model::HarnessSelfModel;
 use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
@@ -45,15 +47,17 @@ use crate::cortex::agy::{
     generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
 };
 use crate::cortex::apple_fm::generate_with_apple_fm;
-use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_policy};
+use crate::cortex::modulation::{
+    build_modulated_prompt_with_self_model, compute_modulation_policy,
+};
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, CompiledSkill,
     CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload,
-    LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, ScheduledCheckin,
-    SocialRhythmSnapshot, StateVector, StudioLoopStatus, StudioStepLog, TelemetryTick,
-    ThalamusSnapshot,
+    LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, NowPlayingState,
+    ScheduledCheckin, SocialRhythmSnapshot, StateVector, StudioLoopStatus, StudioStepLog,
+    TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -1841,19 +1845,19 @@ impl AppState {
             let history_str = if recent_msgs.is_empty() {
                 "(none)".to_string()
             } else {
-                recent_msgs
-                    .iter()
-                    .map(|m| {
-                        let who = if m.role == "user" { "User" } else { "Subcore" };
-                        format!("{who}: {}", m.content)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                TemporalCortex::format_conversation_with_time(
+                    &recent_msgs,
+                    Utc::now(),
+                    Local::now(),
+                    "You",
+                )
             };
             let persona_str = crate::core::memory::read_persona_memory(&self.settings.persona_memory_path);
+            let wake_self_model = self.build_self_model(None, None).await;
+            let wake_compact = wake_self_model.to_compact_prompt_block();
 
             let prompt = format!(
-                "You are Subcore—a warm, genuine, emotionally alive close friend (not a clinical wellness bot).\n\
+                "{wake_compact}\n\n\
                  Active Vibe: {} ({})\n\
                  Current State: {}\n\
                  Do not use tools or inspect files.\n\
@@ -2106,6 +2110,18 @@ impl AppState {
         };
         self.foraging_in_progress.store(false, Ordering::SeqCst);
         result
+    }
+
+    /// Build the live proprioceptive HarnessSelfModel reflecting all currently wired
+    /// organs, senses, actuators, playlist, sandbox, deploy repo, and boundaries.
+    pub async fn build_self_model(
+        &self,
+        live_music: Option<&NowPlayingState>,
+        totem: Option<&TotemHubSnapshot>,
+    ) -> HarnessSelfModel {
+        let identity = load_agent_identity(&self.db);
+        let studio = self.studio_status.lock().await.clone();
+        HarnessSelfModel::build(&self.settings, &self.db, identity, &studio, live_music, totem)
     }
 
     /// Online LVQ Vibe correction: teaches the VibeLearner what `target_vibe` feels like
@@ -2425,21 +2441,10 @@ impl AppState {
                 }
 
                 let identity = load_agent_identity(&db);
-                let repo_block = settings
-                    .sandbox_github_repo
-                    .as_deref()
-                    .map(|r| {
-                        let url_part = settings
-                            .sandbox_deploy_url
-                            .as_deref()
-                            .map(|u| format!(" (live Vercel URL: {u})"))
-                            .unwrap_or_default();
-                        format!(
-                            "LIVE WEB DEPLOY REPO: `{r}` cloned at `/workspace/site`{url_part}. \
-                             Commit & `git push origin main` via `<sandbox_exec>` whenever your build is ready to deploy."
-                        )
-                    })
-                    .unwrap_or_default();
+                let studio_snap = studio_status.lock().await.clone();
+                let studio_self_model =
+                    HarnessSelfModel::build(&settings, &db, identity.clone(), &studio_snap, None, None);
+                let studio_self_block = studio_self_model.to_studio_prompt_block();
 
                 let recent_trace = history_log
                     .iter()
@@ -2490,11 +2495,11 @@ impl AppState {
                 };
 
                 let step_prompt = format!(
-                    "You are {name}'s dedicated SIDE-CHANNEL Creative Studio Worker (step {step}/{max_steps}, effort={effort}).\n\
-                     The main chat thread stays completely separate so Cameron can keep chatting freely without interrupting you.\n\
+                    "{studio_self_block}\n\n\
+                     STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {repo_block}{git_block}{vision_block}{anti_spin_nudge}\n\
+                     {git_block}{vision_block}{anti_spin_nudge}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to Cameron (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -2510,7 +2515,6 @@ impl AppState {
                      - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
                      - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
                      - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
-                    name = identity.name,
                     trace = if recent_trace.is_empty() {
                         "(first studio step — inspect `/workspace` or start building)".to_string()
                     } else {
@@ -2844,6 +2848,28 @@ impl AppState {
             };
             let identity = load_agent_identity(&db);
             let playlist = load_playlist_snapshot(&db);
+            let compact_self = HarnessSelfModel::build(
+                &settings,
+                &db,
+                identity.clone(),
+                &StudioLoopStatus {
+                    active: false,
+                    title: None,
+                    phase: None,
+                    progress: None,
+                    goal: None,
+                    step: 0,
+                    max_steps: settings.creative_max_steps,
+                    effort: settings.creative_effort.clone(),
+                    last_note: None,
+                    started_at: None,
+                    recent_steps: Vec::new(),
+                    artifacts: Vec::new(),
+                },
+                None,
+                None,
+            )
+            .to_compact_prompt_block();
             let recent_pl = playlist
                 .tracks
                 .iter()
@@ -2853,7 +2879,8 @@ impl AppState {
                 .join("\n");
 
             let react_prompt = format!(
-                "You are {name}. A new song just came on Cameron's Apple Music RIGHT NOW:\n\
+                "{compact_self}\n\n\
+                 LIVE SENSORY SIGNAL — A new song just came on Cameron's Apple Music RIGHT NOW:\n\
                  Track: \"{title_owned}\" by {artist_owned}{album_bit}\n\
                  Cameron's live vibe: {policy_mode} | iPhone Aux toggle: {aux_mode} | Interruptions allowed right now: {bg_go}\n\
                  Your playlist ({pl_name}, {pl_count} tracks):\n{pl_list}\n\n\
@@ -2863,7 +2890,6 @@ impl AppState {
                  3. HIJACK / QUEUE THE AUX (only if Aux toggle != off AND you know a killer track that fits or playfully swerves off \"{title_owned}\"): emit `<music_play note=\"short cheeky note\">Artist - Song</music_play>` (if Aux toggle is `direct_hijack`) or `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>`.\n\
                  4. QUIETLY EDIT YOUR PLAYLIST: `<playlist_add note=\"why it hits\">Artist - Song</playlist_add>`.\n\
                  Zero corporate filler, zero sycophancy. Be a friend with real music taste.",
-                name = identity.name,
                 album_bit = album_owned
                     .as_deref()
                     .map(|a| format!(" (album: {a})"))
@@ -3070,7 +3096,27 @@ impl AppState {
             mem_start.elapsed().as_micros() as u64,
         );
 
-        let mut prompt = build_modulated_prompt(
+        // Build live HarnessSelfModel (proprioceptive source of truth for identity, senses,
+        // actuators, sandbox, Studio, playlist, and real boundaries).
+        let live_music = match load_now_playing(&self.db) {
+            Some(np) if is_actively_listening(&np) => Some(np),
+            existing => read_mac_apple_music().await.or(existing),
+        };
+        let totem_for_model = if !self.settings.mock_hardware {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(650),
+                read_totem_snapshot(&self.settings),
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let self_model = self
+            .build_self_model(live_music.as_ref(), totem_for_model.as_ref())
+            .await;
+
+        let mut prompt = build_modulated_prompt_with_self_model(
             user_text,
             &state,
             &policy,
@@ -3084,85 +3130,27 @@ impl AppState {
             &recent_events,
             &recent_messages,
             self.settings.mock_hardware,
+            Some(&self_model.prompt_block),
         );
 
-        let identity = load_agent_identity(&self.db);
-        if identity.name != "Subcore" || identity.tagline.is_some() || identity.avatar_url.is_some()
-        {
-            prompt.push_str(&format!(
-                "\n\n=== YOUR CHOSEN IDENTITY ===\nName: {}{}{}",
-                identity.name,
-                identity
-                    .tagline
-                    .as_deref()
-                    .map(|t| format!("\nTagline: {t}"))
-                    .unwrap_or_default(),
-                identity
-                    .avatar_url
-                    .as_deref()
-                    .map(|a| format!("\nAvatar PFP: {a}"))
-                    .unwrap_or_default(),
-            ));
-        }
-
-        // Inject live Apple Music Now Playing state (iPhone or Mac) so the agent can talk about or swap tracks
-        let live_music = match load_now_playing(&self.db) {
-            Some(np) if is_actively_listening(&np) => Some(np),
-            existing => read_mac_apple_music().await.or(existing),
-        };
-        if let Some(np) = live_music {
-            let track_desc = match (np.title.as_deref(), np.artist.as_deref()) {
-                (Some(t), Some(a)) => format!("\"{t}\" by {a}"),
-                (Some(t), None) => format!("\"{t}\""),
-                _ => "(no track metadata)".to_string(),
-            };
-            let active = is_actively_listening(&np);
-            let mode_str = np.aux_mode.as_deref().unwrap_or("queue_next");
-            prompt.push_str(&format!(
-                "\n\n=== APPLE MUSIC (NOW PLAYING) ===\nStatus: {} ({}) | Track: {} | iPhone Aux Toggle: {}",
-                if active { "ACTIVELY PLAYING" } else { "PAUSED / NOT PLAYING" },
-                if np.source.is_empty() { "ios" } else { np.source.as_str() },
-                track_desc,
-                mode_str,
-            ));
-        }
-
-        // Inject Mote's own curated playlist glimpse so it remembers what's already in rotation
+        // Inject Mote's own curated playlist tracklist glimpse so it remembers what's already in rotation
         let pl_snap = load_playlist_snapshot(&self.db);
-        let pl_preview = if pl_snap.tracks.is_empty() {
-            "  (empty — add tracks anytime with <playlist_add note=\"...\">Artist - Song</playlist_add>)".to_string()
-        } else {
-            pl_snap
+        if !pl_snap.tracks.is_empty() {
+            let pl_preview = pl_snap
                 .tracks
                 .iter()
-                .take(8)
+                .take(10)
                 .map(|t| match t.note.as_deref() {
                     Some(n) => format!("  - \"{}\" — {} ({n})", t.title, t.artist),
                     None => format!("  - \"{}\" — {}", t.title, t.artist),
                 })
                 .collect::<Vec<_>>()
-                .join("\n")
-        };
-        prompt.push_str(&format!(
-            "\n\n=== YOUR PLAYLIST: \"{}\" ({} tracks, synced to Cameron's Apple Music) ===\n{}",
-            pl_snap.name,
-            pl_snap.tracks.len(),
-            pl_preview
-        ));
-
-        // Inject repo-scoped GitHub / Vercel deploy repo when bound inside the sandbox
-        if let Some(repo) = self.settings.sandbox_github_repo.as_deref() {
-            let url_bit = self
-                .settings
-                .sandbox_deploy_url
-                .as_deref()
-                .map(|u| format!(" | Live Vercel URL: {u}"))
-                .unwrap_or_default();
+                .join("\n");
             prompt.push_str(&format!(
-                "\n\n=== LIVE WEB DEPLOY REPO (SANDBOX-SCOPED) ===\n\
-                 GitHub Repo: `{repo}` (cloned at `/workspace/site` inside `subcore-playground`, wired to Vercel auto-deploy){url_bit}\n\
-                 - Your sandbox has a dedicated write deploy key strictly restricted to ONLY this one repo.\n\
-                 - Use `<sandbox_exec>cd /workspace/site && git add -A && git commit -m \"...\" && git push origin main</sandbox_exec>` anytime you want to publish a new build or experiment to the live web."
+                "\n\n=== YOUR PLAYLIST TRACKS: \"{}\" ({} total) ===\n{}",
+                pl_snap.name,
+                pl_snap.tracks.len(),
+                pl_preview
             ));
         }
 

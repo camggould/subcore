@@ -6,6 +6,7 @@ struct ChatView: View {
 
     @State private var draft = ""
     @State private var activeSandbox: SandboxTarget?
+    @State private var timestampReveal: CGFloat = 0
     @FocusState private var composerFocused: Bool
 
     private var activeMode: String {
@@ -167,7 +168,7 @@ struct ChatView: View {
     private var chatStream: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(agentName)
                             .font(.title3.weight(.semibold))
@@ -198,15 +199,28 @@ struct ChatView: View {
 
                     let messages = hub.snapshot?.chatHistory ?? []
                     ForEach(Array(messages.enumerated()), id: \.element.stableId) { idx, msg in
-                        let prevRole = idx > 0 ? messages[idx - 1].role : nil
-                        let nextRole = idx + 1 < messages.count ? messages[idx + 1].role : nil
-                        let isFirstInGroup = prevRole != msg.role
-                        let isLastInGroup = nextRole != msg.role
-                        messageRow(
-                            msg,
-                            showSenderLabel: isFirstInGroup,
-                            showAvatar: isLastInGroup
-                        )
+                        let prevMsg = idx > 0 ? messages[idx - 1] : nil
+                        let nextMsg = idx + 1 < messages.count ? messages[idx + 1] : nil
+                        let msgDate = ChatTimeFormatter.parse(msg.timestamp)
+                        let prevDate = prevMsg.flatMap { ChatTimeFormatter.parse($0.timestamp) }
+                        let nextDate = nextMsg.flatMap { ChatTimeFormatter.parse($0.timestamp) }
+                        let showDivider = ChatTimeFormatter.shouldShowDivider(previous: prevDate, current: msgDate)
+                        let nextShowsDivider = nextMsg != nil && ChatTimeFormatter.shouldShowDivider(previous: msgDate, current: nextDate)
+                        let isFirstInGroup = showDivider || prevMsg?.role != msg.role
+                        let isLastInGroup = nextShowsDivider || nextMsg?.role != msg.role
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            if showDivider, let msgDate {
+                                imessageTimeDivider(for: msgDate)
+                            }
+                            messageRow(
+                                msg,
+                                date: msgDate,
+                                showSenderLabel: isFirstInGroup,
+                                showAvatar: isLastInGroup
+                            )
+                        }
+                        .padding(.top, isFirstInGroup && idx > 0 ? 8 : 0)
                         .id(msg.stableId)
                     }
 
@@ -241,6 +255,24 @@ struct ChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > abs(dy) * 1.35 else { return }
+                        if dx < 0 {
+                            timestampReveal = min(58, max(0, -dx * 0.75))
+                        } else if timestampReveal > 0 {
+                            timestampReveal = max(0, timestampReveal - dx * 0.6)
+                        }
+                    }
+                    .onEnded { _ in
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            timestampReveal = 0
+                        }
+                    }
+            )
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await hub.refreshSnapshot()
@@ -259,7 +291,46 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
+    private func imessageTimeDivider(for date: Date) -> some View {
+        let parts = ChatTimeFormatter.dividerParts(for: date)
+        HStack(spacing: 4) {
+            Spacer()
+            Text(parts.lead)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(SubcoreTheme.faint)
+            Text(parts.tail)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(SubcoreTheme.faint)
+            Spacer()
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private func messageRow(_ msg: ChatMessage, date: Date?, showSenderLabel: Bool, showAvatar: Bool) -> some View {
+        let clockLabel = date.map { ChatTimeFormatter.shortClock(for: $0) }
+        let revealProgress = min(1.0, Double(timestampReveal / 48.0))
+
+        ZStack(alignment: .trailing) {
+            if let clockLabel, timestampReveal > 2 {
+                Text(clockLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .opacity(revealProgress)
+                    .frame(width: 54, alignment: .trailing)
+                    .offset(x: 54 - timestampReveal)
+            }
+
+            messageRowBody(msg, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
+                .offset(x: -timestampReveal)
+        }
+        .clipped()
+    }
+
+    @ViewBuilder
+    private func messageRowBody(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         if msg.role == "user" {
             HStack {
                 Spacer(minLength: 52)
@@ -501,5 +572,70 @@ struct ChatView: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         draft = ""
         Task { await hub.sendChatOrCommand(text) }
+    }
+}
+
+private enum ChatTimeFormatter {
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "h:mm a"
+        return f
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE"
+        return f
+    }()
+
+    private static let monthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        return f
+    }()
+
+    static func parse(_ raw: String) -> Date? {
+        isoFractional.date(from: raw) ?? isoPlain.date(from: raw)
+    }
+
+    static func shouldShowDivider(previous: Date?, current: Date?) -> Bool {
+        guard let current else { return false }
+        guard let previous else { return true }
+        if !Calendar.current.isDate(previous, inSameDayAs: current) {
+            return true
+        }
+        return abs(current.timeIntervalSince(previous)) >= 15 * 60
+    }
+
+    static func dividerParts(for date: Date) -> (lead: String, tail: String) {
+        let cal = Calendar.current
+        let clock = clockFormatter.string(from: date)
+        if cal.isDateInToday(date) {
+            return ("Today", clock)
+        }
+        if cal.isDateInYesterday(date) {
+            return ("Yesterday", clock)
+        }
+        if let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day,
+           days >= 2 && days < 7 {
+            return (weekdayFormatter.string(from: date), clock)
+        }
+        return (monthDayFormatter.string(from: date), "at \(clock)")
+    }
+
+    static func shortClock(for date: Date) -> String {
+        clockFormatter.string(from: date)
     }
 }

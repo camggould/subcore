@@ -1314,24 +1314,81 @@
       return row;
     }
 
-    function appendMessage(role, text, mode, proactive = false) {
+    let lastRenderedTimestampMs = null;
+
+    function formatShortClock(date) {
+      return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    function formatImessageDivider(date) {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfMsg = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      const diffDays = Math.round((startOfToday - startOfMsg) / 86400000);
+      const clock = formatShortClock(date);
+      if (diffDays === 0) return { lead: "Today", tail: clock };
+      if (diffDays === 1) return { lead: "Yesterday", tail: clock };
+      if (diffDays >= 2 && diffDays < 7) {
+        const wd = date.toLocaleDateString([], { weekday: "long" });
+        return { lead: wd, tail: clock };
+      }
+      const md = date.toLocaleDateString([], { month: "short", day: "numeric" });
+      return { lead: md, tail: `at ${clock}` };
+    }
+
+    function maybeInsertTimeDivider(date) {
+      const ms = date.getTime();
+      if (Number.isNaN(ms)) return;
+      let shouldShow = lastRenderedTimestampMs === null;
+      if (!shouldShow) {
+        const prev = new Date(lastRenderedTimestampMs);
+        const gapMs = Math.abs(ms - lastRenderedTimestampMs);
+        const diffDay = prev.toDateString() !== date.toDateString();
+        if (gapMs >= 15 * 60 * 1000 || diffDay) shouldShow = true;
+      }
+      if (shouldShow) {
+        const parts = formatImessageDivider(date);
+        const sep = document.createElement("div");
+        sep.className = "flex justify-center items-center gap-1 pt-3 pb-1 text-[11px] text-[#7a7a85] select-none";
+        sep.innerHTML = `<span class="font-semibold">${parts.lead}</span><span>${parts.tail}</span>`;
+        messagesEl.appendChild(sep);
+      }
+      lastRenderedTimestampMs = ms;
+    }
+
+    function appendMessage(role, text, mode, proactive = false, timestamp = null) {
+      const msgDate = timestamp ? new Date(timestamp) : new Date();
+      maybeInsertTimeDivider(msgDate);
+      const clockText = Number.isNaN(msgDate.getTime()) ? "" : formatShortClock(msgDate);
       const el = document.createElement("div");
       if (role === "user") {
-        el.className = "flex justify-end";
+        el.className = "group flex justify-end items-end gap-2";
+        if (clockText) {
+          const ts = document.createElement("span");
+          ts.className = "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums";
+          ts.textContent = clockText;
+          el.appendChild(ts);
+        }
         const bubble = document.createElement("div");
         bubble.className = "max-w-[78%] bg-[#22222a] border border-white/[0.08] text-[#f0f0f2] text-[14px] leading-relaxed px-4 py-2.5 rounded-2xl";
         bubble.textContent = text;
         el.appendChild(bubble);
       } else {
-        el.className = "flex items-end gap-2.5";
+        el.className = "group flex items-end gap-2.5";
         el.appendChild(createAvatarNode("w-7 h-7"));
 
         const col = document.createElement("div");
         col.className = "flex-1 min-w-0 space-y-1";
 
         const meta = document.createElement("div");
-        meta.className = "text-[11px] font-medium text-[#9a9aa3] pl-1";
+        meta.className = "flex items-center gap-2 text-[11px] font-medium text-[#9a9aa3] pl-1";
         meta.textContent = proactive ? `${currentAgentName} · Check-in` : currentAgentName;
+        if (clockText) {
+          const ts = document.createElement("span");
+          ts.className = "text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums";
+          ts.textContent = clockText;
+          meta.appendChild(ts);
+        }
         col.appendChild(meta);
 
         const bubble = document.createElement("div");
@@ -1734,7 +1791,7 @@
       if (!isAnimatingBurst && msgs.length > lastRenderedMsgCount) {
         const newMsgs = msgs.slice(lastRenderedMsgCount);
         for (const m of newMsgs) {
-          appendMessage(m.role, m.content, m.mode, m.proactive);
+          appendMessage(m.role, m.content, m.mode, m.proactive, m.timestamp);
           if (m.proactive) speak(m.content);
         }
         lastRenderedMsgCount = msgs.length;

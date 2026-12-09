@@ -1,4 +1,5 @@
 pub mod basal_ganglia;
+pub mod chronos;
 pub mod consolidator;
 pub mod curiosity;
 pub mod energy;
@@ -7,6 +8,7 @@ pub mod memory;
 pub mod plasticity;
 pub mod predictive;
 pub mod sandbox;
+pub mod self_model;
 pub mod social_rhythm;
 pub mod style_learner;
 pub mod thalamus;

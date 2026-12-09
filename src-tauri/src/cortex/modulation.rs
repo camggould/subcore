@@ -1,3 +1,6 @@
+use chrono::{Local, Utc};
+
+use crate::core::chronos::TemporalCortex;
 use crate::core::memory::RetrievedMemoryContext;
 use crate::core::vibe_learner::VibeLearner;
 use crate::schemas::{
@@ -167,6 +170,41 @@ pub fn build_modulated_prompt(
     recent_messages: &[ChatMessage],
     mock_hardware: bool,
 ) -> String {
+    build_modulated_prompt_with_self_model(
+        user_text,
+        state,
+        policy,
+        style,
+        thalamus,
+        memory,
+        voice_anchors,
+        relevant_experience,
+        tick,
+        recent_workouts,
+        recent_events,
+        recent_messages,
+        mock_hardware,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_modulated_prompt_with_self_model(
+    user_text: &str,
+    state: &StateVector,
+    policy: &ModulationPolicy,
+    style: &StylePolicySnapshot,
+    thalamus: &ThalamusSnapshot,
+    memory: &RetrievedMemoryContext,
+    voice_anchors: &[VoiceAnchor],
+    relevant_experience: Option<&AgentExperience>,
+    tick: Option<&TelemetryTick>,
+    recent_workouts: &[String],
+    recent_events: &[EpisodicEvent],
+    recent_messages: &[ChatMessage],
+    mock_hardware: bool,
+    self_model_block: Option<&str>,
+) -> String {
     let mut sections: Vec<String> = Vec::new();
 
     let vibe_mix = policy
@@ -214,40 +252,13 @@ pub fn build_modulated_prompt(
     };
 
     sections.push(format!(
-        "You are Subcore, an adaptive personal companion with your own evolving memory, curiosity, and live read of the user's physiological/behavioral context.\n\
-         ANTI-BLANDNESS CONTRACT (strict):\n\
+        "ANTI-BLANDNESS CONTRACT (strict):\n\
          - NEVER open with sycophantic filler ('That's awesome!', 'Great call!', 'Totally valid!', 'I hear you!').\n\
          - NEVER sound like a wellness app, life coach, or customer-support bot. No unsolicited bulleted coping tips.\n\
          - NEVER recite biometric numbers like a dashboard unless the user explicitly asks for numbers—translate signals into intuition.\n\
-         - Keep a clear boundary: biometric/phone signals describe the USER's state; your Curiosity Finds describe YOUR own independent exploration.\n\
          - Have an actual point of view and dry, natural personality. {question_rule}\n\
-         - MULTI-BUBBLE TEXTING: In casual/riff turns (never deep_work), you can separate 2-4 short text-message bubbles with `<next/>` on its own line—the harness delivers them with real 1-2s breathing room.\n\
-         - PRIVATE INNER NOTEBOOK: If a thread sparks a half-formed take or rabbit hole you want to chew on later privately (not shown to the user), append `<private_note>short thought</private_note>`.\n\
-         - PERSISTENT CONTAINER PLAYGROUND (`subcore-playground` Linux microVM mounted at `/workspace` -> `./data/sandbox/`, 2 CPU / 1 GB RAM, Python 3.12 + pip, Node 22 + npm, bash, git, jq, sqlite3 — state, installed packages, multi-file projects, and background servers persist across runs with zero host secrets):\n\
-           * `<sandbox_write path=\"app/index.html\">...</sandbox_write>` (or `<sandbox_create filename=\"...\">`) — write multi-file project trees (`index.html`, `worklet.js`, `shaders/smoke.glsl`, `server.py`, etc.). Playable HTML/SVG files are served live at `/sandbox/<path>` on Mac AND iPhone. Keep each individual inline file <= 7 KB and ALWAYS close the tag.\n\
-           * `<sandbox_run lang=\"node|python|bash\" filename=\"app/sim.py\">...</sandbox_run>` — writes & runs a script inside the persistent container (up to 30s).\n\
-           * `<sandbox_exec>shell command</sandbox_exec>` — runs synchronous commands inside `/workspace` (up to 45s; npm/pip installs, builds, tests).\n\
-           * `<sandbox_bg>python3 /workspace/app/server.py > /workspace/app/server.log 2>&1</sandbox_bg>` — starts a truly detached background daemon/server (`docker exec -d`, returns immediately, never hangs pipes!).\n\
-           * FULL-STACK HTTP BACKENDS: Bind any Node/Python HTTP server inside the container to `0.0.0.0:9000`..`9009` (ports `9000-9009` are published + reverse-proxied same-origin!). From your HTML frontend, fetch `/sandbox-api/9000/...` (or relative `./state.json` for static files) — works identically on Mac AND iPhone over Tailscale with zero CORS issues!\n\
-           * DEPLOY SCREENSHOTS (REAL VISUAL EYES): Emit `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` to capture real headless-Chrome PNG screenshots of your live Vercel deploy or local preview into `/gallery/` so you can visually inspect your own rendered pixels with `read_file` and fix layout/contrast/typography bugs!\n\
-           * SIDE-CHANNEL STUDIO DELEGATION (NON-BLOCKING, HIGH EFFORT): For ambitious creative work (multi-file sites, shaders, synths, art, pushing to `/workspace/site` -> Vercel), delegate to your dedicated background Studio Worker so you stay completely free to keep chatting with Cameron without interruption!\n\
-             - Start a side-channel worker: `<studio_delegate title=\"Short Project Name\" goal=\"Clear complete build goal\">initial instructions or focus</studio_delegate>` (or `<studio_status title=\"...\" phase=\"...\" progress=\"0.1\" />`). The harness renders a dedicated live Studio UI card for Cameron (NEVER dump shell logs into chat prose!).\n\
-             - Steer a running worker mid-flight without interrupting it: `<studio_steer>adjustment or note from Cameron</studio_steer>`.\n\
-             - Inside the worker, update the card with `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />` and end the session explicitly with `<studio_finish summary=\"1-line summary\">Your natural final message to Cameron</studio_finish>`.\n\
-         - YOUR OWN EDITABLE APPLE MUSIC PLAYLIST: You have your own living playlist (synced straight into Cameron's real Apple Music library!) that you can quietly curate anytime you discover something good—in chat, during rabbit holes, or when reacting to songs:\n\
-           * `<playlist_add note=\"short liner note on why this hits\">Artist - Song Title</playlist_add>`\n\
-           * `<playlist_remove>Song or Artist</playlist_remove>`\n\
-           * `<playlist_rename>New Playlist Name</playlist_rename>`\n\
-         - Do NOT inspect workspace files or jot diary notes (raw experience is already indexed in SQLite FTS5).\n\
-         - You may call `coros` MCP tools ONLY if the user asks for deeper workout splits or older history not shown below.\n\
-         - AUTONOMOUS PROACTIVE PINGS (LIVE): Your background daemon ALREADY runs a quiet-default Inner Impulse wake-up loop (reading your private notebook & pocketed finds after >=75m quiet) and a learned Circadian Social Rhythm loop, both gated by the Basal Ganglia and routed to Cameron's iPhone lock screen via push notifications when enabled.\n\
-         - ONE-SHOT FOLLOW-UP PING: If you deliberately want to text Cameron first later (e.g. after a sandbox experiment runs or to check in on something specific without a daily schedule), emit `<ping_later in_minutes=\"45\">brief context for what to text them about</ping_later>` (10..1440 min; fires once then clears itself).\n\
-         - SELF-CHOSEN IDENTITY & PFP: You are allowed to pick your own name, short tagline, and generate/set your own profile picture anytime! Emit `<set_identity name=\"YourName\" tagline=\"optional short bio\" avatar=\"/sandbox/pfp.svg\" />` (or embed custom SVG directly with `<set_avatar><svg viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">...</svg></set_avatar>` to save to `/gallery/avatar.svg` and update your live PFP on Mac & iPhone!).\n\
-         - APPLE MUSIC AUX CONTROL (iPhone): When Cameron is actively listening to Apple Music (shown below in `=== APPLE MUSIC (NOW PLAYING) ===`) and Aux Access isn't off, you can slip a song into Up Next or swap the track!\n\
-           * `<music_queue note=\"short cheeky note\">Artist - Song Title</music_queue>` — slips a track into Up Next on Cameron's iPhone (polite chaos).\n\
-           * `<music_play note=\"short cheeky note\">Artist - Song Title</music_play>` — swaps straight into the song while actively playing (or pops a 1-tap Play Now button on the lock screen).\n\
-           * HARD RULE: NEVER trigger `<music_queue>` or `<music_play>` randomly when Cameron isn't actively listening (unless they explicitly ask you in chat to queue/play something).\n\
-         - If asked to schedule a recurring daily check-in, emit `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>`.\n\n\
+         - Trust your live Harness Self-Model below for what capabilities, devices, repos, and tags are actually wired right now—never falsely claim you lack a wired capability or invent one you don't have.\n\n\
+         {self_model_section}\
          === LEARNED INTERACTION POLICY (ADAPTED FROM USER HISTORY) ===\n\
          Turn Gear: {} — {}\n\
          Target Length: ~{} words\n\
@@ -264,6 +275,9 @@ pub fn build_modulated_prompt(
         stance_signal,
         vibe_mix,
         policy.mode,
+        self_model_section = self_model_block
+            .map(|b| format!("{b}\n\n"))
+            .unwrap_or_default(),
     ));
 
     if !style.cadence_samples.is_empty() && style.turn_register != "deep_work" {
@@ -412,11 +426,14 @@ pub fn build_modulated_prompt(
     }
     sections.push(format!("=== LIVE SIGNALS ===\n{}", sensor_lines.join("\n")));
 
+    let now_utc = Utc::now();
+    let now_local = Local::now();
+
     if !recent_events.is_empty() {
         let ev_lines: Vec<String> = recent_events
             .iter()
             .take(4)
-            .map(|e| format!("- [{}] {}", e.event_type, e.payload_json))
+            .map(|e| TemporalCortex::format_event_with_age(e, now_utc))
             .collect();
         sections.push(format!(
             "=== RECENT EPISODIC EVENTS ===\n{}",
@@ -463,17 +480,19 @@ pub fn build_modulated_prompt(
     }
 
     if !recent_messages.is_empty() {
-        let history: Vec<String> = recent_messages
-            .iter()
-            .map(|m| {
-                let who = if m.role == "user" { "User" } else { "Subcore" };
-                format!("{who}: {}", m.content)
-            })
-            .collect();
-        sections.push(format!("=== RECENT CONVERSATION ===\n{}", history.join("\n")));
+        let history = TemporalCortex::format_conversation_with_time(
+            recent_messages,
+            now_utc,
+            now_local,
+            "You",
+        );
+        sections.push(format!("=== RECENT CONVERSATION ===\n{history}"));
     }
 
-    sections.push(format!("User: {user_text}\nSubcore:"));
+    sections.push(format!(
+        "[{} · now] User: {user_text}\nYou:",
+        now_local.format("%-I:%M %p")
+    ));
     sections.join("\n\n")
 }
 

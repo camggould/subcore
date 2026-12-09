@@ -423,6 +423,32 @@ async fn api_playlist_mark_synced(
     Ok(Json(serde_json::json!({ "marked_synced": updated })))
 }
 
+async fn api_self_model(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::self_model::HarnessSelfModel> {
+    let live_music = match crate::actuators::music::load_now_playing(&state.db) {
+        Some(np) if crate::actuators::music::is_actively_listening(&np) => Some(np),
+        existing => crate::actuators::music::read_mac_apple_music()
+            .await
+            .or(existing),
+    };
+    let totem = if !state.settings.mock_hardware {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(650),
+            crate::actuators::totem::read_totem_snapshot(&state.settings),
+        )
+        .await
+        .ok()
+    } else {
+        None
+    };
+    Json(
+        state
+            .build_self_model(live_music.as_ref(), totem.as_ref())
+            .await,
+    )
+}
+
 async fn api_sandbox_screenshot(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ScreenshotPayload>,
@@ -816,6 +842,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/playlist/add", post(api_playlist_add))
         .route("/api/playlist/mark-synced", post(api_playlist_mark_synced))
         .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
+        .route("/api/self-model", get(api_self_model))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

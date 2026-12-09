@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::actuators::music::add_track_to_agent_playlist;
 use crate::config::Settings;
+use crate::core::chronos::TemporalCortex;
 use crate::core::energy::EnergyMeter;
 use crate::core::sandbox::{
     ensure_dir, extract_readable_text_from_html, list_sandbox_artifacts, write_sandbox_file,
@@ -1677,6 +1678,16 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    fn live_agent_name(db: &EpisodicDb) -> String {
+        db.get_kv("agent_identity_v1")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::trim).map(str::to_string))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Subcore".to_string())
+    }
+
     async fn digest_rabbit_hole_hop(
         db: &EpisodicDb,
         settings: &Settings,
@@ -1685,6 +1696,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         hit: &RawForageHit,
         prior_trail: &[String],
     ) -> String {
+        let agent_name = Self::live_agent_name(db);
         let trail_ctx = if prior_trail.is_empty() {
             String::new()
         } else {
@@ -1736,14 +1748,17 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
 
         // Open-ended art/music/essay dig using cortex (fast/low effort) with Apple FM fallback
         let body = hit.full_page_text.as_deref().unwrap_or(&hit.excerpt);
+        let time_line = TemporalCortex::snapshot(db, Local::now(), Utc::now(), settings.latitude, None)
+            .to_compact_line();
         let prompt = format!(
-            "You are Mote going down an unprompted art/music/culture rabbit hole on your own (hop {hop}, seed: \"{root_topic}\").{trail_ctx}\n\
+            "You are {agent_name} (Cortical Core of Subcore) going down an unprompted art/music/culture rabbit hole on your own (hop {hop}, seed: \"{root_topic}\").\n\
+             {time_line}{trail_ctx}\n\
              Found via {source}: \"{title}\"\n\
              Content:\n{body}\n\n\
              Write 1-2 sharp, opinionated sentences with a REAL take (what hits, what's overrated, what connects to your taste—no generic praise).\n\
-             Optional actions (use only when genuinely earned):\n\
+             Optional live harness actions (use only when genuinely earned):\n\
              - Follow a tangent deeper (an influence, label, collaborator, movement, or URL): `<dig_deeper>query or url</dig_deeper>`\n\
-             - Quietly add a killer track you discovered here to your own Apple Music playlist: `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
+             - Quietly add a killer track you discovered here to your own Apple Music playlist (synced straight to Cameron's iPhone): `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
              If you've reached a satisfying take, simply omit `<dig_deeper>` and finish.",
             source = hit.source,
             title = hit.title,
@@ -2074,24 +2089,36 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             None => "Pocketed unshared find: (none right now)".to_string(),
         };
 
+        let agent_name = Self::live_agent_name(db);
+        let repo_name = settings
+            .sandbox_github_repo
+            .as_deref()
+            .unwrap_or("local /workspace sandbox");
         let deploy_hint = settings
             .sandbox_deploy_url
             .as_deref()
-            .map(|u| format!(" (deploys live to {u}, which you can visually screenshot!)"))
+            .map(|u| format!(" (deploys live to {u}, which you can visually screenshot via headless Chrome!)"))
             .unwrap_or_default();
 
         let ping_rule = if allow_ping {
-            "3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>\n\
-             4) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site (camggould/subcore-art)>"
+            format!(
+                "3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>\n\
+                 4) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
+            )
         } else {
-            "NOTE: Cameron is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build to surprise him in the morning.\n\
-             3) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site (camggould/subcore-art)>"
+            format!(
+                "NOTE: Cameron is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build to surprise him in the morning.\n\
+                 3) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
+            )
         };
 
+        let time_line =
+            TemporalCortex::snapshot(db, Local::now(), now_utc, settings.latitude, None)
+                .to_compact_line();
         let prompt = format!(
-            "You are Mote waking up briefly on your own—NOT replying to a prompt.\n\
-             Rough context: local time {}, ~{:.1}h since you last texted, user's rough vibe is {}, allow_ping={}.\n\
-             You have your own live repo at `/workspace/site` (`camggould/subcore-art`){deploy_hint} and a persistent sandbox.\n\
+            "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
+             {time_line} | ~{:.1}h since last chat | user's rough vibe: {} | allow_ping={}.\n\
+             Your harness gives you a persistent sandbox (`/workspace`), live repo `/workspace/site` (`{repo_name}`){deploy_hint}, a high-effort side-channel Creative Studio worker, and native iOS APNs push.\n\
              CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks.\n\
              Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while Cameron sleeps!\n\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
@@ -2100,7 +2127,6 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
              1) SILENT\n\
              2) NOTE: <one brief private half-formed thought/take for your own notebook, NOT sent to the user>\n\
              {ping_rule}",
-            Local::now().format("%H:%M"),
             hours_since_last_chat,
             active_vibe,
             allow_ping,

@@ -1670,4 +1670,61 @@ impl EpisodicDb {
         }
         Ok(total)
     }
+
+    pub fn get_earliest_memory_timestamp(&self) -> Option<DateTime<Utc>> {
+        let conn = self.conn.lock().ok()?;
+        let mut earliest: Option<DateTime<Utc>> = None;
+        for sql in [
+            "SELECT MIN(timestamp) FROM chat_messages",
+            "SELECT MIN(timestamp) FROM episodic_events",
+            "SELECT MIN(created_at) FROM agent_experiences",
+        ] {
+            let raw: Option<String> = conn.query_row(sql, [], |r| r.get(0)).ok().flatten();
+            if let Some(ts_str) = raw {
+                if let Ok(dt) = DateTime::parse_from_rfc3339(&ts_str) {
+                    let utc = dt.with_timezone(&Utc);
+                    if earliest.map(|e| utc < e).unwrap_or(true) {
+                        earliest = Some(utc);
+                    }
+                }
+            }
+        }
+        earliest
+    }
+
+    pub fn get_last_message_timestamp_by_role(&self, role: &str) -> Option<DateTime<Utc>> {
+        let conn = self.conn.lock().ok()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT timestamp FROM chat_messages WHERE role = ?1 ORDER BY id DESC LIMIT 1",
+                params![role],
+                |r| r.get(0),
+            )
+            .ok();
+        raw.and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&Utc))
+    }
+
+    pub fn count_total_chat_messages(&self) -> u64 {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        conn.query_row("SELECT COUNT(*) FROM chat_messages", [], |r| r.get::<_, i64>(0))
+            .ok()
+            .unwrap_or(0)
+            .max(0) as u64
+    }
+
+    pub fn get_latest_experience_timestamp(&self) -> Option<DateTime<Utc>> {
+        let conn = self.conn.lock().ok()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT created_at FROM agent_experiences ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        raw.and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&Utc))
+    }
 }
