@@ -1026,7 +1026,7 @@ impl AppState {
                         if let Some(exp_id) = used_experience_id {
                             let _ = self.db.mark_experience_shared(exp_id);
                         }
-                        if self.settings.ntfy_topic_url.is_some() {
+                        if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
                             let agent_name = load_agent_identity(&self.db).name;
                             let _ = MotorCortex::execute(
                                 ActuatorRequest::PushNotify {
@@ -1340,7 +1340,7 @@ impl AppState {
                             let _ = self.db.set_kv(SOCIAL_RHYTHM_KV_KEY, &json);
                         }
                     }
-                    if self.settings.ntfy_topic_url.is_some() {
+                    if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
                         let agent_name = load_agent_identity(&self.db).name;
                         let _ = MotorCortex::execute(
                             ActuatorRequest::PushNotify {

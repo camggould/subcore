@@ -103,6 +103,7 @@ final class HubClient: ObservableObject {
         await refreshSnapshot()
         if isConnected {
             flashStatus("Connected to Mac Hub")
+            await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
             await refreshCheckins()
             await refreshActuators()
             await refreshTotem()
@@ -311,14 +312,39 @@ final class HubClient: ObservableObject {
         }
     }
 
+    func registerApnsDeviceToken(_ token: String, environment: String, deviceName: String) async -> Bool {
+        do {
+            var req = URLRequest(url: try endpoint("/api/ios/device-token"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tok.isEmpty {
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+            req.httpBody = try JSONEncoder().encode([
+                "device_token": token,
+                "environment": environment,
+                "device_name": deviceName,
+            ])
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func sendTestPush() async {
         do {
+            let agentName = snapshot?.identity?.name ?? "Subcore"
             var req = URLRequest(url: try endpoint("/api/actuators/push"))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONEncoder().encode([
-                "title": "Subcore iOS Connected",
-                "body": "Your Mac Hub can reach your iPhone proactively.",
+                "title": agentName,
+                "body": "Native iOS push is wired up — I can ping you directly now.",
             ])
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

@@ -1,4 +1,5 @@
 pub mod focus_shortcut;
+pub mod push_apns;
 pub mod push_ntfy;
 pub mod totem;
 
@@ -7,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::actuators::focus_shortcut::trigger_focus_shortcut;
-use crate::actuators::push_ntfy::send_ntfy_push;
+use crate::actuators::push_apns::try_send_apns_push;
+use crate::actuators::push_ntfy::{send_ntfy_push, PushDeliveryResult};
 use crate::actuators::totem::{execute_totem_action, is_sensitive_totem_action};
 use crate::config::Settings;
 use crate::db::EpisodicDb;
@@ -88,6 +90,29 @@ impl ActuatorRequest {
             ActuatorRequest::StagedProposal { .. } => TrustTier::Tier2FinancialCommit,
         }
     }
+}
+
+/// Returns true if either native iOS APNs (with at least one registered device) or `ntfy` is configured.
+pub fn has_iphone_push_channel(settings: &Settings, db: &EpisodicDb) -> bool {
+    let apns_ready = crate::actuators::push_apns::is_apns_configured(settings)
+        && !crate::actuators::push_apns::load_apns_devices(db).is_empty();
+    apns_ready || settings.ntfy_topic_url.is_some()
+}
+
+/// Primary iPhone push router: delivers via native iOS APNs when configured and a device token
+/// is registered, falling back to `ntfy` otherwise.
+pub async fn deliver_iphone_push(
+    settings: &Settings,
+    db: &EpisodicDb,
+    title: &str,
+    body: &str,
+    priority: u8,
+    tags: &[String],
+) -> PushDeliveryResult {
+    if let Some(apns_res) = try_send_apns_push(settings, db, title, body).await {
+        return apns_res;
+    }
+    send_ntfy_push(settings, title, body, priority, tags).await
 }
 
 /// Motor Cortex dispatcher: enforces Trust Tier guardrails, executes Tier 0/1 actuators,
@@ -171,7 +196,7 @@ impl MotorCortex {
                 tags,
                 reason,
             } => {
-                let res = send_ntfy_push(settings, &title, &body, priority, &tags).await;
+                let res = deliver_iphone_push(settings, db, &title, &body, priority, &tags).await;
                 ActuatorActionLog {
                     id: None,
                     timestamp: now,
@@ -242,8 +267,9 @@ impl MotorCortex {
                     .map(|c| format!(" (~${c:.2})"))
                     .unwrap_or_default();
                 let push_body = format!("{summary}{cost_label} — open Subcore to approve or skip.");
-                let _ = send_ntfy_push(
+                let _ = deliver_iphone_push(
                     settings,
+                    db,
                     &format!("Subcore Proposal: {title}"),
                     &push_body,
                     3,

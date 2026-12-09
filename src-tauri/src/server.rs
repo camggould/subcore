@@ -11,6 +11,9 @@ use serde::Deserialize;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+use crate::actuators::push_apns::{
+    is_apns_configured, load_apns_devices, register_apns_device,
+};
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::core::sandbox::{
@@ -50,6 +53,13 @@ struct PushPayload {
     title: Option<String>,
     body: Option<String>,
     priority: Option<u8>,
+}
+
+#[derive(Deserialize)]
+struct DeviceTokenPayload {
+    device_token: String,
+    environment: Option<String>,
+    device_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -231,6 +241,48 @@ async fn api_ingest_ios(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_register_ios_device_token(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<DeviceTokenPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let devices = register_apns_device(
+        &state.db,
+        &payload.device_token,
+        payload.environment.as_deref(),
+        payload.device_name.as_deref(),
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({
+        "registered": true,
+        "apns_configured": is_apns_configured(&state.settings),
+        "device_count": devices.len(),
+        "environment": devices.first().map(|d| d.environment.as_str()).unwrap_or("sandbox"),
+    })))
+}
+
+async fn api_ios_push_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    let devices = load_apns_devices(&state.db);
+    let apns_configured = is_apns_configured(&state.settings);
+    let mode = if apns_configured && !devices.is_empty() {
+        "apns"
+    } else if state.settings.ntfy_topic_url.is_some() {
+        "ntfy"
+    } else {
+        "unconfigured"
+    };
+    Json(serde_json::json!({
+        "mode": mode,
+        "apns_configured": apns_configured,
+        "registered_devices": devices.len(),
+        "environment": devices.first().map(|d| d.environment.as_str()),
+        "ntfy_fallback": state.settings.ntfy_topic_url.is_some(),
+    }))
 }
 
 async fn api_list_actuators(
@@ -553,6 +605,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         )
         .route("/api/checkins/{id}", delete(api_delete_checkin))
         .route("/api/ingest/ios", post(api_ingest_ios))
+        .route("/api/ios/device-token", post(api_register_ios_device_token))
+        .route("/api/ios/push-status", get(api_ios_push_status))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

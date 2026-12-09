@@ -25,6 +25,11 @@ pub struct Settings {
     pub ios_ingest_token: Option<String>,
     pub ntfy_topic_url: Option<String>,
     pub ntfy_token: Option<String>,
+    // Native Apple Push Notification service (APNs)
+    pub apns_key_path: Option<PathBuf>,
+    pub apns_key_id: Option<String>,
+    pub apns_team_id: Option<String>,
+    pub apns_bundle_id: String,
     pub focus_shortcut_on: String,
     pub focus_shortcut_off: String,
     pub home_arrival_wiz_brightness: i64,
@@ -121,6 +126,11 @@ impl Settings {
         let ios_ingest_token = non_empty_env("IOS_INGEST_TOKEN");
         let ntfy_topic_url = non_empty_env("NTFY_TOPIC_URL");
         let ntfy_token = non_empty_env("NTFY_TOKEN");
+        let apns_key_path = non_empty_env("APNS_KEY_PATH").map(PathBuf::from);
+        let apns_key_id = non_empty_env("APNS_KEY_ID");
+        let apns_team_id = non_empty_env("APNS_TEAM_ID");
+        let apns_bundle_id = non_empty_env("APNS_BUNDLE_ID")
+            .unwrap_or_else(|| "com.camggould.subcore".to_string());
         let focus_shortcut_on = non_empty_env("FOCUS_SHORTCUT_ON")
             .unwrap_or_else(|| "Subcore Evening DND".to_string());
         let focus_shortcut_off = non_empty_env("FOCUS_SHORTCUT_OFF")
@@ -171,6 +181,10 @@ impl Settings {
             ios_ingest_token,
             ntfy_topic_url,
             ntfy_token,
+            apns_key_path,
+            apns_key_id,
+            apns_team_id,
+            apns_bundle_id,
             focus_shortcut_on,
             focus_shortcut_off,
             home_arrival_wiz_brightness,

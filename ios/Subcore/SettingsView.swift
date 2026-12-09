@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var hub: HubClient
+    @ObservedObject private var pushManager = PushNotificationManager.shared
     @State private var newLabel = ""
     @State private var newTime = "20:30"
     @State private var newPrompt = ""
@@ -124,8 +125,34 @@ struct SettingsView: View {
                     .disabled(!hub.isConnected || newLabel.isEmpty || newPrompt.isEmpty)
                 }
 
+                Section("Native iOS Notifications") {
+                    HStack {
+                        Text("APNs Status")
+                        Spacer()
+                        Text(pushStatusLabel)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(pushManager.deviceToken != nil ? .green : .orange)
+                    }
+                    if let err = pushManager.registrationError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    HStack {
+                        Button("Register Device") {
+                            pushManager.requestPermissionAndRegister()
+                            Task { await pushManager.syncTokenToHubIfPossible(force: true) }
+                        }
+                        Spacer()
+                        Button("Test Push") {
+                            Task { await hub.sendTestPush() }
+                        }
+                        .disabled(!hub.isConnected)
+                    }
+                }
+
                 Section("About") {
-                    LabeledContent("Version", value: "0.2.0")
+                    LabeledContent("Version", value: "0.2.0 (3)")
                     LabeledContent("Bundle ID", value: "com.camggould.subcore")
                 }
             }
@@ -133,6 +160,22 @@ struct SettingsView: View {
             .background(SubcoreTheme.canvas)
             .navigationTitle("Hub Settings")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var pushStatusLabel: String {
+        if let tok = pushManager.deviceToken {
+            let short = String(tok.prefix(8))
+            let synced = pushManager.lastSyncedHubURL != nil ? "synced" : "pending"
+            return "\(pushManager.apnsEnvironment) · \(short)… (\(synced))"
+        }
+        switch pushManager.authorizationStatus {
+        case .denied:
+            return "denied in iOS Settings"
+        case .authorized, .provisional, .ephemeral:
+            return "registering…"
+        default:
+            return "not enabled"
         }
     }
 }

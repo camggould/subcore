@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SubcoreApp: App {
+    @UIApplicationDelegateAdaptor(SubcoreAppDelegate.self) var appDelegate
     @StateObject private var hub = HubClient()
 
     var body: some Scene {
@@ -10,6 +11,9 @@ struct SubcoreApp: App {
                 .environmentObject(hub)
                 .preferredColorScheme(.dark)
                 .tint(SubcoreTheme.accent)
+                .onAppear {
+                    PushNotificationManager.shared.hubClient = hub
+                }
         }
     }
 }
@@ -60,7 +64,13 @@ struct RootTabView: View {
             }
         }
         .animation(.spring(duration: 0.25), value: hub.statusBanner)
+        .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { _ in
+            selectedTab = 0
+            Task { await hub.refreshSnapshot() }
+        }
         .task {
+            PushNotificationManager.shared.hubClient = hub
+            PushNotificationManager.shared.requestPermissionAndRegister()
             await hub.refreshAll()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(8))

@@ -183,7 +183,7 @@ struct ActuatorsView: View {
                     await hub.triggerFocusMode(enabled: false)
                 }
 
-                actionTile("Test Push", "Tier 1 · ntfy alert", "bell.badge.fill", Color(hex: 0x3B76FF)) {
+                actionTile("Test Push", "Tier 1 · iOS Push", "bell.badge.fill", Color(hex: 0x3B76FF)) {
                     await hub.sendTestPush()
                 }
             }

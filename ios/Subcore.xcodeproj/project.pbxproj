@@ -12,20 +12,25 @@
 		6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED7CDD22903FFB845E486A /* SettingsView.swift */; };
 		803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */; };
 		80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8508B11E5784112A24CCCF76 /* KeychainHelper.swift */; };
+		911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */; };
 		9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070A2BB04C4B7C93EFB95F65 /* Models.swift */; };
 		9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58F309612C4F19D91C098D52 /* HubClient.swift */; };
 		B17B40CE727AA491A308995E /* VibeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98CAF871CF3710007079FCF /* VibeView.swift */; };
 		B24D80A1EA36F3A9195C9428 /* SubcoreApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */; };
+		BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DEFC8EE806360E064F443E /* PushManager.swift */; };
 		DE861C5C2F19FDD05A32D3AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 91E270047AAD27E079A402E7 /* Assets.xcassets */; };
 		E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		070A2BB04C4B7C93EFB95F65 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		24DEFC8EE806360E064F443E /* PushManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushManager.swift; sourceTree = "<group>"; };
+		4292E2ECF93CFDDD3BF07611 /* Subcore.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Subcore.entitlements; sourceTree = "<group>"; };
 		4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcoreApp.swift; sourceTree = "<group>"; };
 		4B4F03BD4242AEA2C31BCDEB /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		4CDB1A92B6315747D5741AE8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		58F309612C4F19D91C098D52 /* HubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubClient.swift; sourceTree = "<group>"; };
+		61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxWebView.swift; sourceTree = "<group>"; };
 		8508B11E5784112A24CCCF76 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		91E270047AAD27E079A402E7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActuatorsView.swift; sourceTree = "<group>"; };
@@ -56,7 +61,10 @@
 				A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */,
 				8508B11E5784112A24CCCF76 /* KeychainHelper.swift */,
 				070A2BB04C4B7C93EFB95F65 /* Models.swift */,
+				24DEFC8EE806360E064F443E /* PushManager.swift */,
+				61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */,
 				FCED7CDD22903FFB845E486A /* SettingsView.swift */,
+				4292E2ECF93CFDDD3BF07611 /* Subcore.entitlements */,
 				4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */,
 				4B4F03BD4242AEA2C31BCDEB /* Theme.swift */,
 				E98CAF871CF3710007079FCF /* VibeView.swift */,
@@ -149,6 +157,8 @@
 				E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */,
 				80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */,
 				9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */,
+				BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */,
+				911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */,
 				6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */,
 				B24D80A1EA36F3A9195C9428 /* SubcoreApp.swift in Sources */,
 				0F68CFA5CF41E0286ADAA833 /* Theme.swift in Sources */,
@@ -163,6 +173,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Subcore/Subcore.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Subcore/Info.plist;
@@ -186,6 +197,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Subcore/Subcore.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Subcore/Info.plist;
@@ -241,7 +253,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 83V9A68V47;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -311,7 +323,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 83V9A68V47;
 				ENABLE_NS_ASSERTIONS = NO;
