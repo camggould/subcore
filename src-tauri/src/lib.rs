@@ -48,7 +48,8 @@ use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, CompiledSkill,
     CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload,
     LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, ScheduledCheckin,
-    SocialRhythmSnapshot, StateVector, StudioLoopStatus, TelemetryTick, ThalamusSnapshot,
+    SocialRhythmSnapshot, StateVector, StudioLoopStatus, StudioStepLog, TelemetryTick,
+    ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -487,6 +488,188 @@ fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::path::Path)
 struct SandboxTagResult {
     cleaned_reply: String,
     execution_log: String,
+    had_actions: bool,
+    playable_urls: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StudioStatusUpdate {
+    title: Option<String>,
+    phase: Option<String>,
+    progress: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StudioFinishCall {
+    summary: Option<String>,
+    message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StudioTagParse {
+    cleaned_reply: String,
+    status_update: Option<StudioStatusUpdate>,
+    continue_note: Option<String>,
+    finish: Option<StudioFinishCall>,
+}
+
+fn parse_tag_attr(header: &str, attr: &str) -> Option<String> {
+    let needle = format!("{attr}=\"");
+    let start = header.find(&needle)? + needle.len();
+    let end = header[start..].find('"')?;
+    let val = header[start..start + end].trim().to_string();
+    if val.is_empty() { None } else { Some(val) }
+}
+
+fn extract_studio_tags(reply: &str) -> StudioTagParse {
+    let mut current = reply.to_string();
+    let mut out = StudioTagParse::default();
+
+    // 1. <studio_status title="..." phase="..." progress="0.45" /> (or <studio_status ...>...</studio_status>)
+    for _ in 0..3 {
+        let Some(start) = current.find("<studio_status") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let tag_end = start + rel_gt + 1;
+        let header = current[start..tag_end].to_string();
+        let is_self_closing = header.ends_with("/>");
+
+        let mut upd = out.status_update.clone().unwrap_or_default();
+        if let Some(t) = parse_tag_attr(&header, "title") {
+            upd.title = Some(t);
+        }
+        if let Some(p) = parse_tag_attr(&header, "phase") {
+            upd.phase = Some(p);
+        }
+        if let Some(pr) = parse_tag_attr(&header, "progress")
+            .and_then(|s| s.parse::<f32>().ok())
+        {
+            upd.progress = Some(pr.clamp(0.0, 1.0));
+        }
+
+        if is_self_closing {
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[tag_end..].trim_start()
+            )
+            .trim()
+            .to_string();
+        } else if let Some(rel_close) = current[tag_end..].find("</studio_status>") {
+            let body = current[tag_end..tag_end + rel_close].trim().to_string();
+            if upd.phase.is_none() && !body.is_empty() {
+                upd.phase = Some(body);
+            }
+            let after = tag_end + rel_close + "</studio_status>".len();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+        } else {
+            current = current[..start].trim_end().to_string();
+        }
+        out.status_update = Some(upd);
+    }
+
+    // 2. Terminal tool call: <studio_finish summary="...">final message</studio_finish>
+    if let Some(start) = current.find("<studio_finish") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let tag_end = start + rel_gt + 1;
+            let header = current[start..tag_end].to_string();
+            let summary = parse_tag_attr(&header, "summary");
+            if header.ends_with("/>") {
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[tag_end..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.finish = Some(StudioFinishCall {
+                    summary,
+                    message: String::new(),
+                });
+            } else if let Some(rel_close) = current[tag_end..].find("</studio_finish>") {
+                let body = current[tag_end..tag_end + rel_close].trim().to_string();
+                let after = tag_end + rel_close + "</studio_finish>".len();
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[after..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.finish = Some(StudioFinishCall {
+                    summary,
+                    message: body,
+                });
+            } else {
+                let body = current[tag_end..].trim().to_string();
+                current = current[..start].trim_end().to_string();
+                out.finish = Some(StudioFinishCall {
+                    summary,
+                    message: body,
+                });
+            }
+        }
+    }
+
+    // 3. Backwards-compatible <continue_work>next step</continue_work>
+    if let Some(start) = current.find("<continue_work") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let tag_end = start + rel_gt + 1;
+            let open_tag = &current[start..tag_end];
+            if open_tag.ends_with("/>") {
+                out.continue_note = Some("Continuing creative studio iteration".to_string());
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[tag_end..].trim_start()
+                )
+                .trim()
+                .to_string();
+            } else if let Some(rel_close) = current[tag_end..].find("</continue_work>") {
+                let body = current[tag_end..tag_end + rel_close].trim().to_string();
+                out.continue_note = Some(if body.is_empty() {
+                    "Continuing creative studio iteration".to_string()
+                } else {
+                    body
+                });
+                let after = tag_end + rel_close + "</continue_work>".len();
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[after..].trim_start()
+                )
+                .trim()
+                .to_string();
+            } else {
+                let tail = current[tag_end..].trim().to_string();
+                out.continue_note = Some(if tail.is_empty() {
+                    "Continuing creative studio iteration".to_string()
+                } else {
+                    tail.chars().take(160).collect()
+                });
+                current = current[..start].trim_end().to_string();
+            }
+        }
+    }
+
+    current = current
+        .replace("<studio_done>", "")
+        .replace("</studio_done>", "")
+        .trim()
+        .to_string();
+
+    out.cleaned_reply = current;
+    out
 }
 
 fn is_creative_work_request(text: &str) -> bool {
@@ -526,68 +709,14 @@ fn is_creative_work_request(text: &str) -> bool {
     CREATIVE_SIGNALS.iter().any(|kw| lower.contains(kw))
 }
 
-fn extract_continue_work_tag(reply: &str) -> (String, Option<String>) {
-    let mut current = reply.to_string();
-    let mut continue_note: Option<String> = None;
-
-    if let Some(start) = current.find("<continue_work") {
-        if let Some(rel_gt) = current[start..].find('>') {
-            let tag_end = start + rel_gt + 1;
-            let open_tag = &current[start..tag_end];
-            if open_tag.ends_with("/>") {
-                continue_note = Some("Continuing creative studio iteration".to_string());
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[tag_end..].trim_start()
-                )
-                .trim()
-                .to_string();
-            } else if let Some(rel_close) = current[tag_end..].find("</continue_work>") {
-                let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                continue_note = Some(if body.is_empty() {
-                    "Continuing creative studio iteration".to_string()
-                } else {
-                    body
-                });
-                let after = tag_end + rel_close + "</continue_work>".len();
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[after..].trim_start()
-                )
-                .trim()
-                .to_string();
-            } else {
-                // Unclosed tag fallback
-                let tail = current[tag_end..].trim().to_string();
-                continue_note = Some(if tail.is_empty() {
-                    "Continuing creative studio iteration".to_string()
-                } else {
-                    tail.chars().take(160).collect()
-                });
-                current = current[..start].trim_end().to_string();
-            }
-        }
-    }
-
-    // Also strip optional <studio_done>...</studio_done> wrapper if emitted
-    current = current
-        .replace("<studio_done>", "")
-        .replace("</studio_done>", "")
-        .trim()
-        .to_string();
-
-    (current, continue_note)
-}
-
 async fn extract_and_apply_sandbox_tags_with_log(
     reply: &str,
     sandbox_dir: &std::path::Path,
 ) -> SandboxTagResult {
     let mut current = reply.to_string();
-    let mut notes: Vec<String> = Vec::new();
     let mut exec_logs: Vec<String> = Vec::new();
+    let mut playable_urls: Vec<String> = Vec::new();
+    let mut had_actions = false;
 
     // 1. <sandbox_write path="project/file.ext">...</sandbox_write> and <sandbox_create filename="...">...</sandbox_create>
     for (open_prefix, close_tag) in [
@@ -600,27 +729,17 @@ async fn extract_and_apply_sandbox_tags_with_log(
             };
             let Some(rel_gt) = current[start..].find('>') else {
                 current = current[..start].trim_end().to_string();
-                notes.push("_Sandbox file tag was cut off before finishing._".to_string());
                 exec_logs.push("WRITE ERROR: sandbox file tag truncated before '>'".to_string());
                 break;
             };
             let body_start = start + rel_gt + 1;
             let header = current[start..body_start].to_string();
-            let extract_hdr = |attr: &str| -> Option<String> {
-                let needle = format!("{attr}=\"");
-                let i = header.find(&needle)? + needle.len();
-                let j = header[i..].find('"')?;
-                Some(header[i..i + j].trim().to_string())
-            };
-            let fname = extract_hdr("path")
-                .or_else(|| extract_hdr("filename"))
+            let fname = parse_tag_attr(&header, "path")
+                .or_else(|| parse_tag_attr(&header, "filename"))
                 .unwrap_or_else(|| "sketch.html".to_string());
 
             let Some(rel_end) = current[body_start..].find(close_tag) else {
                 current = current[..start].trim_end().to_string();
-                notes.push(format!(
-                    "_Sandbox build for `{fname}` hit the response length limit before closing — split large projects across smaller files with `<sandbox_write>` or generate via `<sandbox_exec>`._"
-                ));
                 exec_logs.push(format!("WRITE ERROR ({fname}): hit response limit before closing tag"));
                 break;
             };
@@ -636,19 +755,18 @@ async fn extract_and_apply_sandbox_tags_with_log(
             .to_string();
 
             if !body.is_empty() {
+                had_actions = true;
                 match write_sandbox_file(sandbox_dir, &fname, &body) {
                     Ok(art) => {
-                        notes.push(format!(
-                            "_Sandbox wrote: [{}]({}) ({} bytes)_",
-                            art.filename, art.preview_url, art.bytes
-                        ));
+                        if art.is_playable && !playable_urls.contains(&art.preview_url) {
+                            playable_urls.push(art.preview_url.clone());
+                        }
                         exec_logs.push(format!(
                             "WROTE /workspace/{} ({} bytes, preview {})",
                             art.filename, art.bytes, art.preview_url
                         ));
                     }
                     Err(err) => {
-                        notes.push(format!("_Sandbox write failed ({fname}): {err}_"));
                         exec_logs.push(format!("WRITE FAILED ({fname}): {err}"));
                     }
                 }
@@ -663,28 +781,20 @@ async fn extract_and_apply_sandbox_tags_with_log(
         };
         let Some(rel_gt) = current[start..].find('>') else {
             current = current[..start].trim_end().to_string();
-            notes.push("_Sandbox run tag was cut off before closing._".to_string());
             break;
         };
         let body_start = start + rel_gt + 1;
         let close_tag = "</sandbox_run>";
         let Some(rel_end) = current[body_start..].find(close_tag) else {
             current = current[..start].trim_end().to_string();
-            notes.push("_Sandbox script hit length limit before closing._".to_string());
             break;
         };
         let body_end = body_start + rel_end;
         let header = current[start..body_start].to_string();
         let body = current[body_start..body_end].trim().to_string();
 
-        let extract_attr = |attr: &str| -> Option<String> {
-            let needle = format!("{attr}=\"");
-            let i = header.find(&needle)? + needle.len();
-            let j = header[i..].find('"')?;
-            Some(header[i..i + j].trim().to_string())
-        };
-        let lang = extract_attr("lang").unwrap_or_else(|| "node".to_string());
-        let fname = extract_attr("filename").unwrap_or_else(|| {
+        let lang = parse_tag_attr(&header, "lang").unwrap_or_else(|| "node".to_string());
+        let fname = parse_tag_attr(&header, "filename").unwrap_or_else(|| {
             if lang.starts_with("py") {
                 "exp.py".to_string()
             } else if lang.starts_with("ba") || lang == "sh" {
@@ -703,25 +813,9 @@ async fn extract_and_apply_sandbox_tags_with_log(
         .to_string();
 
         if !body.is_empty() {
+            had_actions = true;
             match run_sandbox_script(sandbox_dir, &lang, &fname, &body).await {
                 Ok(run) => {
-                    let out = if !run.stdout.is_empty() {
-                        format!(
-                            "stdout: `{}`",
-                            run.stdout.lines().take(5).collect::<Vec<_>>().join(" | ")
-                        )
-                    } else if !run.stderr.is_empty() {
-                        format!(
-                            "stderr: `{}`",
-                            run.stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
-                        )
-                    } else {
-                        "(no output)".to_string()
-                    };
-                    notes.push(format!(
-                        "_Sandbox [{}] ran {} ({}, exit {:?}): {}_",
-                        run.backend, run.filename, run.lang, run.exit_code, out
-                    ));
                     exec_logs.push(format!(
                         "RUN {} ({}, exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
                         run.filename,
@@ -733,7 +827,6 @@ async fn extract_and_apply_sandbox_tags_with_log(
                     ));
                 }
                 Err(err) => {
-                    notes.push(format!("_Sandbox run failed: {err}_"));
                     exec_logs.push(format!("RUN FAILED ({fname}): {err}"));
                 }
             }
@@ -749,7 +842,6 @@ async fn extract_and_apply_sandbox_tags_with_log(
         let close_tag = "</sandbox_exec>";
         let Some(rel_end) = current[body_start..].find(close_tag) else {
             current = current[..start].trim_end().to_string();
-            notes.push("_Sandbox command was cut off before closing._".to_string());
             break;
         };
         let body_end = body_start + rel_end;
@@ -764,25 +856,9 @@ async fn extract_and_apply_sandbox_tags_with_log(
         .to_string();
 
         if !shell_cmd.is_empty() {
+            had_actions = true;
             match exec_in_sandbox(sandbox_dir, &shell_cmd, "exec", "sh", 45).await {
                 Ok(run) => {
-                    let out = if !run.stdout.is_empty() {
-                        format!(
-                            "stdout: `{}`",
-                            run.stdout.lines().take(6).collect::<Vec<_>>().join(" | ")
-                        )
-                    } else if !run.stderr.is_empty() {
-                        format!(
-                            "stderr: `{}`",
-                            run.stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
-                        )
-                    } else {
-                        "(ok)".to_string()
-                    };
-                    notes.push(format!(
-                        "_Sandbox [{}] exec (exit {:?}): {}_",
-                        run.backend, run.exit_code, out
-                    ));
                     exec_logs.push(format!(
                         "EXEC `{}` (exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
                         shell_cmd.chars().take(160).collect::<String>(),
@@ -793,7 +869,6 @@ async fn extract_and_apply_sandbox_tags_with_log(
                     ));
                 }
                 Err(err) => {
-                    notes.push(format!("_Sandbox exec failed: {err}_"));
                     exec_logs.push(format!("EXEC FAILED (`{shell_cmd}`): {err}"));
                 }
             }
@@ -809,7 +884,6 @@ async fn extract_and_apply_sandbox_tags_with_log(
         let close_tag = "</sandbox_bg>";
         let Some(rel_end) = current[body_start..].find(close_tag) else {
             current = current[..start].trim_end().to_string();
-            notes.push("_Sandbox background tag was cut off before closing._".to_string());
             break;
         };
         let body_end = body_start + rel_end;
@@ -824,14 +898,9 @@ async fn extract_and_apply_sandbox_tags_with_log(
         .to_string();
 
         if !bg_cmd.is_empty() {
+            had_actions = true;
             match exec_bg_in_sandbox(sandbox_dir, &bg_cmd).await {
                 Ok(run) => {
-                    notes.push(format!(
-                        "_Sandbox [{}] daemon: {} (exit {:?})_",
-                        run.backend,
-                        if run.stdout.is_empty() { &run.stderr } else { &run.stdout },
-                        run.exit_code
-                    ));
                     exec_logs.push(format!(
                         "BG DAEMON `{}` (exit {:?}): {} {}",
                         bg_cmd.chars().take(160).collect::<String>(),
@@ -841,29 +910,32 @@ async fn extract_and_apply_sandbox_tags_with_log(
                     ));
                 }
                 Err(err) => {
-                    notes.push(format!("_Sandbox daemon failed: {err}_"));
                     exec_logs.push(format!("BG DAEMON FAILED: {err}"));
                 }
             }
         }
     }
 
-    if !notes.is_empty() {
+    // Keep chat bubbles 100% clean human prose — never dump raw shell stdout or exit codes!
+    // Only surface a playable /sandbox/*.html|svg link if the agent didn't already mention it.
+    let unmentioned_playable: Vec<String> = playable_urls
+        .iter()
+        .filter(|u| !current.contains(u.as_str()))
+        .cloned()
+        .collect();
+    if !unmentioned_playable.is_empty() {
         if !current.is_empty() {
             current.push_str("\n\n");
         }
-        current.push_str(&notes.join("\n"));
+        current.push_str(&unmentioned_playable.join(" · "));
     }
+
     SandboxTagResult {
         cleaned_reply: current,
         execution_log: exec_logs.join("\n---\n"),
+        had_actions,
+        playable_urls,
     }
-}
-
-async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Path) -> String {
-    extract_and_apply_sandbox_tags_with_log(reply, sandbox_dir)
-        .await
-        .cleaned_reply
 }
 
 pub struct AppState {
@@ -962,12 +1034,17 @@ impl AppState {
 
         let initial_studio = StudioLoopStatus {
             active: false,
+            title: None,
+            phase: None,
+            progress: None,
             goal: None,
             step: 0,
             max_steps: settings.creative_max_steps,
             effort: settings.creative_effort.clone(),
             last_note: None,
             started_at: None,
+            recent_steps: Vec::new(),
+            artifacts: Vec::new(),
         };
 
         Ok(Self {
@@ -1945,14 +2022,16 @@ impl AppState {
     }
 
     /// Launches an autonomous, high-effort multi-step Creative Studio Loop in the background.
-    /// Each iteration feeds Mote the real stdout/stderr/exit codes of its sandbox actions so it
-    /// can build, debug, iterate, polish, and `git push` to Vercel for as many steps as it wants
-    /// (up to `creative_max_steps`), then texts & push-notifies Cameron when finished.
+    /// Mote updates the rich Live Studio Card via `<studio_status title="..." phase="..." progress="0.5" />`
+    /// and keeps iterating until it explicitly calls `<studio_finish summary="...">final message</studio_finish>`.
     pub async fn spawn_creative_studio_loop(
         &self,
         goal: String,
-        initial_note: String,
+        initial_title: Option<String>,
+        initial_phase: String,
+        initial_progress: Option<f32>,
         initial_exec_log: String,
+        initial_artifacts: Vec<String>,
     ) -> bool {
         {
             let mut st = self.studio_status.lock().await;
@@ -1963,12 +2042,22 @@ impl AppState {
             self.studio_cancel.store(false, Ordering::SeqCst);
             *st = StudioLoopStatus {
                 active: true,
+                title: initial_title.or_else(|| Some("Creative Studio".to_string())),
+                phase: Some(initial_phase.clone()),
+                progress: initial_progress,
                 goal: Some(goal.clone()),
                 step: 1,
                 max_steps: self.settings.creative_max_steps,
                 effort: self.settings.creative_effort.clone(),
-                last_note: Some(initial_note.clone()),
+                last_note: Some(initial_phase.clone()),
                 started_at: Some(Utc::now()),
+                recent_steps: vec![StudioStepLog {
+                    step: 0,
+                    phase: initial_phase.clone(),
+                    summary: "Session started".to_string(),
+                    timestamp: Utc::now(),
+                }],
+                artifacts: initial_artifacts,
             };
         }
 
@@ -1990,14 +2079,15 @@ impl AppState {
             if !initial_exec_log.trim().is_empty() {
                 history_log.push(format!("=== STEP 0 (INITIAL TURN) OUTPUT ===\n{initial_exec_log}"));
             }
-            let mut next_note = initial_note;
+            let mut next_note = initial_phase;
             let mut final_message: Option<String> = None;
+            let mut idle_steps = 0usize;
 
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
                     info!("Creative studio loop cancelled before step {step}");
                     final_message = Some(format!(
-                        "Paused the studio session at step {} as requested — everything so far is saved in `/workspace`.",
+                        "Paused the studio session at step {} — everything so far is saved in `/workspace`.",
                         step.saturating_sub(1)
                     ));
                     break;
@@ -2007,6 +2097,9 @@ impl AppState {
                     let mut st = studio_status.lock().await;
                     st.step = step;
                     st.last_note = Some(next_note.clone());
+                    if st.phase.is_none() {
+                        st.phase = Some(next_note.clone());
+                    }
                 }
 
                 let identity = load_agent_identity(&db);
@@ -2026,7 +2119,6 @@ impl AppState {
                     })
                     .unwrap_or_default();
 
-                // Keep the rolling transcript bounded to the most recent 6 steps so prompts stay crisp
                 let recent_trace = history_log
                     .iter()
                     .rev()
@@ -2039,21 +2131,21 @@ impl AppState {
                 let step_prompt = format!(
                     "You are {name} working autonomously inside your HIGH-EFFORT Creative Studio Loop (step {step}/{max_steps}, effort={effort}).\n\
                      GOAL: {goal}\n\
-                     YOUR CURRENT FOCUS NOTE: {next_note}\n\
+                     CURRENT PHASE: {next_note}\n\
                      {repo_block}\n\n\
-                     SANDBOX TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
-                     - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep each inline file <= 7 KB and close the tag; for bigger files write via python/node in `<sandbox_exec>`).\n\
+                     STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
+                     - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to Cameron (never dump shell output into chat!).\n\
+                     - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
                      - `<sandbox_run lang=\"node|python|bash\" filename=\"...\">...</sandbox_run>` — run a script.\n\
                      - `<sandbox_exec>shell command</sandbox_exec>` — run builds, tests, npm/pip installs, inspect files, `git add/commit/push`.\n\
                      - `<sandbox_bg>command</sandbox_bg>` — launch detached daemon/server on `0.0.0.0:9000..9009`.\n\
-                     - `<set_identity .../>` / `<set_avatar><svg ...>...</svg></set_avatar>` — optional if updating your own look.\n\
-                     - `<private_note>...</private_note>` — optional private thought.\n\n\
+                     - `<studio_finish summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when you are completely finished and ready to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
-                     - Take your time, test your work, fix any build/runtime errors, and iterate until it is genuinely good.\n\
-                     - If you want to keep working on another iteration, end your response with `<continue_work>short note of your next step</continue_work>`. Any prose during intermediate steps stays in your studio log (Cameron is NOT spammed mid-loop).\n\
-                     - When you are finished and ready to share the result with Cameron, OMIT `<continue_work>` and write a natural, concise message to Cameron (include `/sandbox/...` links or what you pushed to `{repo_name}`).",
+                     - Take your time, test builds/types, fix errors, and polish until you are genuinely proud of the work.\n\
+                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools (and optionally `<continue_work>internal note</continue_work>`). You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
+                     - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
                     name = identity.name,
                     trace = if recent_trace.is_empty() {
                         "(first studio step — inspect `/workspace` or start building)".to_string()
@@ -2096,10 +2188,60 @@ impl AppState {
                     }
                 };
 
-                let (without_cont, maybe_next) = extract_continue_work_tag(&raw_step);
-                let after_ident = extract_and_apply_identity_tags(&without_cont, &db, &settings.gallery_dir);
-                let after_priv = extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
-                let sb_res = extract_and_apply_sandbox_tags_with_log(&after_priv, &settings.sandbox_dir).await;
+                let parsed_studio = extract_studio_tags(&raw_step);
+                let after_ident = extract_and_apply_identity_tags(
+                    &parsed_studio.cleaned_reply,
+                    &db,
+                    &settings.gallery_dir,
+                );
+                let after_priv =
+                    extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
+                let sb_res =
+                    extract_and_apply_sandbox_tags_with_log(&after_priv, &settings.sandbox_dir)
+                        .await;
+
+                // Update live Studio UI card state cleanly
+                {
+                    let mut st = studio_status.lock().await;
+                    if let Some(ref upd) = parsed_studio.status_update {
+                        if let Some(ref t) = upd.title {
+                            st.title = Some(t.clone());
+                        }
+                        if let Some(ref p) = upd.phase {
+                            st.phase = Some(p.clone());
+                            st.last_note = Some(p.clone());
+                        }
+                        if let Some(pr) = upd.progress {
+                            st.progress = Some(pr);
+                        }
+                    }
+                    for url in &sb_res.playable_urls {
+                        if !st.artifacts.contains(url) {
+                            st.artifacts.push(url.clone());
+                        }
+                    }
+                    let phase_label = parsed_studio
+                        .status_update
+                        .as_ref()
+                        .and_then(|u| u.phase.clone())
+                        .or_else(|| parsed_studio.continue_note.clone())
+                        .or_else(|| parsed_studio.finish.as_ref().and_then(|f| f.summary.clone()))
+                        .unwrap_or_else(|| format!("Step {step}"));
+                    st.recent_steps.push(StudioStepLog {
+                        step,
+                        phase: phase_label.clone(),
+                        summary: if sb_res.had_actions {
+                            "Updated sandbox".to_string()
+                        } else {
+                            "Planning / reviewing".to_string()
+                        },
+                        timestamp: Utc::now(),
+                    });
+                    if st.recent_steps.len() > 8 {
+                        let excess = st.recent_steps.len() - 8;
+                        st.recent_steps.drain(0..excess);
+                    }
+                }
 
                 let step_summary = format!(
                     "=== STEP {step} RESULT ===\nAGENT NOTE: {}\nSANDBOX OUTPUT:\n{}",
@@ -2112,24 +2254,58 @@ impl AppState {
                 );
                 history_log.push(step_summary);
 
-                if let Some(note_for_next) = maybe_next {
-                    next_note = note_for_next;
-                    if step == max_steps {
-                        final_message = Some(format!(
-                            "Wrapped up {max_steps} studio steps on \"{goal}\" (last focus: {next_note}). Tell me if you want me to keep pushing further.\n\n{}",
-                            sb_res.cleaned_reply
-                        ));
-                    }
-                    continue;
-                } else {
-                    final_message = Some(sb_res.cleaned_reply);
+                // Explicit terminal tool call ends the studio session cleanly
+                if let Some(fin) = parsed_studio.finish {
+                    let msg = if !fin.message.trim().is_empty() {
+                        fin.message
+                    } else if !sb_res.cleaned_reply.trim().is_empty() {
+                        sb_res.cleaned_reply
+                    } else {
+                        fin.summary
+                            .unwrap_or_else(|| "Finished the studio session.".to_string())
+                    };
+                    final_message = Some(msg);
                     break;
+                }
+
+                let has_work_signal = sb_res.had_actions
+                    || parsed_studio.status_update.is_some()
+                    || parsed_studio.continue_note.is_some();
+                if has_work_signal {
+                    idle_steps = 0;
+                    next_note = parsed_studio
+                        .status_update
+                        .as_ref()
+                        .and_then(|u| u.phase.clone())
+                        .or(parsed_studio.continue_note)
+                        .unwrap_or_else(|| format!("Continuing step {}", step + 1));
+                } else {
+                    idle_steps += 1;
+                    if idle_steps >= 2 {
+                        final_message = Some(sb_res.cleaned_reply);
+                        break;
+                    }
+                    next_note = "Call <studio_finish> if done, or continue building.".to_string();
+                }
+
+                if step == max_steps {
+                    final_message = Some(format!(
+                        "Hit the {max_steps}-step studio checkpoint on \"{}\" — tell me if you want me to keep going.",
+                        studio_status
+                            .lock()
+                            .await
+                            .title
+                            .clone()
+                            .unwrap_or_else(|| goal.chars().take(60).collect())
+                    ));
                 }
             }
 
             {
                 let mut st = studio_status.lock().await;
                 st.active = false;
+                st.progress = Some(1.0);
+                st.phase = Some("Finished".to_string());
                 st.last_note = Some("Finished".to_string());
             }
 
@@ -2500,8 +2676,9 @@ impl AppState {
             }
         };
 
-        let (without_continue, continue_note) = extract_continue_work_tag(&raw_reply);
-        let after_checkin = extract_and_apply_scheduled_checkin(&without_continue, &self.db);
+        let parsed_studio = extract_studio_tags(&raw_reply);
+        let after_checkin =
+            extract_and_apply_scheduled_checkin(&parsed_studio.cleaned_reply, &self.db);
         let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
         let after_identity =
             extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
@@ -2517,26 +2694,39 @@ impl AppState {
             false,
         )
         .await;
-        let mut reply_text =
+        let reply_text =
             extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
 
-        if let Some(cont_note) = continue_note {
-            let launched = self
+        // Launch the background Creative Studio loop when the agent emits <studio_status> or <continue_work>
+        // (and hasn't already called <studio_finish>). Keep the chat bubble pure — the live Studio UI card
+        // renders progress, phase, steps, and the Stop button cleanly!
+        if parsed_studio.finish.is_none()
+            && (parsed_studio.status_update.is_some() || parsed_studio.continue_note.is_some())
+        {
+            let title = parsed_studio
+                .status_update
+                .as_ref()
+                .and_then(|u| u.title.clone());
+            let phase = parsed_studio
+                .status_update
+                .as_ref()
+                .and_then(|u| u.phase.clone())
+                .or(parsed_studio.continue_note)
+                .unwrap_or_else(|| "Working in studio…".to_string());
+            let progress = parsed_studio
+                .status_update
+                .as_ref()
+                .and_then(|u| u.progress);
+            let _ = self
                 .spawn_creative_studio_loop(
                     user_text.chars().take(240).collect(),
-                    cont_note.clone(),
+                    title,
+                    phase,
+                    progress,
                     sandbox_res.execution_log,
+                    sandbox_res.playable_urls,
                 )
                 .await;
-            if launched {
-                if !reply_text.is_empty() {
-                    reply_text.push_str("\n\n");
-                }
-                reply_text.push_str(&format!(
-                    "_Studio loop active ({} effort · up to {} steps): {} — I'll ping you when it's ready (send `/stop` to pause)._",
-                    self.settings.creative_effort, self.settings.creative_max_steps, cont_note
-                ));
-            }
         }
 
         let bubbles = {
@@ -3026,17 +3216,23 @@ mod studio_tests {
     use super::*;
 
     #[test]
-    fn extracts_continue_work_and_strips_tag() {
-        let (clean, note) = extract_continue_work_tag(
-            "Starting the WebGL build now.\n<continue_work>run npm build and fix shader warnings</continue_work>",
+    fn extracts_studio_status_and_terminal_finish_cleanly() {
+        let p1 = extract_studio_tags(
+            "Heading into the studio now.\n<studio_status title=\"Edition 001\" phase=\"Writing renderer.ts\" progress=\"0.55\" />",
         );
-        assert_eq!(clean, "Starting the WebGL build now.");
-        assert_eq!(note.as_deref(), Some("run npm build and fix shader warnings"));
+        assert_eq!(p1.cleaned_reply, "Heading into the studio now.");
+        let upd = p1.status_update.expect("status update");
+        assert_eq!(upd.title.as_deref(), Some("Edition 001"));
+        assert_eq!(upd.phase.as_deref(), Some("Writing renderer.ts"));
+        assert!((upd.progress.unwrap() - 0.55).abs() < 0.001);
+        assert!(p1.finish.is_none());
 
-        let (done_clean, done_note) =
-            extract_continue_work_tag("<studio_done>Shipped to subcore-art!</studio_done>");
-        assert_eq!(done_clean, "Shipped to subcore-art!");
-        assert!(done_note.is_none());
+        let p2 = extract_studio_tags(
+            "<studio_finish summary=\"Pushed Edition 001\">Edition 001 is live on subcore-art.</studio_finish>",
+        );
+        let fin = p2.finish.expect("terminal finish call");
+        assert_eq!(fin.summary.as_deref(), Some("Pushed Edition 001"));
+        assert_eq!(fin.message, "Edition 001 is live on subcore-art.");
     }
 
     #[test]

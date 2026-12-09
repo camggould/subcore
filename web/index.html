@@ -168,6 +168,18 @@
       30% { transform: translateY(-3.5px) scale(1.08); opacity: 0.98; }
     }
 
+    @keyframes studioShimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
+    .studio-shimmer-bar {
+      width: 36%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, var(--agent-bubble-bg), transparent);
+      animation: studioShimmer 1.7s ease-in-out infinite;
+    }
+
     .vibe-track {
       height: 3px;
       width: 100%;
@@ -541,6 +553,28 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- Rich Live Studio Activity Card (only shown when agent is actively looping in studio) -->
+      <div id="liveStudioCard" class="hidden max-w-2xl w-full mx-auto mb-2 rounded-2xl bg-[#111116] border border-white/[0.1] px-4 py-3 space-y-2.5 shadow-lg shrink-0">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2 h-2 rounded-full animate-pulse shrink-0" style="background: var(--agent-bubble-bg)"></span>
+            <span id="studioCardTitle" class="text-[13.5px] font-semibold text-[#f4f4f6] truncate">Creative Studio</span>
+            <span id="studioCardEffort" class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-full bg-white/[0.08] text-[#9ebcff] shrink-0">HIGH</span>
+            <span id="studioCardMeta" class="text-[11px] font-mono text-[#7a7a85] shrink-0">Step 1 / 20</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="studioStopBtn" type="button" class="px-2.5 py-1 rounded-full bg-rose-500/80 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer">
+              Stop
+            </button>
+          </div>
+        </div>
+        <div id="studioCardPhase" class="text-[12px] text-[#b4b4be] leading-snug line-clamp-2">Working in studio…</div>
+        <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+          <div id="studioCardBar" class="studio-shimmer-bar"></div>
+        </div>
+        <div id="studioCardSteps" class="hidden pt-1 border-t border-white/[0.06] space-y-1 text-[11px] text-[#8a8a94]"></div>
       </div>
 
       <!-- Verbatim designs.here Prompt Box with Snapchat-style peeking PFP -->
@@ -1317,6 +1351,59 @@
         }
       }
 
+      const studio = snap.studio;
+      const studioCard = document.getElementById("liveStudioCard");
+      const peekWrapEl = document.getElementById("composerPeekWrap");
+      if (studioCard) {
+        if (studio && studio.active) {
+          studioCard.classList.remove("hidden");
+          const tEl = document.getElementById("studioCardTitle");
+          const eEl = document.getElementById("studioCardEffort");
+          const mEl = document.getElementById("studioCardMeta");
+          const pEl = document.getElementById("studioCardPhase");
+          const bEl = document.getElementById("studioCardBar");
+          const sEl = document.getElementById("studioCardSteps");
+          if (tEl) tEl.textContent = studio.title || "Creative Studio";
+          if (eEl) eEl.textContent = (studio.effort || "high").toUpperCase();
+          let elapsedBit = "";
+          if (studio.started_at) {
+            const secs = Math.max(0, Math.floor((Date.now() - Date.parse(studio.started_at)) / 1000));
+            const mins = Math.floor(secs / 60);
+            elapsedBit = mins > 0 ? ` · ${mins}m ${secs % 60}s` : ` · ${secs}s`;
+          }
+          if (mEl) mEl.textContent = `Step ${Math.max(1, studio.step || 1)} / ${studio.max_steps || 20}${elapsedBit}`;
+          if (pEl) pEl.textContent = studio.phase || studio.last_note || "Iterating in sandbox…";
+          if (bEl) {
+            if (typeof studio.progress === "number" && !Number.isNaN(studio.progress)) {
+              bEl.className = "h-full rounded-full transition-all duration-300";
+              bEl.style.background = "var(--agent-bubble-bg)";
+              bEl.style.width = `${Math.max(4, Math.min(100, Math.round(studio.progress * 100)))}%`;
+            } else {
+              bEl.className = "studio-shimmer-bar";
+              bEl.style.width = "";
+              bEl.style.background = "";
+            }
+          }
+          if (sEl) {
+            const steps = Array.isArray(studio.recent_steps) ? studio.recent_steps.slice(-4) : [];
+            if (steps.length > 0) {
+              sEl.classList.remove("hidden");
+              sEl.innerHTML = steps
+                .map((st) => `<div class="flex gap-2"><span class="font-mono text-[#6ea2ff]">#${st.step}</span><span class="truncate">${escapeHtml(st.phase)}</span></div>`)
+                .join("");
+            } else {
+              sEl.classList.add("hidden");
+            }
+          }
+          if (peekWrapEl) peekWrapEl.classList.add("is-thinking");
+        } else {
+          studioCard.classList.add("hidden");
+          if (peekWrapEl && !textForm.classList.contains("is-busy")) {
+            peekWrapEl.classList.remove("is-thinking");
+          }
+        }
+      }
+
       const p = snap.policy;
       const st = snap.state;
 
@@ -1639,6 +1726,23 @@
         appendMessage("assistant", `Curiosity dive skipped: ${err}`);
         showIsland("rest", "Explore skipped");
       }
+    }
+
+    const studioStopBtn = document.getElementById("studioStopBtn");
+    if (studioStopBtn) {
+      studioStopBtn.addEventListener("click", async () => {
+        studioStopBtn.disabled = true;
+        studioStopBtn.textContent = "Stopping…";
+        try {
+          await fetch("/api/studio/stop", { method: "POST" });
+          showIsland("done", "Stopping studio…");
+          refreshSnapshot();
+        } catch (_) {}
+        setTimeout(() => {
+          studioStopBtn.disabled = false;
+          studioStopBtn.textContent = "Stop";
+        }, 2500);
+      });
     }
 
     const btnExploreNow = document.getElementById("btnExploreNow");

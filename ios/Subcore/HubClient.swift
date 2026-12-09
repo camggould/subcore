@@ -577,6 +577,19 @@ final class HubClient: ObservableObject {
         }
     }
 
+    func stopStudioLoop() async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/studio/stop"))
+            req.httpMethod = "POST"
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            flashStatus("Stopping studio after current step…")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
     func flashStatus(_ message: String) {
         statusBanner = message
         Task {

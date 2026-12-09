@@ -6,6 +6,7 @@ struct ChatView: View {
 
     @State private var draft = ""
     @State private var activeSandbox: SandboxTarget?
+    @State private var studioExpanded = false
     @FocusState private var composerFocused: Bool
 
     private var activeMode: String {
@@ -26,6 +27,12 @@ struct ChatView: View {
                     unconfiguredEmptyState
                 } else {
                     chatStream
+                    if let studio = hub.snapshot?.studio, studio.active {
+                        liveStudioCard(studio)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     composerBar
                 }
             }
@@ -47,8 +54,12 @@ struct ChatView: View {
         return hub.resolvedAssetURL(avPath)
     }
 
+    private var isStudioActive: Bool {
+        hub.snapshot?.studio?.active == true
+    }
+
     private var isAgentThinking: Bool {
-        hub.isSending || hub.isExploring
+        hub.isSending || hub.isExploring || isStudioActive
     }
 
     private var shouldShowPendingOutgoing: Bool {
@@ -211,7 +222,7 @@ struct ChatView: View {
                         .id("pending-outgoing")
                     }
 
-                    if isAgentThinking {
+                    if hub.isSending || hub.isExploring {
                         ImessageTypingIndicator(
                             avatarURL: agentAvatarURL,
                             fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
@@ -476,6 +487,159 @@ struct ChatView: View {
         .onTapGesture {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
+    }
+
+    private func liveStudioCard(_ studio: StudioLoopStatus) -> some View {
+        let accent = hub.agentBubbleColor
+        let titleText = (studio.title?.isEmpty == false ? studio.title! : "Creative Studio")
+        let phaseText = (studio.phase?.isEmpty == false ? studio.phase! : studio.lastNote) ?? "Iterating in sandbox…"
+        let steps = studio.recentSteps ?? []
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(0.18))
+                        .frame(width: 34, height: 34)
+                    AgentAvatarView(
+                        url: agentAvatarURL,
+                        fallbackTint: accent,
+                        size: 28
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(accent)
+                            .frame(width: 7, height: 7)
+                        Text(titleText)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                            .lineLimit(1)
+                        Text(studio.effort.uppercased())
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(accent.opacity(0.16), in: Capsule())
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("Step \(max(1, studio.step)) / \(studio.maxSteps)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(SubcoreTheme.secondary)
+                        if let started = studio.startedAt, let elapsed = formattedElapsed(since: started) {
+                            Text("· \(elapsed)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.faint)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if !steps.isEmpty {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            studioExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: studioExpanded ? "chevron.down" : "chevron.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(SubcoreTheme.elevated, in: Circle())
+                    }
+                }
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    Task { await hub.stopStudioLoop() }
+                } label: {
+                    Text("Stop")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.red.opacity(0.75), in: Capsule())
+                }
+            }
+
+            Text(phaseText)
+                .font(.caption)
+                .foregroundStyle(Color(hex: 0xC8C8D2))
+                .lineLimit(studioExpanded ? 6 : 2)
+
+            // Live progress bar (determinate if agent reported progress, else smooth shimmer sweep)
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        if let prog = studio.progress {
+                            Capsule()
+                                .fill(accent)
+                                .frame(width: max(12, w * CGFloat(min(1, max(0, prog)))))
+                                .animation(.easeInOut(duration: 0.35), value: prog)
+                        } else {
+                            let t = timeline.date.timeIntervalSinceReferenceDate
+                            let pos = (t.truncatingRemainder(dividingBy: 1.8)) / 1.8
+                            let segW = w * 0.36
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.15), accent, accent.opacity(0.15)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: segW)
+                                .offset(x: CGFloat(pos) * (w + segW) - segW)
+                        }
+                    }
+                }
+                .frame(height: 4)
+                .clipShape(Capsule())
+            }
+
+            if studioExpanded && !steps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Divider().overlay(SubcoreTheme.hairline)
+                    ForEach(steps.suffix(5)) { entry in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("#\(entry.step)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(accent)
+                                .frame(width: 24, alignment: .leading)
+                            Text(entry.phase)
+                                .font(.caption2)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .background(SubcoreTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(accent.opacity(0.35), lineWidth: 1)
+        )
+        .shadow(color: accent.opacity(0.12), radius: 12, y: 4)
+    }
+
+    private func formattedElapsed(since isoString: String) -> String? {
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = fmt.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
+        guard let start = date else { return nil }
+        let secs = max(0, Int(Date().timeIntervalSince(start)))
+        let m = secs / 60
+        let s = secs % 60
+        return m > 0 ? "\(m)m \(s)s" : "\(s)s"
     }
 
     private func submit() {

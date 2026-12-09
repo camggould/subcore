@@ -404,6 +404,38 @@ struct AgentIdentity: Codable {
     }
 }
 
+struct StudioStepLog: Codable, Identifiable {
+    let step: Int
+    let phase: String
+    let summary: String
+    let timestamp: String
+
+    var id: String { "\(step)-\(timestamp)" }
+}
+
+struct StudioLoopStatus: Codable {
+    let active: Bool
+    let title: String?
+    let phase: String?
+    let progress: Double?
+    let goal: String?
+    let step: Int
+    let maxSteps: Int
+    let effort: String
+    let lastNote: String?
+    let startedAt: String?
+    let recentSteps: [StudioStepLog]?
+    let artifacts: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case active, title, phase, progress, goal, step, effort, artifacts
+        case maxSteps = "max_steps"
+        case lastNote = "last_note"
+        case startedAt = "started_at"
+        case recentSteps = "recent_steps"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -418,9 +450,10 @@ struct LiveSnapshot: Codable {
     let socialRhythm: SocialRhythmSnapshot?
     let curiosity: CuriositySnapshot?
     let identity: AgentIdentity?
+    let studio: StudioLoopStatus?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity
+        case state, policy, thalamus, style, curiosity, identity, studio
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"
         case chatHistory = "chat_history"

@@ -481,9 +481,23 @@ pub struct NowPlayingState {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StudioStepLog {
+    pub step: usize,
+    pub phase: String,
+    pub summary: String,
+    pub timestamp: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StudioLoopStatus {
     pub active: bool,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub progress: Option<f32>,
     #[serde(default)]
     pub goal: Option<String>,
     pub step: usize,
@@ -493,6 +507,10 @@ pub struct StudioLoopStatus {
     pub last_note: Option<String>,
     #[serde(default)]
     pub started_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub recent_steps: Vec<StudioStepLog>,
+    #[serde(default)]
+    pub artifacts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
