@@ -44,6 +44,10 @@ pub struct Settings {
     // Repo-scoped GitHub / Vercel deploy repo mounted inside sandbox
     pub sandbox_github_repo: Option<String>,
     pub sandbox_deploy_url: Option<String>,
+    // Autonomous Creative Studio Loop (higher effort + multi-step self-iteration)
+    pub creative_effort: String,
+    pub creative_timeout_sec: u64,
+    pub creative_max_steps: usize,
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -163,6 +167,17 @@ impl Settings {
         let totem_arrival_scene = non_empty_env("TOTEM_ARRIVAL_SCENE");
         let sandbox_github_repo = non_empty_env("SANDBOX_GITHUB_REPO");
         let sandbox_deploy_url = non_empty_env("SANDBOX_DEPLOY_URL");
+        let creative_effort = non_empty_env("CREATIVE_EFFORT").unwrap_or_else(|| "high".to_string());
+        let creative_timeout_sec = env::var("CREATIVE_TIMEOUT_SEC")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&v| v >= 30)
+            .unwrap_or(180);
+        let creative_max_steps = env::var("CREATIVE_MAX_STEPS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|v| v.clamp(1, 50))
+            .unwrap_or(20);
 
         Self {
             mock_hardware,
@@ -202,6 +217,9 @@ impl Settings {
             totem_arrival_scene,
             sandbox_github_repo,
             sandbox_deploy_url,
+            creative_effort,
+            creative_timeout_sec,
+            creative_max_steps,
         }
     }
 }

@@ -54,6 +54,9 @@ fn temp_settings(name: &str) -> (Settings, PathBuf) {
         totem_arrival_scene: None,
         sandbox_github_repo: None,
         sandbox_deploy_url: None,
+        creative_effort: "high".to_string(),
+        creative_timeout_sec: 180,
+        creative_max_steps: 20,
     };
     (settings, dir)
 }

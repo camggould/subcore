@@ -708,6 +708,17 @@ async fn api_sandbox_proxy_path(
     proxy_sandbox_port(port, rest, method, uri, headers, body).await
 }
 
+async fn api_studio_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::schemas::StudioLoopStatus> {
+    Json(state.studio_status.lock().await.clone())
+}
+
+async fn api_studio_stop(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let was_active = state.stop_creative_studio_loop().await;
+    Json(serde_json::json!({ "stopped": was_active }))
+}
+
 async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
     Json(state.social_rhythm.lock().await.snapshot(chrono::Local::now()))
 }
@@ -759,6 +770,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/status", get(api_sandbox_status))
         .route("/api/sandbox/run", post(api_sandbox_run))
         .route("/api/sandbox/exec", post(api_sandbox_exec))
+        .route("/api/studio/status", get(api_studio_status))
+        .route("/api/studio/stop", post(api_studio_stop))
         .route("/sandbox-api/{port}", any(api_sandbox_proxy_root))
         .route("/sandbox-api/{port}/{*rest}", any(api_sandbox_proxy_path))
         .nest_service("/sandbox", ServeDir::new(sandbox_dir))

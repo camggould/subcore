@@ -481,6 +481,20 @@ pub struct NowPlayingState {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StudioLoopStatus {
+    pub active: bool,
+    #[serde(default)]
+    pub goal: Option<String>,
+    pub step: usize,
+    pub max_steps: usize,
+    pub effort: String,
+    #[serde(default)]
+    pub last_note: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
@@ -502,4 +516,6 @@ pub struct LiveSnapshot {
     pub identity: AgentIdentity,
     #[serde(default)]
     pub now_playing: Option<NowPlayingState>,
+    #[serde(default)]
+    pub studio: StudioLoopStatus,
 }

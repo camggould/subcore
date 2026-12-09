@@ -224,6 +224,9 @@ mod tests {
             totem_arrival_scene: None,
             sandbox_github_repo: None,
             sandbox_deploy_url: None,
+            creative_effort: "high".to_string(),
+            creative_timeout_sec: 180,
+            creative_max_steps: 20,
         };
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);

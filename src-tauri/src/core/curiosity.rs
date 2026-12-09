@@ -12,7 +12,7 @@ use crate::core::sandbox::{
     ensure_dir, extract_readable_text_from_html, list_sandbox_artifacts, write_sandbox_file,
 };
 use crate::core::style_learner::StyleLearner;
-use crate::cortex::agy::generate_with_agy;
+use crate::cortex::agy::{generate_with_agy, generate_with_agy_custom};
 use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::db::EpisodicDb;
 use crate::schemas::{AgentExperience, CuriositySnapshot, InterestRecord, ThalamusSnapshot};
@@ -917,17 +917,26 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                  <sandbox_html><!DOCTYPE html>...</sandbox_html>"
             );
             let llm_start = Instant::now();
-            match generate_with_agy(&prompt, settings, false, Some("low")).await {
+            let eff = settings.creative_effort.as_str();
+            match generate_with_agy_custom(
+                &prompt,
+                settings,
+                false,
+                Some(eff),
+                Some(settings.creative_timeout_sec),
+            )
+            .await
+            {
                 Ok(raw) => {
                     EnergyMeter::record_cortical_call(
                         db,
                         settings,
                         "sandbox_tinker",
-                        "tier2_light_cortex",
+                        "tier3_full_cortex",
                         llm_start.elapsed().as_micros() as u64,
                         prompt.len(),
                         raw.len(),
-                        "low",
+                        eff,
                     );
                     let extract = |open: &str, close: &str| -> Option<String> {
                         let s = raw.find(open)? + open.len();

@@ -52,6 +52,16 @@ pub async fn generate_with_agy(
     allow_mcp_tools: bool,
     effort_override: Option<&str>,
 ) -> Result<String, String> {
+    generate_with_agy_custom(prompt, settings, allow_mcp_tools, effort_override, None).await
+}
+
+pub async fn generate_with_agy_custom(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    timeout_override_sec: Option<u64>,
+) -> Result<String, String> {
     let agy_path = resolve_agy_binary(&settings.agy_bin).ok_or_else(|| {
         format!(
             "Antigravity CLI binary not found (configured AGY_BIN={:?})",
@@ -59,6 +69,7 @@ pub async fn generate_with_agy(
         )
     })?;
 
+    let timeout_sec = timeout_override_sec.unwrap_or(settings.agy_timeout_sec);
     let mut cmd = Command::new(&agy_path);
     cmd.arg("-p")
         .arg(prompt)
@@ -66,7 +77,7 @@ pub async fn generate_with_agy(
         .arg("--output-format")
         .arg("text")
         .arg("--print-timeout")
-        .arg(format!("{}s", settings.agy_timeout_sec));
+        .arg(format!("{timeout_sec}s"));
 
     if !settings.agy_model.trim().is_empty() {
         cmd.arg("--model").arg(settings.agy_model.trim());
@@ -83,11 +94,11 @@ pub async fn generate_with_agy(
     }
 
     let output = timeout(
-        Duration::from_secs(settings.agy_timeout_sec + 15),
+        Duration::from_secs(timeout_sec + 15),
         cmd.output(),
     )
     .await
-    .map_err(|_| format!("Antigravity CLI timed out after {}s", settings.agy_timeout_sec))?
+    .map_err(|_| format!("Antigravity CLI timed out after {timeout_sec}s"))?
     .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -111,6 +122,20 @@ pub async fn generate_with_agy_streaming<F>(
     settings: &Settings,
     allow_mcp_tools: bool,
     effort_override: Option<&str>,
+    on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(AgentProgressEvent),
+{
+    generate_with_agy_streaming_custom(prompt, settings, allow_mcp_tools, effort_override, None, on_progress).await
+}
+
+pub async fn generate_with_agy_streaming_custom<F>(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    timeout_override_sec: Option<u64>,
     mut on_progress: F,
 ) -> Result<String, String>
 where
@@ -123,6 +148,7 @@ where
         )
     })?;
 
+    let timeout_sec = timeout_override_sec.unwrap_or(settings.agy_timeout_sec);
     let mut cmd = Command::new(&agy_path);
     cmd.arg("-p")
         .arg(prompt)
@@ -130,7 +156,7 @@ where
         .arg("--output-format")
         .arg("stream-json")
         .arg("--print-timeout")
-        .arg(format!("{}s", settings.agy_timeout_sec))
+        .arg(format!("{timeout_sec}s"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -228,14 +254,13 @@ where
         }
     };
 
-    if timeout(Duration::from_secs(settings.agy_timeout_sec + 15), read_fut)
+    if timeout(Duration::from_secs(timeout_sec + 15), read_fut)
         .await
         .is_err()
     {
         let _ = child.kill().await;
         return Err(format!(
-            "Antigravity CLI timed out after {}s",
-            settings.agy_timeout_sec
+            "Antigravity CLI timed out after {timeout_sec}s"
         ));
     }
 
