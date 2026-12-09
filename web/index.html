@@ -742,14 +742,17 @@
       </div>
 
       <!-- 100% Local Voice Mode Bar (hidden until Voice chip toggled) -->
-      <div id="localVoiceBar" class="hidden max-w-2xl w-full mx-auto mb-2 px-3.5 py-2.5 rounded-2xl bg-[#13141c] border border-[#3b76ff]/30 flex items-center justify-between gap-3 shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <div id="localVoiceBar" class="hidden max-w-2xl w-full mx-auto mb-2 px-3.5 py-2.5 rounded-2xl bg-[#13141c] border border-[#3b76ff]/30 flex items-center justify-between gap-2.5 shrink-0">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
           <button id="btnVoiceHold" type="button" class="px-3 py-1.5 rounded-full bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">
             Speak
           </button>
-          <div class="min-w-0">
+          <button id="btnVoiceReplay" type="button" class="hidden px-2.5 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-[12px] font-medium cursor-pointer shrink-0">
+            ▶ Play
+          </button>
+          <div class="min-w-0 flex-1">
             <div id="voiceStatusLine" class="text-[12px] text-[#e4e4e7] truncate">100% Local Voice ready — tap Speak to talk</div>
-            <div id="voiceSpeakerLine" class="text-[10.5px] text-[#8a8a94] truncate">Acoustic voiceprint recognition + local macOS voice</div>
+            <div id="voiceSpeakerLine" class="text-[10.5px] text-[#8a8a94] truncate">Acoustic voiceprint + local Mac Hub voice</div>
           </div>
         </div>
         <button id="btnVoiceClose" type="button" class="text-[11px] text-[#8a8a94] hover:text-white cursor-pointer shrink-0">Close</button>
@@ -2702,10 +2705,66 @@
 
     // 100% Local Voice Mode (browser mic PCM16 capture + Web Speech transcript -> /api/voice/turn -> local M4A playback)
     let voiceActive = false;
+    let voiceSent = false;
     let voiceAudioCtx = null;
     let voiceStream = null;
     let voicePcmChunks = [];
     let voiceRec = null;
+    let voiceBlobUrl = null;
+    const voicePlayer = new Audio();
+    voicePlayer.playsInline = true;
+    const isIOSWebKit = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    // Tiny valid silent WAV used to unlock iOS WebKit autoplay synchronously inside a user tap
+    const SILENT_WAV_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+    function unlockVoiceAudio() {
+      try {
+        voicePlayer.src = SILENT_WAV_URI;
+        voicePlayer.volume = 0.01;
+        const p = voicePlayer.play();
+        if (p && p.then) {
+          p.then(() => {
+            voicePlayer.pause();
+            voicePlayer.volume = 1.0;
+          }).catch(() => {
+            voicePlayer.volume = 1.0;
+          });
+        }
+      } catch {}
+    }
+
+    function base64ToBlobUrl(b64, mime) {
+      const raw = atob(b64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime || "audio/mp4" });
+      if (voiceBlobUrl) URL.revokeObjectURL(voiceBlobUrl);
+      voiceBlobUrl = URL.createObjectURL(blob);
+      return voiceBlobUrl;
+    }
+
+    async function playVoiceBlobUrl(url, statusEl) {
+      const replayBtn = document.getElementById("btnVoiceReplay");
+      if (replayBtn) replayBtn.classList.remove("hidden");
+      voicePlayer.src = url;
+      voicePlayer.volume = 1.0;
+      voicePlayer.currentTime = 0;
+      try {
+        await voicePlayer.play();
+      } catch {
+        if (statusEl) {
+          statusEl.textContent = `Tap ▶ Play to hear reply — ${statusEl.textContent}`;
+        }
+      }
+    }
+
+    document.getElementById("btnVoiceReplay")?.addEventListener("click", () => {
+      if (!voiceBlobUrl) return;
+      voicePlayer.src = voiceBlobUrl;
+      voicePlayer.volume = 1.0;
+      voicePlayer.currentTime = 0;
+      voicePlayer.play().catch(() => {});
+    });
 
     function encodePcm16Base64(chunks, srcRate) {
       let total = 0;
@@ -2732,6 +2791,8 @@
     }
 
     async function stopVoiceCaptureAndSend(transcript) {
+      if (voiceSent) return;
+      voiceSent = true;
       voiceActive = false;
       const btn = document.getElementById("btnVoiceHold");
       const statusEl = document.getElementById("voiceStatusLine");
@@ -2741,6 +2802,8 @@
       try { voiceRec?.stop(); } catch {}
       try { voiceStream?.getTracks().forEach((t) => t.stop()); } catch {}
       try { voiceAudioCtx?.close(); } catch {}
+      voiceStream = null;
+      voiceAudioCtx = null;
       const pcmB64 = encodePcm16Base64(voicePcmChunks, srcRate);
       voicePcmChunks = [];
       const cleanTx = (transcript || "").trim();
@@ -2767,8 +2830,10 @@
         }
         if (statusEl) statusEl.textContent = data.reply_text;
         if (data.audio_base64) {
-          const audio = new Audio(`data:${data.audio_mime || "audio/mp4"};base64,${data.audio_base64}`);
-          audio.play().catch(() => {});
+          const blobUrl = base64ToBlobUrl(data.audio_base64, data.audio_mime || "audio/mp4");
+          setTimeout(() => playVoiceBlobUrl(blobUrl, statusEl), 120);
+        } else if (statusEl) {
+          statusEl.textContent = `(no audio returned) ${data.reply_text}`;
         }
         refreshSnapshot();
       } catch (err) {
@@ -2784,31 +2849,39 @@
     document.getElementById("btnVoiceHold")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnVoiceHold");
       const statusEl = document.getElementById("voiceStatusLine");
+      unlockVoiceAudio();
       if (voiceActive) {
         try { voiceRec?.stop(); } catch {}
         return;
       }
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) {
+        voiceSent = false;
         const typed = window.prompt("SpeechRecognition unavailable in this browser — type a voice turn:");
         if (typed) stopVoiceCaptureAndSend(typed);
         return;
       }
       voiceActive = true;
+      voiceSent = false;
       voicePcmChunks = [];
       if (btn) btn.textContent = "Listening…";
-      if (statusEl) statusEl.textContent = "Listening (capturing voiceprint + speech)…";
-      try {
-        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const src = voiceAudioCtx.createMediaStreamSource(voiceStream);
-        const proc = voiceAudioCtx.createScriptProcessor(4096, 1, 1);
-        proc.onaudioprocess = (e) => {
-          if (voiceActive) voicePcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-        };
-        src.connect(proc);
-        proc.connect(voiceAudioCtx.destination);
-      } catch {}
+      if (statusEl) statusEl.textContent = isIOSWebKit ? "Listening…" : "Listening (voiceprint + speech)…";
+
+      // On desktop capture simultaneous PCM16 voiceprint; on iOS WebKit skip dual-mic so
+      // SpeechRecognition and audio playback don't collide on the single iOS audio session.
+      if (!isIOSWebKit && navigator.mediaDevices?.getUserMedia) {
+        try {
+          voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const src = voiceAudioCtx.createMediaStreamSource(voiceStream);
+          const proc = voiceAudioCtx.createScriptProcessor(4096, 1, 1);
+          proc.onaudioprocess = (e) => {
+            if (voiceActive) voicePcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+          };
+          src.connect(proc);
+          proc.connect(voiceAudioCtx.destination);
+        } catch {}
+      }
 
       let finalTranscript = "";
       voiceRec = new SR();
@@ -2821,7 +2894,12 @@
         if (statusEl) statusEl.textContent = `Listening: "${txt}"`;
       };
       voiceRec.onend = () => stopVoiceCaptureAndSend(finalTranscript);
-      voiceRec.onerror = () => stopVoiceCaptureAndSend(finalTranscript);
+      voiceRec.onerror = (ev) => {
+        if (ev?.error && ev.error !== "no-speech" && statusEl) {
+          statusEl.textContent = `Mic (${ev.error}) — tap Speak to retry`;
+        }
+        stopVoiceCaptureAndSend(finalTranscript);
+      };
       voiceRec.start();
     });
 
