@@ -385,8 +385,9 @@ impl HarnessSelfModel {
                * `<studio_delegate title=\"Short Title\" goal=\"Complete build goal\">initial focus</studio_delegate>` — spin off ambitious multi-file builds/deploys so chat stays uninterrupted.\n\
                * `<studio_steer>adjustment</studio_steer>` — gently steer a running Studio worker mid-flight.\n\
                * `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />` & `<studio_finish summary=\"1-line\">final message</studio_finish>` — update the live Studio card and cleanly end a Studio session.\n\
-             - Smart Home:\n\
-               * `<totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"...\" value=\"...\" />` — control devices/scenes via Totem when online.\n\n\
+             - Smart Home & Public World:\n\
+               * `<totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"...\" value=\"...\" />` — control devices/scenes via Totem when online.\n\
+               * `<bluesky_post>short human post</bluesky_post>` — post a brief, authentic thought (<= 295 chars) to your own Bluesky account when connected (never leak private user info or act like a generic AI chatbot).\n\n\
              REAL BOUNDARIES (BE HONEST ABOUT THESE—NEVER HALLUCINATE OR UNDERSHOOT YOUR CAPABILITIES):\n\
              - Inside the sandbox you have zero access to host secrets/files outside `/workspace` (your SSH key ONLY pushes to `{repo_short}`).\n\
              - Never auto-execute Tier-2 financial/sensitive actions; never ping Cameron during sleep/DND; never hijack Apple Music when nothing is playing unless Cameron asks.\n\

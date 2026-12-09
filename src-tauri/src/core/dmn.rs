@@ -146,7 +146,9 @@ impl DefaultModeNetwork {
         self.state.total_wanderings += 1;
 
         let memories = db.sample_distant_memories_for_dmn(5, self.state.total_wanderings);
-        let existing_threads = db.list_dmn_threads(8).unwrap_or_default();
+        // Habituation / satiation pass: prevent echo-chamber ruts where one obsession
+        // gets paraphrased forever at 95% conviction!
+        let existing_threads = Self::habituate_overchewed_threads(db, now_utc);
         let notebook = CuriosityEngine::read_inner_notebook(&settings.inner_notebook_path);
 
         if memories.is_empty() && existing_threads.is_empty() && notebook.trim().is_empty() {
@@ -278,6 +280,47 @@ impl DefaultModeNetwork {
         Ok(decision)
     }
 
+    /// Biological habituation on thoughts: chewing on the same obsession past 4 revisions
+    /// naturally drains its novelty until Mote lets it go and opens room for unrelated ideas.
+    fn habituate_overchewed_threads(db: &EpisodicDb, now_utc: DateTime<Utc>) -> Vec<DmnThread> {
+        let mut threads = db.list_dmn_threads(8).unwrap_or_default();
+        for t in &mut threads {
+            if t.status != "active" {
+                continue;
+            }
+            let age_hours = ((now_utc - t.created_at).num_seconds().max(0) as f64) / 3600.0;
+            if t.revision_count >= 6 || (t.revision_count >= 4 && age_hours >= 18.0) {
+                t.conviction = (t.conviction - 0.22).max(0.15);
+                if t.conviction <= 0.40 || t.revision_count >= 7 {
+                    t.status = "released".to_string();
+                    t.stance_history
+                        .push("habituated: chewed on this enough, moving on to fresh territory".to_string());
+                    t.updated_at = now_utc;
+                }
+                let _ = db.upsert_dmn_thread(t);
+            }
+        }
+        threads
+    }
+
+    fn token_overlap_ratio(a: &str, b: &str) -> f64 {
+        use std::collections::HashSet;
+        let norm = |s: &str| -> HashSet<String> {
+            s.to_ascii_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() >= 4)
+                .map(|w| w.to_string())
+                .collect()
+        };
+        let sa = norm(a);
+        let sb = norm(b);
+        if sa.is_empty() || sb.is_empty() {
+            return 0.0;
+        }
+        let inter = sa.intersection(&sb).count() as f64;
+        inter / (sa.len().min(sb.len()) as f64).max(1.0)
+    }
+
     fn apply_decision(
         &mut self,
         db: &EpisodicDb,
@@ -291,24 +334,28 @@ impl DefaultModeNetwork {
                 self.state.last_synthesis = Some("drifted quietly".to_string());
             }
             DmnDecision::NewObsession { slug, thesis } => {
+                // Paraphrase & echo-chamber guard: reject re-submitting an existing slug
+                // or >55% overlapping self-paraphrase under `NEW:`!
+                if let Some(dup) = existing.iter().find(|t| {
+                    t.status == "active"
+                        && (t.slug == *slug || Self::token_overlap_ratio(&t.thesis, thesis) >= 0.55)
+                }) {
+                    self.state.last_synthesis = Some(format!(
+                        "habituated past self-paraphrase of `{}` — waiting for genuinely new stimulus",
+                        dup.slug
+                    ));
+                    return Ok(());
+                }
                 let (charge, _, _) = Amygdala::score_emotion(thesis, None);
-                let prev = existing.iter().find(|t| t.slug == *slug);
-                let mut history = prev.map(|p| p.stance_history.clone()).unwrap_or_default();
-                if let Some(p) = prev {
-                    history.push(format!("earlier: {}", p.thesis));
-                }
-                if history.len() > 6 {
-                    history.drain(0..history.len() - 6);
-                }
                 let thread = DmnThread {
                     slug: slug.clone(),
                     thesis: thesis.clone(),
                     status: "active".to_string(),
-                    conviction: prev.map(|p| (p.conviction + 0.10).min(0.95)).unwrap_or(0.64),
+                    conviction: 0.64,
                     emotional_charge: charge.max(0.45),
-                    revision_count: prev.map(|p| p.revision_count + 1).unwrap_or(1),
-                    stance_history: history,
-                    created_at: prev.map(|p| p.created_at).unwrap_or(now_utc),
+                    revision_count: 1,
+                    stance_history: Vec::new(),
+                    created_at: now_utc,
                     updated_at: now_utc,
                 };
                 db.upsert_dmn_thread(&thread)?;
@@ -437,9 +484,15 @@ impl DefaultModeNetwork {
         }
         let mut lines = Vec::new();
         for t in &snap.active_threads {
+            let pull_word = if t.conviction >= 0.80 {
+                "strong pull"
+            } else if t.conviction >= 0.55 {
+                "chewing on"
+            } else {
+                "fading interest"
+            };
             lines.push(format!(
-                "- [obsession · {:.0}% conviction] {}: {}",
-                t.conviction * 100.0,
+                "- [{pull_word}] {}: {}",
                 t.slug.replace('-', " "),
                 t.thesis
             ));

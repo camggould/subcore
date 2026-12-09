@@ -442,6 +442,90 @@ async fn api_playlist_mark_synced(
     Ok(Json(serde_json::json!({ "marked_synced": updated })))
 }
 
+#[derive(Debug, Deserialize)]
+struct TogglePayload {
+    enabled: bool,
+    device_index: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BskyPostPayload {
+    text: String,
+}
+
+async fn api_bluesky_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::actuators::bluesky::BskySnapshot> {
+    Json(crate::actuators::bluesky::BlueskyClient::snapshot(
+        &state.settings,
+        &state.db,
+    ))
+}
+
+async fn api_bluesky_pulse(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    state
+        .run_bluesky_world_pulse()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_bluesky_post(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<BskyPostPayload>,
+) -> Result<Json<crate::actuators::bluesky::BskyPublishedPost>, (StatusCode, String)> {
+    let mut client = state.bluesky.lock().await;
+    client
+        .create_post(&state.settings, &state.db, &payload.text, None, None)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_autonomic_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::autonomic::AutonomicSnapshot> {
+    let snap = state.autonomic.lock().await.snapshot(None);
+    Json(snap)
+}
+
+async fn api_autonomic_toggle(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<TogglePayload>,
+) -> Json<crate::core::autonomic::AutonomicSnapshot> {
+    let mut auto = state.autonomic.lock().await;
+    auto.set_enabled(payload.enabled, &state.db);
+    Json(auto.snapshot(None))
+}
+
+async fn api_vision_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::sensors::vision::VisionState> {
+    let st = state.vision.lock().await.state.clone();
+    Json(st)
+}
+
+async fn api_vision_toggle(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<TogglePayload>,
+) -> Json<crate::sensors::vision::VisionState> {
+    let mut vis = state.vision.lock().await;
+    vis.set_enabled(payload.enabled, payload.device_index, &state.db);
+    Json(vis.state.clone())
+}
+
+async fn api_vision_glance(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<crate::sensors::vision::VisionGlance>, (StatusCode, String)> {
+    let mut vis = state.vision.lock().await;
+    vis.glance_once(&state.db)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
     let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
     Json(snap)
@@ -1030,6 +1114,14 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
         .route("/api/self-model", get(api_self_model))
         .route("/api/substrate", get(api_substrate))
+        .route("/api/bluesky", get(api_bluesky_status))
+        .route("/api/bluesky/pulse", post(api_bluesky_pulse))
+        .route("/api/bluesky/post", post(api_bluesky_post))
+        .route("/api/autonomic", get(api_autonomic_status))
+        .route("/api/autonomic/toggle", post(api_autonomic_toggle))
+        .route("/api/vision", get(api_vision_status))
+        .route("/api/vision/toggle", post(api_vision_toggle))
+        .route("/api/vision/glance", post(api_vision_glance))
         .route("/api/insula", get(api_insula))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))

@@ -1,3 +1,4 @@
+pub mod bluesky;
 pub mod focus_shortcut;
 pub mod music;
 pub mod push_apns;

@@ -163,6 +163,9 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/reframe/last` | Inspect the most recent Perceptual Worldview Reframing appraisal |
 | `GET /api/self-model` | Inspect the agent's live proprioceptive `HarnessSelfModel` |
 | `GET /api/substrate` | Inspect the unified 3-substrate mathematical core (`dynamics`, `policy`, `manifold`) |
+| `GET /api/bluesky` / `POST /api/bluesky/pulse` / `POST /api/bluesky/post` | Dedicated Bluesky (ATProto) presence with 0-token Anti-Hijacking Firewall & public social feedback |
+| `GET /api/autonomic` / `POST /api/autonomic/toggle` | 0-token Unconscious Autonomic Motor Cortex for room lighting/ambient habits with override learning |
+| `GET /api/vision` / `POST /api/vision/toggle` / `POST /api/vision/glance` | Opt-in 100% local in-memory ambient webcam perception (luma, warmth, motion; zero disk/cloud pixels) |
 | `GET /api/insula` / `GET /api/dmn` / `POST /api/dmn/wander` | Inspect homeostatic drives and evolving DMN obsessions |
 | `GET /api/curiosity` / `POST /api/curiosity/forage` | Inspect Interest Graph & trigger open-ended art/music/sandbox exploration |
 | `GET /api/studio/status` / `POST /api/studio/stop` | Monitor or pause the side-channel Creative Studio worker |

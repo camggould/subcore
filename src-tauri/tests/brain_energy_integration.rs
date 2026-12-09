@@ -60,6 +60,10 @@ fn temp_settings(name: &str) -> (Settings, PathBuf) {
         small_llm_url: None,
         small_llm_model: "qwen2.5:3b".to_string(),
         small_llm_api_key: None,
+        bsky_handle: None,
+        bsky_app_password: None,
+        bsky_pds_url: "https://bsky.social".to_string(),
+        bsky_enabled: false,
     };
     (settings, dir)
 }

@@ -53,6 +53,11 @@ pub struct Settings {
     pub small_llm_url: Option<String>,
     pub small_llm_model: String,
     pub small_llm_api_key: Option<String>,
+    // Dedicated Bluesky (AT Protocol) independent social life
+    pub bsky_handle: Option<String>,
+    pub bsky_app_password: Option<String>,
+    pub bsky_pds_url: String,
+    pub bsky_enabled: bool,
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -187,6 +192,13 @@ impl Settings {
         let small_llm_model =
             non_empty_env("SMALL_LLM_MODEL").unwrap_or_else(|| "qwen2.5:3b".to_string());
         let small_llm_api_key = non_empty_env("SMALL_LLM_API_KEY");
+        let bsky_handle = non_empty_env("BSKY_HANDLE");
+        let bsky_app_password = non_empty_env("BSKY_APP_PASSWORD");
+        let bsky_pds_url =
+            non_empty_env("BSKY_PDS_URL").unwrap_or_else(|| "https://bsky.social".to_string());
+        let bsky_enabled = env::var("BSKY_ENABLED")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
 
         Self {
             mock_hardware,
@@ -232,6 +244,18 @@ impl Settings {
             small_llm_url,
             small_llm_model,
             small_llm_api_key,
+            bsky_handle,
+            bsky_app_password,
+            bsky_pds_url,
+            bsky_enabled,
         }
+    }
+
+    pub fn bluesky_configured(&self) -> bool {
+        self.bsky_handle.as_deref().is_some_and(|s| !s.is_empty())
+            && self
+                .bsky_app_password
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
     }
 }
