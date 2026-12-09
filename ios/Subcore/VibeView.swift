@@ -2,11 +2,14 @@ import SwiftUI
 
 struct VibeView: View {
     @EnvironmentObject var hub: HubClient
+    @State private var activeSandbox: SandboxTarget?
 
     private var policy: ModulationPolicy? { hub.snapshot?.policy }
     private var state: StateVector? { hub.snapshot?.state }
     private var tick: TelemetryTick? { hub.snapshot?.latestTick }
     private var thalamus: ThalamusSnapshot? { hub.snapshot?.thalamus }
+    private var curiosity: CuriositySnapshot? { hub.snapshot?.curiosity }
+    private var socialRhythm: SocialRhythmSnapshot? { hub.snapshot?.socialRhythm }
 
     var body: some View {
         NavigationStack {
@@ -14,6 +17,7 @@ struct VibeView: View {
                 VStack(spacing: 16) {
                     heroVibeCard
                     vibeMixCard
+                    curiosityAndSandboxCard
                     thalamusCard
                     biometricsCard
                     plasticityCard
@@ -21,10 +25,13 @@ struct VibeView: View {
                 .padding(16)
             }
             .background(SubcoreTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Vibe & Signals")
+            .navigationTitle("Vibe & Inner Life")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 await hub.refreshSnapshot()
+            }
+            .sheet(item: $activeSandbox) { target in
+                SandboxSheetView(title: target.title, url: target.url)
             }
         }
     }
@@ -88,35 +95,163 @@ struct VibeView: View {
             } else {
                 ForEach(Array(vibes.enumerated()), id: \.element.id) { idx, vibe in
                     let isTop = idx == 0
-                    HStack(spacing: 10) {
-                        Image(SubcoreTheme.vibeAssetName(for: vibe.name))
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 26, height: 26)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .opacity(isTop ? 1.0 : 0.65)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.correctVibe(vibe.name) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(SubcoreTheme.vibeAssetName(for: vibe.name))
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 26, height: 26)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .opacity(isTop ? 1.0 : 0.65)
 
-                        VStack(spacing: 4) {
-                            HStack {
-                                Text(vibe.name)
-                                    .font(.subheadline.weight(isTop ? .semibold : .regular))
-                                    .foregroundStyle(isTop ? SubcoreTheme.fg : SubcoreTheme.secondary)
-                                Spacer()
-                                Text("\(vibe.pct)%")
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(isTop ? SubcoreTheme.fg : SubcoreTheme.faint)
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.white.opacity(0.06))
-                                    Capsule()
-                                        .fill(isTop ? SubcoreTheme.vibeColor(for: vibe.name) : Color.white.opacity(0.22))
-                                        .frame(width: geo.size.width * CGFloat(vibe.pct) / 100.0)
+                            VStack(spacing: 4) {
+                                HStack {
+                                    Text(vibe.name)
+                                        .font(.subheadline.weight(isTop ? .semibold : .regular))
+                                        .foregroundStyle(isTop ? SubcoreTheme.fg : SubcoreTheme.secondary)
+                                    Spacer()
+                                    Text("\(vibe.pct)%")
+                                        .font(.subheadline.monospacedDigit())
+                                        .foregroundStyle(isTop ? SubcoreTheme.fg : SubcoreTheme.faint)
                                 }
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.06))
+                                        Capsule()
+                                            .fill(isTop ? SubcoreTheme.vibeColor(for: vibe.name) : Color.white.opacity(0.22))
+                                            .frame(width: geo.size.width * CGFloat(vibe.pct) / 100.0)
+                                    }
+                                }
+                                .frame(height: 4)
                             }
-                            .frame(height: 4)
                         }
                     }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var curiosityAndSandboxCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Curiosity & Sandbox")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .textCase(.uppercase)
+                Spacer()
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "sandbox_tinker") }
+                    } label: {
+                        Text("Tinker")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(hex: 0x6EE7B7))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
+                    }
+                    .disabled(hub.isExploring)
+
+                    Button {
+                        Task { await hub.triggerCuriosityForage(topic: nil, mode: nil) }
+                    } label: {
+                        Text(hub.isExploring ? "…" : "Explore")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(hex: 0x8AB4FF))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(SubcoreTheme.accent.opacity(0.16), in: Capsule())
+                    }
+                    .disabled(hub.isExploring)
+                }
+            }
+
+            if let sr = socialRhythm, !sr.peakHours.isEmpty {
+                let peaks = sr.peakHours.map { String(format: "%02d:00", $0) }.joined(separator: ", ")
+                Text("Social rhythm peaks: \(peaks) · \(curiosity?.notebookEntries ?? 0) notebook notes")
+                    .font(.caption)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+
+            let artifacts = (curiosity?.sandboxArtifacts ?? []).filter { $0.isPlayable }
+            if !artifacts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(artifacts.prefix(6)) { art in
+                            if let url = hub.resolvedAssetURL(art.previewUrl) {
+                                Button {
+                                    activeSandbox = SandboxTarget(title: art.filename, url: url)
+                                } label: {
+                                    Label(art.filename, systemImage: "play.fill")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Color(hex: 0x6EE7B7))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .background(SubcoreTheme.elevated, in: Capsule())
+                                        .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.30), lineWidth: 1))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let exps = curiosity?.recentExperiences ?? []
+            if exps.isEmpty {
+                Text("No independent finds yet — tap Explore or Tinker.")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            } else {
+                ForEach(exps.prefix(3), id: \.stableId) { ex in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text((ex.mode ?? ex.source).replacingOccurrences(of: "_", with: " ").uppercased())
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(SubcoreTheme.faint)
+                            Spacer()
+                            Text(ex.sharedAt == nil ? "pocketed" : "shared")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(ex.sharedAt == nil ? Color(hex: 0x6EA2FF) : SubcoreTheme.faint)
+                        }
+
+                        if let imgPath = ex.imageUrl, let imgUrl = hub.resolvedAssetURL(imgPath) {
+                            AsyncImage(url: imgUrl) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Color.white.opacity(0.04)
+                            }
+                            .frame(height: 130)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
+                        Text(ex.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SubcoreTheme.fg)
+
+                        Text(ex.reflection)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+
+                        if let u = ex.url, u.hasPrefix("/sandbox/"), let resolved = hub.resolvedAssetURL(u) {
+                            Button {
+                                activeSandbox = SandboxTarget(title: ex.title, url: resolved)
+                            } label: {
+                                Label("Open sandbox", systemImage: "play.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color(hex: 0x6EE7B7))
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(11)
+                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
         }

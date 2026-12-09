@@ -283,7 +283,7 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
         .json()
         .await
         .unwrap();
-    assert_eq!(sb_run["exit_code"], 0);
+    assert_eq!(sb_run["exit_code"], 0, "sb_run was: {sb_run}");
     assert!(sb_run["stdout"].as_str().unwrap().contains("sandbox-ok-42"));
 
     // /api/actuators/totem exposes simulated Totem hub & enforces Tier 2 staging on locks

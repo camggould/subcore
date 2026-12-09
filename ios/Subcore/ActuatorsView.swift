@@ -13,6 +13,7 @@ struct ActuatorsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    totemSmartHomeSection
                     iosSignalsSection
                     motorCortexSection
                     recentActionsSection
@@ -20,11 +21,78 @@ struct ActuatorsView: View {
                 .padding(16)
             }
             .background(SubcoreTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Phone & Actuators")
+            .navigationTitle("Home & Actuators")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await hub.refreshTotem()
+            }
             .refreshable {
+                await hub.refreshTotem()
                 await hub.refreshActuators()
                 await hub.refreshSnapshot()
+            }
+        }
+    }
+
+    private var totemSmartHomeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Totem Smart Home")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .textCase(.uppercase)
+                Spacer()
+                if let t = hub.totem {
+                    Text(t.running ? "\(t.deviceCount) devices · online" : "offline")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(t.running ? Color(hex: 0x6EE7B7) : .orange)
+                }
+            }
+
+            if let t = hub.totem, !t.devices.isEmpty {
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(t.devices.prefix(8)) { dev in
+                        actionTile(
+                            dev.name,
+                            dev.room.map { "\($0) · \(dev.state)" } ?? dev.state,
+                            dev.isOn ? "lightbulb.fill" : "lightbulb",
+                            dev.isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.secondary
+                        ) {
+                            await hub.triggerTotemAction(
+                                action: dev.isOn ? "off" : "on",
+                                target: dev.targetName
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(hub.totem?.detail ?? "Connecting to local Totem hub…")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14))
+            }
+
+            if let scenes = hub.totem?.scenes, !scenes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(scenes, id: \.self) { scene in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task { await hub.triggerTotemAction(action: "scene", target: scene) }
+                            } label: {
+                                Label(scene, systemImage: "sparkles")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color(hex: 0x8AB4FF))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(SubcoreTheme.card, in: Capsule())
+                                    .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

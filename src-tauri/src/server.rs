@@ -12,7 +12,8 @@ use tracing::{info, warn};
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::core::sandbox::{
-    ensure_dir, list_sandbox_artifacts, run_sandbox_script, SandboxArtifact, SandboxRunResult,
+    ensure_dir, exec_in_sandbox, get_sandbox_status, list_sandbox_artifacts, run_sandbox_script,
+    SandboxArtifact, SandboxRunResult, SandboxStatus,
 };
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
@@ -75,6 +76,11 @@ struct SandboxRunPayload {
     lang: String,
     filename: String,
     code: String,
+}
+
+#[derive(Deserialize)]
+struct SandboxExecPayload {
+    command: String,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +409,10 @@ async fn api_sandbox_list(State(state): State<Arc<AppState>>) -> Json<Vec<Sandbo
     Json(list_sandbox_artifacts(&state.settings.sandbox_dir, 20))
 }
 
+async fn api_sandbox_status(State(state): State<Arc<AppState>>) -> Json<SandboxStatus> {
+    Json(get_sandbox_status(&state.settings.sandbox_dir).await)
+}
+
 async fn api_sandbox_run(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SandboxRunPayload>,
@@ -416,6 +426,16 @@ async fn api_sandbox_run(
     .await
     .map(Json)
     .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_sandbox_exec(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SandboxExecPayload>,
+) -> Result<Json<SandboxRunResult>, (StatusCode, String)> {
+    exec_in_sandbox(&state.settings.sandbox_dir, &body.command, "exec", "sh", 15)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
@@ -460,7 +480,9 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/curiosity/forage", post(api_curiosity_forage))
         .route("/api/social-rhythm", get(api_social_rhythm))
         .route("/api/sandbox", get(api_sandbox_list))
+        .route("/api/sandbox/status", get(api_sandbox_status))
         .route("/api/sandbox/run", post(api_sandbox_run))
+        .route("/api/sandbox/exec", post(api_sandbox_exec))
         .nest_service("/sandbox", ServeDir::new(sandbox_dir))
         .nest_service("/gallery", ServeDir::new(gallery_dir))
         .fallback_service(ServeDir::new("./web"))

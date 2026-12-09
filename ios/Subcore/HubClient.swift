@@ -21,9 +21,11 @@ final class HubClient: ObservableObject {
     @Published var snapshot: LiveSnapshot?
     @Published var checkins: [ScheduledCheckin] = []
     @Published var actuatorActions: [ActuatorActionLog] = []
+    @Published var totem: TotemHubSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
+    @Published var isExploring: Bool = false
     @Published var lastError: String?
     @Published var statusBanner: String?
 
@@ -63,6 +65,17 @@ final class HubClient: ObservableObject {
             throw HubError.notConfigured
         }
         return url
+    }
+
+    func resolvedAssetURL(_ rawPath: String) -> URL? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            return URL(string: trimmed)
+        }
+        guard let base = normalizedBaseURL else { return nil }
+        let suffix = trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        return URL(string: base.absoluteString + suffix)
     }
 
     private func decodeError(_ data: Data, status: Int) -> String {
@@ -139,6 +152,25 @@ final class HubClient: ObservableObject {
             await logNote(note)
             return
         }
+        if trimmed == "/tinker" || trimmed.hasPrefix("/tinker ") {
+            let idea = String(trimmed.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+            await triggerCuriosityForage(topic: idea.isEmpty ? nil : idea, mode: "sandbox_tinker")
+            return
+        }
+        if trimmed == "/art" || trimmed.hasPrefix("/art ") {
+            let topic = String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            await triggerCuriosityForage(topic: topic.isEmpty ? nil : topic, mode: "visual_art")
+            return
+        }
+        if trimmed == "/explore" || trimmed.hasPrefix("/explore ") {
+            let topic = String(trimmed.dropFirst(8)).trimmingCharacters(in: .whitespacesAndNewlines)
+            await triggerCuriosityForage(topic: topic.isEmpty ? nil : topic, mode: nil)
+            return
+        }
+        if trimmed == "/revisit" {
+            await triggerCuriosityForage(topic: nil, mode: "revisit")
+            return
+        }
 
         isSending = true
         defer { isSending = false }
@@ -152,7 +184,10 @@ final class HubClient: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 throw HubError.server(decodeError(data, status: code))
             }
-            _ = try JSONDecoder().decode(ChatReply.self, from: data)
+            let reply = try JSONDecoder().decode(ChatReply.self, from: data)
+            if reply.silentClosure == true {
+                flashStatus("Seen · 0 tokens")
+            }
             await refreshSnapshot()
         } catch {
             self.lastError = error.localizedDescription
@@ -348,6 +383,82 @@ final class HubClient: ObservableObject {
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             self.actuatorActions = try JSONDecoder().decode([ActuatorActionLog].self, from: data)
         } catch {}
+    }
+
+    func refreshTotem() async {
+        do {
+            let (data, resp) = try await session.data(from: try endpoint("/api/actuators/totem"))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            self.totem = try JSONDecoder().decode(TotemHubSnapshot.self, from: data)
+        } catch {}
+    }
+
+    func triggerTotemAction(action: String, target: String, setting: String? = nil, value: String? = nil) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/actuators/totem"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var body: [String: Any] = [
+                "action": action,
+                "target": target,
+                "reason": "Subcore iOS app",
+            ]
+            if let setting { body["setting"] = setting }
+            if let value { body["value"] = value }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
+            flashStatus("\(log.summary) (\(log.status))")
+            await refreshTotem()
+            await refreshActuators()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func triggerCuriosityForage(topic: String?, mode: String?) async {
+        guard !isExploring else { return }
+        isExploring = true
+        defer { isExploring = false }
+        flashStatus(mode == "sandbox_tinker" ? "Tinkering in sandbox…" : "Exploring curiosity…")
+        do {
+            var req = URLRequest(url: try endpoint("/api/curiosity/forage"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var body: [String: Any] = [:]
+            if let topic, !topic.isEmpty { body["topic"] = topic }
+            if let mode, !mode.isEmpty { body["mode"] = mode }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            let exp = try JSONDecoder().decode(AgentExperience.self, from: data)
+            flashStatus(exp.mode == "sandbox_tinker" ? "Built \(exp.title)" : "Saved: \(exp.title)")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func correctVibe(_ vibe: String) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/vibe/correct"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode(["vibe": vibe])
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            flashStatus("Vibe trained → \(vibe)")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
     }
 
     func flashStatus(_ message: String) {

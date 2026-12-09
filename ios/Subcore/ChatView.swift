@@ -5,6 +5,7 @@ struct ChatView: View {
     let onOpenSettings: () -> Void
 
     @State private var draft = ""
+    @State private var activeSandbox: SandboxTarget?
     @FocusState private var composerFocused: Bool
 
     private var activeMode: String {
@@ -30,6 +31,9 @@ struct ChatView: View {
             }
             .background(SubcoreTheme.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $activeSandbox) { target in
+                SandboxSheetView(title: target.title, url: target.url)
+            }
         }
     }
 
@@ -206,14 +210,16 @@ struct ChatView: View {
                     )
             }
         } else {
-            VStack(alignment: .leading, spacing: 5) {
+            let cleaned = sanitizedDisplayText(msg.content)
+            let sandboxPaths = extractSandboxPaths(from: msg.content)
+            VStack(alignment: .leading, spacing: 6) {
                 if msg.proactive || msg.mode != nil {
                     Text(msg.proactive ? "Check-in · \(msg.mode ?? "Subcore")" : (msg.mode ?? "Subcore"))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(SubcoreTheme.faint)
                 }
                 if let md = try? AttributedString(
-                    markdown: msg.content,
+                    markdown: cleaned,
                     options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
                 ) {
                     Text(md)
@@ -222,21 +228,80 @@ struct ChatView: View {
                         .foregroundStyle(Color(hex: 0xDCDCE2))
                         .textSelection(.enabled)
                 } else {
-                    Text(msg.content)
+                    Text(cleaned)
                         .font(.system(size: 15.5))
                         .lineSpacing(3)
                         .foregroundStyle(Color(hex: 0xDCDCE2))
                         .textSelection(.enabled)
+                }
+
+                if !sandboxPaths.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(sandboxPaths, id: \.self) { path in
+                                if let url = hub.resolvedAssetURL(path) {
+                                    let label = path.replacingOccurrences(of: "/sandbox/", with: "")
+                                    Button {
+                                        activeSandbox = SandboxTarget(title: label, url: url)
+                                    } label: {
+                                        Label("Play \(label)", systemImage: "play.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color(hex: 0x6EE7B7))
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
+                                            .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
+    private func sanitizedDisplayText(_ raw: String) -> String {
+        if let range = raw.range(of: "<sandbox_", options: .caseInsensitive) {
+            let prefix = raw[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            return prefix.isEmpty ? "_(Sandbox snippet was truncated)_" : "\(prefix)\n\n_(Sandbox snippet was truncated)_"
+        }
+        return raw
+    }
+
+    private func extractSandboxPaths(from text: String) -> [String] {
+        let pattern = "/sandbox/[A-Za-z0-9._\\-/]+\\.(?:html|svg)"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
+            return []
+        }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var seen = Set<String>()
+        var out: [String] = []
+        for m in matches {
+            let path = ns.substring(with: m.range)
+            if seen.insert(path).inserted {
+                out.append(path)
+            }
+        }
+        return out
+    }
+
     private var composerBar: some View {
         VStack(spacing: 8) {
             HStack(alignment: .bottom, spacing: 10) {
                 Menu {
+                    Button("/tinker Build a sandbox toy") {
+                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "sandbox_tinker") }
+                    }
+                    Button("/art Look at artwork") {
+                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "visual_art") }
+                    }
+                    Button("/explore Follow curiosity") {
+                        Task { await hub.triggerCuriosityForage(topic: nil, mode: nil) }
+                    }
                     Button("/note Log episodic context") {
                         draft = "/note "
                         composerFocused = true

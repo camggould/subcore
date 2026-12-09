@@ -876,7 +876,7 @@
     }
 
     function isSandboxPreviewHref(href) {
-      return Boolean(href && /^\/sandbox\/.+\.(html|svg)$/i.test(href.split("#")[0]));
+      return Boolean(href && /^\/sandbox\/[A-Za-z0-9._\-\/]+\.(html|svg)$/i.test(href.split("#")[0]));
     }
 
     function isLocalFileHref(href) {
@@ -890,9 +890,18 @@
     }
 
     function autoLinkWorkspacePaths(mdText) {
+      // Strip any legacy truncated <sandbox_...> dump so broken HTML never renders in chat
+      const stripped = String(mdText || "").replace(
+        /<sandbox_(?:create|write|run|exec)[\s\S]*$/i,
+        "\n\n_(Sandbox snippet was truncated before closing)_"
+      );
+      // Turn bare /sandbox/project/index.html paths into clickable live-preview links
+      const withSandbox = stripped.replace(
+        /(^|[\s(])(\/sandbox\/[A-Za-z0-9._\-\/]+\.(?:html|svg))/g,
+        (match, prefix, sbPath) => `${prefix}[${sbPath.replace(/^\/sandbox\//, "")}](${sbPath})`
+      );
       // Turn bare paths like ./data/dreams.md or data/dreams.md into clickable markdown links
-      // while avoiding already-linked markdown targets like ](...)
-      return String(mdText || "").replace(
+      return withSandbox.replace(
         /(^|[\s(→])((?:\.\/)?(?:data|web|src-tauri)\/[A-Za-z0-9._\-\/]+\.(?:md|markdown|txt|json|jsonl|rs|toml|html|css|js|log))/g,
         (match, prefix, filePath) => `${prefix}[${filePath}](subcore-file://${filePath})`
       );
@@ -993,7 +1002,13 @@
 
     drawerOpenBtn.addEventListener("click", () => {
       if (activeDrawerUrl) {
-        window.open(activeDrawerUrl, "_blank", "noopener,noreferrer");
+        if (window.__TAURI__?.core?.invoke) {
+          window.__TAURI__.core
+            .invoke("open_external_url", { url: activeDrawerUrl })
+            .catch(() => {});
+        } else {
+          window.open(activeDrawerUrl, "_blank", "noopener,noreferrer");
+        }
       } else if (activeDrawerPath) {
         invoke("open_workspace_file", { path: activeDrawerPath }).catch(() => {});
       }

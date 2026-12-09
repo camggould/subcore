@@ -239,6 +239,160 @@ struct ActuatorActionLog: Codable, Identifiable {
     }
 }
 
+struct StylePolicySnapshot: Codable {
+    let targetWords: Int
+    let directness: Double
+    let casualRegister: Double
+    let questionRate: Double
+    let allowQuestion: Bool
+    let turnsObserved: Int
+    let turnRegister: String?
+
+    enum CodingKeys: String, CodingKey {
+        case directness
+        case targetWords = "target_words"
+        case casualRegister = "casual_register"
+        case questionRate = "question_rate"
+        case allowQuestion = "allow_question"
+        case turnsObserved = "turns_observed"
+        case turnRegister = "turn_register"
+    }
+}
+
+struct SocialRhythmSnapshot: Codable {
+    let totalChatsObserved: Int
+    let daysObserved: Int
+    let peakHours: [Int]
+    let currentHourExpectation: Double
+    let lastInstinctSummary: String?
+
+    enum CodingKeys: String, CodingKey {
+        case totalChatsObserved = "total_chats_observed"
+        case daysObserved = "days_observed"
+        case peakHours = "peak_hours"
+        case currentHourExpectation = "current_hour_expectation"
+        case lastInstinctSummary = "last_instinct_summary"
+    }
+}
+
+struct InterestRecord: Codable, Identifiable {
+    let slug: String
+    let topic: String
+    let category: String
+    let salience: Double
+    let mentions: Int
+
+    var id: String { slug }
+}
+
+struct SandboxArtifact: Codable, Identifiable {
+    let filename: String
+    let previewUrl: String
+    let bytes: Int
+    let isPlayable: Bool
+
+    var id: String { filename }
+
+    enum CodingKeys: String, CodingKey {
+        case filename, bytes
+        case previewUrl = "preview_url"
+        case isPlayable = "is_playable"
+    }
+}
+
+struct AgentExperience: Codable, Identifiable {
+    let id: Int?
+    let createdAt: String
+    let topicSlug: String
+    let source: String
+    let mode: String?
+    let title: String
+    let url: String?
+    let imageUrl: String?
+    let excerpt: String
+    let reflection: String
+    let shareability: Double
+    let sharedAt: String?
+
+    var stableId: String {
+        if let id { return "\(id)" }
+        return "\(createdAt)-\(title.prefix(20))"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, source, mode, title, url, excerpt, reflection, shareability
+        case createdAt = "created_at"
+        case topicSlug = "topic_slug"
+        case imageUrl = "image_url"
+        case sharedAt = "shared_at"
+    }
+}
+
+struct CuriositySnapshot: Codable {
+    let curiosityPressure: Double
+    let foragesToday: Int
+    let dailyCap: Int
+    let unsharedFinds: Int
+    let topInterests: [InterestRecord]
+    let recentExperiences: [AgentExperience]
+    let lastForageTopic: String?
+    let impulseChecksTotal: Int?
+    let quietDecisionsTotal: Int?
+    let notebookEntries: Int?
+    let sandboxArtifacts: [SandboxArtifact]?
+
+    enum CodingKeys: String, CodingKey {
+        case curiosityPressure = "curiosity_pressure"
+        case foragesToday = "forages_today"
+        case dailyCap = "daily_cap"
+        case unsharedFinds = "unshared_finds"
+        case topInterests = "top_interests"
+        case recentExperiences = "recent_experiences"
+        case lastForageTopic = "last_forage_topic"
+        case impulseChecksTotal = "impulse_checks_total"
+        case quietDecisionsTotal = "quiet_decisions_total"
+        case notebookEntries = "notebook_entries"
+        case sandboxArtifacts = "sandbox_artifacts"
+    }
+}
+
+struct TotemDevice: Codable, Identifiable {
+    let name: String
+    let room: String?
+    let state: String
+    let kind: String?
+
+    var id: String { "\(room ?? "")/\(name)" }
+    var targetName: String {
+        if let room, !room.isEmpty { return "\(room)/\(name)" }
+        return name
+    }
+    var isOn: Bool { state.lowercased().hasPrefix("on") }
+}
+
+struct TotemHubSnapshot: Codable {
+    let installed: Bool
+    let running: Bool
+    let hubUrl: String
+    let version: String?
+    let deviceCount: Int
+    let roomCount: Int
+    let integrationsRunning: Int
+    let approvalsWaiting: Int
+    let devices: [TotemDevice]
+    let scenes: [String]
+    let detail: String
+
+    enum CodingKeys: String, CodingKey {
+        case installed, running, version, devices, scenes, detail
+        case hubUrl = "hub_url"
+        case deviceCount = "device_count"
+        case roomCount = "room_count"
+        case integrationsRunning = "integrations_running"
+        case approvalsWaiting = "approvals_waiting"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -248,21 +402,34 @@ struct LiveSnapshot: Codable {
     let corosStatus: String
     let thalamus: ThalamusSnapshot
     let recentActions: [ActuatorActionLog]
+    let style: StylePolicySnapshot?
+    let vibeCorrections: Int?
+    let socialRhythm: SocialRhythmSnapshot?
+    let curiosity: CuriositySnapshot?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus
+        case state, policy, thalamus, style, curiosity
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"
         case chatHistory = "chat_history"
         case corosStatus = "coros_status"
         case recentActions = "recent_actions"
+        case vibeCorrections = "vibe_corrections"
+        case socialRhythm = "social_rhythm"
     }
 }
 
 struct ChatReply: Codable {
     let text: String
+    let bubbles: [String]?
     let state: StateVector
     let policy: ModulationPolicy
+    let silentClosure: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case text, bubbles, state, policy
+        case silentClosure = "silent_closure"
+    }
 }
 
 struct SleepCycleSummary: Codable {

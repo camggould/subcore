@@ -27,7 +27,7 @@ use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusSt
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
-use crate::core::sandbox::{run_sandbox_script, write_sandbox_file};
+use crate::core::sandbox::{exec_in_sandbox, run_sandbox_script, write_sandbox_file};
 use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
@@ -231,61 +231,78 @@ async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Pa
     let mut current = reply.to_string();
     let mut notes: Vec<String> = Vec::new();
 
-    // 1. <sandbox_create filename="sketch.html">...</sandbox_create>
-    for _ in 0..2 {
-        let Some(start) = current.find("<sandbox_create") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</sandbox_create>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let header = current[start..body_start].to_string();
-        let body = current[body_start..body_end].trim().to_string();
+    // 1. <sandbox_write path="project/file.ext">...</sandbox_write> and <sandbox_create filename="...">...</sandbox_create>
+    for (open_prefix, close_tag) in [
+        ("<sandbox_write", "</sandbox_write>"),
+        ("<sandbox_create", "</sandbox_create>"),
+    ] {
+        for _ in 0..6 {
+            let Some(start) = current.find(open_prefix) else {
+                break;
+            };
+            let Some(rel_gt) = current[start..].find('>') else {
+                current = current[..start].trim_end().to_string();
+                notes.push("_Sandbox file tag was cut off before finishing._".to_string());
+                break;
+            };
+            let body_start = start + rel_gt + 1;
+            let header = current[start..body_start].to_string();
+            let extract_hdr = |attr: &str| -> Option<String> {
+                let needle = format!("{attr}=\"");
+                let i = header.find(&needle)? + needle.len();
+                let j = header[i..].find('"')?;
+                Some(header[i..i + j].trim().to_string())
+            };
+            let fname = extract_hdr("path")
+                .or_else(|| extract_hdr("filename"))
+                .unwrap_or_else(|| "sketch.html".to_string());
 
-        let fname = header
-            .find("filename=\"")
-            .and_then(|i| {
-                let rest = &header[i + 10..];
-                rest.find('"').map(|j| rest[..j].trim().to_string())
-            })
-            .unwrap_or_else(|| "sketch.html".to_string());
+            let Some(rel_end) = current[body_start..].find(close_tag) else {
+                // Never leak raw truncated HTML into chat bubbles!
+                current = current[..start].trim_end().to_string();
+                notes.push(format!(
+                    "_Sandbox build for `{fname}` hit the response length limit before closing — split large projects across smaller files with `<sandbox_write>` or generate via `<sandbox_exec>`._"
+                ));
+                break;
+            };
+            let body_end = body_start + rel_end;
+            let body = current[body_start..body_end].trim().to_string();
 
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[body_end + close_tag.len()..].trim_start()
+            )
+            .trim()
+            .to_string();
 
-        if !body.is_empty() {
-            match write_sandbox_file(sandbox_dir, &fname, &body) {
-                Ok(art) => notes.push(format!(
-                    "_Sandbox created: [{}]({}) ({} bytes)_",
-                    art.filename, art.preview_url, art.bytes
-                )),
-                Err(err) => notes.push(format!("_Sandbox create failed: {err}_")),
+            if !body.is_empty() {
+                match write_sandbox_file(sandbox_dir, &fname, &body) {
+                    Ok(art) => notes.push(format!(
+                        "_Sandbox wrote: [{}]({}) ({} bytes)_",
+                        art.filename, art.preview_url, art.bytes
+                    )),
+                    Err(err) => notes.push(format!("_Sandbox write failed ({fname}): {err}_")),
+                }
             }
         }
     }
 
-    // 2. <sandbox_run lang="node|python" filename="exp.js">...</sandbox_run>
+    // 2. <sandbox_run lang="node|python|bash" filename="exp.js">...</sandbox_run>
     for _ in 0..2 {
         let Some(start) = current.find("<sandbox_run") else {
             break;
         };
         let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            notes.push("_Sandbox run tag was cut off before closing._".to_string());
             break;
         };
         let body_start = start + rel_gt + 1;
         let close_tag = "</sandbox_run>";
         let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            notes.push("_Sandbox script hit length limit before closing._".to_string());
             break;
         };
         let body_end = body_start + rel_end;
@@ -302,6 +319,8 @@ async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Pa
         let fname = extract_attr("filename").unwrap_or_else(|| {
             if lang.starts_with("py") {
                 "exp.py".to_string()
+            } else if lang.starts_with("ba") || lang == "sh" {
+                "exp.sh".to_string()
             } else {
                 "exp.js".to_string()
             }
@@ -319,18 +338,73 @@ async fn extract_and_apply_sandbox_tags(reply: &str, sandbox_dir: &std::path::Pa
             match run_sandbox_script(sandbox_dir, &lang, &fname, &body).await {
                 Ok(run) => {
                     let out = if !run.stdout.is_empty() {
-                        format!("stdout: `{}`", run.stdout.lines().take(4).collect::<Vec<_>>().join(" | "))
+                        format!(
+                            "stdout: `{}`",
+                            run.stdout.lines().take(5).collect::<Vec<_>>().join(" | ")
+                        )
                     } else if !run.stderr.is_empty() {
-                        format!("stderr: `{}`", run.stderr.lines().take(3).collect::<Vec<_>>().join(" | "))
+                        format!(
+                            "stderr: `{}`",
+                            run.stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
+                        )
                     } else {
                         "(no output)".to_string()
                     };
                     notes.push(format!(
-                        "_Sandbox ran {} ({}, exit {:?}): {}_",
-                        run.filename, run.lang, run.exit_code, out
+                        "_Sandbox [{}] ran {} ({}, exit {:?}): {}_",
+                        run.backend, run.filename, run.lang, run.exit_code, out
                     ));
                 }
                 Err(err) => notes.push(format!("_Sandbox run failed: {err}_")),
+            }
+        }
+    }
+
+    // 3. <sandbox_exec>arbitrary command in isolated container microVM /workspace</sandbox_exec>
+    for _ in 0..2 {
+        let Some(start) = current.find("<sandbox_exec>") else {
+            break;
+        };
+        let body_start = start + "<sandbox_exec>".len();
+        let close_tag = "</sandbox_exec>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            notes.push("_Sandbox command was cut off before closing._".to_string());
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let shell_cmd = current[body_start..body_end].trim().to_string();
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !shell_cmd.is_empty() {
+            match exec_in_sandbox(sandbox_dir, &shell_cmd, "exec", "sh", 45).await {
+                Ok(run) => {
+                    let out = if !run.stdout.is_empty() {
+                        format!(
+                            "stdout: `{}`",
+                            run.stdout.lines().take(6).collect::<Vec<_>>().join(" | ")
+                        )
+                    } else if !run.stderr.is_empty() {
+                        format!(
+                            "stderr: `{}`",
+                            run.stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
+                        )
+                    } else {
+                        "(ok)".to_string()
+                    };
+                    notes.push(format!(
+                        "_Sandbox [{}] exec (exit {:?}): {}_",
+                        run.backend, run.exit_code, out
+                    ));
+                }
+                Err(err) => notes.push(format!("_Sandbox exec failed: {err}_")),
             }
         }
     }
@@ -1984,6 +2058,19 @@ async fn open_workspace_file(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("Only http:// or https:// URLs can be opened externally".to_string());
+    }
+    tokio::process::Command::new("open")
+        .arg(trimmed)
+        .spawn()
+        .map_err(|e| format!("Failed to open URL in browser: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn log_note(note: String, app_state: State<'_, Arc<AppState>>) -> Result<String, String> {
     app_state.log_user_note(&note).await
 }
@@ -2063,6 +2150,7 @@ pub fn run() {
             log_note,
             read_workspace_file,
             open_workspace_file,
+            open_external_url,
             list_checkins,
             upsert_checkin,
             delete_checkin,
