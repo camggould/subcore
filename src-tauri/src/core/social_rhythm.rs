@@ -1,6 +1,7 @@
 use chrono::{DateTime, Datelike, Local, Timelike, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::dynamics::CircadianHabitTrace;
 use crate::schemas::{SocialRhythmSnapshot, StateVector, ThalamusSnapshot};
 
 const DAILY_DECAY: f64 = 0.92;
@@ -77,12 +78,23 @@ impl SocialRhythm {
             return;
         }
         if self.state.last_decay_day.is_some() {
-            for v in &mut self.state.weekday_hours {
-                *v *= DAILY_DECAY;
-            }
-            for v in &mut self.state.weekend_hours {
-                *v *= DAILY_DECAY;
-            }
+            let mut wd = CircadianHabitTrace::from_bins(
+                self.state.weekday_hours,
+                DAILY_DECAY,
+                12.0,
+                EXPECTATION_SATURATION,
+            );
+            wd.decay_day();
+            self.state.weekday_hours = wd.bins;
+
+            let mut we = CircadianHabitTrace::from_bins(
+                self.state.weekend_hours,
+                DAILY_DECAY,
+                12.0,
+                EXPECTATION_SATURATION,
+            );
+            we.decay_day();
+            self.state.weekend_hours = we.bins;
         }
         self.state.last_decay_day = Some(today_key.to_string());
         if self.state.last_instinct_day.as_deref() != Some(today_key) {
@@ -109,18 +121,20 @@ impl SocialRhythm {
         self.apply_daily_decay_if_needed(&today);
 
         let hour = now_local.hour() as usize;
-        let prev = (hour + 23) % 24;
-        let next = (hour + 1) % 24;
-        let bins = if Self::is_weekend(&now_local) {
+        let target_bins = if Self::is_weekend(&now_local) {
             &mut self.state.weekend_hours
         } else {
             &mut self.state.weekday_hours
         };
-
-        // Reinforce primary hour + gentle temporal spillover so ~8:45 AM spans 8-9 AM naturally
-        bins[hour] = (bins[hour] + 1.0).min(12.0);
-        bins[prev] = (bins[prev] + 0.25).min(12.0);
-        bins[next] = (bins[next] + 0.25).min(12.0);
+        // Reinforce via unified `substrate::dynamics::CircadianHabitTrace` with smooth spillover
+        let mut trace = CircadianHabitTrace::from_bins(
+            *target_bins,
+            DAILY_DECAY,
+            12.0,
+            EXPECTATION_SATURATION,
+        );
+        trace.reinforce(hour, 1.0, 0.25);
+        *target_bins = trace.bins;
 
         self.state.total_chats_observed += 1;
         if !self.state.days_observed.iter().any(|d| d == &today) {

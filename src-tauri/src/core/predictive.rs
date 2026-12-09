@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use chrono::{Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::dynamics::{circadian_vector_surprise, update_vector_baseline};
 use crate::schemas::{StateVector, TelemetryTick};
 
 const DIM: usize = 12;
@@ -191,14 +192,7 @@ impl PredictiveCore {
             obs
         };
 
-        let mse: f64 = obs
-            .iter()
-            .zip(expected.iter())
-            .map(|(a, b)| (a - b).powi(2))
-            .sum::<f64>()
-            / (DIM as f64);
-
-        let circadian_surprise = (mse.sqrt() * 2.0).clamp(0.0, 1.0);
+        let circadian_surprise = circadian_vector_surprise(&obs, &expected);
 
         // Add physiological deviation into surprise if HRV dropped sharply vs 7d baseline
         let hrv_delta = self.hrv_delta_pct(tick);
@@ -210,29 +204,17 @@ impl PredictiveCore {
         self.learned.ema_surprise =
             self.learned.ema_surprise * (1.0 - self.ema_alpha) + raw_surprise * self.ema_alpha;
 
-        // 3. Online learning update (unless plasticity is frozen)
+        // 3. Online learning update via unified `substrate::dynamics` (unless plasticity is frozen)
         if !plasticity_locked {
             let hp = &mut self.learned.hourly[hour];
-            if hp.samples == 0 {
-                hp.mean_vec = obs;
-            } else {
-                let lr = (1.0 / ((hp.samples + 1) as f64)).max(0.08);
-                for i in 0..DIM {
-                    hp.mean_vec[i] = hp.mean_vec[i] * (1.0 - lr) + obs[i] * lr;
-                }
-            }
-            hp.samples += 1;
-
-            if self.learned.global_samples == 0 {
-                self.learned.global_vec = obs;
-            } else {
-                let glr = 0.05;
-                for i in 0..DIM {
-                    self.learned.global_vec[i] =
-                        self.learned.global_vec[i] * (1.0 - glr) + obs[i] * glr;
-                }
-            }
-            self.learned.global_samples += 1;
+            update_vector_baseline(&mut hp.mean_vec, &mut hp.samples, &obs, 0.08, false);
+            update_vector_baseline(
+                &mut self.learned.global_vec,
+                &mut self.learned.global_samples,
+                &obs,
+                0.05,
+                false,
+            );
 
             if let Some(hrv) = tick.hrv_ms {
                 self.learned.rolling_hrv_mean = Some(match self.learned.rolling_hrv_mean {

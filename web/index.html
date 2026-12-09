@@ -542,6 +542,10 @@
               <span id="valInsula" class="tabular text-[#e4e4e7]">--</span>
             </div>
             <div class="flex justify-between">
+              <span class="text-[#7a7a85]">Policy Q(a|s)</span>
+              <span id="valSubstratePolicy" class="tabular text-[#a78bfa]">--</span>
+            </div>
+            <div class="flex justify-between">
               <span class="text-[#7a7a85]">Memory</span>
               <span id="valMemoryVitality" class="tabular text-[#e4e4e7]">--</span>
             </div>
@@ -1817,6 +1821,13 @@
         const pref = ins.preferred_action ? ` · lean: ${ins.preferred_action.replaceAll("_", " ")}` : "";
         insEl.textContent = `⚡${ePct}% · ☀${wPct}% · B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}%`;
         insEl.title = `Energy ${ePct}% (${ins.energy_state || "charged"}) · Stamina ${stam}× · Comfort ${wPct}% · Debt ${Math.round(ins.curiosity_debt * 100)}% · Social Sat ${Math.round(ins.social_saturation * 100)}%${pref}${muscles ? ` · Muscles: ${muscles}` : ""} · ${ins.dominant_drive}: ${ins.felt_texture}`;
+        const polEl = document.getElementById("valSubstratePolicy");
+        if (polEl) {
+          const lean = (ins.preferred_action || "rest").replaceAll("_", " ");
+          const ups = ins.policy_updates || 0;
+          polEl.textContent = `${lean} · ${stam}× · ${ups} upd`;
+          polEl.title = `Learned Q(a|s) top lean: ${lean} (${ups} lived updates, lateral inhibition active) · Stamina ${stam}×${muscles ? ` · ${muscles}` : ""}`;
+        }
       }
       const mv = snap.memory_vitality;
       const mvEl = document.getElementById("valMemoryVitality");

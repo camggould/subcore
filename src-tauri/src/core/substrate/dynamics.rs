@@ -119,6 +119,84 @@ impl CircadianSignal {
     }
 }
 
+/// General 24-hour circadian decaying **habit trace** with smooth neighbor spillover.
+///
+/// Tracks *any* recurring daily activity (social interactions, listening windows, focus surges,
+/// evening wind-down) across 24 local hours with exponential daily decay and normalized expectation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CircadianHabitTrace {
+    pub bins: [f64; 24],
+    pub daily_decay: f64,
+    pub max_bin: f64,
+    pub saturation: f64,
+}
+
+impl CircadianHabitTrace {
+    pub fn from_bins(bins: [f64; 24], daily_decay: f64, max_bin: f64, saturation: f64) -> Self {
+        Self {
+            bins,
+            daily_decay,
+            max_bin,
+            saturation: saturation.max(1e-4),
+        }
+    }
+
+    pub fn decay_day(&mut self) {
+        for v in &mut self.bins {
+            *v *= self.daily_decay;
+        }
+    }
+
+    /// Reinforce `hour` with smooth neighbor spillover (`prev`, `next`).
+    pub fn reinforce(&mut self, hour: usize, weight: f64, neighbor_spill: f64) {
+        let h = hour % 24;
+        let prev = (h + 23) % 24;
+        let next = (h + 1) % 24;
+        self.bins[h] = (self.bins[h] + weight).min(self.max_bin);
+        self.bins[prev] = (self.bins[prev] + weight * neighbor_spill).min(self.max_bin);
+        self.bins[next] = (self.bins[next] + weight * neighbor_spill).min(self.max_bin);
+    }
+
+    pub fn raw_at(&self, hour: usize) -> f64 {
+        self.bins[hour % 24]
+    }
+}
+
+/// General $D$-dimensional online circadian vector baseline & RMSE prediction-error helper.
+///
+/// Computes prediction error between an incoming feature vector `obs` and an expected baseline,
+/// and applies online mean adaptation respecting `plasticity_locked`.
+pub fn circadian_vector_surprise<const D: usize>(obs: &[f64; D], expected: &[f64; D]) -> f64 {
+    let mse: f64 = obs
+        .iter()
+        .zip(expected.iter())
+        .map(|(a, b)| (a - b).powi(2))
+        .sum::<f64>()
+        / (D as f64);
+    (mse.sqrt() * 2.0).clamp(0.0, 1.0)
+}
+
+pub fn update_vector_baseline<const D: usize>(
+    mean_vec: &mut [f64; D],
+    samples: &mut u64,
+    obs: &[f64; D],
+    min_lr: f64,
+    plasticity_locked: bool,
+) {
+    if plasticity_locked {
+        return;
+    }
+    if *samples == 0 {
+        *mean_vec = *obs;
+    } else {
+        let lr = (1.0 / ((*samples + 1) as f64)).max(min_lr);
+        for i in 0..D {
+            mean_vec[i] = mean_vec[i] * (1.0 - lr) + obs[i] * lr;
+        }
+    }
+    *samples += 1;
+}
+
 /// General continuous-time **Leaky Integrate-and-Fire (LIF) membrane**.
 ///
 /// Integrates arbitrary prediction-error or salience currents over real elapsed time $\Delta t$,
@@ -199,5 +277,16 @@ mod tests {
         assert!((lif.potential - 0.48).abs() < 1e-6);
         lif.step(1800.0, 0.0);
         assert!(lif.potential < 0.25, "quiet period should leak back toward resting");
+    }
+
+    #[test]
+    fn circadian_habit_trace_reinforces_with_spillover_and_decays() {
+        let mut trace = CircadianHabitTrace::from_bins([0.0; 24], 0.92, 12.0, 3.2);
+        trace.reinforce(9, 1.0, 0.25);
+        assert!((trace.raw_at(9) - 1.0).abs() < 1e-6);
+        assert!((trace.raw_at(8) - 0.25).abs() < 1e-6);
+        assert!((trace.raw_at(10) - 0.25).abs() < 1e-6);
+        trace.decay_day();
+        assert!((trace.raw_at(9) - 0.92).abs() < 1e-6);
     }
 }
