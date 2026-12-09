@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35AD4694343BFBFC7631E2F /* ChatView.swift */; };
+		0F5423EE55421E20A4AEA25A /* FlowStudioCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */; };
 		0F68CFA5CF41E0286ADAA833 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4F03BD4242AEA2C31BCDEB /* Theme.swift */; };
 		3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */; };
 		488AE576F07874ECB3FAC712 /* MusicController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C98ABF2400C38EC47E43877 /* MusicController.swift */; };
@@ -42,6 +43,7 @@
 		B72C91F17CD30CB0B1CD2A29 /* Subcore.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Subcore.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D35AD4694343BFBFC7631E2F /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		E98CAF871CF3710007079FCF /* VibeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeView.swift; sourceTree = "<group>"; };
+		FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowStudioCard.swift; sourceTree = "<group>"; };
 		FCED7CDD22903FFB845E486A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -61,6 +63,7 @@
 				4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */,
 				91E270047AAD27E079A402E7 /* Assets.xcassets */,
 				D35AD4694343BFBFC7631E2F /* ChatView.swift */,
+				FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */,
 				58F309612C4F19D91C098D52 /* HubClient.swift */,
 				4CDB1A92B6315747D5741AE8 /* Info.plist */,
 				A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */,
@@ -160,6 +163,7 @@
 				803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */,
 				3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */,
 				02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */,
+				0F5423EE55421E20A4AEA25A /* FlowStudioCard.swift in Sources */,
 				9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */,
 				E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */,
 				80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */,

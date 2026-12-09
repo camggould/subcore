@@ -168,16 +168,76 @@
       30% { transform: translateY(-3.5px) scale(1.08); opacity: 0.98; }
     }
 
-    @keyframes studioShimmer {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(300%); }
+    /* Smoked-glass unison-shifting Flow Studio Card */
+    .flow-studio-shell {
+      --flow-h: 206;
+      position: relative;
+      border-radius: 22px;
+      padding: 1px;
+      background: linear-gradient(
+        135deg,
+        hsla(var(--flow-h), 92%, 68%, 0.44),
+        hsla(var(--flow-h), 85%, 56%, 0.14) 55%,
+        hsla(var(--flow-h), 92%, 68%, 0.34)
+      );
+      box-shadow: 0 10px 30px hsla(var(--flow-h), 95%, 55%, 0.14);
     }
-    .studio-shimmer-bar {
-      width: 36%;
+    .flow-studio-card {
+      position: relative;
+      border-radius: 21px;
+      background: radial-gradient(
+        115% 145% at 50% 95%,
+        hsla(var(--flow-h), 72%, 18%, 0.65) 0%,
+        #090a11 58%,
+        #07070b 100%
+      );
+      overflow: hidden;
+    }
+    .flow-studio-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
       height: 100%;
+      display: block;
+      pointer-events: none;
+      filter: blur(1.2px);
+      opacity: 0.92;
+    }
+    .flow-studio-veil {
+      position: absolute;
+      inset: 0;
+      backdrop-filter: blur(3.5px) saturate(1.15);
+      -webkit-backdrop-filter: blur(3.5px) saturate(1.15);
+      background: linear-gradient(
+        180deg,
+        rgba(6, 7, 12, 0.72) 0%,
+        rgba(6, 7, 12, 0.54) 56%,
+        rgba(6, 7, 12, 0.32) 84%,
+        rgba(6, 7, 12, 0.58) 100%
+      );
+      pointer-events: none;
+    }
+    .flow-studio-orb-slot {
+      width: 48px;
+      height: 48px;
       border-radius: 999px;
-      background: linear-gradient(90deg, transparent, var(--agent-bubble-bg), transparent);
-      animation: studioShimmer 1.7s ease-in-out infinite;
+      background: radial-gradient(circle at 32% 26%, rgba(255,255,255,0.14), rgba(6,7,14,0.95) 68%);
+      border: 1px solid hsla(var(--flow-h), 88%, 74%, 0.28);
+      box-shadow: inset 0 1px 2px rgba(255,255,255,0.22), 0 0 22px hsla(var(--flow-h), 92%, 62%, 0.28);
+      overflow: hidden;
+    }
+    .flow-step-pip {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: hsla(var(--flow-h), 85%, 70%, 0.45);
+      flex-shrink: 0;
+    }
+    .flow-step-pip.live {
+      width: 6.5px;
+      height: 6.5px;
+      background: hsla(var(--flow-h), 95%, 72%, 1);
+      box-shadow: 0 0 8px hsla(var(--flow-h), 95%, 68%, 0.9);
     }
 
     .vibe-track {
@@ -555,26 +615,41 @@
         </div>
       </div>
 
-      <!-- Rich Live Studio Activity Card (only shown when agent is actively looping in studio) -->
-      <div id="liveStudioCard" class="hidden max-w-2xl w-full mx-auto mb-2 rounded-2xl bg-[#111116] border border-white/[0.1] px-4 py-3 space-y-2.5 shadow-lg shrink-0">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-2 h-2 rounded-full animate-pulse shrink-0" style="background: var(--agent-bubble-bg)"></span>
-            <span id="studioCardTitle" class="text-[13.5px] font-semibold text-[#f4f4f6] truncate">Creative Studio</span>
-            <span id="studioCardEffort" class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-full bg-white/[0.08] text-[#9ebcff] shrink-0">HIGH</span>
-            <span id="studioCardMeta" class="text-[11px] font-mono text-[#7a7a85] shrink-0">Step 1 / 20</span>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button id="studioStopBtn" type="button" class="px-2.5 py-1 rounded-full bg-rose-500/80 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer">
-              Stop
-            </button>
+      <!-- Smoked-Glass Unison Flow Studio Card (only shown when side-channel Studio Worker is active) -->
+      <div id="liveStudioCard" class="hidden max-w-2xl w-full mx-auto mb-2 flow-studio-shell shrink-0">
+        <div class="flow-studio-card">
+          <canvas id="studioBgCanvas" class="flow-studio-bg" width="760" height="320"></canvas>
+          <div class="flow-studio-veil"></div>
+          <div class="relative z-10 px-4 py-3.5 flex flex-col gap-3">
+            <div class="flex items-center gap-3">
+              <div class="relative shrink-0">
+                <div class="flow-studio-orb-slot">
+                  <canvas id="studioOrbCanvas" class="w-full h-full block" width="144" height="144"></canvas>
+                </div>
+                <img id="studioOrbAvatar" src="" alt="" class="hidden absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full object-cover border-[1.5px] border-[#080910] bg-[#141413]" />
+              </div>
+              <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                <div class="flex items-center gap-2">
+                  <span id="studioCardTitle" class="text-[14.5px] font-semibold text-[#f7f8fc] truncate tracking-tight">Creative Studio</span>
+                  <span id="studioCardMeta" class="text-[11.5px] text-white/50 shrink-0"></span>
+                </div>
+                <div id="studioCardPhase" class="text-[12.5px] text-[#e8eefc]/80 leading-snug line-clamp-2" style="text-shadow: 0 1px 8px rgba(5,6,12,0.88)">Working in studio…</div>
+              </div>
+              <button id="studioExpandBtn" type="button" aria-label="Expand studio details" class="w-7 h-7 rounded-full border border-white/10 bg-white/[0.05] hover:bg-white/[0.11] text-white/70 hover:text-white flex items-center justify-center text-xs cursor-pointer shrink-0">
+                ▾
+              </button>
+            </div>
+            <div id="studioWaveSpacer" class="h-3.5 pointer-events-none"></div>
+            <div id="studioDrawer" class="hidden pt-2.5 border-t border-white/[0.08] flex flex-col gap-2">
+              <div id="studioCardSteps" class="flex flex-col gap-2 text-[12px]"></div>
+              <div class="flex justify-end pt-1">
+                <button id="studioStopBtn" type="button" class="px-3 py-1 rounded-full border border-white/10 bg-white/[0.04] hover:bg-rose-500/25 text-rose-200/80 hover:text-rose-100 text-[11px] font-medium cursor-pointer">
+                  Pause
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-        <div id="studioCardPhase" class="text-[12px] text-[#b4b4be] leading-snug line-clamp-2">Working in studio…</div>
-        <div class="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
-          <div id="studioCardBar" class="studio-shimmer-bar"></div>
-        </div>
-        <div id="studioCardSteps" class="hidden pt-1 border-t border-white/[0.06] space-y-1 text-[11px] text-[#8a8a94]"></div>
       </div>
 
       <!-- Verbatim designs.here Prompt Box with Snapchat-style peeking PFP -->
@@ -1354,52 +1429,57 @@
       const studio = snap.studio;
       const studioCard = document.getElementById("liveStudioCard");
       const peekWrapEl = document.getElementById("composerPeekWrap");
+      const peekImgEl = document.getElementById("composerPeekAvatar");
       if (studioCard) {
         if (studio && studio.active) {
           studioCard.classList.remove("hidden");
+          startStudioFlowAnimation();
           const tEl = document.getElementById("studioCardTitle");
-          const eEl = document.getElementById("studioCardEffort");
           const mEl = document.getElementById("studioCardMeta");
           const pEl = document.getElementById("studioCardPhase");
-          const bEl = document.getElementById("studioCardBar");
           const sEl = document.getElementById("studioCardSteps");
+          const orbAv = document.getElementById("studioOrbAvatar");
           if (tEl) tEl.textContent = studio.title || "Creative Studio";
-          if (eEl) eEl.textContent = (studio.effort || "high").toUpperCase();
+          if (orbAv) {
+            if (currentAgentAvatarUrl) {
+              if (orbAv.getAttribute("src") !== currentAgentAvatarUrl) orbAv.setAttribute("src", currentAgentAvatarUrl);
+              orbAv.classList.remove("hidden");
+            } else {
+              orbAv.classList.add("hidden");
+            }
+          }
           let elapsedBit = "";
           if (studio.started_at) {
             const secs = Math.max(0, Math.floor((Date.now() - Date.parse(studio.started_at)) / 1000));
             const mins = Math.floor(secs / 60);
-            elapsedBit = mins > 0 ? ` · ${mins}m ${secs % 60}s` : ` · ${secs}s`;
+            elapsedBit = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : (mins > 0 ? `${mins}m` : `${secs}s`);
           }
-          if (mEl) mEl.textContent = `Step ${Math.max(1, studio.step || 1)} / ${studio.max_steps || 20}${elapsedBit}`;
-          if (pEl) pEl.textContent = studio.phase || studio.last_note || "Iterating in sandbox…";
-          if (bEl) {
-            if (typeof studio.progress === "number" && !Number.isNaN(studio.progress)) {
-              bEl.className = "h-full rounded-full transition-all duration-300";
-              bEl.style.background = "var(--agent-bubble-bg)";
-              bEl.style.width = `${Math.max(4, Math.min(100, Math.round(studio.progress * 100)))}%`;
-            } else {
-              bEl.className = "studio-shimmer-bar";
-              bEl.style.width = "";
-              bEl.style.background = "";
-            }
-          }
+          if (mEl) mEl.textContent = elapsedBit;
+          if (pEl) pEl.textContent = studio.phase || studio.last_note || "Working in studio…";
           if (sEl) {
-            const steps = Array.isArray(studio.recent_steps) ? studio.recent_steps.slice(-4) : [];
+            const steps = Array.isArray(studio.recent_steps) ? studio.recent_steps.slice(-5) : [];
             if (steps.length > 0) {
-              sEl.classList.remove("hidden");
               sEl.innerHTML = steps
-                .map((st) => `<div class="flex gap-2"><span class="font-mono text-[#6ea2ff]">#${st.step}</span><span class="truncate">${escapeHtml(st.phase)}</span></div>`)
+                .map((st, idx) => {
+                  const isLive = idx === steps.length - 1;
+                  return `<div class="flex items-center gap-2.5"><span class="flow-step-pip ${isLive ? "live" : ""}"></span><span class="${isLive ? "text-[#f8f9fc] font-medium" : "text-[#dce2f4]/65"} truncate">${escapeHtml(st.phase)}</span></div>`;
+                })
                 .join("");
             } else {
-              sEl.classList.add("hidden");
+              sEl.innerHTML = "";
             }
           }
-          if (peekWrapEl) peekWrapEl.classList.add("is-thinking");
+          if (peekImgEl) peekImgEl.classList.add("hidden");
+          if (peekWrapEl) peekWrapEl.style.paddingTop = "4px";
         } else {
           studioCard.classList.add("hidden");
-          if (peekWrapEl && !textForm.classList.contains("is-busy")) {
-            peekWrapEl.classList.remove("is-thinking");
+          stopStudioFlowAnimation();
+          if (peekImgEl && currentAgentAvatarUrl) peekImgEl.classList.remove("hidden");
+          if (peekWrapEl) {
+            peekWrapEl.style.paddingTop = "";
+            if (!textForm.classList.contains("is-busy")) {
+              peekWrapEl.classList.remove("is-thinking");
+            }
           }
         }
       }
@@ -1728,19 +1808,160 @@
       }
     }
 
+    let studioAnimRaf = null;
+    let studioAnimStart = performance.now();
+    const STUDIO_HUE_STOPS = [206, 188, 258, 308, 16, 206];
+    function sampleStudioUnisonHue(phase01) {
+      const n = STUDIO_HUE_STOPS.length - 1;
+      const scaled = (((phase01 % 1) + 1) % 1) * n;
+      const i = Math.floor(scaled);
+      const f = scaled - i;
+      const s = f * f * (3 - 2 * f);
+      let h0 = STUDIO_HUE_STOPS[i], h1 = STUDIO_HUE_STOPS[i + 1];
+      let diff = h1 - h0;
+      if (diff > 180) diff -= 360;
+      if (diff < -180) diff += 360;
+      return ((h0 + diff * s) % 360 + 360) % 360;
+    }
+
+    function renderStudioFlowFrame(now) {
+      const card = document.getElementById("liveStudioCard");
+      const bgC = document.getElementById("studioBgCanvas");
+      const orbC = document.getElementById("studioOrbCanvas");
+      if (!card || card.classList.contains("hidden") || !bgC || !orbC) {
+        studioAnimRaf = null;
+        return;
+      }
+      const t = (now - studioAnimStart) / 1000;
+      const hue = sampleStudioUnisonHue((t / 28) % 1);
+      card.style.setProperty("--flow-h", hue.toFixed(1));
+
+      const bgCtx = bgC.getContext("2d");
+      const w = bgC.width, h = bgC.height;
+      bgCtx.clearRect(0, 0, w, h);
+      bgCtx.save();
+      bgCtx.globalCompositeOperation = "lighter";
+      const cy = h * 0.77, amp = h * 0.21;
+      const bloom = bgCtx.createRadialGradient(w * 0.5, cy, 8, w * 0.5, cy, w * 0.5);
+      bloom.addColorStop(0, `hsla(${hue}, 96%, 62%, 0.28)`);
+      bloom.addColorStop(0.45, `hsla(${hue}, 90%, 48%, 0.13)`);
+      bloom.addColorStop(1, "rgba(0,0,0,0)");
+      bgCtx.fillStyle = bloom;
+      bgCtx.fillRect(0, 0, w, h);
+
+      const cols = 82, rows = 12;
+      for (let r = 0; r < rows; r++) {
+        const rn = r / (rows - 1);
+        const cw = Math.max(0, 1 - Math.abs(rn - 0.5) * 1.75);
+        const l = 54 + 26 * cw;
+        for (let c = 0; c < cols; c++) {
+          const xn = c / (cols - 1);
+          const env = Math.pow(Math.sin(xn * Math.PI), 1.6);
+          const y = cy + (Math.sin(xn * 6.4 - t * 1.35 + rn * 1.32) * 0.74 + Math.cos(xn * 10.6 + t * 0.85 - rn * 2.3) * 0.15) * amp * env + (rn - 0.5) * amp * 1.18 * Math.sin(xn * 4.2 + t * 0.72) * env;
+          bgCtx.fillStyle = `hsla(${hue}, 94%, ${l.toFixed(1)}%, ${((0.1 + 0.56 * env) * (0.35 + 0.65 * cw)).toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.arc(xn * w, y, 1.0 + 1.3 * env, 0, Math.PI * 2);
+          bgCtx.fill();
+        }
+      }
+      for (const s of [{ l: 76, a: 0.8, ph: 0, f: 6.2, amp: 0.9, lw: 2.1 }, { l: 64, a: 0.42, ph: 1.4, f: 5.0, amp: 0.72, lw: 1.5 }]) {
+        bgCtx.beginPath();
+        for (let i = 0; i <= 90; i++) {
+          const xn = i / 90;
+          const env = Math.pow(Math.sin(xn * Math.PI), 1.65);
+          const y = cy + Math.sin(xn * s.f - t * 1.4 + s.ph) * amp * s.amp * env;
+          if (i === 0) bgCtx.moveTo(xn * w, y); else bgCtx.lineTo(xn * w, y);
+        }
+        bgCtx.strokeStyle = `hsla(${hue}, 98%, ${s.l}%, ${s.a})`;
+        bgCtx.lineWidth = s.lw;
+        bgCtx.shadowColor = `hsla(${hue}, 100%, 66%, 0.85)`;
+        bgCtx.shadowBlur = 15;
+        bgCtx.stroke();
+      }
+      bgCtx.restore();
+
+      const oCtx = orbC.getContext("2d");
+      const os = orbC.width, ocx = os / 2, ocy = os / 2, orad = os * 0.44, subH = (hue + 18) % 360;
+      oCtx.clearRect(0, 0, os, os);
+      oCtx.save();
+      oCtx.globalCompositeOperation = "lighter";
+      const core = oCtx.createRadialGradient(ocx, ocy, 2, ocx, ocy, orad * 1.05);
+      core.addColorStop(0, `hsla(${hue}, 100%, 72%, 0.34)`);
+      core.addColorStop(0.55, `hsla(${subH}, 92%, 52%, 0.16)`);
+      core.addColorStop(1, "rgba(0,0,0,0)");
+      oCtx.fillStyle = core;
+      oCtx.fillRect(0, 0, os, os);
+      for (const p of [{ a: 2, b: 3, d: 0.4, rot: t * 0.65, h: hue, l: 72, al: 0.68, lw: os * 0.022 }, { a: 3, b: 2, d: 1.3, rot: -t * 0.5, h: subH, l: 64, al: 0.52, lw: os * 0.018 }]) {
+        oCtx.save();
+        oCtx.translate(ocx, ocy);
+        oCtx.rotate(p.rot);
+        oCtx.beginPath();
+        const br = 0.78 + 0.14 * Math.sin(t * 1.5 + p.d);
+        for (let i = 0; i <= 80; i++) {
+          const th = (i / 80) * Math.PI * 2;
+          const px = Math.sin(p.a * th + t * 0.75) * orad * 0.72 * br;
+          const py = Math.sin(p.b * th + p.d) * orad * 0.72 * br;
+          if (i === 0) oCtx.moveTo(px, py); else oCtx.lineTo(px, py);
+        }
+        oCtx.closePath();
+        oCtx.strokeStyle = `hsla(${p.h}, 96%, ${p.l}%, ${p.al})`;
+        oCtx.lineWidth = p.lw;
+        oCtx.shadowColor = `hsla(${p.h}, 100%, 66%, 0.8)`;
+        oCtx.shadowBlur = os * 0.08;
+        oCtx.stroke();
+        oCtx.restore();
+      }
+      for (let k = 0; k < 2; k++) {
+        oCtx.beginPath();
+        for (let i = 0; i <= 56; i++) {
+          const u = i / 56;
+          const x = (u * 2 - 1) * orad * 1.02 + ocx;
+          const y = ocy + Math.sin(u * 6.8 - t * 1.9 + k * 2.1) * orad * (k === 0 ? 0.25 : 0.18) * Math.pow(Math.sin(u * Math.PI), 1.45);
+          if (i === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
+        }
+        oCtx.strokeStyle = `hsla(${k === 0 ? hue : subH}, 98%, ${k === 0 ? 80 : 68}%, ${k === 0 ? 0.88 : 0.56})`;
+        oCtx.lineWidth = os * (k === 0 ? 0.025 : 0.018);
+        oCtx.stroke();
+      }
+      oCtx.restore();
+
+      studioAnimRaf = requestAnimationFrame(renderStudioFlowFrame);
+    }
+
+    function startStudioFlowAnimation() {
+      if (!studioAnimRaf) studioAnimRaf = requestAnimationFrame(renderStudioFlowFrame);
+    }
+    function stopStudioFlowAnimation() {
+      if (studioAnimRaf) {
+        cancelAnimationFrame(studioAnimRaf);
+        studioAnimRaf = null;
+      }
+    }
+
+    const studioExpandBtn = document.getElementById("studioExpandBtn");
+    const studioDrawer = document.getElementById("studioDrawer");
+    const studioWaveSpacer = document.getElementById("studioWaveSpacer");
+    if (studioExpandBtn && studioDrawer) {
+      studioExpandBtn.addEventListener("click", () => {
+        const isHidden = studioDrawer.classList.toggle("hidden");
+        studioExpandBtn.textContent = isHidden ? "▾" : "▴";
+        if (studioWaveSpacer) studioWaveSpacer.classList.toggle("hidden", !isHidden);
+      });
+    }
+
     const studioStopBtn = document.getElementById("studioStopBtn");
     if (studioStopBtn) {
       studioStopBtn.addEventListener("click", async () => {
         studioStopBtn.disabled = true;
-        studioStopBtn.textContent = "Stopping…";
+        studioStopBtn.textContent = "Pausing…";
         try {
           await fetch("/api/studio/stop", { method: "POST" });
-          showIsland("done", "Stopping studio…");
+          showIsland("done", "Pausing studio…");
           refreshSnapshot();
         } catch (_) {}
         setTimeout(() => {
           studioStopBtn.disabled = false;
-          studioStopBtn.textContent = "Stop";
+          studioStopBtn.textContent = "Pause";
         }, 2500);
       });
     }
