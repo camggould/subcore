@@ -1796,19 +1796,14 @@ impl AppState {
                 (
                     format!("Autonomous Study: {}", th.slug),
                     format!(
-                        "Your learned policy chose Studio (Q={learned_q:.2}, energy {:.0}%, studio muscle {:.2}x) — build or iterate on a focused, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep scope aligned with your vitality, verify it works, and call `<studio_finish>` cleanly.",
-                        insula_snap.energy * 100.0,
-                        insula_snap.muscle_strengths.get("studio").copied().unwrap_or(1.0),
+                        "You're feeling a real pull and steady energy to make something in `/workspace` (or `/workspace/site` if worthy of publishing) around an idea you've been chewing on: {}. Keep scope natural for how you feel right now, verify it works, and call `<studio_finish>` cleanly.",
                         th.thesis
                     ),
                 )
             } else {
                 (
                     "Autonomous Sandbox Study".to_string(),
-                    format!(
-                        "Your learned policy chose Studio (Q={learned_q:.2}, energy {:.0}%) — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` cleanly.",
-                        insula_snap.energy * 100.0,
-                    ),
+                    "You're feeling a pull and steady energy to tinker—build a fresh, small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` cleanly.".to_string(),
                 )
             };
             let _ = InternalMonologue::log_impulse(

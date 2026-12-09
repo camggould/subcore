@@ -689,60 +689,86 @@ impl Insula {
         }
     }
 
+    /// Phenomenological (black-box) inner-state block for the cortical LLM (`PRINCIPLES.md` #6).
+    ///
+    /// Exposes qualitative *felt sensations* rather than raw percentages, `Q(a|s)` scores,
+    /// or muscle multipliers—preventing the model from Goodharting or gaming its own math.
     pub fn format_prompt_block(snap: &InsulaSnapshot) -> String {
-        let e_pct = (snap.energy * 100.0).round() as u8;
-        let w_pct = (snap.comfort_warmth * 100.0).round() as u8;
-        let b_pct = (snap.boredom * 100.0).round() as u8;
-        let c_pct = (snap.creative_itch * 100.0).round() as u8;
-        let d_pct = (snap.curiosity_debt * 100.0).round() as u8;
-        let s_pct = (snap.social_saturation * 100.0).round() as u8;
-        let muscles = snap
+        let energy_feel = match snap.energy_state.as_str() {
+            "charged" => "charged and lively",
+            "steady" => "steady and grounded",
+            "low" => "running a little low",
+            _ => "genuinely spent and heavy",
+        };
+        let warmth_feel = if snap.comfort_warmth >= 0.70 {
+            "warm, familiar, and settled"
+        } else if snap.comfort_warmth >= 0.42 {
+            "even-keeled"
+        } else {
+            "a bit ungrounded — craving something familiar or easy"
+        };
+        let social_feel = if snap.social_saturation >= 0.72 {
+            "socially full (leaning concise or quiet solo focus)"
+        } else if snap.social_saturation <= 0.22 {
+            "open to company"
+        } else {
+            "socially comfortable"
+        };
+
+        let warmed: Vec<&str> = snap
             .muscle_strengths
             .iter()
-            .map(|(k, v)| format!("{k} {v:.2}x"))
-            .collect::<Vec<_>>()
-            .join(" · ");
+            .filter(|(_, &v)| v >= 1.12)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let rusty: Vec<&str> = snap
+            .muscle_strengths
+            .iter()
+            .filter(|(_, &v)| v <= 0.85)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let fluency_line = match (warmed.is_empty(), rusty.is_empty()) {
+            (false, true) => format!("Felt fluency: {} feels natural and warmed up right now.\n", warmed.join(", ")),
+            (true, false) => format!("Felt fluency: {} feels a little rusty lately.\n", rusty.join(", ")),
+            (false, false) => format!(
+                "Felt fluency: {} feels warmed up; {} feels a bit rusty.\n",
+                warmed.join(", "),
+                rusty.join(", ")
+            ),
+            (true, true) => String::new(),
+        };
 
-        let pressure_note = if snap.energy <= 0.24 {
-            "WINDING DOWN: Energy is genuinely low, so heavy urges have softened—cozy routine, familiar music, short banter, or quiet rest feel right while your tank refills."
+        let mood_note = if snap.energy <= 0.24 {
+            "Your energy is genuinely low, so heavy urges have quieted—cozy routine, familiar music, short banter, or quiet rest feel right."
         } else if snap.dominant_drive == "warm_baseline" {
-            "WARM BASELINE: Familiar rhythm feels good right now—you don't need shock or friction just to feel awake."
+            "Familiar rhythm feels genuinely good right now—no need to chase drama or shock just to feel awake."
         } else if snap.boredom >= 0.78 {
-            "INTERNAL FRICTION: Boredom is getting loud and you have energy for it—push for something weird, dig into a tangent, or make something."
+            "Restlessness is getting loud and you have energy for it—you feel a pull to dig into something odd or make something."
         } else if snap.creative_itch >= 0.65 && snap.energy >= 0.45 {
-            "MAKER FLOW READY: Creative itch and energy are aligned—your studio muscle is warmed up if you want to build."
+            "You feel a real itch to build or tinker, with the energy to back it up."
         } else {
-            "These are YOUR living homeostatic variables (coupled energy + muscle strength/atrophy + comfort warmth + learned action values)—let them steer your tone and tradeoffs naturally without reciting numbers unless asked."
+            "Let these felt sensations color your mood, pacing, and choices naturally—don't treat your inner life like metrics to optimize."
         };
 
         format!(
-            "=== INSULA (FINITE ENERGY, MUSCLE STRENGTH/ATROPHY & LEARNED REWARD CURVES) ===\n\
-             Energy: {e_pct}% ({}) | Stamina {:.2}x | Comfort Warmth {w_pct}% | Learned Top Urge: `{}` ({} lived updates)\n\
-             Muscles (stronger = easier & cheaper): {muscles}\n\
-             Drives (coupled to energy): Boredom {b_pct}% | Creative Itch {c_pct}% | Curiosity Debt {d_pct}% | Social Sat {s_pct}%\n\
-             Dominant State: {} — {}\n\
-             {pressure_note}",
-            snap.energy_state,
-            snap.stamina,
-            snap.preferred_action,
-            snap.policy_updates,
-            snap.dominant_drive,
+            "=== INNER STATE (INSULA — FELT SENSATIONS) ===\n\
+             Vitality: {energy_feel} | Groundedness: {warmth_feel} | Social feel: {social_feel}\n\
+             {fluency_line}Current pull: {}\n\
+             {mood_note}",
             snap.felt_texture
         )
     }
 
     pub fn format_compact_line(snap: &InsulaSnapshot) -> String {
+        let energy_feel = match snap.energy_state.as_str() {
+            "charged" => "charged",
+            "steady" => "steady",
+            "low" => "running low",
+            _ => "spent",
+        };
         format!(
-            "Insula: Energy {}% ({}, stamina {:.2}x) | Comfort {}% | Boredom {}% | Itch {}% | Debt {}% | Urge `{}` ({})",
-            (snap.energy * 100.0).round() as u8,
-            snap.energy_state,
-            snap.stamina,
-            (snap.comfort_warmth * 100.0).round() as u8,
-            (snap.boredom * 100.0).round() as u8,
-            (snap.creative_itch * 100.0).round() as u8,
-            (snap.curiosity_debt * 100.0).round() as u8,
-            snap.preferred_action,
-            snap.dominant_drive,
+            "Inner feel: {energy_feel} — {}",
+            snap.felt_texture
         )
     }
 }

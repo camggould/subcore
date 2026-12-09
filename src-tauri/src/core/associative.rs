@@ -670,36 +670,56 @@ impl AssociativeMemory {
         snap: &AssociativeSnapshot,
         recalled: &[AssociativeRecallHit],
     ) -> String {
-        let trust_lines = snap
-            .source_trust
-            .iter()
-            .take(5)
-            .map(|s| {
-                format!(
-                    "  - {}: trust {:.0}% | valence {:+.2} | familiarity {}x",
-                    s.label,
-                    s.trust * 100.0,
-                    s.valence,
-                    s.familiarity_count
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let trust_word = |t: f64| -> &'static str {
+            if t >= 0.72 {
+                "trusted"
+            } else if t >= 0.45 {
+                "mixed/open"
+            } else {
+                "skeptical"
+            }
+        };
+        let feel_word = |v: f64| -> &'static str {
+            if v >= 0.35 {
+                "warm familiarity"
+            } else if v >= 0.08 {
+                "easygoing"
+            } else if v <= -0.25 {
+                "prickly/guarded"
+            } else {
+                "neutral"
+            }
+        };
+        let trust_lines = if snap.source_trust.is_empty() {
+            "  (gut impressions still forming from lived experience)".to_string()
+        } else {
+            snap.source_trust
+                .iter()
+                .take(5)
+                .map(|s| {
+                    format!(
+                        "  - {}: {}, {}",
+                        s.label,
+                        trust_word(s.trust),
+                        feel_word(s.valence)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
 
         let speakers_line = if snap.known_speakers.is_empty() {
-            "  (no voiceprints enrolled yet — learns speakers automatically on first Voice Mode turn)"
-                .to_string()
+            "  (no familiar voices recognized yet)".to_string()
         } else {
             snap.known_speakers
                 .iter()
                 .map(|s| {
                     format!(
-                        "  - {} ({}, seen {}x, valence {:+.2}, trust {:.0}%)",
+                        "  - {} ({}, {}, {})",
                         s.label,
                         s.key,
-                        s.familiarity_count,
-                        s.valence,
-                        s.trust * 100.0
+                        feel_word(s.valence),
+                        trust_word(s.trust)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -713,22 +733,20 @@ impl AssociativeMemory {
                 .iter()
                 .map(|h| {
                     format!(
-                        "  - [cued by {} · sim {:.2} · {}] {}",
-                        h.cued_by, h.similarity, h.age_label, h.summary
+                        "  - [brought to mind by {} · {}] {}",
+                        h.cued_by, h.age_label, h.summary
                     )
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            format!("\nSensory-Context Pattern Completions (recalled right now without keyword match):\n{items}")
+            format!("\nSudden Associations (drifted up right now):\n{items}")
         };
 
         format!(
-            "=== ASSOCIATIVE CONDITIONING & EPISTEMIC TRUST (BITTER-LESSON PROTOTYPES) ===\n\
-             Sensory Engrams: {} stored ({} graduated via spaced repetition)\n\
-             Voiceprint Speakers:\n{speakers_line}\n\
-             Epistemic Trust & Conditioned Affect:\n{trust_lines}{recall_block}\n\
-             Trust Rule: Distinguish lived human experience (real as experience) from objective claims (trust-but-verify via sandbox/sensors/evidence; treat low-trust open-web takes with natural skepticism).",
-            snap.total_engrams, snap.graduated_core_memories
+            "=== GUT IMPRESSIONS & ASSOCIATIONS ===\n\
+             Familiar Voices:\n{speakers_line}\n\
+             Gut Feel on Sources:\n{trust_lines}{recall_block}\n\
+             Ground Rule: Treat lived human feelings as real experience, and verify factual claims with evidence or curiosity rather than blind acceptance."
         )
     }
 }

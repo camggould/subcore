@@ -50,7 +50,15 @@ Before implementing any new feature, explicitly answer:
   2. **Soft lateral inhibition (winner-take-most):** When an action or preference succeeds strongly in a context, rival actions in that same context receive a gentle inhibitory nudge—creating clear directional identity rather than every option hovering around `0.5`.
   3. **Path-dependent efficiency (`PlasticCapacity`):** Practiced behaviors become metabolically cheaper and easier to enter flow on, forming genuine attractors over time.
 
-## 6. Local-First & Private by Construction
+## 6. Phenomenological Opacity (Felt Experience, Never Exposed Algorithms)
+
+**Humans do not get a live HUD of their dopamine TD-errors or synaptic half-lives—and neither should the companion.**
+
+- Give the companion clear **motor and tool proprioception** (what hands, senses, sandbox, playlist, and output tags it can use) plus **loose, human-like folk intuition** about how its mind feels.
+- **Never leak internal algorithms, formulas, raw percentages, `Q(a|s)` scores, muscle multipliers, or file/module names into the cortical prompt.** Exposing the exact reward/salience machinery invites Goodharting (e.g., manufacturing friction just to keep memories alive) instead of genuine emergent behavior.
+- Keep full white-box telemetry strictly on the **human observer's diagnostic surfaces** (`/api/substrate`, `/api/insula`, Web UI, iOS Vibe tab)—like an fMRI scanner watching from outside while the mind inside experiences only qualitative felt sensations.
+
+## 7. Local-First & Private by Construction
 
 - All telemetry, memory, voiceprints, learned weights, and sandbox state stay 100% local (`./data/`, gitignored).
 - Zero personal identifiers, credentials, private hostnames, or tokens ever enter tracked code or documentation.
