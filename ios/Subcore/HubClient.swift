@@ -50,7 +50,14 @@ final class HubClient: ObservableObject {
         var raw = hubBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
-            raw = "https://" + raw
+            let looksLocalOrPort = raw.contains(":")
+                || raw.hasPrefix("10.")
+                || raw.hasPrefix("100.")
+                || raw.hasPrefix("192.168.")
+                || raw.hasPrefix("172.")
+                || raw.hasPrefix("127.")
+                || raw.hasPrefix("localhost")
+            raw = (looksLocalOrPort ? "http://" : "https://") + raw
         }
         while raw.hasSuffix("/") {
             raw.removeLast()
@@ -88,11 +95,18 @@ final class HubClient: ObservableObject {
     func refreshAll() async {
         guard isConfigured else {
             isConnected = false
+            lastError = "Enter a valid hub URL (e.g. http://100.66.56.95:8080)."
             return
         }
+        isSyncing = true
+        defer { isSyncing = false }
         await refreshSnapshot()
-        await refreshCheckins()
-        await refreshActuators()
+        if isConnected {
+            flashStatus("Connected to Mac Hub")
+            await refreshCheckins()
+            await refreshActuators()
+            await refreshTotem()
+        }
     }
 
     func refreshSnapshot() async {

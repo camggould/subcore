@@ -10,7 +10,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://your-mac.tailnet.ts.net", text: $hub.hubBaseURL)
+                    TextField("http://100.66.56.95:8080", text: $hub.hubBaseURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
@@ -20,9 +20,18 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
 
                     HStack {
-                        Button("Connect & Sync") {
+                        Button {
                             Task { await hub.refreshAll() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if hub.isSyncing {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text(hub.isSyncing ? "Connecting…" : "Connect & Sync")
+                            }
                         }
+                        .disabled(hub.isSyncing)
+
                         Spacer()
                         HStack(spacing: 6) {
                             Circle()
@@ -33,10 +42,16 @@ struct SettingsView: View {
                                 .foregroundStyle(SubcoreTheme.secondary)
                         }
                     }
+
+                    if let err = hub.lastError, !hub.isConnected {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 } header: {
                     Text("Mac Hub Connection")
                 } footer: {
-                    Text("Run `tailscale serve --bg 8080` on your Mac Hub, then enter your Tailscale HTTPS hostname here.")
+                    Text("Use http://<mac-tailscale-ip>:8080 (or enable Tailscale Serve for HTTPS).")
                 }
 
                 Section("Scheduled Check-ins") {
