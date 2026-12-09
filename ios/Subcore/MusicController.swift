@@ -212,18 +212,21 @@ final class MusicController: ObservableObject {
         return fresh
     }
 
-    private func findExistingPlaylist(named name: String) -> MPMediaPlaylist? {
-        let query = MPMediaQuery.playlists()
-        let playlists = (query.collections as? [MPMediaPlaylist]) ?? []
-        let target = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return playlists.first {
-            ($0.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == target
+    private func describeError(_ error: Error) -> String {
+        let ns = error as NSError
+        var parts = ["\(ns.localizedDescription) (\(ns.domain) #\(ns.code))"]
+        if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            parts.append("underlying: \(under.localizedDescription) (\(under.domain) #\(under.code))")
         }
+        if let dbg = ns.userInfo["NSDebugDescription"] as? String, !dbg.isEmpty {
+            parts.append(dbg)
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// Creates or opens Mote's real Apple Music playlist on this iPhone (syncs via iCloud Music Library)
-    /// and appends any unsynced Apple Music catalog track IDs sequentially with pacing & retry so
-    /// iCloud Music Library doesn't drop tracks #2+ on concurrent writes. Returns IDs successfully synced.
+    /// and appends any unsynced Apple Music catalog track IDs sequentially with pacing & two-stage
+    /// `MPMediaLibrary.addItem -> playlist.add(items)` fallback. Returns IDs successfully synced.
     func syncAgentPlaylist(
         name: String,
         description: String?,
@@ -233,7 +236,6 @@ final class MusicController: ObservableObject {
         guard authorizationStatus == .authorized, !trackIds.isEmpty else {
             return []
         }
-        // Prevent concurrent syncs from colliding on Apple Music's library writer
         guard !isSyncingPlaylist else { return [] }
         isSyncingPlaylist = true
         defer { isSyncingPlaylist = false }
@@ -242,36 +244,26 @@ final class MusicController: ObservableObject {
         let finalName = cleanName.isEmpty ? "Mote's Rotation" : cleanName
         let uuid = playlistUUID(for: finalName)
 
-        // 1. Prefer an existing playlist by UUID (without re-passing creationMetadata) or by name
-        var playlist: MPMediaPlaylist? = await withCheckedContinuation { cont in
-            MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: nil) { pl, _ in
-                cont.resume(returning: pl)
-            }
-        }
-        if playlist == nil {
-            playlist = findExistingPlaylist(named: finalName)
-        }
-        if playlist == nil {
-            let meta = MPMediaPlaylistCreationMetadata(name: finalName)
-            meta.authorDisplayName = "Mote"
-            meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                ? description!
-                : "Quietly curated and mutated by Mote."
-            let (created, createErr): (MPMediaPlaylist?, Error?) = await withCheckedContinuation { cont in
-                MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, err in
-                    cont.resume(returning: (pl, err))
-                }
-            }
-            playlist = created
-            if let createErr {
-                lastSyncError = "Create failed: \(createErr.localizedDescription)"
-            }
-            // Give Apple Music a moment to settle a newly created playlist before adding items
-            try? await Task.sleep(for: .milliseconds(500))
-        }
+        // Always open via `getPlaylist(with:creationMetadata:)` so iOS returns a WRITABLE
+        // app-owned MPMediaPlaylist handle (returns existing playlist for `uuid` if it exists).
+        let meta = MPMediaPlaylistCreationMetadata(name: finalName)
+        meta.authorDisplayName = "Mote"
+        meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? description!
+            : "Quietly curated and mutated by Mote."
 
+        let (playlist, openErr): (MPMediaPlaylist?, Error?) = await withCheckedContinuation { cont in
+            MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, err in
+                cont.resume(returning: (pl, err))
+            }
+        }
         guard let playlist else {
-            lastActionNote = "Could not open Apple Music playlist \"\(finalName)\""
+            if let openErr {
+                lastSyncError = "Open playlist failed: \(describeError(openErr))"
+            } else {
+                lastSyncError = "Could not open Apple Music playlist \"\(finalName)\""
+            }
+            lastActionNote = lastSyncError
             return []
         }
 
@@ -289,36 +281,47 @@ final class MusicController: ObservableObject {
                 continue
             }
 
-            // Pace sequential Apple Music library mutations so iCloud Music Library doesn't choke
             if index > 0 {
                 try? await Task.sleep(for: .milliseconds(650))
             }
 
+            // Attempt 1: direct catalog productID add onto the playlist
             var addErr: Error? = await withCheckedContinuation { cont in
                 playlist.addItem(withProductID: trimmedId) { err in
                     cont.resume(returning: err)
                 }
             }
 
-            // If attempt 1 fails, resolve the catalog item in the library first, wait, and retry once
+            // Attempt 2: two-stage add — resolve catalog track into library entities, then `playlist.add(items)`
             if addErr != nil {
-                let _: Error? = await withCheckedContinuation { cont in
-                    MPMediaLibrary.default().addItem(withProductID: trimmedId) { _, err in
-                        cont.resume(returning: err)
+                let (entities, libErr): ([MPMediaEntity], Error?) = await withCheckedContinuation { cont in
+                    MPMediaLibrary.default().addItem(withProductID: trimmedId) { items, err in
+                        cont.resume(returning: (items, err))
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(900))
-                addErr = await withCheckedContinuation { cont in
-                    playlist.addItem(withProductID: trimmedId) { err in
-                        cont.resume(returning: err)
+                let mediaItems = entities.compactMap { $0 as? MPMediaItem }
+                if !mediaItems.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    addErr = await withCheckedContinuation { cont in
+                        playlist.add(mediaItems) { err in
+                            cont.resume(returning: err)
+                        }
                     }
+                } else {
+                    // Attempt 3: wait for iCloud Music Library to settle and retry productID add once
+                    try? await Task.sleep(for: .milliseconds(900))
+                    let retryErr: Error? = await withCheckedContinuation { cont in
+                        playlist.addItem(withProductID: trimmedId) { err in
+                            cont.resume(returning: err)
+                        }
+                    }
+                    addErr = retryErr ?? libErr
                 }
             }
 
             if let err = addErr {
-                let ns = err as NSError
                 if firstErrorMsg == nil {
-                    firstErrorMsg = "\(trimmedId): \(ns.localizedDescription) (\(ns.domain) #\(ns.code))"
+                    firstErrorMsg = "\(trimmedId): \(describeError(err))"
                 }
             } else {
                 synced.append(trimmedId)
