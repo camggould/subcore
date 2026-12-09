@@ -554,6 +554,148 @@ struct DmnSnapshot: Codable {
     }
 }
 
+struct WorkingThread: Codable, Identifiable {
+    let source: String
+    let gist: String
+    let salience: Double
+    let updatedAt: String
+
+    var id: String { "\(source)-\(gist.prefix(24))" }
+
+    enum CodingKeys: String, CodingKey {
+        case source, gist, salience
+        case updatedAt = "updated_at"
+    }
+}
+
+struct WorkingMemorySnapshot: Codable {
+    let activeTopic: String?
+    let activeSpeakers: [String]
+    let openThreads: [WorkingThread]
+    let emotionalClimate: String
+    let turnCountInSession: Int
+
+    enum CodingKeys: String, CodingKey {
+        case activeTopic = "active_topic"
+        case activeSpeakers = "active_speakers"
+        case openThreads = "open_threads"
+        case emotionalClimate = "emotional_climate"
+        case turnCountInSession = "turn_count_in_session"
+    }
+}
+
+struct AssociativePrototype: Codable, Identifiable {
+    let key: String
+    let kind: String
+    let label: String
+    let familiarityCount: Int
+    let valence: Double
+    let arousal: Double
+    let trust: Double
+
+    var id: String { key }
+
+    enum CodingKeys: String, CodingKey {
+        case key, kind, label, valence, arousal, trust
+        case familiarityCount = "familiarity_count"
+    }
+}
+
+struct AssociativeSnapshot: Codable {
+    let totalEngrams: Int
+    let graduatedCoreMemories: Int
+    let knownSpeakers: [AssociativePrototype]
+    let sourceTrust: [AssociativePrototype]
+
+    enum CodingKeys: String, CodingKey {
+        case totalEngrams = "total_engrams"
+        case graduatedCoreMemories = "graduated_core_memories"
+        case knownSpeakers = "known_speakers"
+        case sourceTrust = "source_trust"
+    }
+}
+
+struct MonologueEntry: Codable, Identifiable {
+    let id: Int?
+    let timestamp: String
+    let kind: String
+    let driveContext: String
+    let content: String
+    let impulseAction: String?
+    let actedOn: Bool
+
+    var stableId: String {
+        if let id { return "\(id)" }
+        return "\(timestamp)-\(content.prefix(18))"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, timestamp, kind, content
+        case driveContext = "drive_context"
+        case impulseAction = "impulse_action"
+        case actedOn = "acted_on"
+    }
+}
+
+struct MonologueSnapshot: Codable {
+    let totalEntries: Int
+    let lastThoughtAt: String?
+    let recentEntries: [MonologueEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case totalEntries = "total_entries"
+        case lastThoughtAt = "last_thought_at"
+        case recentEntries = "recent_entries"
+    }
+}
+
+struct BrainActivationEvent: Codable, Identifiable {
+    let timestamp: String
+    let organ: String
+    let intensity: Double
+    let valence: Double
+    let label: String
+    let detail: String
+
+    var id: String { "\(timestamp)-\(organ)-\(label.prefix(16))" }
+}
+
+struct SpeakerMatchResult: Codable {
+    let key: String
+    let label: String
+    let similarity: Double
+    let isNovel: Bool
+    let familiarityCount: Int
+    let valence: Double
+    let arousal: Double
+    let trust: Double
+
+    enum CodingKeys: String, CodingKey {
+        case key, label, similarity, valence, arousal, trust
+        case isNovel = "is_novel"
+        case familiarityCount = "familiarity_count"
+    }
+}
+
+struct VoiceTurnResponse: Codable {
+    let replyText: String
+    let audioBase64: String?
+    let audioMime: String?
+    let voiceName: String
+    let speechRateWpm: Int
+    let speaker: SpeakerMatchResult?
+    let activations: [BrainActivationEvent]
+
+    enum CodingKeys: String, CodingKey {
+        case speaker, activations
+        case replyText = "reply_text"
+        case audioBase64 = "audio_base64"
+        case audioMime = "audio_mime"
+        case voiceName = "voice_name"
+        case speechRateWpm = "speech_rate_wpm"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -573,9 +715,13 @@ struct LiveSnapshot: Codable {
     let insula: InsulaSnapshot?
     let memoryVitality: MemoryVitalitySnapshot?
     let dmn: DmnSnapshot?
+    let workingMemory: WorkingMemorySnapshot?
+    let associative: AssociativeSnapshot?
+    let monologue: MonologueSnapshot?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn
+        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn, associative, monologue
+        case workingMemory = "working_memory"
         case memoryVitality = "memory_vitality"
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"

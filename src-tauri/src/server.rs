@@ -1,13 +1,18 @@
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::Response;
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
@@ -21,14 +26,19 @@ use crate::actuators::push_apns::{
 };
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
+use crate::core::associative::AssociativeMemory;
+use crate::core::monologue::InternalMonologue;
 use crate::core::sandbox::{
     ensure_dir, exec_in_sandbox, get_sandbox_status, list_sandbox_artifacts, run_sandbox_script,
     SandboxArtifact, SandboxRunResult, SandboxStatus,
 };
+use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, BasalGangliaSnapshot, CompiledSkill, CuriositySnapshot,
-    EnergySummary, FtsHit, IosIngestResponse, IosSignalPayload, MemoryTopic, SocialRhythmSnapshot,
+    ActuatorActionLog, AgentExperience, AssociativePrototype, AssociativeSnapshot,
+    BasalGangliaSnapshot, BrainActivationEvent, CompiledSkill, CuriositySnapshot, EnergySummary,
+    FtsHit, IosIngestResponse, IosSignalPayload, MemoryTopic, MonologueEntry, MonologueSnapshot,
+    SocialRhythmSnapshot, WorkingMemorySnapshot,
 };
 use crate::{read_workspace_file_inner, AppState};
 
@@ -841,6 +851,86 @@ async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhy
     Json(state.social_rhythm.lock().await.snapshot(chrono::Local::now()))
 }
 
+#[derive(Deserialize)]
+struct SpeakerRenamePayload {
+    key: String,
+    label: String,
+}
+
+async fn api_brain_activations(
+    State(state): State<Arc<AppState>>,
+) -> Json<Vec<BrainActivationEvent>> {
+    Json(state.get_recent_activations(32).await)
+}
+
+async fn api_brain_stream(
+    State(state): State<Arc<AppState>>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.brain_tx.subscribe();
+    let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
+        Ok(ev) => serde_json::to_string(&ev)
+            .ok()
+            .map(|json| Ok(Event::default().event("activation").data(json))),
+        Err(_) => None,
+    });
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("pulse"),
+    )
+}
+
+async fn api_monologue(State(state): State<Arc<AppState>>) -> Json<MonologueSnapshot> {
+    let last = state.monologue.lock().await.state.last_thought_at;
+    Json(InternalMonologue::snapshot(&state.db, last))
+}
+
+async fn api_monologue_think(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<MonologueEntry>, (StatusCode, String)> {
+    state
+        .trigger_monologue_thought()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_working_memory(State(state): State<Arc<AppState>>) -> Json<WorkingMemorySnapshot> {
+    Json(state.working_memory.lock().await.snapshot())
+}
+
+async fn api_associative(State(state): State<Arc<AppState>>) -> Json<AssociativeSnapshot> {
+    Json(AssociativeMemory::snapshot(&state.db))
+}
+
+async fn api_voice_turn(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VoiceTurnRequest>,
+) -> Result<Json<VoiceTurnResponse>, (StatusCode, String)> {
+    state
+        .process_voice_turn(body)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_voice_speaker_rename(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SpeakerRenamePayload>,
+) -> Result<Json<AssociativePrototype>, (StatusCode, String)> {
+    if body.key.trim().is_empty() || body.label.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "key and label are required".to_string()));
+    }
+    AssociativeMemory::rename_speaker_prototype(
+        &state.db,
+        body.key.trim(),
+        body.label.trim(),
+        chrono::Utc::now(),
+    )
+    .map(Json)
+    .map_err(|e| (StatusCode::NOT_FOUND, e))
+}
+
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
     let sandbox_dir = app_state.settings.sandbox_dir.clone();
     let gallery_dir = app_state.settings.gallery_dir.clone();
@@ -876,6 +966,14 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))
         .route("/api/memory/vitality", get(api_memory_vitality))
+        .route("/api/brain/stream", get(api_brain_stream))
+        .route("/api/brain/activations", get(api_brain_activations))
+        .route("/api/monologue", get(api_monologue))
+        .route("/api/monologue/think", post(api_monologue_think))
+        .route("/api/working-memory", get(api_working_memory))
+        .route("/api/associative", get(api_associative))
+        .route("/api/voice/turn", post(api_voice_turn))
+        .route("/api/voice/speaker/rename", post(api_voice_speaker_rename))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

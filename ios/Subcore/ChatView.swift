@@ -1,3 +1,5 @@
+import AVFoundation
+import Speech
 import SwiftUI
 
 struct ChatView: View {
@@ -6,6 +8,7 @@ struct ChatView: View {
 
     @State private var draft = ""
     @State private var activeSandbox: SandboxTarget?
+    @State private var showVoiceSheet = false
     @State private var timestampReveal: CGFloat = 0
     @FocusState private var composerFocused: Bool
 
@@ -46,6 +49,10 @@ struct ChatView: View {
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $activeSandbox) { target in
                 SandboxSheetView(title: target.title, url: target.url)
+            }
+            .sheet(isPresented: $showVoiceSheet) {
+                LocalVoiceSheetView(agentName: agentName)
+                    .environmentObject(hub)
             }
         }
     }
@@ -92,6 +99,21 @@ struct ChatView: View {
             }
 
             Spacer()
+
+            if hub.isConfigured {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showVoiceSheet = true
+                } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(SubcoreTheme.card, in: Circle())
+                        .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                }
+                .accessibilityLabel("Local Voice Mode")
+            }
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -637,5 +659,261 @@ private enum ChatTimeFormatter {
 
     static func shortClock(for date: Date) -> String {
         clockFormatter.string(from: date)
+    }
+}
+
+// MARK: - 100% Local Voice Mode (On-Device STT + Acoustic Voiceprint + Local Mac Hub Voice)
+
+@MainActor
+final class LocalVoiceSessionController: ObservableObject {
+    @Published var isListening = false
+    @Published var isThinking = false
+    @Published var liveTranscript = ""
+    @Published var lastReply = ""
+    @Published var speakerBadge = "Acoustic voiceprint ready"
+    @Published var errorMessage: String?
+
+    private let audioEngine = AVAudioEngine()
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var audioPlayer: AVAudioPlayer?
+    private let pcmLock = NSLock()
+    private var pcmSamples: [Int16] = []
+
+    func toggleListening(hub: HubClient) {
+        if isListening {
+            stopAndSend(hub: hub)
+        } else {
+            startListening()
+        }
+    }
+
+    func stopAll() {
+        audioPlayer?.stop()
+        if isListening {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+            recognitionRequest?.endAudio()
+            recognitionTask?.cancel()
+            isListening = false
+        }
+    }
+
+    private func startListening() {
+        errorMessage = nil
+        audioPlayer?.stop()
+        SFSpeechRecognizer.requestAuthorization { [weak self] auth in
+            Task { @MainActor in
+                guard let self else { return }
+                guard auth == .authorized else {
+                    self.errorMessage = "Enable Speech Recognition in iOS Settings for Voice Mode."
+                    return
+                }
+                self.beginAudioCapture()
+            }
+        }
+    }
+
+    private func beginAudioCapture() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+            pcmLock.lock()
+            pcmSamples.removeAll(keepingCapacity: true)
+            pcmLock.unlock()
+
+            liveTranscript = ""
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            self.recognitionRequest = req
+
+            let inputNode = audioEngine.inputNode
+            let hwFormat = inputNode.outputFormat(forBus: 0)
+            let srcRate = max(8000.0, hwFormat.sampleRate)
+            let strideRatio = srcRate / 16000.0
+
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 2048, format: hwFormat) { [weak self] buffer, _ in
+                req.append(buffer)
+                guard let self, let channel = buffer.floatChannelData?[0] else { return }
+                let frames = Int(buffer.frameLength)
+                var downsampled: [Int16] = []
+                var pos = 0.0
+                while Int(pos) < frames {
+                    let s = max(-1.0, min(1.0, channel[Int(pos)]))
+                    downsampled.append(Int16(s * 32767.0))
+                    pos += strideRatio
+                }
+                self.pcmLock.lock()
+                if self.pcmSamples.count < 16000 * 12 {
+                    self.pcmSamples.append(contentsOf: downsampled)
+                }
+                self.pcmLock.unlock()
+            }
+
+            audioEngine.prepare()
+            try audioEngine.start()
+            isListening = true
+
+            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) {
+                recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, _ in
+                    guard let self, let result else { return }
+                    Task { @MainActor in
+                        self.liveTranscript = result.bestTranscription.formattedString
+                    }
+                }
+            }
+        } catch {
+            errorMessage = "Mic capture failed: \(error.localizedDescription)"
+            isListening = false
+        }
+    }
+
+    private func stopAndSend(hub: HubClient) {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionRequest = nil
+        recognitionTask = nil
+        isListening = false
+
+        let tx = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tx.isEmpty else {
+            errorMessage = "Didn't catch any speech — tap the mic to try again."
+            return
+        }
+
+        pcmLock.lock()
+        let samples = pcmSamples
+        pcmSamples.removeAll()
+        pcmLock.unlock()
+
+        let pcmB64: String? = samples.count >= 4000 ? samples.withUnsafeBufferPointer { ptr in
+            Data(buffer: ptr).base64EncodedString()
+        } : nil
+
+        isThinking = true
+        Task {
+            defer { isThinking = false }
+            do {
+                let res = try await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64)
+                lastReply = res.replyText
+                if let spk = res.speaker {
+                    let tag = spk.isNovel ? "NEW VOICE" : "\(Int((spk.similarity * 100).rounded()))% match"
+                    speakerBadge = "\(spk.label) · \(tag) · trust \(Int((spk.trust * 100).rounded()))%"
+                }
+                if let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+                    audioPlayer = try? AVAudioPlayer(data: audioData)
+                    audioPlayer?.play()
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+struct LocalVoiceSheetView: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    let agentName: String
+
+    @StateObject private var voice = LocalVoiceSessionController()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 22) {
+                Spacer()
+
+                ZStack {
+                    Circle()
+                        .fill(
+                            (voice.isListening ? Color(hex: 0x38BDF8) : SubcoreTheme.accent)
+                                .opacity(voice.isListening ? 0.22 : 0.12)
+                        )
+                        .frame(width: 148, height: 148)
+                        .scaleEffect(voice.isListening ? 1.1 : 1.0)
+                        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: voice.isListening)
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        voice.toggleListening(hub: hub)
+                    } label: {
+                        Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 36, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 96, height: 96)
+                            .background(voice.isListening ? Color.red.opacity(0.85) : SubcoreTheme.accent, in: Circle())
+                    }
+                    .disabled(voice.isThinking)
+                }
+
+                Text(voice.speakerBadge)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color(hex: 0x5EEAD4))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: 0x14B8A6).opacity(0.14), in: Capsule())
+
+                if voice.isThinking {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(SubcoreTheme.accent)
+                        Text("\(agentName) is thinking…")
+                            .font(.subheadline)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                } else if !voice.liveTranscript.isEmpty {
+                    Text("“\(voice.liveTranscript)”")
+                        .font(.body)
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                if !voice.lastReply.isEmpty {
+                    Text(voice.lastReply)
+                        .font(.callout)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(14)
+                        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 20)
+                }
+
+                if let err = voice.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                Spacer()
+
+                Text("100% local · on-device speech + pure-Rust voiceprint + Mac Hub audio")
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .padding(.bottom, 12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SubcoreTheme.canvas.ignoresSafeArea())
+            .navigationTitle("Voice · \(agentName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        voice.stopAll()
+                        dismiss()
+                    }
+                }
+            }
+            .onDisappear {
+                voice.stopAll()
+            }
+        }
     }
 }

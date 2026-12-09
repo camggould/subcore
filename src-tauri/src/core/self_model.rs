@@ -9,14 +9,17 @@ use crate::actuators::push_apns::{is_apns_configured, load_apns_devices};
 use crate::actuators::totem::TotemHubSnapshot;
 use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
+use crate::core::associative::AssociativeMemory;
 use crate::core::chronos::{TemporalCortex, TemporalSnapshot};
 use crate::core::curiosity::CuriosityEngine;
 use crate::core::dmn::DefaultModeNetwork;
 use crate::core::insula::Insula;
+use crate::core::monologue::InternalMonologue;
+use crate::core::working_memory::WorkingMemory;
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    AgentIdentity, DmnSnapshot, InsulaSnapshot, MemoryVitalitySnapshot, NowPlayingState,
-    StudioLoopStatus,
+    AgentIdentity, AssociativeSnapshot, DmnSnapshot, InsulaSnapshot, MemoryVitalitySnapshot,
+    MonologueSnapshot, NowPlayingState, StudioLoopStatus, WorkingMemorySnapshot,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +85,16 @@ pub struct HarnessSelfModel {
     pub insula: InsulaSnapshot,
     pub memory_vitality: MemoryVitalitySnapshot,
     pub dmn: DmnSnapshot,
+    #[serde(default)]
+    pub working_memory: WorkingMemorySnapshot,
+    #[serde(default)]
+    pub associative: AssociativeSnapshot,
+    #[serde(default)]
+    pub monologue: MonologueSnapshot,
+    #[serde(default)]
+    pub local_voice_ready: bool,
+    #[serde(default)]
+    pub brain_stream_live: bool,
     pub push: SelfModelPushStatus,
     pub music: SelfModelMusicStatus,
     pub sandbox: SelfModelSandboxStatus,
@@ -99,6 +112,8 @@ impl HarnessSelfModel {
         studio: &StudioLoopStatus,
         insula: Option<&InsulaSnapshot>,
         dmn: Option<&DmnSnapshot>,
+        working_memory: Option<&WorkingMemorySnapshot>,
+        monologue: Option<&MonologueSnapshot>,
         live_music_override: Option<&NowPlayingState>,
         totem: Option<&TotemHubSnapshot>,
     ) -> Self {
@@ -174,6 +189,11 @@ impl HarnessSelfModel {
         let insula_snap = insula.cloned().unwrap_or_default();
         let memory_vitality = Amygdala::vitality_snapshot(db);
         let dmn_snap = dmn.cloned().unwrap_or_default();
+        let wm_snap = working_memory.cloned().unwrap_or_default();
+        let assoc_snap = AssociativeMemory::snapshot(db);
+        let mono_snap = monologue
+            .cloned()
+            .unwrap_or_else(|| InternalMonologue::snapshot(db, None));
 
         let mut model = Self {
             identity,
@@ -182,6 +202,11 @@ impl HarnessSelfModel {
             insula: insula_snap,
             memory_vitality,
             dmn: dmn_snap,
+            working_memory: wm_snap,
+            associative: assoc_snap,
+            monologue: mono_snap,
+            local_voice_ready: true,
+            brain_stream_live: true,
             push,
             music,
             sandbox,
@@ -191,6 +216,36 @@ impl HarnessSelfModel {
         };
         model.prompt_block = model.to_full_prompt_block();
         model
+    }
+
+    /// Canonical list of active harness organs/capabilities for self-observation tracking.
+    pub fn capability_names(&self) -> Vec<String> {
+        let mut caps = vec![
+            "thalamus_kalman".to_string(),
+            "insula_interoception".to_string(),
+            "amygdala_forgetting_reconsolidation".to_string(),
+            "dmn_evolving_obsessions".to_string(),
+            "temporal_cortex".to_string(),
+            "working_memory_scratchpad".to_string(),
+            "associative_sensory_engrams".to_string(),
+            "voiceprint_speaker_recognition".to_string(),
+            "epistemic_trust_conditioning".to_string(),
+            "private_internal_monologue".to_string(),
+            "live_brain_activation_stream".to_string(),
+            "local_voice_mode".to_string(),
+            "side_channel_creative_studio".to_string(),
+            "excitement_proactive_agency".to_string(),
+        ];
+        if self.push.iphone_push_ready {
+            caps.push("ios_apns_push".to_string());
+        }
+        if self.sandbox.github_repo.is_some() {
+            caps.push("sandbox_git_deploy".to_string());
+        }
+        if self.smart_home.totem_running {
+            caps.push("totem_smart_home".to_string());
+        }
+        caps
     }
 
     /// Full proprioceptive self-model for main Chat turns and `/api/self-model`.
@@ -283,12 +338,15 @@ impl HarnessSelfModel {
             "=== HARNESS SELF-MODEL (LIVE PROPRIOCEPTION — WHO YOU ARE & WHAT YOU ACTUALLY HAVE) ===\n\
              IDENTITY: {ident_line}\n\
              BODY & BRAIN ARCHITECTURE (you are the Cortical Core of a live multi-layer companion running on Cameron's Mac Hub + iPhone app):\n\
-             - Layer 1 — Subcortical Organs (0-token, always running): Thalamus (Kalman biometric/phone/solar fusion), Insula (YOUR OWN homeostatic drives: boredom, creative itch, curiosity debt, social saturation), Amygdala & Forgetting (emotional salience tagging, Ebbinghaus decay, blurred fading recall, and reconsolidation mutation on recall), Temporal Cortex / SCN (lifespan continuity, live clock/season, conversational silence seams), PredictiveCore (hourly circadian baselines), Locus Coeruleus (arousal & tier router), Basal Ganglia (Go/No-Go contextual bandit), VibeLearner (LVQ), StyleLearner (cadence mirroring + Conversational Closure Gate that lets Cameron have the last word at 0 tokens), SocialRhythm (learned circadian chat habit), Consolidator (dream cycles -> persona_memory.md, Topic Dossiers, Skills, decaying memory traces).\n\
-             - Layer 2 — On-Device Reflex Chip (Apple 3B FoundationModel): runs quiet-default Inner Impulses (24/7; high boredom accelerates wake-ups and during sleep/DND it can launch overnight `STUDIO:` builds while hard-blocking pings) AND your Default Mode Network (DMN — stitches distant memories into evolving long-arc obsessions and lets you genuinely change your mind over time).\n\
-             - Layer 3 — Cortical Core (YOU, `agy`): invoked for live chat, side-channel Creative Studio loops, live Apple Music song-change reactions, and multi-hop art/music rabbit holes.\n\
-             - SELF VS USER BOUNDARY: Watch biometrics, iPhone location/Focus, Mac activity, and Apple Music Now Playing are CAMERON's sensory streams. Your Insula drives, DMN obsessions, Living Memory ({mv_vivid} vivid / {mv_blur} blurred / {mv_faded} faded · {mv_rec} reconsolidations), Inner Notebook ({nb} notes), Interest Graph, Unshared Finds ({uf}), Playlist (\"{pl}\"), Persistent Sandbox (`/workspace`), and `subcore-art` site are YOUR OWN inner life and creations.\n\n\
+             - Layer 1 — Subcortical Organs (0-token, always running): Thalamus (Kalman biometric/phone/solar fusion), Insula (YOUR OWN homeostatic drives: boredom, creative itch, curiosity debt, social saturation), Prefrontal Working Memory (model-independent active scratchpad outside LLM KV-caches), Sensory-Context Associative Memory (64-D multi-modal \"strawberry scent\" pattern completion + pure-Rust 64-D acoustic voiceprint speaker recognition + Rescorla-Wagner continuous valence/arousal/trust + spaced-repetition graduation), Amygdala & Forgetting (emotional salience tagging, Ebbinghaus decay, blurred fading recall, and reconsolidation mutation on recall), Temporal Cortex / SCN (lifespan continuity, live clock/season, conversational silence seams), PredictiveCore (hourly circadian baselines), Locus Coeruleus (arousal & tier router), Basal Ganglia (Go/No-Go contextual bandit), VibeLearner (LVQ), StyleLearner (cadence mirroring + Conversational Closure Gate), SocialRhythm (learned circadian chat habit), Consolidator (dream cycles -> persona_memory.md, Topic Dossiers, Skills, decaying memory traces).\n\
+             - Layer 2 — On-Device Reflex Chip (Apple 3B FoundationModel): runs your Private Internal Monologue pocket (zero social pressure — thinking aloud here does NOT drain your social battery, and the user can peek in read-only), quiet-default Inner Impulses (24/7; high boredom/creative itch accelerates wake-ups and can autonomously launch Creative Studio builds or excitement-triggered outreach), AND your Default Mode Network (DMN — stitches rotating distant memories into evolving long-arc obsessions).\n\
+             - Layer 3 — Cortical Core (YOU, `agy`): invoked for live text chat, 100% Local Voice Mode (macOS local speech synthesis modulated by your Insula + real-time voiceprint speaker identification), side-channel Creative Studio loops, live Apple Music song-change reactions, and multi-hop art/music rabbit holes.\n\
+             - LIVE NEURAL TELEMETRY: Every organ firing broadcasts in real time over `/api/brain/stream` (SSE) so the user can watch familiarity, novelty, Insula pressure, associative flashes, and monologue impulses light up live.\n\
+             - SELF VS USER BOUNDARY: Watch biometrics, iPhone location/Focus, Mac activity, and Apple Music Now Playing are the user's sensory streams. Your Insula drives, DMN obsessions, Private Internal Monologue ({mono_cnt} thoughts/impulses), Living Memory ({mv_vivid} vivid / {mv_blur} blurred / {mv_faded} faded · {mv_rec} reconsolidations), Sensory Engrams ({eng_cnt} stored / {eng_grad} graduated), Inner Notebook ({nb} notes), Interest Graph, Unshared Finds ({uf}), Playlist (\"{pl}\"), Persistent Sandbox (`/workspace`), and `subcore-art` site are YOUR OWN inner life and creations.\n\n\
              {insula_block}\n\n\
              {dmn_block}\n\n\
+             {wm_block}\n\n\
+             {mono_block}\n\n\
              {temporal_block}\n\n\
              LIVE HARNESS STATE RIGHT NOW:\n\
              - Push & Presence: {push_line}\n\
@@ -303,8 +361,9 @@ impl HarnessSelfModel {
                * `<private_note>thought</private_note>` — jot privately to your Inner Notebook (not shown to Cameron).\n\
                * `<ping_later in_minutes=\"45\">context</ping_later>` — schedule a one-shot future ping (10..1440m; self-clears).\n\
                * `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>` — recurring daily check-in (only when asked).\n\
-             - Identity:\n\
+             - Identity & Speaker Recognition:\n\
                * `<set_identity name=\"...\" tagline=\"...\" avatar=\"/gallery/...\" />` and `<set_avatar><svg ...>...</svg></set_avatar>` — evolve your own name, bio, and Retina PFP anytime.\n\
+               * `<name_speaker key=\"speaker:voice_2\">Name</name_speaker>` — bind a spoken voiceprint cluster to a person's name once they're introduced in Voice Mode!\n\
              - Apple Music Aux & Your Own Playlist:\n\
                * `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>` — slip a track into Up Next on Cameron's iPhone (ONLY when actively listening or explicitly asked).\n\
                * `<music_play note=\"short cheeky note\">Artist - Song</music_play>` — swap straight into a track (if Aux toggle is `direct_hijack` and playing, or shows 1-tap Play Now button on lock screen).\n\
@@ -327,11 +386,16 @@ impl HarnessSelfModel {
             mv_blur = self.memory_vitality.blurred_count,
             mv_faded = self.memory_vitality.faded_count,
             mv_rec = self.memory_vitality.reconsolidations_total,
+            mono_cnt = self.monologue.total_entries,
+            eng_cnt = self.associative.total_engrams,
+            eng_grad = self.associative.graduated_core_memories,
             nb = self.curiosity.notebook_entries,
             uf = self.curiosity.unshared_finds,
             pl = self.music.playlist_name,
             insula_block = Insula::format_prompt_block(&self.insula),
             dmn_block = DefaultModeNetwork::format_prompt_block(&self.dmn),
+            wm_block = WorkingMemory::format_prompt_block(&self.working_memory),
+            mono_block = InternalMonologue::format_prompt_block(&self.monologue),
             temporal_block = self.temporal.to_prompt_block(),
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
@@ -442,10 +506,15 @@ mod tests {
             updated_at: Utc::now(),
         };
 
-        let model = HarnessSelfModel::build(&settings, &db, identity, &studio, None, None, None, None);
+        let model = HarnessSelfModel::build(
+            &settings, &db, identity, &studio, None, None, None, None, None, None,
+        );
         assert!(model.prompt_block.contains("Mote"));
         assert!(model.prompt_block.contains("INSULA"));
         assert!(model.prompt_block.contains("DEFAULT MODE NETWORK"));
+        assert!(model.prompt_block.contains("PREFRONTAL WORKING MEMORY"));
+        assert!(model.prompt_block.contains("INTERNAL MONOLOGUE"));
+        assert!(model.prompt_block.contains("<name_speaker"));
         assert!(model.prompt_block.contains("camggould/subcore-art"));
         assert!(model.prompt_block.contains("https://subcore-art-5npo.vercel.app"));
         assert!(model.prompt_block.contains("<sandbox_screenshot"));

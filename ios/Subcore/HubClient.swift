@@ -33,6 +33,7 @@ final class HubClient: ObservableObject {
     @Published var snapshot: LiveSnapshot?
     @Published var checkins: [ScheduledCheckin] = []
     @Published var actuatorActions: [ActuatorActionLog] = []
+    @Published var recentActivations: [BrainActivationEvent] = []
     @Published var totem: TotemHubSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
@@ -148,6 +149,7 @@ final class HubClient: ObservableObject {
             if let pl = decoded.playlist, !pl.unsyncedTrackIds.isEmpty {
                 Task { await self.syncAgentPlaylistIfNeeded(pl) }
             }
+            Task { await self.refreshBrainActivations() }
         } catch {
             self.isConnected = false
             self.lastError = error.localizedDescription
@@ -638,6 +640,68 @@ final class HubClient: ObservableObject {
         } catch {
             self.lastError = error.localizedDescription
         }
+    }
+
+    func refreshBrainActivations() async {
+        do {
+            let url = try endpoint("/api/brain/activations")
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let decoded = try JSONDecoder().decode([BrainActivationEvent].self, from: data)
+            self.recentActivations = decoded
+        } catch {
+            // Non-fatal telemetry poll
+        }
+    }
+
+    func triggerMonologueThink() async {
+        guard !isExploring else { return }
+        isExploring = true
+        defer { isExploring = false }
+        flashStatus("Inner monologue thinking (local 3B)…")
+        do {
+            var req = URLRequest(url: try endpoint("/api/monologue/think"))
+            req.httpMethod = "POST"
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            flashStatus("New internal thought logged")
+            await refreshSnapshot()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func sendVoiceTurn(
+        transcript: String,
+        pcm16Base64: String?,
+        sampleRate: Int = 16000,
+        speakerHint: String? = nil
+    ) async throws -> VoiceTurnResponse {
+        var req = URLRequest(url: try endpoint("/api/voice/turn"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [
+            "transcript": transcript,
+            "sample_rate": sampleRate,
+        ]
+        if let pcm = pcm16Base64, !pcm.isEmpty {
+            body["pcm16_base64"] = pcm
+        }
+        if let hint = speakerHint, !hint.isEmpty {
+            body["speaker_name_hint"] = hint
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw HubError.server(decodeError(data, status: code))
+        }
+        let decoded = try JSONDecoder().decode(VoiceTurnResponse.self, from: data)
+        if !decoded.activations.isEmpty {
+            self.recentActivations = decoded.activations + self.recentActivations.prefix(20)
+        }
+        Task { await self.refreshSnapshot() }
+        return decoded
     }
 
     func flashStatus(_ message: String) {

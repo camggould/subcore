@@ -612,6 +612,150 @@ impl Default for InsulaSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkingThread {
+    pub source: String,
+    pub gist: String,
+    pub salience: f64,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkingMemorySnapshot {
+    #[serde(default)]
+    pub active_topic: Option<String>,
+    #[serde(default)]
+    pub active_speakers: Vec<String>,
+    #[serde(default)]
+    pub open_threads: Vec<WorkingThread>,
+    #[serde(default)]
+    pub last_user_gist: Option<String>,
+    #[serde(default)]
+    pub last_agent_gist: Option<String>,
+    #[serde(default = "default_climate")]
+    pub emotional_climate: String,
+    #[serde(default)]
+    pub turn_count_in_session: u64,
+    pub updated_at: DateTime<Utc>,
+}
+
+fn default_climate() -> String {
+    "calm".to_string()
+}
+
+impl Default for WorkingMemorySnapshot {
+    fn default() -> Self {
+        Self {
+            active_topic: None,
+            active_speakers: vec!["user".to_string()],
+            open_threads: Vec::new(),
+            last_user_gist: None,
+            last_agent_gist: None,
+            emotional_climate: "calm".to_string(),
+            turn_count_in_session: 0,
+            updated_at: Utc::now(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssociativePrototype {
+    pub key: String,
+    pub kind: String, // speaker | source | topic
+    pub label: String,
+    #[serde(default)]
+    pub vector: Vec<f32>,
+    pub familiarity_count: u64,
+    pub valence: f64,
+    pub arousal: f64,
+    pub trust: f64,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensoryEngram {
+    pub id: Option<i64>,
+    pub context_vec: Vec<f32>,
+    pub summary: String,
+    pub speaker_key: Option<String>,
+    pub music_cue: Option<String>,
+    pub time_cue: String,
+    pub location_cue: Option<String>,
+    pub valence: f64,
+    pub arousal: f64,
+    pub distinct_days_recalled: u64,
+    pub last_recalled_day: Option<String>,
+    pub graduated: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssociativeRecallHit {
+    pub summary: String,
+    pub similarity: f64,
+    pub cued_by: String,
+    pub age_label: String,
+    pub valence: f64,
+    pub graduated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerMatchResult {
+    pub key: String,
+    pub label: String,
+    pub similarity: f64,
+    pub is_novel: bool,
+    pub familiarity_count: u64,
+    pub valence: f64,
+    pub arousal: f64,
+    pub trust: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AssociativeSnapshot {
+    pub total_engrams: usize,
+    pub graduated_core_memories: usize,
+    #[serde(default)]
+    pub known_speakers: Vec<AssociativePrototype>,
+    #[serde(default)]
+    pub source_trust: Vec<AssociativePrototype>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonologueEntry {
+    pub id: Option<i64>,
+    pub timestamp: DateTime<Utc>,
+    /// thought | impulse | self_observation | dmn_whisper
+    pub kind: String,
+    pub drive_context: String,
+    pub content: String,
+    #[serde(default)]
+    pub impulse_action: Option<String>,
+    #[serde(default)]
+    pub acted_on: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MonologueSnapshot {
+    pub total_entries: u64,
+    pub last_thought_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub recent_entries: Vec<MonologueEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrainActivationEvent {
+    pub timestamp: DateTime<Utc>,
+    /// thalamus | insula | associative | amygdala | working_memory | dmn | monologue | curiosity | basal_ganglia | cortex | voiceprint
+    pub organ: String,
+    /// 0.0 .. 1.0 activation strength
+    pub intensity: f64,
+    /// -1.0 .. +1.0 affective valence (0.0 neutral)
+    pub valence: f64,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
     pub policy: ModulationPolicy,
@@ -642,4 +786,10 @@ pub struct LiveSnapshot {
     pub memory_vitality: MemoryVitalitySnapshot,
     #[serde(default)]
     pub dmn: DmnSnapshot,
+    #[serde(default)]
+    pub working_memory: WorkingMemorySnapshot,
+    #[serde(default)]
+    pub associative: AssociativeSnapshot,
+    #[serde(default)]
+    pub monologue: MonologueSnapshot,
 }

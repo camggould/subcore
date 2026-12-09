@@ -2085,7 +2085,10 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             }
         }
         if upper.starts_with("PING:") {
-            let body = trimmed[5..].trim();
+            let body = trimmed[5..]
+                .trim()
+                .trim_end_matches("SILENT")
+                .trim();
             let bubbles = StyleLearner::split_chat_bubbles(body);
             if !bubbles.is_empty() {
                 return InnerImpulseOutcome::PingUser {
@@ -2209,9 +2212,14 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         );
 
         let fm_start = Instant::now();
+        let high_agency_pressure = insula
+            .map(|i| i.creative_itch >= 0.80 || i.boredom >= 0.72)
+            .unwrap_or(false)
+            || unshared.as_ref().map(|e| e.shareability >= 0.80).unwrap_or(false);
+
         let mut outcome = match generate_with_apple_fm(
             &prompt,
-            "You are Mote deciding quietly whether to stay silent, jot a private note, launch an autonomous studio build, or send a rare casual ping.",
+            "You are an autonomous mind deciding whether to stay quiet, jot a private note, launch an autonomous studio build, or send a genuine casual ping.",
             16,
         )
         .await
@@ -2225,7 +2233,32 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     prompt.len(),
                     raw.len(),
                 );
-                Self::parse_impulse_response(&raw, candidate_exp_id)
+                let parsed = Self::parse_impulse_response(&raw, candidate_exp_id);
+                // If Apple 3B choked or stayed passive while creative_itch/boredom/excitement is genuinely
+                // high, escalate ONCE to low-effort cortex so real internal pressure can actually act!
+                if matches!(parsed, InnerImpulseOutcome::StayQuiet { private_note: None })
+                    && high_agency_pressure
+                {
+                    let agy_start = Instant::now();
+                    if let Ok(agy_raw) = generate_with_agy(&prompt, settings, false, Some("low")).await
+                    {
+                        EnergyMeter::record_cortical_call(
+                            db,
+                            settings,
+                            "inner_impulse_escalation",
+                            "tier2_light_cortex",
+                            agy_start.elapsed().as_micros() as u64,
+                            prompt.len(),
+                            agy_raw.len(),
+                            "low",
+                        );
+                        Self::parse_impulse_response(&agy_raw, candidate_exp_id)
+                    } else {
+                        parsed
+                    }
+                } else {
+                    parsed
+                }
             }
             Err(_) => InnerImpulseOutcome::StayQuiet { private_note: None },
         };

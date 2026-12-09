@@ -1,0 +1,191 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use crate::schemas::{BrainActivationEvent, InsulaSnapshot, SpeakerMatchResult};
+
+/// 100% Local Voice Turn Request (Zero Cloud Audio Billing).
+///
+/// The client (Mac Web / iOS) captures speech audio + transcript locally (`SFSpeechRecognizer` /
+/// Web Speech API) and optionally sends raw 16kHz mono signed little-endian PCM16 (`pcm16_base64`)
+/// so the brain can extract a 64-D pure-Rust acoustic voiceprint and recognize who is speaking
+/// automatically before generating and synthesizing a local voice reply.
+#[derive(Debug, Clone, Deserialize)]
+pub struct VoiceTurnRequest {
+    pub transcript: String,
+    #[serde(default)]
+    pub pcm16_base64: Option<String>,
+    #[serde(default = "default_sample_rate")]
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub speaker_name_hint: Option<String>,
+    #[serde(default)]
+    pub skip_tts: bool,
+}
+
+fn default_sample_rate() -> u32 {
+    16000
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VoiceTurnResponse {
+    pub reply_text: String,
+    pub audio_base64: Option<String>,
+    pub audio_mime: Option<String>,
+    pub voice_name: String,
+    pub speech_rate_wpm: u32,
+    pub speaker: Option<SpeakerMatchResult>,
+    pub activations: Vec<BrainActivationEvent>,
+}
+
+/// Decode base64 little-endian signed 16-bit PCM into `Vec<i16>`.
+pub fn decode_pcm16_base64(encoded: &str) -> Result<Vec<i16>, String> {
+    let bytes = B64
+        .decode(encoded.trim())
+        .map_err(|e| format!("Invalid pcm16_base64: {e}"))?;
+    if bytes.len() < 4 {
+        return Err("PCM16 payload too small".to_string());
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for chunk in bytes.chunks_exact(2) {
+        out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+    }
+    Ok(out)
+}
+
+/// Strip markdown formatting and control tags so spoken audio sounds natural and conversational.
+pub fn clean_for_speech(text: &str) -> String {
+    let mut s = text
+        .replace("```", " ")
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .replace('#', "")
+        .replace(" — ", ", ")
+        .replace(" -- ", ", ")
+        .replace("—", ", ")
+        .replace("--", ", ");
+    // Collapse whitespace
+    s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Cap length for snappy conversational turns
+    if s.chars().count() > 620 {
+        s = format!("{}...", s.chars().take(617).collect::<String>());
+    }
+    s
+}
+
+/// Compute local speech cadence (WPM) modulated by the agent's live Insula state:
+/// excited/curious = brisker; calm/saturated = gentler.
+pub fn insula_speech_rate_wpm(insula: &InsulaSnapshot) -> u32 {
+    let base = 184.0_f64;
+    let excitement = (insula.creative_itch * 0.5 + insula.curiosity_debt * 0.5 - insula.social_saturation * 0.35)
+        .clamp(-0.5, 0.8);
+    (base + excitement * 24.0).round().clamp(162.0, 212.0) as u32
+}
+
+/// Synthesize speech 100% locally on macOS (`say` -> `afconvert` -> M4A/AAC base64, zero cloud cost).
+/// Uses a clean native macOS voice (env `SUBCORE_LOCAL_VOICE` overrides, default `Samantha`).
+pub async fn synthesize_local_speech_m4a(
+    text: &str,
+    insula: &InsulaSnapshot,
+) -> Result<(String, String, String, u32), String> {
+    let spoken = clean_for_speech(text);
+    if spoken.is_empty() {
+        return Err("Empty speech text".to_string());
+    }
+
+    let voice = std::env::var("SUBCORE_LOCAL_VOICE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Samantha".to_string());
+    let rate = insula_speech_rate_wpm(insula);
+
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let aiff_path = std::env::temp_dir().join(format!("subcore_tts_{stamp}.aiff"));
+    let m4a_path = std::env::temp_dir().join(format!("subcore_tts_{stamp}.m4a"));
+
+    let say_out = Command::new("/usr/bin/say")
+        .arg("-v")
+        .arg(&voice)
+        .arg("-r")
+        .arg(rate.to_string())
+        .arg("-o")
+        .arg(&aiff_path)
+        .arg(&spoken)
+        .output()
+        .await
+        .map_err(|e| format!("say spawn failed: {e}"))?;
+
+    if !say_out.status.success() {
+        let _ = tokio::fs::remove_file(&aiff_path).await;
+        // Fallback without -v in case configured voice isn't installed
+        let fallback_out = Command::new("/usr/bin/say")
+            .arg("-r")
+            .arg(rate.to_string())
+            .arg("-o")
+            .arg(&aiff_path)
+            .arg(&spoken)
+            .output()
+            .await
+            .map_err(|e| format!("say fallback failed: {e}"))?;
+        if !fallback_out.status.success() {
+            let _ = tokio::fs::remove_file(&aiff_path).await;
+            return Err(format!(
+                "say exited {}: {}",
+                fallback_out.status,
+                String::from_utf8_lossy(&fallback_out.stderr)
+            ));
+        }
+    }
+
+    // Convert AIFF -> compact AAC M4A (plays natively in Safari, Chrome, and iOS AVAudioPlayer)
+    let conv_out = Command::new("/usr/bin/afconvert")
+        .arg("-f")
+        .arg("m4af")
+        .arg("-d")
+        .arg("aac")
+        .arg(&aiff_path)
+        .arg(&m4a_path)
+        .output()
+        .await
+        .map_err(|e| format!("afconvert failed: {e}"))?;
+
+    let _ = tokio::fs::remove_file(&aiff_path).await;
+
+    if !conv_out.status.success() {
+        let _ = tokio::fs::remove_file(&m4a_path).await;
+        return Err(format!(
+            "afconvert exited {}: {}",
+            conv_out.status,
+            String::from_utf8_lossy(&conv_out.stderr)
+        ));
+    }
+
+    let bytes = tokio::fs::read(&m4a_path)
+        .await
+        .map_err(|e| format!("read m4a failed: {e}"))?;
+    let _ = tokio::fs::remove_file(&m4a_path).await;
+
+    Ok((B64.encode(bytes), "audio/mp4".to_string(), voice, rate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_markdown_and_decodes_pcm16() {
+        let cleaned = clean_for_speech("**Hello** `world` — check #1!");
+        assert_eq!(cleaned, "Hello world, check 1!");
+
+        let samples: Vec<i16> = vec![0, 1024, -1024, 32767, -32768];
+        let mut raw = Vec::new();
+        for s in &samples {
+            raw.extend_from_slice(&s.to_le_bytes());
+        }
+        let b64 = B64.encode(raw);
+        let decoded = decode_pcm16_base64(&b64).unwrap();
+        assert_eq!(decoded, samples);
+    }
+}

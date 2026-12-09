@@ -112,9 +112,10 @@ impl Insula {
                 Self::clamp01(self.state.curiosity_debt + dt_hours * debt_rate);
         }
 
-        // Social saturation decays slowly toward quiet baseline (~0.14) over solitude
-        let target_sat = 0.14;
-        let decay_rate = 0.14; // ~7h to cool from saturated back toward longing
+        // Social saturation decays smoothly (~2.5h to cool back toward quiet baseline ~0.16)
+        // so one normal morning chat doesn't mute Mote for the entire day.
+        let target_sat = 0.16;
+        let decay_rate = 0.38;
         self.state.social_saturation = Self::clamp01(
             self.state.social_saturation
                 + (target_sat - self.state.social_saturation) * (dt_hours * decay_rate).min(1.0),
@@ -122,31 +123,38 @@ impl Insula {
     }
 
     /// Update homeostatic drives after a live chat turn with Cameron.
-    /// Substantive turns relieve boredom and spark creative itch; shallow 1-3 word small talk
-    /// barely scratches boredom while still nudging social saturation.
+    /// Substantive turns relieve boredom and spark creative itch; gentle saturation increments
+    /// prevent normal conversations from immediately muting proactive agency.
     pub fn on_chat_turn(&mut self, user_text: &str, now_utc: DateTime<Utc>) {
         let words = user_text.split_whitespace().count();
         let substantive = words >= 10 || user_text.contains('?');
         self.state.last_chat_at = Some(now_utc);
         if substantive {
             self.state.last_novel_event_at = Some(now_utc);
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.17);
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.07);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.11);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.15);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.06);
+            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.045);
         } else {
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.04);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.08);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.03);
+            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.035);
         }
     }
 
     /// Completing a curiosity rabbit hole relieves curiosity debt & boredom, and fuels creative itch.
+    /// When creative_itch is already high (>= 0.72), passive reading stops wiping boredom away so
+    /// Mote actually feels friction to build/ship rather than infinitely reading articles.
     pub fn on_curiosity_dive(&mut self, hops: usize, now_utc: DateTime<Utc>) {
         let h = hops.clamp(1, 6) as f64;
         self.state.last_dive_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
         self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt - (0.32 + 0.05 * h));
-        self.state.boredom = Self::clamp01(self.state.boredom - (0.22 + 0.04 * h));
-        self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.15);
+        let boredom_drop = if self.state.creative_itch >= 0.72 {
+            0.05
+        } else {
+            0.18 + 0.03 * h
+        };
+        self.state.boredom = Self::clamp01(self.state.boredom - boredom_drop);
+        self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.14);
     }
 
     /// Writing sandbox code/files provides partial maker relief.
@@ -210,7 +218,12 @@ impl Insula {
 
     /// Combined urge to launch an autonomous Creative Studio build (0.0..1.0).
     pub fn studio_urge(&self) -> f64 {
-        (self.state.creative_itch * 0.62 + self.state.boredom * 0.38).clamp(0.0, 1.0)
+        (self.state.creative_itch * 0.68 + self.state.boredom * 0.32).clamp(0.0, 1.0)
+    }
+
+    /// True when creative tension is pegged high enough that Mote should convert reading into making.
+    pub fn has_urgent_creative_itch(&self) -> bool {
+        self.state.creative_itch >= 0.85
     }
 
     pub fn snapshot(&self, now_utc: DateTime<Utc>) -> InsulaSnapshot {

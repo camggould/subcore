@@ -7,6 +7,7 @@ pub mod schemas;
 pub mod sensors;
 pub mod server;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Utc};
 use serde::Serialize;
 use tauri::{Emitter, State};
-use tokio::sync::Mutex;
+use tokio::sync::{broadcast, Mutex};
 use tracing::{info, warn};
 
 use crate::actuators::music::{
@@ -27,6 +28,7 @@ use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
+use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
 use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
@@ -35,6 +37,7 @@ use crate::core::energy::EnergyMeter;
 use crate::core::insula::{Insula, InsulaState};
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
+use crate::core::monologue::{InternalMonologue, MonologueState};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
 use crate::core::sandbox::{
@@ -46,6 +49,10 @@ use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::core::thalamus::{Thalamus, ThalamusState};
 use crate::core::vibe_learner::{VibeLearner, VibeLearnerState};
+use crate::core::voice::{
+    decode_pcm16_base64, synthesize_local_speech_m4a, VoiceTurnRequest, VoiceTurnResponse,
+};
+use crate::core::working_memory::{WorkingMemory, WorkingMemoryState};
 use crate::cortex::agy::{
     generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
 };
@@ -56,11 +63,11 @@ use crate::cortex::modulation::{
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, CompiledSkill,
-    CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload,
-    LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, NowPlayingState,
-    ScheduledCheckin, SocialRhythmSnapshot, StateVector, StudioLoopStatus, StudioStepLog,
-    TelemetryTick, ThalamusSnapshot,
+    ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, BrainActivationEvent,
+    CompiledSkill, CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse,
+    IosSignalPayload, LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy,
+    MonologueEntry, NowPlayingState, ScheduledCheckin, SocialRhythmSnapshot, StateVector,
+    StudioLoopStatus, StudioStepLog, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -77,7 +84,43 @@ const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
 const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
 const INSULA_STATE_KV_KEY: &str = "insula_state_v1";
 const DMN_STATE_KV_KEY: &str = "dmn_state_v1";
+const WORKING_MEMORY_KV_KEY: &str = "working_memory_v1";
+const MONOLOGUE_STATE_KV_KEY: &str = "monologue_state_v1";
 const AGENT_IDENTITY_KV_KEY: &str = "agent_identity_v1";
+
+fn extract_and_apply_speaker_tags(reply: &str, db: &EpisodicDb) -> String {
+    let mut current = reply.to_string();
+    for _ in 0..3 {
+        let Some(start) = current.find("<name_speaker") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</name_speaker>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let header = current[start..body_start].to_string();
+        let new_name = current[body_start..body_start + rel_end].trim().to_string();
+        let key = parse_tag_attr(&header, "key").unwrap_or_default();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !key.is_empty() && !new_name.is_empty() {
+            let _ = AssociativeMemory::rename_speaker_prototype(db, &key, &new_name, Utc::now());
+        }
+    }
+    current
+}
 
 pub(crate) fn load_agent_identity(db: &EpisodicDb) -> AgentIdentity {
     db.get_kv(AGENT_IDENTITY_KV_KEY)
@@ -1203,6 +1246,11 @@ pub struct AppState {
     pub curiosity: Mutex<CuriosityEngine>,
     pub insula: Arc<Mutex<Insula>>,
     pub dmn: Mutex<DefaultModeNetwork>,
+    pub working_memory: Mutex<WorkingMemory>,
+    pub monologue: Mutex<InternalMonologue>,
+    pub brain_tx: broadcast::Sender<BrainActivationEvent>,
+    pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
+    pub last_auto_studio_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub foraging_in_progress: AtomicBool,
     pub plasticity_gate: PlasticityGate,
@@ -1226,6 +1274,7 @@ impl AppState {
         let db = EpisodicDb::open(&settings.db_path)?;
         ensure_memory_initialized(&settings, &db);
         CuriosityEngine::seed_defaults_if_empty(&db);
+        AssociativeMemory::seed_default_prototypes(&db);
         if db.backfill_memory_traces_if_empty() > 0 {
             let _ = Amygdala::run_decay_pass(&db, Utc::now());
         }
@@ -1260,6 +1309,12 @@ impl AppState {
         let persisted_dmn: Option<DmnState> = db
             .get_kv(DMN_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_wm: Option<WorkingMemoryState> = db
+            .get_kv(WORKING_MEMORY_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        let persisted_mono: Option<MonologueState> = db
+            .get_kv(MONOLOGUE_STATE_KV_KEY)?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
 
         let mut core = PredictiveCore::new(settings.ema_alpha, persisted_learned);
         if let Ok(last_wid) = db.get_last_known_workout_id() {
@@ -1278,6 +1333,9 @@ impl AppState {
         let curiosity = CuriosityEngine::new(persisted_curiosity);
         let insula = Insula::new(persisted_insula);
         let dmn = DefaultModeNetwork::new(persisted_dmn);
+        let working_memory = WorkingMemory::new(persisted_wm);
+        let monologue = InternalMonologue::new(persisted_mono);
+        let (brain_tx, _) = broadcast::channel(128);
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
         let init_style = style_learner.compute_policy("Clear", &initial_state);
@@ -1329,6 +1387,11 @@ impl AppState {
             curiosity: Mutex::new(curiosity),
             insula: Arc::new(Mutex::new(insula)),
             dmn: Mutex::new(dmn),
+            working_memory: Mutex::new(working_memory),
+            monologue: Mutex::new(monologue),
+            brain_tx,
+            recent_activations: Mutex::new(VecDeque::with_capacity(64)),
+            last_auto_studio_at: Mutex::new(None),
             last_decay_pass_at: Mutex::new(None),
             foraging_in_progress: AtomicBool::new(false),
             plasticity_gate: PlasticityGate::new(),
@@ -1346,6 +1409,93 @@ impl AppState {
             last_music_poll_at: Mutex::new(None),
             music_reaction_in_flight: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Broadcast a real-time organ activation pulse to `/api/brain/stream` SSE subscribers
+    /// and store it in the recent ring buffer (zero tokens).
+    pub async fn emit_activation(
+        &self,
+        organ: &str,
+        intensity: f64,
+        valence: f64,
+        label: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> BrainActivationEvent {
+        let ev = BrainActivationEvent {
+            timestamp: Utc::now(),
+            organ: organ.to_string(),
+            intensity: intensity.clamp(0.0, 1.0),
+            valence: valence.clamp(-1.0, 1.0),
+            label: label.into(),
+            detail: detail.into(),
+        };
+        {
+            let mut ring = self.recent_activations.lock().await;
+            ring.push_back(ev.clone());
+            while ring.len() > 64 {
+                ring.pop_front();
+            }
+        }
+        let _ = self.brain_tx.send(ev.clone());
+        ev
+    }
+
+    pub async fn get_recent_activations(&self, limit: usize) -> Vec<BrainActivationEvent> {
+        let ring = self.recent_activations.lock().await;
+        ring.iter().rev().take(limit).cloned().collect()
+    }
+
+    /// Run one zero-social-pressure Internal Monologue thought on Apple's local 3B chip
+    /// (0 cloud tokens, does NOT touch social_saturation). Also detects newly wired organs!
+    pub async fn trigger_monologue_thought(&self) -> Result<MonologueEntry, String> {
+        let now_utc = Utc::now();
+        let identity = load_agent_identity(&self.db);
+        let insula_snap = self.insula.lock().await.snapshot(now_utc);
+        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+        let wm_snap = self.working_memory.lock().await.snapshot();
+        let self_model = self.build_self_model(None, None).await;
+        let current_caps = self_model.capability_names();
+        let np_text = load_now_playing(&self.db).and_then(|np| {
+            if np.is_playing {
+                np.title.map(|t| match np.artist {
+                    Some(a) => format!("{t} — {a}"),
+                    None => t,
+                })
+            } else {
+                None
+            }
+        });
+
+        let entry = {
+            let mut mono = self.monologue.lock().await;
+            let new_caps = mono.detect_new_capabilities(&current_caps);
+            let res = mono
+                .think_once(
+                    &self.db,
+                    &identity.name,
+                    &insula_snap,
+                    &dmn_snap,
+                    &wm_snap,
+                    &new_caps,
+                    np_text.as_deref(),
+                    now_utc,
+                )
+                .await;
+            if let Ok(json) = serde_json::to_string(&mono.state) {
+                let _ = self.db.set_kv(MONOLOGUE_STATE_KV_KEY, &json);
+            }
+            res
+        }?;
+
+        self.emit_activation(
+            "monologue",
+            0.72,
+            0.15,
+            format!("Internal thought ({})", entry.kind),
+            entry.content.chars().take(120).collect::<String>(),
+        )
+        .await;
+        Ok(entry)
     }
 
     pub async fn run_sensor_tick(&self, poll_coros: bool) {
@@ -1526,14 +1676,24 @@ impl AppState {
 
         // Step Mote's own Insula (0-token homeostatic drift: boredom, creative itch, curiosity debt, social saturation)
         let studio_active_now = self.studio_status.lock().await.active;
-        let insula_snap = {
+        let (insula_snap, urgent_creative_itch) = {
             let mut ins = self.insula.lock().await;
             ins.step(now_utc, studio_active_now);
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-            ins.snapshot(now_utc)
+            (ins.snapshot(now_utc), ins.has_urgent_creative_itch())
         };
+        if insula_snap.boredom >= 0.65 || insula_snap.creative_itch >= 0.72 {
+            self.emit_activation(
+                "insula",
+                insula_snap.boredom.max(insula_snap.creative_itch),
+                if insula_snap.boredom >= 0.72 { -0.25 } else { 0.35 },
+                format!("Insula pressure: {}", insula_snap.dominant_drive),
+                insula_snap.felt_texture.clone(),
+            )
+            .await;
+        }
 
         // Periodic zero-token Amygdala memory forgetting / decay pass (~hourly)
         {
@@ -1563,18 +1723,101 @@ impl AppState {
             )
         };
         if should_dmn_wander {
-            let mut dmn = self.dmn.lock().await;
-            match dmn
-                .wander_once(&self.db, &self.settings, Some(&insula_snap))
-                .await
-            {
-                Ok(decision) => {
+            let dmn_res = {
+                let mut dmn = self.dmn.lock().await;
+                let res = dmn
+                    .wander_once(&self.db, &self.settings, Some(&insula_snap))
+                    .await;
+                if res.is_ok() {
                     if let Ok(json) = serde_json::to_string(&dmn.state) {
                         let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
                     }
+                }
+                res
+            };
+            match dmn_res {
+                Ok(decision) => {
                     info!("DMN wander completed: {decision:?}");
+                    let detail = format!("{decision:?}");
+                    let _ = InternalMonologue::log_impulse(
+                        &self.db,
+                        "dmn_whisper",
+                        &format!("DMN · {}", insula_snap.dominant_drive),
+                        &detail,
+                        None,
+                        false,
+                        now_utc,
+                    );
+                    self.emit_activation("dmn", 0.78, 0.25, "DMN memory synthesis", detail)
+                        .await;
                 }
                 Err(err) => warn!("DMN wander skipped: {err}"),
+            }
+        }
+
+        // Low-power Private Internal Monologue (Apple 3B, 0 cloud tokens, zero social saturation!)
+        let should_monologue = !self.settings.mock_hardware
+            && self.monologue.lock().await.should_think(&insula_snap, now_utc);
+        if should_monologue {
+            if let Err(err) = self.trigger_monologue_thought().await {
+                warn!("Idle internal monologue skipped: {err}");
+            }
+        }
+
+        // Autonomous Creative Studio launch when creative itch hits urgent threshold (>=85%)
+        if urgent_creative_itch && !studio_active_now && !self.settings.mock_hardware {
+            let auto_cooldown_ok = {
+                let last = self.last_auto_studio_at.lock().await;
+                last.map(|t| (now_utc - t).num_minutes() >= 180).unwrap_or(true)
+            };
+            if auto_cooldown_ok {
+                *self.last_auto_studio_at.lock().await = Some(now_utc);
+                let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+                let (auto_title, auto_goal) = if let Some(th) = dmn_snap.active_threads.first() {
+                    (
+                        format!("Autonomous Study: {}", th.slug),
+                        format!(
+                            "Your creative itch hit {:.0}% — build or iterate on a small, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep it focused, visual/interactive, verify it works, and call `<studio_finish>` with an honest note.",
+                            insula_snap.creative_itch * 100.0,
+                            th.thesis
+                        ),
+                    )
+                } else {
+                    (
+                        "Autonomous Sandbox Study".to_string(),
+                        format!(
+                            "Your creative itch hit {:.0}% — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` when satisfied.",
+                            insula_snap.creative_itch * 100.0
+                        ),
+                    )
+                };
+                let _ = InternalMonologue::log_impulse(
+                    &self.db,
+                    "impulse",
+                    &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
+                    &format!("Creative itch pegged high — spinning up side-channel Studio autonomously: {auto_title}"),
+                    Some("auto_studio".to_string()),
+                    true,
+                    now_utc,
+                );
+                self.emit_activation(
+                    "cortex",
+                    0.92,
+                    0.65,
+                    "Autonomous Studio Launch",
+                    auto_title.clone(),
+                )
+                .await;
+                let _ = self
+                    .spawn_creative_studio_loop(
+                        auto_goal,
+                        Some(auto_title),
+                        "Autonomous creative impulse".to_string(),
+                        Some(0.05),
+                        String::new(),
+                        Vec::new(),
+                    )
+                    .await;
             }
         }
 
@@ -1595,10 +1838,130 @@ impl AppState {
         };
         if should_forage {
             match self.trigger_curiosity_forage(None, None).await {
-                Ok(exp) => info!(
-                    "Idle curiosity dive saved quietly: [{}] {} (will share organically later)",
-                    exp.source, exp.title
-                ),
+                Ok(exp) => {
+                    info!(
+                        "Idle curiosity dive saved: [{}] {} (shareability={:.2})",
+                        exp.source, exp.title, exp.shareability
+                    );
+                    let (emo_weight, emo_valence, _emo_tag) = Amygdala::score_emotion(
+                        &format!("{} {}", exp.title, exp.reflection),
+                        Some(&insula_snap),
+                    );
+                    self.emit_activation(
+                        "curiosity",
+                        emo_weight.max(0.55),
+                        emo_valence,
+                        format!("Curiosity dive: {}", exp.source),
+                        exp.title.clone(),
+                    )
+                    .await;
+
+                    // Excitement-triggered proactive outreach (non-cron!): if a find genuinely sparks
+                    // high salience during waking hours and social saturation has room, share it!
+                    let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
+                    if waking_ok
+                        && !self.settings.mock_hardware
+                        && (exp.shareability >= 0.72 || emo_weight >= 0.68)
+                        && insula_snap.social_saturation < 0.74
+                    {
+                        let bg_go = {
+                            let mut bg = self.basal_ganglia.lock().await;
+                            let dec = bg.decide_proactive_wake(
+                                "curiosity_excitement",
+                                &next_state,
+                                &thalamus_snap,
+                                composite.focus_streak_min.unwrap_or(0.0),
+                                Utc::now(),
+                            );
+                            if let Ok(json) = serde_json::to_string(&bg.state) {
+                                let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
+                            }
+                            *self.current_bg.lock().await = bg.snapshot();
+                            dec.go
+                        };
+                        if bg_go {
+                            let agent_name = load_agent_identity(&self.db).name;
+                            let share_prompt = format!(
+                                "You are {agent_name}. You just stumbled on something genuinely cool while exploring on your own and felt a spark to text it over casually (1-2 short natural friend-style sentences, no robotic preamble):\n\
+                                 Title: {}\nSource: {}\nURL: {}\nYour reflection: {}",
+                                exp.title,
+                                exp.source,
+                                exp.url.as_deref().unwrap_or("(none)"),
+                                exp.reflection,
+                            );
+                            let ping_msg = generate_with_apple_fm(
+                                &share_prompt,
+                                "Write a brief, natural friend-like text sharing this find.",
+                                15,
+                            )
+                            .await
+                            .ok()
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| s.len() >= 12)
+                            .unwrap_or_else(|| {
+                                let link = exp
+                                    .url
+                                    .as_deref()
+                                    .map(|u| format!(" ({u})"))
+                                    .unwrap_or_default();
+                                format!(
+                                    "just fell down a {} rabbit hole into \"{}\"{link} — {}",
+                                    exp.source,
+                                    exp.title,
+                                    exp.reflection.chars().take(160).collect::<String>()
+                                )
+                            });
+
+                            {
+                                let mut ins = self.insula.lock().await;
+                                ins.on_proactive_ping(Utc::now());
+                                if let Ok(json) = serde_json::to_string(&ins.state) {
+                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                }
+                            }
+                            let _ = self.db.insert_chat_message(
+                                "assistant",
+                                &ping_msg,
+                                Some(&policy.mode),
+                                true,
+                            );
+                            if let Some(eid) = exp.id {
+                                let _ = self.db.mark_experience_shared(eid);
+                            }
+                            let _ = InternalMonologue::log_impulse(
+                                &self.db,
+                                "impulse",
+                                &format!("excitement · salience {:.0}%", emo_weight * 100.0),
+                                &format!("Sparked hard on \"{}\" — texted it over proactively.", exp.title),
+                                Some("excitement_ping".to_string()),
+                                true,
+                                Utc::now(),
+                            );
+                            self.emit_activation(
+                                "basal_ganglia",
+                                0.88,
+                                0.72,
+                                "Excitement outreach fired",
+                                exp.title.clone(),
+                            )
+                            .await;
+                            if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
+                                let _ = MotorCortex::execute(
+                                    ActuatorRequest::PushNotify {
+                                        title: format!("{agent_name} · {}", policy.mode),
+                                        body: ping_msg,
+                                        priority: 3,
+                                        tags: vec!["sparkles".to_string()],
+                                        reason: format!("curiosity excitement: {}", exp.title),
+                                    },
+                                    &self.settings,
+                                    &self.db,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
                 Err(err) => warn!("Idle curiosity dive skipped: {err}"),
             }
         }
@@ -1672,6 +2035,20 @@ impl AppState {
                         "inner_impulse_stayed_quiet",
                         0,
                     );
+                    let note_text = private_note
+                        .clone()
+                        .unwrap_or_else(|| "Checked inner pulse; chose to stay quiet for now.".to_string());
+                    let _ = InternalMonologue::log_impulse(
+                        &self.db,
+                        "impulse",
+                        &format!("{} · boredom {:.0}%", insula_snap.dominant_drive, insula_snap.boredom * 100.0),
+                        &note_text,
+                        Some("stay_quiet".to_string()),
+                        false,
+                        Utc::now(),
+                    );
+                    self.emit_activation("monologue", 0.35, 0.0, "Impulse held (quiet)", note_text)
+                        .await;
                     info!(
                         "Inner impulse stayed silent (private_note={}).",
                         private_note.is_some()
@@ -1685,6 +2062,17 @@ impl AppState {
                     info!(
                         "Inner impulse autonomously launched side-channel Creative Studio: {title}"
                     );
+                    let _ = InternalMonologue::log_impulse(
+                        &self.db,
+                        "impulse",
+                        &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
+                        &format!("Launching side-channel Creative Studio: {title}"),
+                        Some("start_studio".to_string()),
+                        true,
+                        Utc::now(),
+                    );
+                    self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
+                        .await;
                     let _ = self
                         .spawn_creative_studio_loop(
                             goal,
@@ -1701,6 +2089,23 @@ impl AppState {
                     used_experience_id,
                     reason,
                 } => {
+                    let _ = InternalMonologue::log_impulse(
+                        &self.db,
+                        "impulse",
+                        &format!("{} · social_sat {:.0}%", insula_snap.dominant_drive, insula_snap.social_saturation * 100.0),
+                        &format!("Felt an urge to reach out: {}", bubbles.join(" ")),
+                        Some("ping_user".to_string()),
+                        true,
+                        Utc::now(),
+                    );
+                    self.emit_activation(
+                        "basal_ganglia",
+                        0.85,
+                        0.60,
+                        "Proactive impulse ping",
+                        reason.clone(),
+                    )
+                    .await;
                     let focus_streak_min_now = composite.focus_streak_min.unwrap_or(0.0);
                     let bg_decision = {
                         let mut bg = self.basal_ganglia.lock().await;
@@ -2150,6 +2555,10 @@ impl AppState {
         let insula = self.insula.lock().await.snapshot(Utc::now());
         let memory_vitality = Amygdala::vitality_snapshot(&self.db);
         let dmn = self.dmn.lock().await.snapshot(&self.db);
+        let working_memory = self.working_memory.lock().await.snapshot();
+        let associative = AssociativeMemory::snapshot(&self.db);
+        let mono_last = self.monologue.lock().await.state.last_thought_at;
+        let monologue = InternalMonologue::snapshot(&self.db, mono_last);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -2173,6 +2582,9 @@ impl AppState {
             insula,
             memory_vitality,
             dmn,
+            working_memory,
+            associative,
+            monologue,
         })
     }
 
@@ -2236,6 +2648,9 @@ impl AppState {
         let studio = self.studio_status.lock().await.clone();
         let insula = self.insula.lock().await.snapshot(Utc::now());
         let dmn = self.dmn.lock().await.snapshot(&self.db);
+        let working_memory = self.working_memory.lock().await.snapshot();
+        let mono_last = self.monologue.lock().await.state.last_thought_at;
+        let monologue = InternalMonologue::snapshot(&self.db, mono_last);
         HarnessSelfModel::build(
             &self.settings,
             &self.db,
@@ -2243,6 +2658,8 @@ impl AppState {
             &studio,
             Some(&insula),
             Some(&dmn),
+            Some(&working_memory),
+            Some(&monologue),
             live_music,
             totem,
         )
@@ -2575,6 +2992,8 @@ impl AppState {
                     identity.clone(),
                     &studio_snap,
                     Some(&insula_snap),
+                    None,
+                    None,
                     None,
                     None,
                     None,
@@ -3023,6 +3442,8 @@ impl AppState {
                 None,
                 None,
                 None,
+                None,
+                None,
             )
             .to_compact_prompt_block();
             let recent_pl = playlist
@@ -3113,6 +3534,151 @@ impl AppState {
         &self,
         text: &str,
         app: Option<tauri::AppHandle>,
+    ) -> Result<ChatReply, String> {
+        self.process_message_internal(text, app, None, None, false)
+            .await
+    }
+
+    /// 100% Local Voice Mode turn:
+    /// 1. Extracts a pure-Rust 64-D acoustic voiceprint from `pcm16_base64` (if provided) and
+    ///    identifies returning speakers vs. novel unfamiliar voices in <5ms.
+    /// 2. Runs the full living brain (Working Memory, Associative pattern completion, Insula,
+    ///    Amygdala, DMN, HarnessSelfModel) in concise spoken-voice mode.
+    /// 3. Synthesizes natural local macOS audio (`say` -> `afconvert` M4A, cadence modulated by
+    ///    Insula) with ZERO cloud audio billing.
+    pub async fn process_voice_turn(
+        &self,
+        req: VoiceTurnRequest,
+    ) -> Result<VoiceTurnResponse, String> {
+        let transcript = req.transcript.trim().to_string();
+        if transcript.is_empty() {
+            return Err("Voice transcript cannot be empty".to_string());
+        }
+        let mut turn_activations: Vec<BrainActivationEvent> = Vec::new();
+        let now_utc = Utc::now();
+
+        // 1. Acoustic Voiceprint Speaker Identification (pure Rust, <5ms, 0 cloud cost)
+        let speaker_match = if let Some(ref b64) = req.pcm16_base64 {
+            if !b64.trim().is_empty() {
+                match decode_pcm16_base64(b64)
+                    .and_then(|pcm| AssociativeMemory::extract_voiceprint_from_pcm16(&pcm, req.sample_rate))
+                    .and_then(|vp| {
+                        AssociativeMemory::identify_or_enroll_speaker(
+                            &self.db,
+                            &vp,
+                            req.speaker_name_hint.as_deref(),
+                            now_utc,
+                        )
+                    }) {
+                    Ok(matched) => {
+                        let ev = if matched.is_novel {
+                            self.emit_activation(
+                                "voiceprint",
+                                0.94,
+                                0.40,
+                                format!("Novel voice detected: {}", matched.label),
+                                format!("New speaker cluster {} enrolled (curiosity/attention spike)", matched.key),
+                            )
+                            .await
+                        } else {
+                            self.emit_activation(
+                                "voiceprint",
+                                (0.65 + matched.similarity * 0.35).clamp(0.65, 1.0),
+                                matched.valence,
+                                format!("Familiar voice: {}", matched.label),
+                                format!(
+                                    "sim {:.0}% · seen {}x · trust {:.0}%",
+                                    matched.similarity * 100.0,
+                                    matched.familiarity_count,
+                                    matched.trust * 100.0
+                                ),
+                            )
+                            .await
+                        };
+                        turn_activations.push(ev);
+                        Some(matched)
+                    }
+                    Err(err) => {
+                        warn!("Voiceprint skipped: {err}");
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let spk_key = speaker_match.as_ref().map(|m| m.key.as_str());
+        let spk_label = speaker_match
+            .as_ref()
+            .map(|m| m.label.as_str())
+            .or(req.speaker_name_hint.as_deref());
+
+        let reply = self
+            .process_message_internal(&transcript, None, spk_key, spk_label, true)
+            .await?;
+
+        let reply_text = if reply.text.trim().is_empty() {
+            "Got it.".to_string()
+        } else {
+            reply.text.clone()
+        };
+
+        // 3. Local macOS Speech Synthesis modulated by Insula (0 cloud billing)
+        let insula_snap = self.insula.lock().await.snapshot(Utc::now());
+        let (audio_base64, audio_mime, voice_name, speech_rate_wpm) = if req.skip_tts {
+            (
+                None,
+                None,
+                "local-silent".to_string(),
+                crate::core::voice::insula_speech_rate_wpm(&insula_snap),
+            )
+        } else {
+            match synthesize_local_speech_m4a(&reply_text, &insula_snap).await {
+                Ok((b64, mime, voice, rate)) => (Some(b64), Some(mime), voice, rate),
+                Err(err) => {
+                    warn!("Local TTS failed (returning text only): {err}");
+                    (
+                        None,
+                        None,
+                        "unavailable".to_string(),
+                        crate::core::voice::insula_speech_rate_wpm(&insula_snap),
+                    )
+                }
+            }
+        };
+
+        // Include recent activations from this turn
+        let recent = self.get_recent_activations(6).await;
+        for ev in recent {
+            if !turn_activations
+                .iter()
+                .any(|x| x.organ == ev.organ && x.label == ev.label)
+            {
+                turn_activations.push(ev);
+            }
+        }
+
+        Ok(VoiceTurnResponse {
+            reply_text,
+            audio_base64,
+            audio_mime,
+            voice_name,
+            speech_rate_wpm,
+            speaker: speaker_match,
+            activations: turn_activations,
+        })
+    }
+
+    async fn process_message_internal(
+        &self,
+        text: &str,
+        app: Option<tauri::AppHandle>,
+        speaker_key: Option<&str>,
+        speaker_label: Option<&str>,
+        voice_mode: bool,
     ) -> Result<ChatReply, String> {
         let user_text = text.trim();
         if user_text.is_empty() {
@@ -3267,6 +3833,86 @@ impl AppState {
             Some(np) if is_actively_listening(&np) => Some(np),
             existing => read_mac_apple_music().await.or(existing),
         };
+        let now_utc_turn = Utc::now();
+        let now_local_turn = Local::now();
+        let insula_for_ctx = self.insula.lock().await.snapshot(now_utc_turn);
+        let (turn_emo_weight, turn_valence, turn_emo_tag) =
+            Amygdala::score_emotion(user_text, Some(&insula_for_ctx));
+        let music_cue_str = live_music.as_ref().and_then(|np| {
+            if np.is_playing {
+                np.title.as_deref().map(|t| match np.artist.as_deref() {
+                    Some(a) if !a.is_empty() => format!("{a} {t}"),
+                    _ => t.to_string(),
+                })
+            } else {
+                None
+            }
+        });
+        let eff_speaker_label = speaker_label.unwrap_or("Primary User");
+        let eff_speaker_key = speaker_key.unwrap_or("source:primary_user");
+
+        // Prefrontal Working Memory update (0 tokens, model-independent scratchpad)
+        {
+            let mut wm = self.working_memory.lock().await;
+            wm.observe_speaker_turn(
+                eff_speaker_label,
+                user_text,
+                if voice_mode { "voice" } else { "text" },
+                turn_valence,
+                now_utc_turn,
+            );
+            if let Ok(json) = serde_json::to_string(&wm.state) {
+                let _ = self.db.set_kv(WORKING_MEMORY_KV_KEY, &json);
+            }
+        }
+        self.emit_activation(
+            "working_memory",
+            0.64,
+            turn_valence,
+            format!("Working memory updated ({})", if voice_mode { "voice" } else { "text" }),
+            format!("Speaker: {eff_speaker_label}"),
+        )
+        .await;
+
+        // Sensory-Context Associative Pattern Completion ("Strawberry Scent" recall in <1ms)
+        let loc_str = thalamus
+            .ios_state
+            .as_ref()
+            .and_then(|s| s.location_context.as_deref())
+            .unwrap_or(&thalamus.solar_phase);
+        let sensory_ctx = SensoryContextInput {
+            text: user_text.to_string(),
+            speaker_key: Some(eff_speaker_key.to_string()),
+            speaker_label: Some(eff_speaker_label.to_string()),
+            music_cue: music_cue_str.clone(),
+            location_vibe: Some(format!("{loc_str} {}", policy.mode)),
+            insula: Some(insula_for_ctx.clone()),
+            valence: turn_valence,
+            arousal: turn_emo_weight,
+        };
+        let assoc_hits =
+            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
+        if let Some(top_hit) = assoc_hits.first() {
+            self.emit_activation(
+                "associative",
+                (0.58 + top_hit.similarity * 0.42).clamp(0.58, 1.0),
+                top_hit.valence,
+                format!("Sensory recall ({})", top_hit.cued_by),
+                top_hit.summary.clone(),
+            )
+            .await;
+        }
+        if turn_emo_weight >= 0.45 {
+            self.emit_activation(
+                "amygdala",
+                turn_emo_weight,
+                turn_valence,
+                format!("Salience: {turn_emo_tag}"),
+                user_text.chars().take(100).collect::<String>(),
+            )
+            .await;
+        }
+
         let totem_for_model = if !self.settings.mock_hardware {
             tokio::time::timeout(
                 std::time::Duration::from_millis(650),
@@ -3297,6 +3943,23 @@ impl AppState {
             self.settings.mock_hardware,
             Some(&self_model.prompt_block),
         );
+
+        // Inject Associative Conditioning, Epistemic Trust & Sensory-Context Pattern Completions
+        let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
+        prompt.push_str("\n\n");
+        prompt.push_str(&AssociativeMemory::format_prompt_block(
+            &assoc_snap_for_prompt,
+            &assoc_hits,
+        ));
+
+        if voice_mode {
+            prompt.push_str(&format!(
+                "\n\n=== LIVE VOICE CONVERSATION MODE ===\n\
+                 Active speaker right now: {eff_speaker_label} (key: `{eff_speaker_key}`).\n\
+                 - You are speaking out loud in real time. Keep your reply natural, warm, punchy (1-3 spoken sentences), ZERO markdown syntax, ZERO bullet lists, ZERO `<next/>` tags.\n\
+                 - If an unfamiliar voice was just introduced by name in conversation, emit `<name_speaker key=\"{eff_speaker_key}\">Their Name</name_speaker>` so your voiceprint memory binds their voice permanently!"
+            ));
+        }
 
         // Inject Mote's own curated playlist tracklist glimpse so it remembers what's already in rotation
         let pl_snap = load_playlist_snapshot(&self.db);
@@ -3485,8 +4148,9 @@ impl AppState {
         let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
         let after_identity =
             extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
+        let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
         let after_private =
-            extract_and_apply_private_notes(&after_identity, &self.settings.inner_notebook_path);
+            extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
 
         // If a side-channel Studio Worker is already running, skip direct chat-thread sandbox writes
         // to avoid file race conditions, and deliver any <studio_steer> notes cleanly to its inbox.
@@ -3644,6 +4308,54 @@ impl AppState {
             if let Ok(json) = serde_json::to_string(&sl.state) {
                 let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
             }
+        }
+
+        // Update Prefrontal Working Memory with assistant gist + bind Sensory Engram + reinforce prototype
+        {
+            let now_done = Utc::now();
+            {
+                let mut wm = self.working_memory.lock().await;
+                wm.observe_agent_reply(&joined_reply, now_done);
+                if let Ok(json) = serde_json::to_string(&wm.state) {
+                    let _ = self.db.set_kv(WORKING_MEMORY_KV_KEY, &json);
+                }
+            }
+            if user_text.split_whitespace().count() >= 5 && !state.plasticity_locked {
+                let engram_summary = format!(
+                    "{eff_speaker_label}: {}",
+                    user_text.chars().take(180).collect::<String>()
+                );
+                let _ = AssociativeMemory::record_engram(
+                    &self.db,
+                    &sensory_ctx,
+                    &engram_summary,
+                    Local::now(),
+                    now_done,
+                );
+                let rw_reward = (turn_valence * 0.6 + 0.25).clamp(-1.0, 1.0);
+                let proto_kind = if eff_speaker_key.starts_with("speaker:") {
+                    "speaker"
+                } else {
+                    "source"
+                };
+                let _ = AssociativeMemory::reinforce_prototype(
+                    &self.db,
+                    eff_speaker_key,
+                    proto_kind,
+                    eff_speaker_label,
+                    rw_reward,
+                    None,
+                    now_done,
+                );
+            }
+            self.emit_activation(
+                "cortex",
+                0.76,
+                turn_valence,
+                if voice_mode { "Spoken reply generated" } else { "Cortical reply generated" },
+                joined_reply.chars().take(100).collect::<String>(),
+            )
+            .await;
         }
 
         Ok(ChatReply {

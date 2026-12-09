@@ -552,6 +552,82 @@
             <div id="dmnList" class="space-y-1 text-[11px]"></div>
           </div>
 
+          <!-- Live Neural Activation Map (SSE /api/brain/stream) -->
+          <div id="brainMapSection" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Live neural map</span>
+              <span id="brainStreamBadge" class="text-[9.5px] font-mono text-emerald-400">live</span>
+            </div>
+            <div class="rounded-xl bg-[#0d0d13] border border-white/[0.06] p-2">
+              <svg id="brainSvg" viewBox="0 0 230 124" class="w-full h-[116px] block">
+                <g stroke="rgba(255,255,255,0.09)" stroke-width="1">
+                  <line x1="28" y1="24" x2="88" y2="22" />
+                  <line x1="28" y1="64" x2="88" y2="62" />
+                  <line x1="28" y1="102" x2="88" y2="62" />
+                  <line x1="88" y1="22" x2="148" y2="30" />
+                  <line x1="88" y1="62" x2="148" y2="30" />
+                  <line x1="88" y1="62" x2="148" y2="86" />
+                  <line x1="88" y1="102" x2="148" y2="86" />
+                  <line x1="148" y1="30" x2="202" y2="58" />
+                  <line x1="148" y1="86" x2="202" y2="58" />
+                  <line x1="148" y1="30" x2="148" y2="86" />
+                </g>
+                <g class="brain-node" data-organ="thalamus" transform="translate(28,24)">
+                  <circle r="10" fill="#181824" stroke="#60a5fa" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Thal</text>
+                </g>
+                <g class="brain-node" data-organ="voiceprint" transform="translate(28,64)">
+                  <circle r="10" fill="#181824" stroke="#38bdf8" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Voice</text>
+                </g>
+                <g class="brain-node" data-organ="insula" transform="translate(28,102)">
+                  <circle r="10" fill="#181824" stroke="#f59e0b" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Insula</text>
+                </g>
+                <g class="brain-node" data-organ="working_memory" transform="translate(88,22)">
+                  <circle r="10" fill="#181824" stroke="#34d399" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">WorkMem</text>
+                </g>
+                <g class="brain-node" data-organ="associative" transform="translate(88,62)">
+                  <circle r="10" fill="#181824" stroke="#a78bfa" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Assoc</text>
+                </g>
+                <g class="brain-node" data-organ="amygdala" transform="translate(88,102)">
+                  <circle r="10" fill="#181824" stroke="#f472b6" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Amyg</text>
+                </g>
+                <g class="brain-node" data-organ="dmn" transform="translate(148,30)">
+                  <circle r="10" fill="#181824" stroke="#818cf8" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">DMN</text>
+                </g>
+                <g class="brain-node" data-organ="monologue" transform="translate(148,86)">
+                  <circle r="10" fill="#181824" stroke="#2dd4bf" stroke-width="1.4" opacity="0.6" />
+                  <text y="19" text-anchor="middle" fill="#8a8a96" font-size="7.5">Inner</text>
+                </g>
+                <g class="brain-node" data-organ="cortex" transform="translate(202,58)">
+                  <circle r="12" fill="#181824" stroke="#3b76ff" stroke-width="1.6" opacity="0.65" />
+                  <text y="21" text-anchor="middle" fill="#a8b4d0" font-size="7.5">Cortex</text>
+                </g>
+              </svg>
+              <div id="brainTicker" class="text-[10.5px] text-[#9a9aa6] truncate pt-1 border-t border-white/[0.05]">Listening to live organ pulses…</div>
+            </div>
+            <div id="assocMeta" class="text-[10.5px] text-[#7a7a85] flex justify-between">
+              <span id="valAssoc">0 engrams · 0 voices</span>
+              <span id="valWorkMem" class="truncate max-w-[120px] text-right">--</span>
+            </div>
+          </div>
+
+          <!-- Private Internal Monologue & Impulses Peek (Zero Social Pressure) -->
+          <div id="monologueSection" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Internal monologue</span>
+              <button id="btnMonologueThink" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-teal-300 cursor-pointer" title="Let the local 3B chip think privately (0 cloud tokens, no social cost)">
+                Think
+              </button>
+            </div>
+            <div id="monologueList" class="space-y-1.5 text-[11px]"></div>
+          </div>
+
           <div id="curiositySection" class="space-y-1.5 pt-1">
             <div class="flex items-center justify-between">
               <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Curiosity &amp; sandbox</span>
@@ -663,6 +739,20 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- 100% Local Voice Mode Bar (hidden until Voice chip toggled) -->
+      <div id="localVoiceBar" class="hidden max-w-2xl w-full mx-auto mb-2 px-3.5 py-2.5 rounded-2xl bg-[#13141c] border border-[#3b76ff]/30 flex items-center justify-between gap-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button id="btnVoiceHold" type="button" class="px-3 py-1.5 rounded-full bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">
+            Speak
+          </button>
+          <div class="min-w-0">
+            <div id="voiceStatusLine" class="text-[12px] text-[#e4e4e7] truncate">100% Local Voice ready — tap Speak to talk</div>
+            <div id="voiceSpeakerLine" class="text-[10.5px] text-[#8a8a94] truncate">Acoustic voiceprint recognition + local macOS voice</div>
+          </div>
+        </div>
+        <button id="btnVoiceClose" type="button" class="text-[11px] text-[#8a8a94] hover:text-white cursor-pointer shrink-0">Close</button>
       </div>
 
       <!-- Verbatim designs.here Prompt Box with Snapchat-style peeking PFP -->
@@ -1079,6 +1169,8 @@
     ttsChip.addEventListener("click", () => {
       const pressed = ttsChip.getAttribute("aria-pressed") === "true";
       ttsChip.setAttribute("aria-pressed", String(!pressed));
+      const vbar = document.getElementById("localVoiceBar");
+      if (vbar) vbar.classList.toggle("hidden", pressed);
     });
 
     noteBtn.addEventListener("click", () => {
@@ -1727,6 +1819,36 @@
           dmnSec.classList.add("hidden");
         }
       }
+      const assoc = snap.associative;
+      const valAssocEl = document.getElementById("valAssoc");
+      if (assoc && valAssocEl) {
+        const spkCount = (assoc.known_speakers || []).length;
+        valAssocEl.textContent = `${assoc.total_engrams} engrams · ${spkCount} voice${spkCount === 1 ? "" : "s"}`;
+      }
+      const wm = snap.working_memory;
+      const valWmEl = document.getElementById("valWorkMem");
+      if (wm && valWmEl) {
+        valWmEl.textContent = wm.active_topic || wm.emotional_climate || "--";
+        valWmEl.title = `Present: ${(wm.active_speakers || []).join(", ") || "user"}`;
+      }
+      const mono = snap.monologue;
+      const monoList = document.getElementById("monologueList");
+      if (mono && monoList) {
+        const entries = mono.recent_entries || [];
+        if (entries.length === 0) {
+          monoList.innerHTML = `<div class="text-[11px] text-[#62626b]">Quiet inner pocket — tap Think to peek into local 3B thoughts.</div>`;
+        } else {
+          monoList.innerHTML = entries.slice(0, 4).map((e) => {
+            const badge = e.acted_on
+              ? `<span class="text-[9.5px] font-mono text-emerald-300">acted: ${escapeHtml(e.impulse_action || "yes")}</span>`
+              : e.impulse_action
+                ? `<span class="text-[9.5px] font-mono text-[#7a7a85]">held: ${escapeHtml(e.impulse_action)}</span>`
+                : `<span class="text-[9.5px] font-mono text-teal-300/80">${escapeHtml(e.kind)}</span>`;
+            return `<div class="rounded-lg bg-[#121319] border border-white/[0.06] px-2.5 py-1.5 space-y-0.5"><div class="flex items-center justify-between gap-1">${badge}<span class="text-[9.5px] text-[#62626b] truncate">${escapeHtml(e.drive_context)}</span></div><div class="text-[#c6c6d0] leading-snug italic">${escapeHtml(e.content)}</div></div>`;
+          }).join("");
+        }
+      }
+
       const chipsEl = document.getElementById("interestsChips");
       if (cur && chipsEl) {
         chipsEl.innerHTML = "";
@@ -2516,7 +2638,195 @@
       loadCheckins();
     });
 
+    // Live Brain Activation SSE Visualizer + Internal Monologue + 100% Local Voice Mode
+    function pulseBrainNode(ev) {
+      if (!ev || !ev.organ) return;
+      const ticker = document.getElementById("brainTicker");
+      if (ticker) {
+        ticker.textContent = `[${ev.organ}] ${ev.label}${ev.detail ? " — " + ev.detail : ""}`;
+      }
+      const mapOrgan = (o) => {
+        if (o === "curiosity" || o === "basal_ganglia") return "monologue";
+        return o;
+      };
+      const node = document.querySelector(`.brain-node[data-organ="${mapOrgan(ev.organ)}"] circle`);
+      if (!node) return;
+      const color = ev.valence > 0.25 ? "#34d399" : ev.valence < -0.25 ? "#fb7185" : "#38bdf8";
+      node.setAttribute("fill", color);
+      node.setAttribute("opacity", String(Math.max(0.7, Math.min(1, ev.intensity || 0.85))));
+      node.setAttribute("r", "13");
+      clearTimeout(node._pulseTimer);
+      node._pulseTimer = setTimeout(() => {
+        node.setAttribute("fill", "#181824");
+        node.setAttribute("opacity", "0.6");
+        node.setAttribute("r", mapOrgan(ev.organ) === "cortex" ? "12" : "10");
+      }, 2400);
+    }
+
+    function connectBrainStream() {
+      const badge = document.getElementById("brainStreamBadge");
+      fetch("/api/brain/activations")
+        .then((r) => (r.ok ? r.json() : []))
+        .then((list) => {
+          if (Array.isArray(list) && list.length > 0) pulseBrainNode(list[0]);
+        })
+        .catch(() => {});
+      if (typeof EventSource === "undefined") return;
+      try {
+        const es = new EventSource("/api/brain/stream");
+        es.addEventListener("activation", (msg) => {
+          try {
+            pulseBrainNode(JSON.parse(msg.data));
+          } catch {}
+        });
+        es.onopen = () => {
+          if (badge) badge.textContent = "live";
+        };
+        es.onerror = () => {
+          if (badge) badge.textContent = "reconnecting";
+        };
+      } catch {}
+    }
+
+    document.getElementById("btnMonologueThink")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        await fetch("/api/monologue/think", { method: "POST" });
+        await refreshSnapshot();
+      } catch {}
+      btn.disabled = false;
+      btn.textContent = "Think";
+    });
+
+    // 100% Local Voice Mode (browser mic PCM16 capture + Web Speech transcript -> /api/voice/turn -> local M4A playback)
+    let voiceActive = false;
+    let voiceAudioCtx = null;
+    let voiceStream = null;
+    let voicePcmChunks = [];
+    let voiceRec = null;
+
+    function encodePcm16Base64(chunks, srcRate) {
+      let total = 0;
+      for (const c of chunks) total += c.length;
+      if (total < 1600) return null;
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      const ratio = srcRate / 16000;
+      const outLen = Math.floor(merged.length / ratio);
+      const buf = new ArrayBuffer(outLen * 2);
+      const view = new DataView(buf);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+        view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      let bin = "";
+      const bytes = new Uint8Array(buf);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    async function stopVoiceCaptureAndSend(transcript) {
+      voiceActive = false;
+      const btn = document.getElementById("btnVoiceHold");
+      const statusEl = document.getElementById("voiceStatusLine");
+      const speakerEl = document.getElementById("voiceSpeakerLine");
+      if (btn) btn.textContent = "Speak";
+      const srcRate = voiceAudioCtx ? voiceAudioCtx.sampleRate : 16000;
+      try { voiceRec?.stop(); } catch {}
+      try { voiceStream?.getTracks().forEach((t) => t.stop()); } catch {}
+      try { voiceAudioCtx?.close(); } catch {}
+      const pcmB64 = encodePcm16Base64(voicePcmChunks, srcRate);
+      voicePcmChunks = [];
+      const cleanTx = (transcript || "").trim();
+      if (!cleanTx) {
+        if (statusEl) statusEl.textContent = "Heard silence — tap Speak and try again.";
+        return;
+      }
+      if (statusEl) statusEl.textContent = `Heard: "${cleanTx}" — thinking…`;
+      try {
+        const r = await fetch("/api/voice/turn", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transcript: cleanTx,
+            pcm16_base64: pcmB64,
+            sample_rate: 16000,
+          }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const data = await r.json();
+        if (data.speaker && speakerEl) {
+          const tag = data.speaker.is_novel ? "NEW VOICE" : `sim ${Math.round(data.speaker.similarity * 100)}%`;
+          speakerEl.textContent = `Speaker: ${data.speaker.label} (${tag} · trust ${Math.round(data.speaker.trust * 100)}%)`;
+        }
+        if (statusEl) statusEl.textContent = data.reply_text;
+        if (data.audio_base64) {
+          const audio = new Audio(`data:${data.audio_mime || "audio/mp4"};base64,${data.audio_base64}`);
+          audio.play().catch(() => {});
+        }
+        refreshSnapshot();
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Voice error: ${err}`;
+      }
+    }
+
+    document.getElementById("btnVoiceClose")?.addEventListener("click", () => {
+      document.getElementById("localVoiceBar")?.classList.add("hidden");
+      ttsChip.setAttribute("aria-pressed", "false");
+    });
+
+    document.getElementById("btnVoiceHold")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnVoiceHold");
+      const statusEl = document.getElementById("voiceStatusLine");
+      if (voiceActive) {
+        try { voiceRec?.stop(); } catch {}
+        return;
+      }
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        const typed = window.prompt("SpeechRecognition unavailable in this browser — type a voice turn:");
+        if (typed) stopVoiceCaptureAndSend(typed);
+        return;
+      }
+      voiceActive = true;
+      voicePcmChunks = [];
+      if (btn) btn.textContent = "Listening…";
+      if (statusEl) statusEl.textContent = "Listening (capturing voiceprint + speech)…";
+      try {
+        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = voiceAudioCtx.createMediaStreamSource(voiceStream);
+        const proc = voiceAudioCtx.createScriptProcessor(4096, 1, 1);
+        proc.onaudioprocess = (e) => {
+          if (voiceActive) voicePcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        };
+        src.connect(proc);
+        proc.connect(voiceAudioCtx.destination);
+      } catch {}
+
+      let finalTranscript = "";
+      voiceRec = new SR();
+      voiceRec.lang = "en-US";
+      voiceRec.interimResults = true;
+      voiceRec.onresult = (ev) => {
+        let txt = "";
+        for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+        finalTranscript = txt;
+        if (statusEl) statusEl.textContent = `Listening: "${txt}"`;
+      };
+      voiceRec.onend = () => stopVoiceCaptureAndSend(finalTranscript);
+      voiceRec.onerror = () => stopVoiceCaptureAndSend(finalTranscript);
+      voiceRec.start();
+    });
+
     requestAnimationFrame(() => showIsland("rest", "Clear"));
+    connectBrainStream();
     refreshSnapshot();
     loadCheckins();
     setInterval(refreshSnapshot, 5000);

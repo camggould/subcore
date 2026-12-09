@@ -13,6 +13,9 @@ struct VibeView: View {
     private var insula: InsulaSnapshot? { hub.snapshot?.insula }
     private var dmn: DmnSnapshot? { hub.snapshot?.dmn }
     private var memoryVitality: MemoryVitalitySnapshot? { hub.snapshot?.memoryVitality }
+    private var workingMemory: WorkingMemorySnapshot? { hub.snapshot?.workingMemory }
+    private var associative: AssociativeSnapshot? { hub.snapshot?.associative }
+    private var monologue: MonologueSnapshot? { hub.snapshot?.monologue }
     private var agentName: String {
         let n = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return n.isEmpty ? "Mote" : n
@@ -25,6 +28,7 @@ struct VibeView: View {
                     heroVibeCard
                     vibeMixCard
                     agentInnerStateCard
+                    brainAndMonologueCard
                     curiosityAndSandboxCard
                     thalamusCard
                     biometricsCard
@@ -224,6 +228,126 @@ struct VibeView: View {
                             Text(thread.thesis)
                                 .font(.caption)
                                 .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var brainAndMonologueCard: some View {
+        let entries = monologue?.recentEntries ?? []
+        let activeOrgans = Set(hub.recentActivations.prefix(6).map { $0.organ })
+        let organs: [(String, String, Color)] = [
+            ("thalamus", "Thalamus", Color(hex: 0x60A5FA)),
+            ("voiceprint", "Voiceprint", Color(hex: 0x38BDF8)),
+            ("insula", "Insula", Color(hex: 0xF59E0B)),
+            ("working_memory", "WorkMem", Color(hex: 0x34D399)),
+            ("associative", "Assoc", Color(hex: 0xA78BFA)),
+            ("amygdala", "Amygdala", Color(hex: 0xF472B6)),
+            ("dmn", "DMN", Color(hex: 0x818CF8)),
+            ("monologue", "Inner", Color(hex: 0x2DD4BF)),
+            ("cortex", "Cortex", Color(hex: 0x3B76FF)),
+        ]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("\(agentName)'s Inner Monologue & Brain")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .textCase(.uppercase)
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerMonologueThink() }
+                } label: {
+                    Text(hub.isExploring ? "…" : "Think")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x5EEAD4))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: 0x14B8A6).opacity(0.16), in: Capsule())
+                }
+                .disabled(hub.isExploring)
+            }
+
+            // Live organ pulse pills
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
+                ForEach(organs, id: \.0) { key, title, tint in
+                    let hot = activeOrgans.contains(key)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(hot ? tint : tint.opacity(0.28))
+                            .frame(width: 7, height: 7)
+                            .shadow(color: hot ? tint.opacity(0.85) : .clear, radius: 4)
+                        Text(title)
+                            .font(.caption2.weight(hot ? .semibold : .regular))
+                            .foregroundStyle(hot ? SubcoreTheme.fg : SubcoreTheme.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        hot ? tint.opacity(0.14) : SubcoreTheme.elevated,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                }
+            }
+
+            if let latest = hub.recentActivations.first {
+                Text("[\(latest.organ)] \(latest.label) — \(latest.detail)")
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 12) {
+                Text("Engrams: \(associative?.totalEngrams ?? 0)")
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.faint)
+                Text("Voices: \(associative?.knownSpeakers.count ?? 0)")
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.faint)
+                Spacer()
+                if let topic = workingMemory?.activeTopic, !topic.isEmpty {
+                    Text(topic)
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Divider().overlay(SubcoreTheme.hairline)
+
+            if entries.isEmpty {
+                Text("Quiet private pocket — zero social pressure. Tap Think to peek into local 3B inner thoughts.")
+                    .font(.caption)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(entries.prefix(4), id: \.stableId) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(entry.actedOn ? "acted · \(entry.impulseAction ?? "yes")" : (entry.impulseAction.map { "held · \($0)" } ?? entry.kind))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(entry.actedOn ? Color(hex: 0x34D399) : Color(hex: 0x5EEAD4))
+                                Spacer()
+                                Text(entry.driveContext)
+                                    .font(.caption2)
+                                    .foregroundStyle(SubcoreTheme.faint)
+                                    .lineLimit(1)
+                            }
+                            Text(entry.content)
+                                .font(.caption)
+                                .italic()
+                                .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)

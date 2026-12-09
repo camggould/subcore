@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>
@@ -31,6 +31,10 @@
 	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Subcore reads what you are currently listening to on Apple Music and lets your companion queue or swap songs when Aux Access is enabled.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Subcore uses your microphone in Voice Mode to hold real-time local voice conversations and recognize familiar speakers.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Subcore transcribes your speech on-device during Voice Mode.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Subcore connects to your Mac Hub over Tailscale or your local Wi-Fi network.</string>
 	<key>UIBackgroundModes</key>

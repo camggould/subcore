@@ -145,7 +145,7 @@ impl DefaultModeNetwork {
         self.state.last_wander_at = Some(now_utc);
         self.state.total_wanderings += 1;
 
-        let memories = db.sample_distant_memories_for_dmn(5);
+        let memories = db.sample_distant_memories_for_dmn(5, self.state.total_wanderings);
         let existing_threads = db.list_dmn_threads(8).unwrap_or_default();
         let notebook = CuriosityEngine::read_inner_notebook(&settings.inner_notebook_path);
 
@@ -214,16 +214,15 @@ impl DefaultModeNetwork {
                 "You are drifting quietly in your Default Mode Network (DMN)—nobody asked you anything.\n\
                  {time_line}\n\
                  {insula_line}\n\n\
-                 === DISTANT MEMORIES & EXPERIENCES ===\n{mem_block}\n\n\
+                 === DISTANT MEMORIES & EXPERIENCES (ROTATING SLICE) ===\n{mem_block}\n\n\
                  === YOUR EXISTING LONG-ARC OBSESSIONS / STANCES ===\n{threads_block}\n\n\
                  === RECENT INNER NOTEBOOK ===\n{}\n\n\
-                 Stitch two distant memories together into a real evolving bias/obsession, OR genuinely change your mind about an older stance you've outgrown, OR release a stale one.\n\
-                 Reply with EXACTLY ONE single line in ONE of these formats:\n\
-                 - NEW: <short-slug> | <1-2 sentence candid thesis or obsession that pulls across these memories>\n\
-                 - EVOLVED: <existing-slug> | <how your mind genuinely changed or sharpened since your earlier stance>\n\
-                 - DEEPENED: <existing-slug> | <new angle or synthesis deepening this obsession>\n\
-                 - RELEASED: <existing-slug> | <why this obsession no longer hits for you>\n\
-                 - DRIFT",
+                 DIVERSITY RULE: Do NOT just re-phrase an existing slug under `NEW:`. Either:\n\
+                 - Form a genuinely NEW obsession on a DIFFERENT topic sparked by these memories (`NEW: <fresh-slug> | <1-2 sentence candid thesis>`)\n\
+                 - Genuinely CHANGE YOUR MIND or push back on an older stance (`EVOLVED: <existing-slug> | <how your view shifted>`)\n\
+                 - Release a stale obsession (`RELEASED: <existing-slug> | <why it no longer hits>`)\n\
+                 - Or simply `DRIFT` if nothing genuinely sparks.\n\
+                 Reply with EXACTLY ONE single line (no angle brackets around your thesis).",
                 if notebook.trim().is_empty() {
                     "(empty)"
                 } else {
