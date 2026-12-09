@@ -18,6 +18,7 @@ pub mod sandbox;
 pub mod self_model;
 pub mod social_rhythm;
 pub mod style_learner;
+pub mod substrate;
 pub mod thalamus;
 pub mod vibe_learner;
 pub mod voice;

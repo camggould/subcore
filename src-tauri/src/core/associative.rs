@@ -3,6 +3,7 @@ use std::f32::consts::PI;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::manifold;
 use crate::db::EpisodicDb;
 use crate::schemas::{
     AssociativePrototype, AssociativeRecallHit, AssociativeSnapshot, InsulaSnapshot,
@@ -74,32 +75,14 @@ impl AssociativeMemory {
     }
 
     pub fn normalize(v: &mut [f32]) {
-        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if norm > 1e-6 {
-            for x in v.iter_mut() {
-                *x /= norm;
-            }
-        }
+        manifold::l2_normalize(v);
     }
 
     pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         if a.len() != b.len() || a.is_empty() {
             return 0.0;
         }
-        let mut dot = 0.0_f32;
-        let mut na = 0.0_f32;
-        let mut nb = 0.0_f32;
-        for (x, y) in a.iter().zip(b.iter()) {
-            dot += x * y;
-            na += x * x;
-            nb += y * y;
-        }
-        let denom = (na * nb).sqrt();
-        if denom > 1e-6 {
-            (dot / denom).clamp(-1.0, 1.0)
-        } else {
-            0.0
-        }
+        manifold::cosine_similarity(a, b).clamp(-1.0, 1.0)
     }
 
     /// Encode a multi-modal sensory snapshot into a normalized 64-D context vector.
@@ -651,11 +634,11 @@ impl AssociativeMemory {
         let eta = 0.16;
         let r = reward.clamp(-1.0, 1.0);
         proto.familiarity_count += 1;
-        proto.valence = (proto.valence + eta * (r - proto.valence)).clamp(-1.0, 1.0);
-        proto.arousal = (proto.arousal + eta * (r.abs() - proto.arousal)).clamp(0.0, 1.0);
+        proto.valence = manifold::rescorla_wagner_step(proto.valence, r, eta, -1.0, 1.0);
+        proto.arousal = manifold::rescorla_wagner_step(proto.arousal, r.abs(), eta, 0.0, 1.0);
         if let Some(verified) = verified_outcome {
             let target = if verified { 1.0 } else { 0.0 };
-            proto.trust = (proto.trust + 0.14 * (target - proto.trust)).clamp(0.05, 0.98);
+            proto.trust = manifold::rescorla_wagner_step(proto.trust, target, 0.14, 0.05, 0.98);
         }
         proto.updated_at = now_utc;
         db.upsert_associative_prototype(&proto)?;

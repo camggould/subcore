@@ -162,6 +162,7 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/working-memory` / `GET /api/associative` | Inspect active Prefrontal Working Memory scratchpad, Sensory Engrams, Voiceprint speakers & Epistemic Trust |
 | `GET /api/reframe/last` | Inspect the most recent Perceptual Worldview Reframing appraisal |
 | `GET /api/self-model` | Inspect the agent's live proprioceptive `HarnessSelfModel` |
+| `GET /api/substrate` | Inspect the unified 3-substrate mathematical core (`dynamics`, `policy`, `manifold`) |
 | `GET /api/insula` / `GET /api/dmn` / `POST /api/dmn/wander` | Inspect homeostatic drives and evolving DMN obsessions |
 | `GET /api/curiosity` / `POST /api/curiosity/forage` | Inspect Interest Graph & trigger open-ended art/music/sandbox exploration |
 | `GET /api/studio/status` / `POST /api/studio/stop` | Monitor or pause the side-channel Creative Studio worker |

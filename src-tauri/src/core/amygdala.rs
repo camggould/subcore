@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::manifold;
 use crate::db::EpisodicDb;
 use crate::schemas::{FtsHit, InsulaSnapshot, MemoryVitalitySnapshot};
 
@@ -135,28 +136,19 @@ impl Amygdala {
         (weight, valence, tag)
     }
 
-    /// Biological half-life in days: mundane one-off chatter fades in ~2 days, while BOTH
-    /// emotionally charged moments AND lovingly repeated familiar rituals endure for weeks/months.
+    /// Biological half-life in days, delegated to unified `substrate::manifold`.
     pub fn half_life_days(emotional_weight: f64, recall_count: u64) -> f64 {
-        let w = emotional_weight.clamp(0.0, 1.0);
-        let repetition_bonus =
-            9.5 * ((1 + recall_count) as f64).ln() + 2.5 * (recall_count.min(6) as f64);
-        2.0 + 18.0 * w * w + repetition_bonus
+        manifold::ebbinghaus_half_life_days(emotional_weight, recall_count)
     }
 
-    /// Compute decayed retention strength after `elapsed_days` without recall.
+    /// Compute decayed retention strength via unified `substrate::manifold`.
     pub fn decayed_retention(
         current_retention: f64,
         emotional_weight: f64,
         recall_count: u64,
         elapsed_days: f64,
     ) -> f64 {
-        if elapsed_days <= 0.0 {
-            return current_retention.clamp(0.0, 1.0);
-        }
-        let hl = Self::half_life_days(emotional_weight, recall_count).max(0.5);
-        let factor = (0.5_f64).powf(elapsed_days / hl);
-        (current_retention * factor).clamp(0.0, 1.0)
+        manifold::ebbinghaus_retention(current_retention, emotional_weight, recall_count, elapsed_days)
     }
 
     /// Blur a fading memory (0.14..0.42 retention) into an impressionistic, human-like haze

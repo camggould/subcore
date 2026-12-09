@@ -1,6 +1,7 @@
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::policy::LinUcbArm;
 use crate::schemas::{BasalGangliaSnapshot, StateVector, ThalamusSnapshot};
 
 const D: usize = 8;
@@ -118,33 +119,18 @@ impl BasalGanglia {
         ]
     }
 
-    fn theta(&self) -> [f64; D] {
-        let mut out = [0.0; D];
-        for i in 0..D {
-            let mut sum = 0.0;
-            for j in 0..D {
-                sum += self.state.a_inv[i * D + j] * self.state.b[j];
-            }
-            out[i] = sum;
+    fn as_linucb_arm(&self) -> LinUcbArm {
+        LinUcbArm {
+            dim: D,
+            a_inv: self.state.a_inv.clone(),
+            b: self.state.b.clone(),
+            alpha: self.state.alpha,
         }
-        out
     }
 
-    /// Compute LinUCB upper confidence bound: `theta^T x + alpha * sqrt(x^T A^{-1} x)`.
+    /// Compute LinUCB upper confidence bound via `substrate::policy::LinUcbArm`.
     pub fn score_context(&self, x: &ContextVec) -> f64 {
-        let theta = self.theta();
-        let mean: f64 = theta.iter().zip(x.iter()).map(|(t, xi)| t * xi).sum();
-
-        let mut quad = 0.0;
-        for i in 0..D {
-            let mut row_dot = 0.0;
-            for j in 0..D {
-                row_dot += self.state.a_inv[i * D + j] * x[j];
-            }
-            quad += x[i] * row_dot;
-        }
-        let bonus = self.state.alpha * quad.max(0.0).sqrt();
-        ((mean + bonus) * 1000.0).round() / 1000.0
+        self.as_linucb_arm().score(x)
     }
 
     /// Evaluate Go / No-Go before waking the cortex for a proactive check-in.
@@ -231,25 +217,10 @@ impl BasalGanglia {
         };
 
         let r = reward.clamp(-1.0, 1.0);
-        let mut ainv_x = [0.0; D];
-        for i in 0..D {
-            let mut s = 0.0;
-            for j in 0..D {
-                s += self.state.a_inv[i * D + j] * x[j];
-            }
-            ainv_x[i] = s;
-        }
-        let denom = 1.0 + x.iter().zip(ainv_x.iter()).map(|(xi, ax)| xi * ax).sum::<f64>();
-        if denom > 1e-6 {
-            for i in 0..D {
-                for j in 0..D {
-                    self.state.a_inv[i * D + j] -= (ainv_x[i] * ainv_x[j]) / denom;
-                }
-            }
-        }
-        for i in 0..D {
-            self.state.b[i] += r * x[i];
-        }
+        let mut arm = self.as_linucb_arm();
+        arm.update(&x, r, plasticity_locked);
+        self.state.a_inv = arm.a_inv;
+        self.state.b = arm.b;
 
         if r >= 0.0 {
             self.state.positive_rewards += 1;

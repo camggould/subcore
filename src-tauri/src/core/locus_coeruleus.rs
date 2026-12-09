@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::dynamics::LifMembrane;
 use crate::schemas::{LocusCoeruleusSnapshot, StateVector, ThalamusSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,12 +82,7 @@ impl LocusCoeruleus {
         now: DateTime<Utc>,
     ) -> (bool, LocusCoeruleusSnapshot) {
         let dt_sec = (now - self.state.last_updated).num_seconds().max(1) as f64;
-        // 1. Exponential leak toward resting potential (0.12)
-        let resting = 0.12;
-        let decay = (-dt_sec / self.state.tau_decay_sec.max(60.0)).exp();
-        let leaked = resting + (self.state.arousal - resting) * decay;
-
-        // 2. Drive from Thalamus top salience + strain + surprise
+        // Drive from Thalamus top salience + strain + surprise
         let max_z = thalamus
             .top_salience
             .first()
@@ -102,22 +98,24 @@ impl LocusCoeruleus {
             1.0
         };
 
-        let mut next_v = (leaked + (salience_drive + strain_drive) * 0.45 * idle_damp).clamp(0.05, 1.0);
-        let mut spiked = false;
-
-        if next_v >= self.state.spike_threshold {
-            spiked = true;
+        let mut lif = LifMembrane {
+            potential: self.state.arousal,
+            resting: 0.12,
+            tau_decay_sec: self.state.tau_decay_sec.max(60.0),
+            threshold: self.state.spike_threshold,
+            refractory_reset: 0.48,
+        };
+        let spiked = lif.step(dt_sec, (salience_drive + strain_drive) * 0.45 * idle_damp);
+        if spiked {
             self.state.spikes_24h += 1;
             self.state.last_spike_reason = thalamus
                 .top_salience
                 .first()
                 .map(|d| format!("{} ({:+.1}σ)", d.label, d.z_score))
                 .or_else(|| Some(format!("strain={:.2}", thalamus.fused_strain)));
-            // Soft post-spike reset (refractory dip) so it doesn't fire every tick
-            next_v = 0.48;
         }
 
-        self.state.arousal = (next_v * 1000.0).round() / 1000.0;
+        self.state.arousal = lif.potential;
         self.state.last_updated = now;
         (spiked, self.snapshot(mac_idle_sec))
     }

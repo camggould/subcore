@@ -447,6 +447,43 @@ async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::
     Json(snap)
 }
 
+async fn api_substrate(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::substrate::SubstrateSnapshot> {
+    let now = chrono::Utc::now();
+    let (active_capacities, overall_stamina, policy_arms, policy_updates) = {
+        let ins = state.insula.lock().await;
+        let arms: std::collections::BTreeMap<String, f64> =
+            ins.score_actions().into_iter().collect();
+        (
+            ins.state.muscle_strengths.clone(),
+            ins.stamina(),
+            arms,
+            ins.state.policy_updates,
+        )
+    };
+    let (arousal_potential, arousal_threshold) = {
+        let lc = state.locus_coeruleus.lock().await;
+        (lc.state.arousal, lc.state.spike_threshold)
+    };
+    let basal_ganglia_decisions = state.basal_ganglia.lock().await.state.decisions_total;
+    let manifold_engrams = crate::core::associative::AssociativeMemory::snapshot(&state.db).total_engrams;
+    let manifold_memory_traces = state.db.list_memory_traces(2000).unwrap_or_default().len();
+    let _ = now;
+    Json(crate::core::substrate::SubstrateSnapshot {
+        active_capacities,
+        overall_stamina,
+        policy_arms,
+        policy_updates,
+        arousal_potential,
+        arousal_threshold,
+        basal_ganglia_decisions,
+        manifold_engrams,
+        manifold_memory_traces,
+        doctrine: "PRINCIPLES.md: 3 unified general substrates (dynamics, policy, manifold) — emerge rather than hardwire".to_string(),
+    })
+}
+
 async fn api_dmn(State(state): State<Arc<AppState>>) -> Json<crate::schemas::DmnSnapshot> {
     let snap = state.dmn.lock().await.snapshot(&state.db);
     Json(snap)
@@ -992,6 +1029,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/playlist/mark-synced", post(api_playlist_mark_synced))
         .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
         .route("/api/self-model", get(api_self_model))
+        .route("/api/substrate", get(api_substrate))
         .route("/api/insula", get(api_insula))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))

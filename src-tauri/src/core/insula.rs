@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::core::substrate::dynamics::PlasticCapacity;
+use crate::core::substrate::policy::ActionValueField;
 use crate::schemas::InsulaSnapshot;
 
 // Base metabolic costs (0.0..1.0 reserve), dynamically divided by each domain's Muscle Strength!
@@ -185,19 +187,26 @@ impl Insula {
             .clamp(0.55, 2.0)
     }
 
-    /// Effective metabolic cost of an activity in `domain`, scaled down as that muscle gets stronger!
+    /// Effective metabolic cost of an activity in `domain`, delegated to `substrate::dynamics::PlasticCapacity`.
     pub fn effective_cost(&self, domain: &str, base_cost: f64) -> f64 {
-        let s = self.muscle_strength(domain);
-        (base_cost / s).max(0.002)
+        let cap = PlasticCapacity::from_existing(self.muscle_strength(domain), Utc::now());
+        cap.effective_cost(base_cost).max(0.002)
     }
 
-    /// Practice strengthens a muscle (with diminishing returns near 2.0) so repeated activities
-    /// feel smoother, enter flow faster, and take less energy over time!
+    /// Practice strengthens any domain capacity via `substrate::dynamics::PlasticCapacity`
+    /// (open-ended — works for any capability key, not just hardcoded domains!).
     pub fn train_muscle(&mut self, domain: &str, gain: f64, now_utc: DateTime<Utc>) {
-        let cur = self.muscle_strength(domain);
-        let headroom = (2.0 - cur).max(0.0) / 1.45;
-        let next = (cur + gain * (0.35 + 0.65 * headroom)).clamp(0.55, 2.0);
-        self.state.muscle_strengths.insert(domain.to_string(), next);
+        let last = self
+            .state
+            .muscle_last_used
+            .get(domain)
+            .copied()
+            .unwrap_or(now_utc);
+        let mut cap = PlasticCapacity::from_existing(self.muscle_strength(domain), last);
+        cap.reinforce(gain, now_utc);
+        self.state
+            .muscle_strengths
+            .insert(domain.to_string(), cap.strength);
         self.state.muscle_last_used.insert(domain.to_string(), now_utc);
     }
 
@@ -242,34 +251,49 @@ impl Insula {
         ]
     }
 
-    /// Score every autonomous action via the online learned value matrix `Q(a | s)`
-    /// (plus a gentle muscle-affinity flow bonus: things you're strong at feel more inviting!).
+    fn as_action_value_field(&self) -> ActionValueField {
+        let mut field = ActionValueField::new(POLICY_FEATURE_DIM, 0.08);
+        field.updates_total = self.state.policy_updates;
+        for (arm, w) in &self.state.policy_weights {
+            field.ensure_arm(arm, Some(w.to_vec()));
+        }
+        for &act in POLICY_ACTIONS {
+            field.ensure_arm(act, None);
+        }
+        field
+    }
+
+    /// Score every autonomous action via the unified `substrate::policy::ActionValueField` `Q(a | s)`
+    /// plus a smooth practiced-capacity flow bonus.
     pub fn score_actions(&self) -> Vec<(String, f64)> {
         let x = self.policy_features();
-        let mut scores: Vec<(String, f64)> = POLICY_ACTIONS
-            .iter()
-            .map(|&act| {
-                let w = self
-                    .state
-                    .policy_weights
-                    .get(act)
-                    .copied()
-                    .unwrap_or([0.0; POLICY_FEATURE_DIM]);
-                let mut q: f64 = w.iter().zip(x.iter()).map(|(wi, xi)| wi * xi).sum();
-                let muscle_bonus = match act {
-                    "build_studio" => (self.muscle_strength("studio") - 1.0) * 0.14,
-                    "explore_novelty" => (self.muscle_strength("curiosity") - 1.0) * 0.12,
-                    "reach_out" => (self.muscle_strength("social") - 1.0) * 0.10,
-                    "revisit_comfort" => (self.muscle_strength("comfort") - 1.0) * 0.14,
-                    "monologue" => (self.muscle_strength("reflection") - 1.0) * 0.08,
-                    _ => 0.0,
-                };
-                q += muscle_bonus;
-                (act.to_string(), (q * 1000.0).round() / 1000.0)
-            })
-            .collect();
-        scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        scores
+        let field = self.as_action_value_field();
+        let mut adjustments = BTreeMap::new();
+        adjustments.insert(
+            "build_studio".to_string(),
+            (self.muscle_strength("studio") - 1.0) * 0.14,
+        );
+        adjustments.insert(
+            "explore_novelty".to_string(),
+            (self.muscle_strength("curiosity") - 1.0) * 0.12,
+        );
+        adjustments.insert(
+            "reach_out".to_string(),
+            (self.muscle_strength("social") - 1.0) * 0.10,
+        );
+        adjustments.insert(
+            "revisit_comfort".to_string(),
+            (self.muscle_strength("comfort") - 1.0) * 0.14,
+        );
+        adjustments.insert(
+            "monologue".to_string(),
+            (self.muscle_strength("reflection") - 1.0) * 0.08,
+        );
+        field
+            .score_all(&x, &adjustments)
+            .into_iter()
+            .map(|(a, q)| (a, (q * 1000.0).round() / 1000.0))
+            .collect()
     }
 
     /// Choose the highest-value autonomous action right now using Mote's learned reward curves.
@@ -285,8 +309,7 @@ impl Insula {
         (best_action, best_q)
     }
 
-    /// Online Bitter-Lesson value update from real lived outcomes (`reward` in `-1.0..+1.0`).
-    /// Mutates the action's weight vector toward what actually felt nourishing/rewarding!
+    /// Online Bitter-Lesson value update via `substrate::policy::ActionValueField` (`reward` in `-1..+1`).
     pub fn observe_action_outcome(&mut self, action: &str, reward: f64, plasticity_locked: bool) {
         if plasticity_locked {
             return;
@@ -295,19 +318,16 @@ impl Insula {
             .state
             .last_policy_features
             .unwrap_or_else(|| self.policy_features());
-        let w = self
-            .state
-            .policy_weights
-            .entry(action.to_string())
-            .or_insert([0.0; POLICY_FEATURE_DIM]);
-        let pred: f64 = w.iter().zip(x.iter()).map(|(wi, xi)| wi * xi).sum();
-        let target = reward.clamp(-1.0, 1.0);
-        let td_err = target - pred;
-        let lr = 0.08;
-        for (wi, xi) in w.iter_mut().zip(x.iter()) {
-            *wi = (*wi + lr * td_err * xi).clamp(-1.5, 1.5);
+        let mut field = self.as_action_value_field();
+        field.observe_outcome(action, &x, reward, plasticity_locked);
+        if let Some(updated) = field.weights.get(action) {
+            let mut arr = [0.0; POLICY_FEATURE_DIM];
+            for (dst, src) in arr.iter_mut().zip(updated.iter()) {
+                *dst = src.clamp(-1.5, 1.5);
+            }
+            self.state.policy_weights.insert(action.to_string(), arr);
         }
-        self.state.policy_updates += 1;
+        self.state.policy_updates = field.updates_total;
     }
 
     /// Advance homeostatic drift, circadian stamina-scaled recharge, muscle atrophy, AND
@@ -325,18 +345,15 @@ impl Insula {
         let dt_hours = dt_secs / 3600.0;
         let stamina = self.stamina();
 
-        // Gentle muscle atrophy for domains neglected > 18 hours
-        for domain in ["studio", "curiosity", "social", "reflection", "comfort"] {
-            let idle_h = self
-                .state
-                .muscle_last_used
-                .get(domain)
-                .map(|t| ((now_utc - *t).num_seconds().max(0) as f64) / 3600.0)
-                .unwrap_or(0.0);
-            if idle_h > 18.0 {
-                let cur = self.muscle_strength(domain);
-                let next = (cur - (dt_hours / 24.0) * 0.025).max(0.60);
-                self.state.muscle_strengths.insert(domain.to_string(), next);
+        // Gentle capacity atrophy via `substrate::dynamics::PlasticCapacity` for ANY domain neglected > 18h
+        let domains: Vec<String> = self.state.muscle_strengths.keys().cloned().collect();
+        for domain in domains {
+            if let Some(&last_used) = self.state.muscle_last_used.get(&domain) {
+                let mut cap = PlasticCapacity::from_existing(self.muscle_strength(&domain), last_used);
+                cap.atrophy_step(now_utc, dt_hours, 18.0, 0.025 / 24.0);
+                self.state
+                    .muscle_strengths
+                    .insert(domain, cap.strength.max(0.60));
             }
         }
 
