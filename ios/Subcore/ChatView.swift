@@ -37,13 +37,31 @@ struct ChatView: View {
         }
     }
 
+    private var agentName: String {
+        let n = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? "Subcore" : n
+    }
+
     private var headerBar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "brain.head.profile")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
-                Text("Subcore")
+                if let avPath = hub.snapshot?.identity?.avatarUrl,
+                   let avUrl = hub.resolvedAssetURL(avPath) {
+                    AsyncImage(url: avUrl) { img in
+                        img.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "brain.head.profile")
+                            .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
+                    }
+                    .frame(width: 26, height: 26)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                } else {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.vibeColor(for: activeMode))
+                }
+                Text(agentName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(SubcoreTheme.fg)
             }
@@ -127,10 +145,10 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Subcore")
+                        Text(agentName)
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(SubcoreTheme.fg)
-                        Text(hub.snapshot?.policy.rationale ?? "Tuned to your live vibe from COROS biometrics and iPhone signals.")
+                        Text(hub.snapshot?.identity?.tagline ?? hub.snapshot?.policy.rationale ?? "Tuned to your live vibe from COROS biometrics and iPhone signals.")
                             .font(.subheadline)
                             .foregroundStyle(SubcoreTheme.secondary)
                     }

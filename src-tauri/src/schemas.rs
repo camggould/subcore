@@ -440,6 +440,29 @@ pub struct VoiceAnchor {
     pub engagement_score: f64,
 }
 
+/// Self-authored companion identity (name, optional tagline, and self-generated avatar/PFP URL).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentIdentity {
+    pub name: String,
+    #[serde(default)]
+    pub tagline: Option<String>,
+    /// Relative served URL such as "/gallery/avatar.svg" or "/sandbox/pfp.png"
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl Default for AgentIdentity {
+    fn default() -> Self {
+        Self {
+            name: "Subcore".to_string(),
+            tagline: None,
+            avatar_url: None,
+            updated_at: Utc::now(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
@@ -457,4 +480,6 @@ pub struct LiveSnapshot {
     pub vibe_corrections: u64,
     pub social_rhythm: SocialRhythmSnapshot,
     pub curiosity: CuriositySnapshot,
+    #[serde(default)]
+    pub identity: AgentIdentity,
 }

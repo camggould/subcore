@@ -427,11 +427,14 @@
 
       <div id="chatScroll" class="flex-1 overflow-y-auto px-2 py-4 select-text">
         <div id="chatList" class="max-w-2xl mx-auto space-y-6">
-          <div class="pt-2 pb-1">
-            <h1 class="text-[20px] font-semibold tracking-tight text-[#f0f0f2]">Subcore</h1>
-            <p class="text-[14px] text-[#9a9aa3] mt-1 leading-relaxed">
-              Tuned to your live vibe from COROS biometrics and Mac rhythms. Ask anything below, or type <code class="text-[12.5px] px-1.5 py-0.5 rounded bg-[#16161b] text-[#d4d4d8]">/note</code> to log context.
-            </p>
+          <div class="pt-2 pb-1 flex items-center gap-3.5">
+            <img id="agentAvatarImg" src="" alt="" class="hidden w-11 h-11 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
+            <div>
+              <h1 id="agentNameTitle" class="text-[20px] font-semibold tracking-tight text-[#f0f0f2]">Subcore</h1>
+              <p id="agentTagline" class="text-[14px] text-[#9a9aa3] mt-0.5 leading-relaxed">
+                Tuned to your live vibe from COROS biometrics and Mac rhythms. Ask anything below, or type <code class="text-[12.5px] px-1.5 py-0.5 rounded bg-[#16161b] text-[#d4d4d8]">/note</code> to log context.
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -1085,6 +1088,29 @@
 
     function renderSnapshot(snap) {
       if (!snap) return;
+
+      const ident = snap.identity;
+      if (ident) {
+        const nameEl = document.getElementById("agentNameTitle");
+        if (nameEl && ident.name) {
+          nameEl.textContent = ident.name;
+          document.title = ident.name;
+        }
+        const tagEl = document.getElementById("agentTagline");
+        if (tagEl && ident.tagline) {
+          tagEl.textContent = ident.tagline;
+        }
+        const avEl = document.getElementById("agentAvatarImg");
+        if (avEl) {
+          if (ident.avatar_url) {
+            const avSrc = resolveHubAssetUrl(ident.avatar_url);
+            if (avEl.getAttribute("src") !== avSrc) avEl.setAttribute("src", avSrc);
+            avEl.classList.remove("hidden");
+          } else {
+            avEl.classList.add("hidden");
+          }
+        }
+      }
 
       const p = snap.policy;
       const st = snap.state;

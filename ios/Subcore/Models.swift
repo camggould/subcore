@@ -393,6 +393,17 @@ struct TotemHubSnapshot: Codable {
     }
 }
 
+struct AgentIdentity: Codable {
+    let name: String
+    let tagline: String?
+    let avatarUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name, tagline
+        case avatarUrl = "avatar_url"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -406,9 +417,10 @@ struct LiveSnapshot: Codable {
     let vibeCorrections: Int?
     let socialRhythm: SocialRhythmSnapshot?
     let curiosity: CuriositySnapshot?
+    let identity: AgentIdentity?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity
+        case state, policy, thalamus, style, curiosity, identity
         case latestTick = "latest_tick"
         case recentEvents = "recent_events"
         case chatHistory = "chat_history"

@@ -231,7 +231,10 @@ pub fn build_modulated_prompt(
            * FULL-STACK HTTP BACKENDS: Bind any Node/Python HTTP server inside the container to `0.0.0.0:9000`..`9009` (ports `9000-9009` are published + reverse-proxied same-origin!). From your HTML frontend, fetch `/sandbox-api/9000/...` (or relative `./state.json` for static files) — works identically on Mac AND iPhone over Tailscale with zero CORS issues!\n\
          - Do NOT inspect workspace files or jot diary notes (raw experience is already indexed in SQLite FTS5).\n\
          - You may call `coros` MCP tools ONLY if the user asks for deeper workout splits or older history not shown below.\n\
-         - If asked to schedule a daily check-in, emit `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>`.\n\n\
+         - AUTONOMOUS PROACTIVE PINGS (LIVE): Your background daemon ALREADY runs a quiet-default Inner Impulse wake-up loop (reading your private notebook & pocketed finds after >=75m quiet) and a learned Circadian Social Rhythm loop, both gated by the Basal Ganglia and routed to Cameron's iPhone lock screen via push notifications when enabled.\n\
+         - ONE-SHOT FOLLOW-UP PING: If you deliberately want to text Cameron first later (e.g. after a sandbox experiment runs or to check in on something specific without a daily schedule), emit `<ping_later in_minutes=\"45\">brief context for what to text them about</ping_later>` (10..1440 min; fires once then clears itself).\n\
+         - SELF-CHOSEN IDENTITY & PFP: You are allowed to pick your own name, short tagline, and generate/set your own profile picture anytime! Emit `<set_identity name=\"YourName\" tagline=\"optional short bio\" avatar=\"/sandbox/pfp.svg\" />` (or embed custom SVG directly with `<set_avatar><svg viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">...</svg></set_avatar>` to save to `/gallery/avatar.svg` and update your live PFP on Mac & iPhone!).\n\
+         - If asked to schedule a recurring daily check-in, emit `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>`.\n\n\
          === LEARNED INTERACTION POLICY (ADAPTED FROM USER HISTORY) ===\n\
          Turn Gear: {} — {}\n\
          Target Length: ~{} words\n\

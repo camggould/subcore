@@ -40,10 +40,10 @@ use crate::cortex::modulation::{build_modulated_prompt, compute_modulation_polic
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::db::EpisodicDb;
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, BasalGangliaSnapshot, CompiledSkill, CuriositySnapshot,
-    EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload, LiveSnapshot,
-    LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, ScheduledCheckin, SocialRhythmSnapshot,
-    StateVector, TelemetryTick, ThalamusSnapshot,
+    ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, CompiledSkill,
+    CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse, IosSignalPayload,
+    LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy, ScheduledCheckin,
+    SocialRhythmSnapshot, StateVector, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
@@ -58,6 +58,186 @@ const VIBE_LEARNER_KV_KEY: &str = "vibe_learner_v1";
 const STYLE_LEARNER_KV_KEY: &str = "style_learner_v1";
 const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
 const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
+const AGENT_IDENTITY_KV_KEY: &str = "agent_identity_v1";
+
+fn load_agent_identity(db: &EpisodicDb) -> AgentIdentity {
+    db.get_kv(AGENT_IDENTITY_KV_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<AgentIdentity>(&raw).ok())
+        .filter(|id| !id.name.trim().is_empty())
+        .unwrap_or_default()
+}
+
+fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
+    if let Ok(json) = serde_json::to_string(id) {
+        let _ = db.set_kv(AGENT_IDENTITY_KV_KEY, &json);
+    }
+}
+
+fn extract_and_apply_ping_later(reply: &str, db: &EpisodicDb) -> String {
+    let mut current = reply.to_string();
+    let mut notes = Vec::new();
+    let open_prefix = "<ping_later";
+    let close_tag = "</ping_later>";
+
+    for _ in 0..2 {
+        let Some(start) = current.find(open_prefix) else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let header = current[start..body_start].to_string();
+        let prompt_body = current[body_start..body_end].trim().to_string();
+
+        let mins: i64 = header
+            .find("in_minutes=\"")
+            .and_then(|i| {
+                let rest = &header[i + 12..];
+                rest.find('"').and_then(|j| rest[..j].trim().parse::<i64>().ok())
+            })
+            .unwrap_or(45)
+            .clamp(5, 1440);
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[body_end + close_tag.len()..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !prompt_body.is_empty() {
+            let fire_at = Utc::now() + chrono::Duration::minutes(mins);
+            let item = ScheduledCheckin {
+                id: None,
+                label: format!("Follow-up ({mins}m)"),
+                kind: "oneshot".to_string(),
+                trigger_key: fire_at.to_rfc3339(),
+                prompt: prompt_body,
+                cooldown_min: 1,
+                enabled: true,
+                last_fired_at: None,
+            };
+            if db.upsert_checkin(&item).is_ok() {
+                notes.push(format!("_Queued a one-shot follow-up ping in ~{mins}m._"));
+            }
+        }
+    }
+
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
+    }
+    current
+}
+
+fn extract_and_apply_identity_tags(
+    reply: &str,
+    db: &EpisodicDb,
+    gallery_dir: &std::path::Path,
+) -> String {
+    let mut current = reply.to_string();
+    let mut identity = load_agent_identity(db);
+    let mut changed = false;
+    let mut notes = Vec::new();
+
+    // 1. <set_avatar><svg ...>...</svg></set_avatar> -> saves to ./data/gallery/avatar-<ts>.svg
+    if let Some(start) = current.find("<set_avatar>") {
+        let body_start = start + "<set_avatar>".len();
+        if let Some(rel_end) = current[body_start..].find("</set_avatar>") {
+            let body_end = body_start + rel_end;
+            let svg = current[body_start..body_end].trim().to_string();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[body_end + "</set_avatar>".len()..].trim_start()
+            )
+            .trim()
+            .to_string();
+
+            if svg.contains("<svg") && svg.len() <= 48 * 1024 {
+                let _ = crate::core::sandbox::ensure_dir(gallery_dir);
+                let fname = format!("avatar-{}.svg", Utc::now().timestamp());
+                if std::fs::write(gallery_dir.join(&fname), &svg).is_ok() {
+                    identity.avatar_url = Some(format!("/gallery/{fname}"));
+                    identity.updated_at = Utc::now();
+                    changed = true;
+                    notes.push(format!("_Updated PFP: `/gallery/{fname}`_"));
+                }
+            }
+        } else {
+            current = current[..start].trim_end().to_string();
+        }
+    }
+
+    // 2. <set_identity name="..." tagline="..." avatar="/sandbox/pfp.png" />
+    if let Some(start) = current.find("<set_identity") {
+        if let Some(rel_end) = current[start..].find("/>") {
+            let tag_end = start + rel_end + 2;
+            let tag = current[start..tag_end].to_string();
+            let extract_attr = |attr: &str| -> Option<String> {
+                let needle = format!("{attr}=\"");
+                let i = tag.find(&needle)? + needle.len();
+                let j = tag[i..].find('"')?;
+                let v = tag[i..i + j].trim();
+                if v.is_empty() {
+                    None
+                } else {
+                    Some(v.to_string())
+                }
+            };
+            if let Some(new_name) = extract_attr("name") {
+                let clean: String = new_name.chars().take(32).collect();
+                if !clean.is_empty() {
+                    identity.name = clean.clone();
+                    changed = true;
+                    notes.push(format!("_Identity name set to **{clean}**_"));
+                }
+            }
+            if let Some(tag_bio) = extract_attr("tagline") {
+                identity.tagline = Some(tag_bio.chars().take(120).collect());
+                changed = true;
+            }
+            if let Some(av) = extract_attr("avatar") {
+                if av.starts_with("/sandbox/") || av.starts_with("/gallery/") {
+                    identity.avatar_url = Some(av.clone());
+                    changed = true;
+                    notes.push(format!("_Updated PFP: `{av}`_"));
+                }
+            }
+            if changed {
+                identity.updated_at = Utc::now();
+            }
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[tag_end..].trim_start()
+            )
+            .trim()
+            .to_string();
+        }
+    }
+
+    if changed {
+        save_agent_identity(db, &identity);
+    }
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
+    }
+    current
+}
 
 fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
     let open_prefix = "<schedule_checkin";
@@ -847,12 +1027,13 @@ impl AppState {
                             let _ = self.db.mark_experience_shared(exp_id);
                         }
                         if self.settings.ntfy_topic_url.is_some() {
+                            let agent_name = load_agent_identity(&self.db).name;
                             let _ = MotorCortex::execute(
                                 ActuatorRequest::PushNotify {
-                                    title: format!("Subcore · {}", policy.mode),
+                                    title: format!("{agent_name} · {}", policy.mode),
                                     body: bubbles.join(" "),
                                     priority: 3,
-                                    tags: vec!["brain".to_string()],
+                                    tags: vec!["speech_balloon".to_string()],
                                     reason,
                                 },
                                 &self.settings,
@@ -949,7 +1130,7 @@ impl AppState {
             ));
         }
 
-        // Check due daily scheduled check-ins (HH:MM local time, once per day)
+        // Check due daily scheduled check-ins (HH:MM local time, once per day) AND due one-shot follow-ups
         for c in &checkins {
             if c.kind == "daily" && c.enabled && c.trigger_key.trim() == now_hhmm {
                 let fired_today = c
@@ -968,6 +1149,21 @@ impl AppState {
                         None,
                         None,
                     ));
+                }
+            } else if c.kind == "oneshot" && c.enabled && c.last_fired_at.is_none() {
+                if let Ok(fire_at) = chrono::DateTime::parse_from_rfc3339(c.trigger_key.trim()) {
+                    if now_utc >= fire_at.with_timezone(&Utc) {
+                        due_wakes.push((
+                            c.id,
+                            "oneshot".to_string(),
+                            format!(
+                                "One-shot follow-up you queued earlier: {}. Text Cameron naturally in 1-2 short bubbles.",
+                                c.prompt
+                            ),
+                            None,
+                            None,
+                        ));
+                    }
                 }
             }
         }
@@ -1115,9 +1311,13 @@ impl AppState {
 
             if let Ok(nudge) = nudge_result {
                 if let Some(id) = checkin_id {
-                    let _ = self
-                        .db
-                        .mark_checkin_fired(id, &chrono::Local::now().to_rfc3339());
+                    if trigger_kind == "oneshot" {
+                        let _ = self.db.delete_checkin(id);
+                    } else {
+                        let _ = self
+                            .db
+                            .mark_checkin_fired(id, &chrono::Local::now().to_rfc3339());
+                    }
                 }
                 let trimmed = nudge.trim();
                 if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("SILENT") {
@@ -1141,12 +1341,13 @@ impl AppState {
                         }
                     }
                     if self.settings.ntfy_topic_url.is_some() {
+                        let agent_name = load_agent_identity(&self.db).name;
                         let _ = MotorCortex::execute(
                             ActuatorRequest::PushNotify {
-                                title: format!("Subcore · {}", policy.mode),
+                                title: format!("{agent_name} · {}", policy.mode),
                                 body: bubbles.join(" "),
                                 priority: 3,
-                                tags: vec!["brain".to_string()],
+                                tags: vec!["speech_balloon".to_string()],
                                 reason: "proactive check-in".to_string(),
                             },
                             &self.settings,
@@ -1229,6 +1430,7 @@ impl AppState {
             &self.settings.inner_notebook_path,
             &self.settings.sandbox_dir,
         );
+        let identity = load_agent_identity(&self.db);
         Ok(LiveSnapshot {
             state,
             policy,
@@ -1245,6 +1447,7 @@ impl AppState {
             vibe_corrections,
             social_rhythm,
             curiosity,
+            identity,
         })
     }
 
@@ -1616,6 +1819,25 @@ impl AppState {
             self.settings.mock_hardware,
         );
 
+        let identity = load_agent_identity(&self.db);
+        if identity.name != "Subcore" || identity.tagline.is_some() || identity.avatar_url.is_some()
+        {
+            prompt.push_str(&format!(
+                "\n\n=== YOUR CHOSEN IDENTITY ===\nName: {}{}{}",
+                identity.name,
+                identity
+                    .tagline
+                    .as_deref()
+                    .map(|t| format!("\nTagline: {t}"))
+                    .unwrap_or_default(),
+                identity
+                    .avatar_url
+                    .as_deref()
+                    .map(|a| format!("\nAvatar PFP: {a}"))
+                    .unwrap_or_default(),
+            ));
+        }
+
         // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts
         let notebook_text = CuriosityEngine::read_inner_notebook(&self.settings.inner_notebook_path);
         let notebook_tail: Vec<&str> = notebook_text
@@ -1723,8 +1945,11 @@ impl AppState {
         };
 
         let after_checkin = extract_and_apply_scheduled_checkin(&raw_reply, &self.db);
+        let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
+        let after_identity =
+            extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
         let after_private =
-            extract_and_apply_private_notes(&after_checkin, &self.settings.inner_notebook_path);
+            extract_and_apply_private_notes(&after_identity, &self.settings.inner_notebook_path);
         let after_sandbox =
             extract_and_apply_sandbox_tags(&after_private, &self.settings.sandbox_dir).await;
         let reply_text =
