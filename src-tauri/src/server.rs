@@ -918,6 +918,21 @@ async fn api_reframe_last(
     Json(state.last_reframe.lock().await.clone())
 }
 
+async fn api_export_lora_jsonl(
+    State(state): State<Arc<AppState>>,
+) -> Result<Response, (StatusCode, String)> {
+    let name = crate::load_agent_identity(&state.db).name;
+    let body = state
+        .db
+        .export_lora_jsonl(&name, 250)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/x-ndjson; charset=utf-8")
+        .body(axum::body::Body::from(body))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 async fn api_voice_turn(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VoiceTurnRequest>,
@@ -988,6 +1003,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/working-memory", get(api_working_memory))
         .route("/api/associative", get(api_associative))
         .route("/api/reframe/last", get(api_reframe_last))
+        .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
         .route("/api/voice/turn", post(api_voice_turn))
         .route("/api/voice/speaker/rename", post(api_voice_speaker_rename))
         .route("/api/actuators", get(api_list_actuators))

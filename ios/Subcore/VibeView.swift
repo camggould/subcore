@@ -185,11 +185,18 @@ struct VibeView: View {
             }
 
             let energyPct = Int(((ins?.energy ?? 0.78) * 100).rounded())
+            let comfortPct = Int(((ins?.comfortWarmth ?? 0.55) * 100).rounded())
+            let staminaVal = ins?.stamina ?? 1.0
             VStack(spacing: 8) {
                 driveMeterRow(
-                    label: "Metabolic Energy (\(ins?.energyState ?? "charged"))",
+                    label: String(format: "Energy (%@ · %.2f× stamina)", ins?.energyState ?? "charged", staminaVal),
                     pct: energyPct,
                     color: energyPct <= 25 ? Color(hex: 0xFB7185) : Color(hex: 0x10B981)
+                )
+                driveMeterRow(
+                    label: "Comfort Warmth",
+                    pct: comfortPct,
+                    color: Color(hex: 0xF59E0B)
                 )
                 driveMeterRow(
                     label: "Boredom",
@@ -199,6 +206,25 @@ struct VibeView: View {
                 driveMeterRow(label: "Creative Itch", pct: itchPct, color: Color(hex: 0x38BDF8))
                 driveMeterRow(label: "Curiosity Debt", pct: debtPct, color: Color(hex: 0xA78BFA))
                 driveMeterRow(label: "Social Saturation", pct: satPct, color: Color(hex: 0x34D399))
+            }
+
+            if let muscles = ins?.muscleStrengths, !muscles.isEmpty {
+                let orderedKeys = ["studio", "curiosity", "social", "reflection", "comfort"]
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(orderedKeys, id: \.self) { key in
+                            if let val = muscles[key] {
+                                Text(String(format: "%@ %.2f×", key, val))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(val >= 1.1 ? Color(hex: 0x6EE7B7) : (val < 0.9 ? Color(hex: 0xFCD34D) : SubcoreTheme.secondary))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(SubcoreTheme.elevated, in: Capsule())
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
             }
 
             if let mv = memoryVitality, mv.totalTraces > 0 {

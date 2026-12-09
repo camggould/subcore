@@ -1809,8 +1809,14 @@
       const insEl = document.getElementById("valInsula");
       if (ins && insEl) {
         const ePct = Math.round((ins.energy ?? 0.78) * 100);
-        insEl.textContent = `⚡${ePct}% · B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}% · D ${Math.round(ins.curiosity_debt * 100)}%`;
-        insEl.title = `Energy ${ePct}% (${ins.energy_state || "charged"}) · Social Sat ${Math.round(ins.social_saturation * 100)}% · ${ins.dominant_drive}: ${ins.felt_texture}`;
+        const wPct = Math.round((ins.comfort_warmth ?? 0.55) * 100);
+        const stam = (ins.stamina ?? 1.0).toFixed(2);
+        const muscles = ins.muscle_strengths
+          ? Object.entries(ins.muscle_strengths).map(([k, v]) => `${k} ${Number(v).toFixed(2)}×`).join(" · ")
+          : "";
+        const pref = ins.preferred_action ? ` · lean: ${ins.preferred_action.replaceAll("_", " ")}` : "";
+        insEl.textContent = `⚡${ePct}% · ☀${wPct}% · B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}%`;
+        insEl.title = `Energy ${ePct}% (${ins.energy_state || "charged"}) · Stamina ${stam}× · Comfort ${wPct}% · Debt ${Math.round(ins.curiosity_debt * 100)}% · Social Sat ${Math.round(ins.social_saturation * 100)}%${pref}${muscles ? ` · Muscles: ${muscles}` : ""} · ${ins.dominant_drive}: ${ins.felt_texture}`;
       }
       const mv = snap.memory_vitality;
       const mvEl = document.getElementById("valMemoryVitality");

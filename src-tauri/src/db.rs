@@ -2520,4 +2520,66 @@ impl EpisodicDb {
             .unwrap_or(0)
             .max(0) as u64
     }
+
+    /// Exports Mote's highest-engagement surviving conversational exchanges in clean ChatML JSONL
+    /// format, ready to fold into a local MLX LoRA adapter (`mlx_lm.lora`) whenever desired.
+    pub fn export_lora_jsonl(&self, agent_name: &str, limit: usize) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    (SELECT content FROM chat_messages u
+                     WHERE u.role = 'user' AND u.id < a.id
+                     ORDER BY u.id DESC LIMIT 1) AS user_text,
+                    a.content,
+                    a.mode,
+                    a.engagement_score
+                 FROM chat_messages a
+                 WHERE a.role = 'assistant'
+                   AND a.engagement_score >= 0.35
+                   AND length(a.content) >= 14
+                 ORDER BY a.id DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, f64>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut lines = Vec::new();
+        for item in rows {
+            let (user_opt, assistant_text, mode_opt, score) = item.map_err(|e| e.to_string())?;
+            let Some(user_text) = user_opt else {
+                continue;
+            };
+            if assistant_text.contains("Antigravity CLI is temporarily")
+                || assistant_text.contains("*Aux skipped:")
+            {
+                continue;
+            }
+            let sys = format!(
+                "You are {agent_name}, a warm, sharp, autonomous companion (vibe: {}, score: {:.2}).",
+                mode_opt.as_deref().unwrap_or("Clear"),
+                score
+            );
+            let record = serde_json::json!({
+                "messages": [
+                    { "role": "system", "content": sys },
+                    { "role": "user", "content": user_text },
+                    { "role": "assistant", "content": assistant_text }
+                ]
+            });
+            if let Ok(line) = serde_json::to_string(&record) {
+                lines.push(line);
+            }
+        }
+        Ok(lines.join("\n"))
+    }
 }

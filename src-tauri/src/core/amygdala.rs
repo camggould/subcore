@@ -65,6 +65,11 @@ impl Amygdala {
             "synth", "shader", "brutalist", "neuroscience", "explore", "discover",
         ];
 
+        let comfort_terms = [
+            "morning", "coffee", "walk", "lunch", "dinner", "evening", "routine", "ritual",
+            "favorite", "again", "calm", "quiet", "peaceful", "steady", "settled", "familiar",
+            "warm", "playlist", "record", "vinyl", "revisit",
+        ];
         let count_hits = |list: &[&str]| -> usize {
             list.iter().filter(|k| lower.contains(*k)).count()
         };
@@ -74,6 +79,7 @@ impl Amygdala {
         let friction = count_hits(&friction_terms);
         let pride = count_hits(&pride_terms);
         let curiosity = count_hits(&curiosity_terms);
+        let comfort = count_hits(&comfort_terms);
 
         let (tag, raw_val, raw_charge): (&'static str, f64, f64) = if awe >= 2
             || (awe > 0 && awe >= warmth && awe >= friction && awe >= pride)
@@ -85,8 +91,13 @@ impl Amygdala {
             ("pride", 0.72, 0.54 + 0.09 * (pride.min(3) as f64))
         } else if warmth > 0 {
             ("warmth", 0.68, 0.46 + 0.09 * (warmth.min(3) as f64))
+        } else if comfort > 0 {
+            // Familiar routine & cozy rituals carry real positive retention (kills the friction bias!)
+            ("comfort", 0.48, 0.40 + 0.07 * (comfort.min(3) as f64))
         } else if curiosity > 0 {
             ("curiosity", 0.35, 0.44 + 0.08 * (curiosity.min(3) as f64))
+        } else if insula.map(|i| i.comfort_warmth >= 0.68).unwrap_or(false) {
+            ("comfort", 0.42, 0.38)
         } else if insula.map(|i| i.boredom >= 0.72).unwrap_or(false) {
             ("restlessness", -0.25, 0.36)
         } else {
@@ -124,11 +135,13 @@ impl Amygdala {
         (weight, valence, tag)
     }
 
-    /// Biological half-life in days: mundane un-recalled memories fade in ~2-3 days;
-    /// emotionally charged or repeatedly recalled memories endure for weeks/months.
+    /// Biological half-life in days: mundane one-off chatter fades in ~2 days, while BOTH
+    /// emotionally charged moments AND lovingly repeated familiar rituals endure for weeks/months.
     pub fn half_life_days(emotional_weight: f64, recall_count: u64) -> f64 {
         let w = emotional_weight.clamp(0.0, 1.0);
-        2.0 + 18.0 * w * w + 4.5 * ((1 + recall_count) as f64).ln()
+        let repetition_bonus =
+            9.5 * ((1 + recall_count) as f64).ln() + 2.5 * (recall_count.min(6) as f64);
+        2.0 + 18.0 * w * w + repetition_bonus
     }
 
     /// Compute decayed retention strength after `elapsed_days` without recall.

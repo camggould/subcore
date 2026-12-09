@@ -475,6 +475,11 @@ struct InsulaSnapshot: Codable {
     let energy: Double?
     let energyState: String?
     let energySpentToday: Double?
+    let comfortWarmth: Double?
+    let stamina: Double?
+    let muscleStrengths: [String: Double]?
+    let preferredAction: String?
+    let policyUpdates: Int?
     let boredom: Double
     let creativeItch: Double
     let curiosityDebt: Double
@@ -486,9 +491,13 @@ struct InsulaSnapshot: Codable {
     let feltTexture: String
 
     enum CodingKeys: String, CodingKey {
-        case energy, boredom
+        case energy, boredom, stamina
         case energyState = "energy_state"
         case energySpentToday = "energy_spent_today"
+        case comfortWarmth = "comfort_warmth"
+        case muscleStrengths = "muscle_strengths"
+        case preferredAction = "preferred_action"
+        case policyUpdates = "policy_updates"
         case creativeItch = "creative_itch"
         case curiosityDebt = "curiosity_debt"
         case socialSaturation = "social_saturation"

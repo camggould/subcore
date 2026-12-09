@@ -590,6 +590,16 @@ pub struct InsulaSnapshot {
     pub energy_state: String,
     #[serde(default)]
     pub energy_spent_today: f64,
+    #[serde(default = "default_comfort_warmth")]
+    pub comfort_warmth: f64,
+    #[serde(default = "default_stamina")]
+    pub stamina: f64,
+    #[serde(default)]
+    pub muscle_strengths: std::collections::BTreeMap<String, f64>,
+    #[serde(default)]
+    pub preferred_action: String,
+    #[serde(default)]
+    pub policy_updates: u64,
     pub boredom: f64,
     pub creative_itch: f64,
     pub curiosity_debt: f64,
@@ -602,28 +612,41 @@ pub struct InsulaSnapshot {
 }
 
 fn default_insula_energy() -> f64 {
-    0.78
+    0.82
 }
 
 fn default_energy_state() -> String {
     "charged".to_string()
 }
 
+fn default_comfort_warmth() -> f64 {
+    0.55
+}
+
+fn default_stamina() -> f64 {
+    1.0
+}
+
 impl Default for InsulaSnapshot {
     fn default() -> Self {
         Self {
-            energy: 0.78,
+            energy: 0.82,
             energy_state: "charged".to_string(),
             energy_spent_today: 0.0,
-            boredom: 0.34,
-            creative_itch: 0.38,
-            curiosity_debt: 0.42,
-            social_saturation: 0.30,
+            comfort_warmth: 0.55,
+            stamina: 1.0,
+            muscle_strengths: std::collections::BTreeMap::new(),
+            preferred_action: "rest".to_string(),
+            policy_updates: 0,
+            boredom: 0.30,
+            creative_itch: 0.36,
+            curiosity_debt: 0.38,
+            social_saturation: 0.28,
             boredom_annoyance: 0.0,
-            studio_urge: 0.36,
+            studio_urge: 0.34,
             impulse_pace_multiplier: 1.0,
             dominant_drive: "equilibrium".to_string(),
-            felt_texture: "settled and alert — no internal drive screaming right now".to_string(),
+            felt_texture: "settled and alert — energy and drives in sync".to_string(),
         }
     }
 }

@@ -35,10 +35,7 @@ use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::dmn::{DefaultModeNetwork, DmnState};
 use crate::core::energy::EnergyMeter;
-use crate::core::insula::{
-    Insula, InsulaState, MIN_ENERGY_FOR_AUTO_STUDIO, MIN_ENERGY_FOR_CURIOSITY, MIN_ENERGY_FOR_DMN,
-    MIN_ENERGY_FOR_PROACTIVE_PING,
-};
+use crate::core::insula::{Insula, InsulaState};
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::monologue::{InternalMonologue, MonologueState};
@@ -1495,7 +1492,7 @@ impl AppState {
 
         {
             let mut ins = self.insula.lock().await;
-            ins.on_monologue_thought();
+            ins.on_monologue_thought(Utc::now());
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
@@ -1688,15 +1685,17 @@ impl AppState {
         let today_local = now_local.format("%Y-%m-%d").to_string();
         let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Step Mote's own Insula (0-token homeostatic drift + finite circadian metabolic energy)
+        // Step Mote's own Insula (0-token homeostatic drift, muscle strength/atrophy,
+        // energy-desire coupling, and online learned action-value policy Q(a | s))
         let studio_active_now = self.studio_status.lock().await.active;
-        let (insula_snap, wants_auto_studio) = {
+        let (insula_snap, learned_action, learned_q) = {
             let mut ins = self.insula.lock().await;
             ins.step(now_utc, studio_active_now);
+            let (act, q) = ins.choose_autonomous_action();
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-            (ins.snapshot(now_utc), ins.wants_autonomous_studio())
+            (ins.snapshot(now_utc), act, q)
         };
         if insula_snap.boredom >= 0.65 || insula_snap.creative_itch >= 0.72 {
             self.emit_activation(
@@ -1736,7 +1735,7 @@ impl AppState {
                 self.settings.mock_hardware,
             )
         };
-        if should_dmn_wander && insula_snap.energy >= MIN_ENERGY_FOR_DMN {
+        if should_dmn_wander && insula_snap.energy >= 0.12 {
             let dmn_res = {
                 let mut dmn = self.dmn.lock().await;
                 let res = dmn
@@ -1753,7 +1752,7 @@ impl AppState {
                 Ok(decision) => {
                     {
                         let mut ins = self.insula.lock().await;
-                        ins.on_dmn_wander();
+                        ins.on_dmn_wander(Utc::now());
                         if let Ok(json) = serde_json::to_string(&ins.state) {
                             let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
                         }
@@ -1785,17 +1784,21 @@ impl AppState {
             }
         }
 
-        // Autonomous Creative Studio launch driven purely by finite Metabolic Energy + Creative Itch
-        // (zero artificial wall-clock cooldowns: heavy builds drain the energy tank naturally!)
-        if wants_auto_studio && !studio_active_now && !self.settings.mock_hardware {
+        // Autonomous Creative Studio launch driven purely by Mote's online learned action-value
+        // policy Q(build_studio | s) — zero hardcoded cooldowns or arbitrary static thresholds!
+        if learned_action == "build_studio"
+            && learned_q >= 0.45
+            && !studio_active_now
+            && !self.settings.mock_hardware
+        {
             let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
             let (auto_title, auto_goal) = if let Some(th) = dmn_snap.active_threads.first() {
                 (
                     format!("Autonomous Study: {}", th.slug),
                     format!(
-                        "Your creative itch is {:.0}% with {:.0}% metabolic energy in the tank — build or iterate on a focused, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep scope proportionate to your energy reserve, verify it works, and call `<studio_finish>` cleanly.",
-                        insula_snap.creative_itch * 100.0,
+                        "Your learned policy chose Studio (Q={learned_q:.2}, energy {:.0}%, studio muscle {:.2}x) — build or iterate on a focused, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep scope aligned with your vitality, verify it works, and call `<studio_finish>` cleanly.",
                         insula_snap.energy * 100.0,
+                        insula_snap.muscle_strengths.get("studio").copied().unwrap_or(1.0),
                         th.thesis
                     ),
                 )
@@ -1803,8 +1806,7 @@ impl AppState {
                 (
                     "Autonomous Sandbox Study".to_string(),
                     format!(
-                        "Your creative itch is {:.0}% with {:.0}% metabolic energy — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` before draining your tank.",
-                        insula_snap.creative_itch * 100.0,
+                        "Your learned policy chose Studio (Q={learned_q:.2}, energy {:.0}%) — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` cleanly.",
                         insula_snap.energy * 100.0,
                     ),
                 )
@@ -1813,11 +1815,11 @@ impl AppState {
                 &self.db,
                 "impulse",
                 &format!(
-                    "energy {:.0}% · itch {:.0}%",
+                    "Q(studio)={learned_q:.2} · energy {:.0}% · itch {:.0}%",
                     insula_snap.energy * 100.0,
                     insula_snap.creative_itch * 100.0
                 ),
-                &format!("Energy charged and creative itch high — spending reserve on side-channel Studio: {auto_title}"),
+                &format!("Learned value surface chose side-channel Studio: {auto_title}"),
                 Some("auto_studio".to_string()),
                 true,
                 now_utc,
@@ -1842,8 +1844,8 @@ impl AppState {
                 .await;
         }
 
-        // Companion Core: accumulate curiosity pressure & run organic idle foraging when energy allows
-        let should_forage = insula_snap.energy >= MIN_ENERGY_FOR_CURIOSITY && {
+        // Companion Core: explore novelty OR revisit familiar comfort based on Mote's learned Q(a | s)!
+        let should_forage = learned_action != "rest" && {
             let mut cur = self.curiosity.lock().await;
             cur.step_pressure(self.settings.tick_interval_sec, composite.mac_idle_sec, now_local);
             if let Ok(json) = serde_json::to_string(&cur.state) {
@@ -1858,16 +1860,41 @@ impl AppState {
             )
         };
         if should_forage {
-            match self.trigger_curiosity_forage(None, None).await {
+            let preferred_mode = if learned_action == "revisit_comfort" {
+                Some("revisit")
+            } else {
+                None
+            };
+            match self.trigger_curiosity_forage(None, preferred_mode).await {
                 Ok(exp) => {
                     info!(
-                        "Idle curiosity dive saved: [{}] {} (shareability={:.2})",
-                        exp.source, exp.title, exp.shareability
+                        "Idle curiosity dive saved (mode={:?}): [{}] {} (shareability={:.2})",
+                        preferred_mode, exp.source, exp.title, exp.shareability
                     );
                     let (emo_weight, emo_valence, _emo_tag) = Amygdala::score_emotion(
                         &format!("{} {}", exp.title, exp.reflection),
                         Some(&insula_snap),
                     );
+                    {
+                        let mut ins = self.insula.lock().await;
+                        if preferred_mode == Some("revisit") {
+                            ins.on_comfort_ritual(0.85, Utc::now());
+                            ins.observe_action_outcome(
+                                "revisit_comfort",
+                                (0.45 + emo_valence * 0.4).clamp(-0.5, 1.0),
+                                locked,
+                            );
+                        } else {
+                            ins.observe_action_outcome(
+                                "explore_novelty",
+                                (emo_weight * 0.55 + emo_valence * 0.35).clamp(-0.5, 1.0),
+                                locked,
+                            );
+                        }
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
                     self.emit_activation(
                         "curiosity",
                         emo_weight.max(0.55),
@@ -1882,7 +1909,7 @@ impl AppState {
                     let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
                     if waking_ok
                         && !self.settings.mock_hardware
-                        && insula_snap.energy >= MIN_ENERGY_FOR_PROACTIVE_PING
+                        && learned_action != "rest"
                         && (exp.shareability >= 0.72 || emo_weight >= 0.68)
                         && insula_snap.social_saturation < 0.74
                     {
@@ -2082,21 +2109,32 @@ impl AppState {
                     goal,
                     phase,
                 } => {
-                    let (can_afford, energy_now) = {
+                    let (studio_beats_rest, energy_now) = {
                         let ins = self.insula.lock().await;
-                        (ins.can_afford(MIN_ENERGY_FOR_AUTO_STUDIO), ins.state.energy)
+                        let scores = ins.score_actions();
+                        let q_st = scores
+                            .iter()
+                            .find(|(a, _)| a == "build_studio")
+                            .map(|(_, q)| *q)
+                            .unwrap_or(0.0);
+                        let q_re = scores
+                            .iter()
+                            .find(|(a, _)| a == "rest")
+                            .map(|(_, q)| *q)
+                            .unwrap_or(0.0);
+                        (q_st > q_re, ins.state.energy)
                     };
-                    if !can_afford {
+                    if !studio_beats_rest {
                         let _ = InternalMonologue::log_impulse(
                             &self.db,
                             "impulse",
                             &format!("energy {:.0}% · resting", energy_now * 100.0),
-                            &format!("Wanted to start \"{title}\" in Studio, but my energy is only {:.0}% — resting and saving up instead of burning out.", energy_now * 100.0),
+                            &format!("Considered \"{title}\" in Studio, but rest/comfort currently feels more worthwhile at {:.0}% energy.", energy_now * 100.0),
                             Some("conserve_energy".to_string()),
                             false,
                             Utc::now(),
                         );
-                        info!("Inner impulse Studio held due to low metabolic energy ({:.0}%): {title}", energy_now * 100.0);
+                        info!("Inner impulse Studio yielded to learned rest value ({:.0}% energy): {title}", energy_now * 100.0);
                     } else {
                         info!(
                             "Inner impulse autonomously launched side-channel Creative Studio: {title}"
@@ -2785,10 +2823,17 @@ impl AppState {
             }
         }
 
-        // 3. Score latest assistant turn for Voice Anchor selection
+        // 3. Score latest assistant turn for Voice Anchor selection + reinforce Insula learned policy
         let _ = self
             .db
             .adjust_latest_assistant_engagement(if positive { 1.2 } else { -1.2 });
+        {
+            let mut ins = self.insula.lock().await;
+            ins.observe_action_outcome("reach_out", if positive { 0.85 } else { -0.75 }, locked);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
 
         Ok(snap)
     }
@@ -3036,10 +3081,10 @@ impl AppState {
 
                 let identity = load_agent_identity(&db);
                 let studio_snap = studio_status.lock().await.clone();
-                // Each heavy Studio step burns real finite metabolic energy from the Insula tank!
+                // Each heavy Studio step burns domain-scaled energy (gets easier as studio muscle strengthens!)
                 let (insula_snap, energy_after_step) = {
                     let mut ins = insula_arc.lock().await;
-                    let e = ins.on_studio_step();
+                    let e = ins.on_studio_step(Utc::now());
                     if let Ok(json) = serde_json::to_string(&ins.state) {
                         let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
                     }
@@ -3339,6 +3384,11 @@ impl AppState {
             {
                 let mut ins = insula_arc.lock().await;
                 ins.on_studio_finished(wrote_any_files, Utc::now());
+                ins.observe_action_outcome(
+                    "build_studio",
+                    if wrote_any_files { 0.72 } else { -0.25 },
+                    false,
+                );
                 if let Ok(json) = serde_json::to_string(&ins.state) {
                     let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
                 }
@@ -3656,6 +3706,13 @@ impl AppState {
                             )
                             .await
                         } else {
+                            {
+                                let mut ins = self.insula.lock().await;
+                                ins.on_comfort_ritual(0.65, now_utc);
+                                if let Ok(json) = serde_json::to_string(&ins.state) {
+                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                }
+                            }
                             self.emit_activation(
                                 "voiceprint",
                                 (0.65 + matched.similarity * 0.35).clamp(0.65, 1.0),

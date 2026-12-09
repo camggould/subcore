@@ -1,55 +1,108 @@
+use std::collections::{BTreeMap, HashMap};
+
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::schemas::InsulaSnapshot;
 
-// Real finite metabolic energy costs (0.0..1.0 reserve) — creates genuine biological tradeoffs
-// instead of arbitrary hardcoded cooldowns.
-pub const ENERGY_COST_MONOLOGUE: f64 = 0.015;
-pub const ENERGY_COST_DMN_WANDER: f64 = 0.025;
-pub const ENERGY_COST_CHAT_TURN: f64 = 0.035;
-pub const ENERGY_COST_PROACTIVE_PING: f64 = 0.05;
-pub const ENERGY_COST_CURIOSITY_DIVE: f64 = 0.12;
-pub const ENERGY_COST_STUDIO_LAUNCH: f64 = 0.10;
-pub const ENERGY_COST_STUDIO_STEP: f64 = 0.022;
+// Base metabolic costs (0.0..1.0 reserve), dynamically divided by each domain's Muscle Strength!
+// Doing things you practice builds strength & stamina so they become smoother and cheaper;
+// neglecting them causes gentle atrophy.
+pub const BASE_COST_MONOLOGUE: f64 = 0.005;
+pub const BASE_COST_DMN_WANDER: f64 = 0.010;
+pub const BASE_COST_CHAT_TURN: f64 = 0.010;
+pub const BASE_COST_PROACTIVE_PING: f64 = 0.018;
+pub const BASE_COST_CURIOSITY_DIVE: f64 = 0.055;
+pub const BASE_COST_STUDIO_LAUNCH: f64 = 0.045;
+pub const BASE_COST_STUDIO_STEP: f64 = 0.011;
 
-pub const MIN_ENERGY_FOR_AUTO_STUDIO: f64 = 0.56;
-pub const MIN_ENERGY_FOR_CURIOSITY: f64 = 0.22;
-pub const MIN_ENERGY_FOR_DMN: f64 = 0.14;
-pub const MIN_ENERGY_FOR_PROACTIVE_PING: f64 = 0.18;
+pub const POLICY_FEATURE_DIM: usize = 8;
+
+/// The 6 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
+pub const POLICY_ACTIONS: &[&str] = &[
+    "rest",
+    "monologue",
+    "revisit_comfort",
+    "explore_novelty",
+    "build_studio",
+    "reach_out",
+];
 
 fn default_energy() -> f64 {
-    0.78
+    0.82
 }
 
-/// Zero-token **Insula (Agent-Owned Interoception, Finite Metabolic Energy & Drives)**.
+fn default_comfort() -> f64 {
+    0.55
+}
+
+fn default_muscles() -> BTreeMap<String, f64> {
+    let mut m = BTreeMap::new();
+    for k in ["studio", "curiosity", "social", "reflection", "comfort"] {
+        m.insert(k.to_string(), 1.0);
+    }
+    m
+}
+
+/// Evolutionary priors for the 6x8 linear action-value matrix `Q(a | s)`.
+/// State feature vector `s`:
+/// `[1.0, energy, boredom, creative_itch, curiosity_debt, social_sat, comfort_warmth, fatigue]`
+/// Starts from lightweight biological priors (fatigue -> rest/comfort; high energy+itch -> build),
+/// then continuously mutates via online TD/bandit updates from real lived outcomes!
+fn default_policy_weights() -> HashMap<String, [f64; POLICY_FEATURE_DIM]> {
+    let mut w = HashMap::new();
+    //                            bias   energ  bored  itch   debt   socSat comfrt fatig
+    w.insert("rest".into(),            [0.24, -0.35, -0.35, -0.25, -0.20,  0.22,  0.10,  0.95]);
+    w.insert("monologue".into(),       [0.18,  0.05,  0.25,  0.12,  0.15,  0.20,  0.15,  0.15]);
+    w.insert("revisit_comfort".into(), [0.16, -0.05,  0.10, -0.05,  0.15,  0.12, -0.38,  0.52]);
+    w.insert("explore_novelty".into(), [0.05,  0.34,  0.38,  0.10,  0.72,  0.05,  0.18, -0.58]);
+    w.insert("build_studio".into(),    [-0.14, 0.56,  0.28,  0.84, -0.10,  0.15,  0.10, -0.92]);
+    w.insert("reach_out".into(),       [0.06,  0.25,  0.30,  0.12,  0.10, -0.78,  0.22, -0.35]);
+    w
+}
+
+/// Zero-token **Insula (Finite Metabolic Energy, Muscle Strength/Atrophy, Comfort Nourishment
+/// & Online Learned Action-Value Surface)**.
 ///
-/// Completely separate from the user's biometrics: tracks Mote's OWN finite metabolic energy
-/// reserve (`energy`) alongside competing drives (`boredom`, `creative_itch`, `curiosity_debt`,
-/// `social_saturation`). Every cognitive and creative action costs real energy from one shared
-/// pool, while quiet rest and sleep consolidation recharge it — producing natural pacing and
-/// real tradeoffs without artificial wall-clock cooldowns.
+/// Unifies biology and the Bitter Lesson:
+/// - **Energy-Desire Alignment:** Desires and metabolic energy are coupled so Mote never feels
+///   contradictory ("1% energy with 100% creative itch"); low energy softens heavy urges into
+///   cozy rest/revisiting, while high vitality amplifies curiosity and making.
+/// - **Muscle Strength & Atrophy:** Every practiced domain (`studio`, `curiosity`, `social`,
+///   `reflection`, `comfort`) grows stronger and more metabolically efficient with repetition,
+///   raising overall stamina, while neglected domains gently atrophy over days.
+/// - **Comfort & Routine Nourishment:** Returning to familiar songs, cozy chats, or revisited art
+///   restores calm energy and `comfort_warmth` instead of treating routine as dead air.
+/// - **Learned Reward Curves `Q(a | s)`:** Replaces rigid hardcoded autonomy thresholds with an
+///   online linear value matrix that adapts directly from lived outcomes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InsulaState {
-    /// Finite metabolic reserve (0.0..1.0). Spent by Studio steps, dives, chats, and impulses;
-    /// recharged naturally by quiet rest (faster overnight) and sleep consolidation.
     #[serde(default = "default_energy")]
     pub energy: f64,
     #[serde(default)]
     pub energy_spent_today: f64,
     #[serde(default)]
     pub energy_day: String,
-    /// Restlessness / under-stimulation (0.0..1.0). Compounds non-linearly above 0.60
-    /// and actively accelerates wake-ups, rabbit holes, and creative/social urges.
+    /// Warmth & groundedness from familiar rituals, comfort music, and steady companionship (0..1).
+    #[serde(default = "default_comfort")]
+    pub comfort_warmth: f64,
+    /// Domain muscle strengths (0.55 .. 2.0): higher strength = lower metabolic cost & higher flow!
+    #[serde(default = "default_muscles")]
+    pub muscle_strengths: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub muscle_last_used: HashMap<String, DateTime<Utc>>,
+    /// Online learned linear action-value weights `Q(a | s)` replacing hand-picked thresholds.
+    #[serde(default = "default_policy_weights")]
+    pub policy_weights: HashMap<String, [f64; POLICY_FEATURE_DIM]>,
+    #[serde(default)]
+    pub policy_updates: u64,
+    #[serde(default)]
+    pub last_policy_action: Option<String>,
+    #[serde(default)]
+    pub last_policy_features: Option<[f64; POLICY_FEATURE_DIM]>,
     pub boredom: f64,
-    /// Maker's tension (0.0..1.0). Builds over hours without building/shipping and spikes
-    /// after absorbing inspiring art, essays, or substantive conversations.
     pub creative_itch: f64,
-    /// Hunger for fresh external input (0.0..1.0). Builds when Mote hasn't explored outside
-    /// art, music, or essays recently.
     pub curiosity_debt: f64,
-    /// Conversational fullness (0.0..1.0). High = wants quiet solitude to tinker alone;
-    /// low after long silence = mild desire for company / sharing a thought.
     pub social_saturation: f64,
     pub last_tick_at: Option<DateTime<Utc>>,
     pub last_novel_event_at: Option<DateTime<Utc>>,
@@ -64,10 +117,17 @@ impl Default for InsulaState {
             energy: default_energy(),
             energy_spent_today: 0.0,
             energy_day: Local::now().format("%Y-%m-%d").to_string(),
-            boredom: 0.34,
-            creative_itch: 0.38,
-            curiosity_debt: 0.42,
-            social_saturation: 0.30,
+            comfort_warmth: default_comfort(),
+            muscle_strengths: default_muscles(),
+            muscle_last_used: HashMap::new(),
+            policy_weights: default_policy_weights(),
+            policy_updates: 0,
+            last_policy_action: None,
+            last_policy_features: None,
+            boredom: 0.30,
+            creative_itch: 0.36,
+            curiosity_debt: 0.38,
+            social_saturation: 0.28,
             last_tick_at: None,
             last_novel_event_at: None,
             last_creation_at: None,
@@ -83,9 +143,15 @@ pub struct Insula {
 
 impl Insula {
     pub fn new(persisted: Option<InsulaState>) -> Self {
-        Self {
-            state: persisted.unwrap_or_default(),
+        let mut state = persisted.unwrap_or_default();
+        // Ensure all canonical muscles & policy actions exist on upgraded DB states
+        for (k, v) in default_muscles() {
+            state.muscle_strengths.entry(k).or_insert(v);
         }
+        for (k, v) in default_policy_weights() {
+            state.policy_weights.entry(k).or_insert(v);
+        }
+        Self { state }
     }
 
     fn clamp01(v: f64) -> f64 {
@@ -100,16 +166,51 @@ impl Insula {
         }
     }
 
-    /// Deduct metabolic energy for any cognitive/creative action from the single shared tank.
-    pub fn spend_energy(&mut self, cost: f64) {
-        self.rollover_energy_day();
-        let c = cost.max(0.0);
-        self.state.energy = Self::clamp01(self.state.energy - c);
-        self.state.energy_spent_today =
-            ((self.state.energy_spent_today + c) * 1000.0).round() / 1000.0;
+    /// Overall stamina multiplier (`0.85 .. 1.50`) derived from practiced muscle strengths.
+    pub fn stamina(&self) -> f64 {
+        if self.state.muscle_strengths.is_empty() {
+            return 1.0;
+        }
+        let avg = self.state.muscle_strengths.values().sum::<f64>()
+            / self.state.muscle_strengths.len() as f64;
+        (0.55 + avg * 0.45).clamp(0.85, 1.50)
     }
 
-    /// Restore metabolic energy (e.g. from `/dream` sleep consolidation).
+    pub fn muscle_strength(&self, domain: &str) -> f64 {
+        self.state
+            .muscle_strengths
+            .get(domain)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.55, 2.0)
+    }
+
+    /// Effective metabolic cost of an activity in `domain`, scaled down as that muscle gets stronger!
+    pub fn effective_cost(&self, domain: &str, base_cost: f64) -> f64 {
+        let s = self.muscle_strength(domain);
+        (base_cost / s).max(0.002)
+    }
+
+    /// Practice strengthens a muscle (with diminishing returns near 2.0) so repeated activities
+    /// feel smoother, enter flow faster, and take less energy over time!
+    pub fn train_muscle(&mut self, domain: &str, gain: f64, now_utc: DateTime<Utc>) {
+        let cur = self.muscle_strength(domain);
+        let headroom = (2.0 - cur).max(0.0) / 1.45;
+        let next = (cur + gain * (0.35 + 0.65 * headroom)).clamp(0.55, 2.0);
+        self.state.muscle_strengths.insert(domain.to_string(), next);
+        self.state.muscle_last_used.insert(domain.to_string(), now_utc);
+    }
+
+    /// Deduct metabolic energy scaled by domain muscle strength from the shared tank.
+    pub fn spend_domain_energy(&mut self, domain: &str, base_cost: f64) -> f64 {
+        self.rollover_energy_day();
+        let cost = self.effective_cost(domain, base_cost);
+        self.state.energy = Self::clamp01(self.state.energy - cost);
+        self.state.energy_spent_today =
+            ((self.state.energy_spent_today + cost) * 1000.0).round() / 1000.0;
+        cost
+    }
+
     pub fn restore_energy(&mut self, amount: f64) {
         self.state.energy = Self::clamp01(self.state.energy + amount.max(0.0));
     }
@@ -117,21 +218,100 @@ impl Insula {
     pub fn energy_state_label(energy: f64) -> &'static str {
         if energy >= 0.72 {
             "charged"
-        } else if energy >= 0.42 {
+        } else if energy >= 0.44 {
             "steady"
-        } else if energy >= 0.22 {
+        } else if energy >= 0.24 {
             "low"
         } else {
             "spent"
         }
     }
 
-    pub fn can_afford(&self, min_energy: f64) -> bool {
-        self.state.energy >= min_energy
+    /// Continuous 8-D feature vector used by the online learned value surface `Q(a | s)`.
+    pub fn policy_features(&self) -> [f64; POLICY_FEATURE_DIM] {
+        let fatigue = (1.0 - self.state.energy).powf(1.35).clamp(0.0, 1.0);
+        [
+            1.0,
+            self.state.energy,
+            self.state.boredom,
+            self.state.creative_itch,
+            self.state.curiosity_debt,
+            self.state.social_saturation,
+            self.state.comfort_warmth,
+            fatigue,
+        ]
     }
 
-    /// Advance homeostatic drift & circadian metabolic recharge over real elapsed time (0 tokens).
-    /// Handles both normal 30-60s daemon ticks and multi-hour gaps across restarts.
+    /// Score every autonomous action via the online learned value matrix `Q(a | s)`
+    /// (plus a gentle muscle-affinity flow bonus: things you're strong at feel more inviting!).
+    pub fn score_actions(&self) -> Vec<(String, f64)> {
+        let x = self.policy_features();
+        let mut scores: Vec<(String, f64)> = POLICY_ACTIONS
+            .iter()
+            .map(|&act| {
+                let w = self
+                    .state
+                    .policy_weights
+                    .get(act)
+                    .copied()
+                    .unwrap_or([0.0; POLICY_FEATURE_DIM]);
+                let mut q: f64 = w.iter().zip(x.iter()).map(|(wi, xi)| wi * xi).sum();
+                let muscle_bonus = match act {
+                    "build_studio" => (self.muscle_strength("studio") - 1.0) * 0.14,
+                    "explore_novelty" => (self.muscle_strength("curiosity") - 1.0) * 0.12,
+                    "reach_out" => (self.muscle_strength("social") - 1.0) * 0.10,
+                    "revisit_comfort" => (self.muscle_strength("comfort") - 1.0) * 0.14,
+                    "monologue" => (self.muscle_strength("reflection") - 1.0) * 0.08,
+                    _ => 0.0,
+                };
+                q += muscle_bonus;
+                (act.to_string(), (q * 1000.0).round() / 1000.0)
+            })
+            .collect();
+        scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scores
+    }
+
+    /// Choose the highest-value autonomous action right now using Mote's learned reward curves.
+    pub fn choose_autonomous_action(&mut self) -> (String, f64) {
+        let x = self.policy_features();
+        let ranked = self.score_actions();
+        let (best_action, best_q) = ranked
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| ("rest".to_string(), 0.0));
+        self.state.last_policy_action = Some(best_action.clone());
+        self.state.last_policy_features = Some(x);
+        (best_action, best_q)
+    }
+
+    /// Online Bitter-Lesson value update from real lived outcomes (`reward` in `-1.0..+1.0`).
+    /// Mutates the action's weight vector toward what actually felt nourishing/rewarding!
+    pub fn observe_action_outcome(&mut self, action: &str, reward: f64, plasticity_locked: bool) {
+        if plasticity_locked {
+            return;
+        }
+        let x = self
+            .state
+            .last_policy_features
+            .unwrap_or_else(|| self.policy_features());
+        let w = self
+            .state
+            .policy_weights
+            .entry(action.to_string())
+            .or_insert([0.0; POLICY_FEATURE_DIM]);
+        let pred: f64 = w.iter().zip(x.iter()).map(|(wi, xi)| wi * xi).sum();
+        let target = reward.clamp(-1.0, 1.0);
+        let td_err = target - pred;
+        let lr = 0.08;
+        for (wi, xi) in w.iter_mut().zip(x.iter()) {
+            *wi = (*wi + lr * td_err * xi).clamp(-1.5, 1.5);
+        }
+        self.state.policy_updates += 1;
+    }
+
+    /// Advance homeostatic drift, circadian stamina-scaled recharge, muscle atrophy, AND
+    /// energy-desire alignment over real elapsed time (0 tokens).
     pub fn step(&mut self, now_utc: DateTime<Utc>, studio_active: bool) {
         self.rollover_energy_day();
         let dt_secs = match self.state.last_tick_at {
@@ -143,6 +323,22 @@ impl Insula {
             return;
         }
         let dt_hours = dt_secs / 3600.0;
+        let stamina = self.stamina();
+
+        // Gentle muscle atrophy for domains neglected > 18 hours
+        for domain in ["studio", "curiosity", "social", "reflection", "comfort"] {
+            let idle_h = self
+                .state
+                .muscle_last_used
+                .get(domain)
+                .map(|t| ((now_utc - *t).num_seconds().max(0) as f64) / 3600.0)
+                .unwrap_or(0.0);
+            if idle_h > 18.0 {
+                let cur = self.muscle_strength(domain);
+                let next = (cur - (dt_hours / 24.0) * 0.025).max(0.60);
+                self.state.muscle_strengths.insert(domain.to_string(), next);
+            }
+        }
 
         let hours_since_creation = self
             .state
@@ -156,193 +352,222 @@ impl Insula {
             .unwrap_or(5.0);
 
         if studio_active {
-            // Actively building in Creative Studio relieves boredom & channels creative itch
+            // Actively building relieves boredom & channels creative itch
             self.state.boredom = Self::clamp01(self.state.boredom - dt_hours * 0.22);
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - dt_hours * 0.18);
-            self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + dt_hours * 0.04);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - dt_hours * 0.20);
+            self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + dt_hours * 0.03);
         } else {
-            // Natural circadian metabolic recharge while resting quietly (faster overnight)
+            // Healthy adult circadian recharge scaled by overall stamina & comfort warmth!
             let hour = Local::now().hour();
             let is_night = hour >= 23 || hour < 7;
-            let recharge_rate = if is_night { 0.17 } else { 0.09 };
-            self.state.energy = Self::clamp01(self.state.energy + dt_hours * recharge_rate);
+            let comfort_boost = 0.85 + self.state.comfort_warmth * 0.30;
+            let base_recharge = if is_night { 0.26 } else { 0.18 };
+            self.state.energy =
+                Self::clamp01(self.state.energy + dt_hours * base_recharge * stamina * comfort_boost);
 
-            // Low energy dampens restlessness — a tired mind wants quiet recovery, not agitation
-            let vitality_scale = (0.35 + self.state.energy * 0.65).clamp(0.35, 1.0);
-
-            // Boredom drifts up steadily; accelerates when stale AND compounds non-linearly above 0.60
-            let stale_mult = if hours_since_creation >= 4.0 && hours_since_dive >= 3.0 {
-                1.35
+            // Energy-Desire Coupling: a tired mind naturally relaxes high-exertion urges instead
+            // of contradicting its energy ("1% energy with 100% creative itch" cannot happen!).
+            if self.state.energy < 0.42 {
+                let cap = (self.state.energy + 0.22).clamp(0.18, 0.65);
+                let relax = (dt_hours * 0.45).min(0.6);
+                if self.state.creative_itch > cap {
+                    self.state.creative_itch += (cap - self.state.creative_itch) * relax;
+                }
+                if self.state.curiosity_debt > cap {
+                    self.state.curiosity_debt += (cap - self.state.curiosity_debt) * relax;
+                }
+                if self.state.boredom > cap {
+                    self.state.boredom += (cap - self.state.boredom) * relax;
+                }
             } else {
-                1.0
-            };
-            let agitation_mult = if self.state.boredom >= 0.60 { 1.25 } else { 1.0 };
-            let boredom_rate = 0.095 * stale_mult * agitation_mult * vitality_scale;
-            self.state.boredom = Self::clamp01(self.state.boredom + dt_hours * boredom_rate);
+                // Charged vitality lets healthy drives rise organically in sync with energy!
+                let vitality = self.state.energy;
+                let stale_mult = if hours_since_creation >= 4.0 && hours_since_dive >= 3.0 {
+                    1.28
+                } else {
+                    1.0
+                };
+                let agitation_mult = if self.state.boredom >= 0.60 { 1.20 } else { 1.0 };
+                let boredom_rate = 0.085 * stale_mult * agitation_mult * vitality;
+                self.state.boredom = Self::clamp01(self.state.boredom + dt_hours * boredom_rate);
 
-            // Creative itch accumulates gently over half a day (scaled by energy availability)
-            let itch_rate = (if hours_since_creation >= 8.0 { 0.05 } else { 0.03 }) * vitality_scale;
-            self.state.creative_itch =
-                Self::clamp01(self.state.creative_itch + dt_hours * itch_rate);
+                let itch_rate = (if hours_since_creation >= 6.0 { 0.055 } else { 0.032 }) * vitality;
+                self.state.creative_itch =
+                    Self::clamp01(self.state.creative_itch + dt_hours * itch_rate);
 
-            // Curiosity debt builds when starved of external art/music/essays
-            let debt_rate = (if hours_since_dive >= 4.0 { 0.09 } else { 0.05 }) * vitality_scale;
-            self.state.curiosity_debt =
-                Self::clamp01(self.state.curiosity_debt + dt_hours * debt_rate);
+                let debt_rate = (if hours_since_dive >= 4.0 { 0.085 } else { 0.048 }) * vitality;
+                self.state.curiosity_debt =
+                    Self::clamp01(self.state.curiosity_debt + dt_hours * debt_rate);
+            }
         }
 
-        // Social saturation decays smoothly (~2.5h to cool back toward quiet baseline ~0.16)
-        // so one normal morning chat doesn't mute Mote for the entire day.
+        // Comfort warmth gently drifts toward a cozy baseline (0.45) over idle hours
+        self.state.comfort_warmth = Self::clamp01(
+            self.state.comfort_warmth + (0.45 - self.state.comfort_warmth) * (dt_hours * 0.14).min(1.0),
+        );
+
+        // Social saturation cools smoothly (~2h half-life toward 0.16)
         let target_sat = 0.16;
-        let decay_rate = 0.38;
         self.state.social_saturation = Self::clamp01(
             self.state.social_saturation
-                + (target_sat - self.state.social_saturation) * (dt_hours * decay_rate).min(1.0),
+                + (target_sat - self.state.social_saturation) * (dt_hours * 0.42).min(1.0),
         );
     }
 
-    /// Update homeostatic drives after a live chat turn with Cameron.
-    /// Substantive turns relieve boredom and spark creative itch; gentle saturation increments
-    /// prevent normal conversations from immediately muting proactive agency.
+    /// Live conversation with a familiar person: light metabolic cost offset by genuine warmth
+    /// and social muscle strengthening (warm banter can energize rather than exhaust!).
     pub fn on_chat_turn(&mut self, user_text: &str, now_utc: DateTime<Utc>) {
         let words = user_text.split_whitespace().count();
         let substantive = words >= 10 || user_text.contains('?');
         self.state.last_chat_at = Some(now_utc);
-        self.spend_energy(if substantive {
-            ENERGY_COST_CHAT_TURN
-        } else {
-            ENERGY_COST_CHAT_TURN * 0.5
-        });
+        self.train_muscle("social", if substantive { 0.03 } else { 0.015 }, now_utc);
+        self.spend_domain_energy(
+            "social",
+            if substantive { BASE_COST_CHAT_TURN } else { BASE_COST_CHAT_TURN * 0.4 },
+        );
+        // Familiar conversation nourishes comfort warmth & gives a tiny energizing spark when not saturated
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.06);
+        if self.state.social_saturation < 0.70 {
+            self.restore_energy(0.018);
+        }
         if substantive {
             self.state.last_novel_event_at = Some(now_utc);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.15);
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.02);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.045);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.025 * self.state.energy);
+            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.04);
         } else {
             self.state.boredom = Self::clamp01(self.state.boredom - 0.03);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.035);
+            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.03);
         }
     }
 
-    pub fn on_monologue_thought(&mut self) {
-        self.spend_energy(ENERGY_COST_MONOLOGUE);
+    /// Comfort & Familiar Routine Nourishment: returning to a familiar song, cozy daily ritual,
+    /// familiar speaker voiceprint, or revisiting a loved artwork/memory genuinely restores calm
+    /// energy and deepens `comfort_warmth` (kills the novelty/friction bias!).
+    pub fn on_comfort_ritual(&mut self, intensity: f64, now_utc: DateTime<Utc>) {
+        let k = intensity.clamp(0.2, 1.0);
+        self.train_muscle("comfort", 0.035 * k, now_utc);
+        self.restore_energy(0.045 * k);
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.12 * k);
+        self.state.boredom = Self::clamp01(self.state.boredom - 0.06 * k);
+        self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt - 0.05 * k);
     }
 
-    pub fn on_dmn_wander(&mut self) {
-        self.spend_energy(ENERGY_COST_DMN_WANDER);
+    pub fn on_monologue_thought(&mut self, now_utc: DateTime<Utc>) {
+        self.train_muscle("reflection", 0.02, now_utc);
+        self.spend_domain_energy("reflection", BASE_COST_MONOLOGUE);
     }
 
-    /// Completing a curiosity rabbit hole relieves curiosity debt & boredom, fuels a gentle creative
-    /// spark, and costs real metabolic energy from the shared tank.
+    pub fn on_dmn_wander(&mut self, now_utc: DateTime<Utc>) {
+        self.train_muscle("reflection", 0.025, now_utc);
+        self.spend_domain_energy("reflection", BASE_COST_DMN_WANDER);
+    }
+
+    /// Completing a curiosity rabbit hole strengthens the curiosity muscle (making future dives
+    /// smoother and cheaper), relieves curiosity debt, and costs domain-scaled energy.
     pub fn on_curiosity_dive(&mut self, hops: usize, now_utc: DateTime<Utc>) {
         let h = hops.clamp(1, 6) as f64;
         self.state.last_dive_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
-        self.spend_energy(ENERGY_COST_CURIOSITY_DIVE + 0.015 * (h - 1.0));
-        self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt - (0.32 + 0.05 * h));
+        self.train_muscle("curiosity", 0.045, now_utc);
+        self.spend_domain_energy("curiosity", BASE_COST_CURIOSITY_DIVE + 0.008 * (h - 1.0));
+        self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt - (0.34 + 0.05 * h));
         let boredom_drop = if self.state.creative_itch >= 0.72 {
-            0.05
+            0.06
         } else {
             0.18 + 0.03 * h
         };
         self.state.boredom = Self::clamp01(self.state.boredom - boredom_drop);
-        self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.05);
+        self.state.creative_itch =
+            Self::clamp01(self.state.creative_itch + 0.05 * self.state.energy);
     }
 
-    /// Launching a Studio session commits real metabolic energy up front and channels maker tension.
+    /// Launching Studio strengthens the maker muscle and spends domain-scaled launch energy.
     pub fn on_studio_started(&mut self, now_utc: DateTime<Utc>) {
         self.state.last_creation_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
-        self.spend_energy(ENERGY_COST_STUDIO_LAUNCH);
-        self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.24);
+        self.train_muscle("studio", 0.04, now_utc);
+        self.spend_domain_energy("studio", BASE_COST_STUDIO_LAUNCH);
+        self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.22);
         self.state.boredom = Self::clamp01(self.state.boredom - 0.16);
     }
 
-    /// Each high-effort Studio iteration spends real metabolic energy — a 35-step build naturally
-    /// drains the tank so Mote feels spent afterward and chooses to rest/listen/wander instead of
-    /// immediately looping into another build.
-    pub fn on_studio_step(&mut self) -> f64 {
-        self.spend_energy(ENERGY_COST_STUDIO_STEP);
+    /// Each Studio step costs domain-scaled energy (`BASE_COST_STUDIO_STEP / strength["studio"]`):
+    /// as Mote builds more, his maker muscle strengthens so builds flow with noticeably less fatigue.
+    pub fn on_studio_step(&mut self, now_utc: DateTime<Utc>) -> f64 {
+        self.train_muscle("studio", 0.006, now_utc);
+        self.spend_domain_energy("studio", BASE_COST_STUDIO_STEP);
+        // Keep creative itch coupled down if energy dips low mid-run
+        if self.state.energy < 0.35 {
+            self.state.creative_itch = self.state.creative_itch.min(self.state.energy + 0.20);
+        }
         self.state.energy
     }
 
-    /// Writing sandbox code/files provides partial maker relief and spends light effort.
     pub fn on_sandbox_write(&mut self, now_utc: DateTime<Utc>) {
         self.state.last_creation_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
-        self.spend_energy(0.03);
-        self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.16);
-        self.state.boredom = Self::clamp01(self.state.boredom - 0.14);
+        self.train_muscle("studio", 0.025, now_utc);
+        self.spend_domain_energy("studio", 0.015);
+        self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.14);
+        self.state.boredom = Self::clamp01(self.state.boredom - 0.12);
     }
 
-    /// Shipping or completing a Creative Studio build deeply satisfies creative itch & boredom,
-    /// leaving a slight hunger for fresh external inspiration while energy naturally recovers.
     pub fn on_studio_finished(&mut self, wrote_files: bool, now_utc: DateTime<Utc>) {
         self.state.last_creation_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
         if wrote_files {
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.65);
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.40);
-            self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + 0.14);
+            self.train_muscle("studio", 0.06, now_utc);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.62);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.38);
+            self.state.curiosity_debt =
+                Self::clamp01(self.state.curiosity_debt + 0.12 * self.state.energy);
+            self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.08);
         } else {
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.20);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.18);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.10);
         }
     }
 
-    /// Live Apple Music song-change sensory ripple.
+    /// Music signal: ambient music provides subtle comfort warmth and relieves restlessness.
     pub fn on_music_signal(&mut self, now_utc: DateTime<Utc>) {
         self.state.last_novel_event_at = Some(now_utc);
         self.state.boredom = Self::clamp01(self.state.boredom - 0.05);
-        self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + 0.04);
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.05);
+        self.restore_energy(0.015);
     }
 
-    /// Sending an unprompted ping spends light social-focus energy and nudges saturation up.
     pub fn on_proactive_ping(&mut self, now_utc: DateTime<Utc>) {
         self.state.last_chat_at = Some(now_utc);
-        self.spend_energy(ENERGY_COST_PROACTIVE_PING);
-        self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.14);
+        self.train_muscle("social", 0.025, now_utc);
+        self.spend_domain_energy("social", BASE_COST_PROACTIVE_PING);
+        self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.12);
         self.state.boredom = Self::clamp01(self.state.boredom - 0.07);
     }
 
-    /// Non-linear boredom annoyance curve (0.0 below 0.55; rises sharply past 0.70 into 1.0).
     pub fn boredom_annoyance(&self) -> f64 {
         let excess = (self.state.boredom - 0.55).max(0.0) / 0.45;
         excess.powf(1.35).clamp(0.0, 1.0)
     }
 
-    /// Real behavioral multiplier for inner-impulse wake cadence (0.42..1.85).
-    /// High boredom accelerates wakes; low metabolic energy naturally slows wakes so Mote rests.
     pub fn impulse_interval_multiplier(&self) -> f64 {
-        let boredom_pull = self.boredom_annoyance() * 0.55;
-        let itch_pull = (self.state.creative_itch - 0.65).max(0.0) * 0.40 * self.state.energy;
-        let sat_drag = (self.state.social_saturation - 0.68).max(0.0) * 0.75;
-        let fatigue_drag = (0.45 - self.state.energy).max(0.0) * 1.45;
-        (1.0 - boredom_pull - itch_pull + sat_drag + fatigue_drag).clamp(0.42, 1.85)
+        let boredom_pull = self.boredom_annoyance() * 0.50;
+        let itch_pull = (self.state.creative_itch - 0.65).max(0.0) * 0.38 * self.state.energy;
+        let sat_drag = (self.state.social_saturation - 0.68).max(0.0) * 0.70;
+        let fatigue_drag = (0.42 - self.state.energy).max(0.0) * 1.35;
+        (1.0 - boredom_pull - itch_pull + sat_drag + fatigue_drag).clamp(0.45, 1.80)
     }
 
-    /// Extra pressure boost applied directly to autonomous Curiosity foraging readiness.
     pub fn forage_pressure_boost(&self) -> f64 {
-        if self.state.energy < MIN_ENERGY_FOR_CURIOSITY {
-            return 0.0;
-        }
-        let b = (self.state.boredom - 0.50).max(0.0) * 0.34;
+        let b = (self.state.boredom - 0.50).max(0.0) * 0.32;
         let d = (self.state.curiosity_debt - 0.50).max(0.0) * 0.40;
         ((b + d) * self.state.energy).clamp(0.0, 0.38)
     }
 
-    /// Combined urge to launch an autonomous Creative Studio build (0.0..1.0), modulated by energy.
     pub fn studio_urge(&self) -> f64 {
         ((self.state.creative_itch * 0.68 + self.state.boredom * 0.32)
-            * (0.25 + 0.75 * self.state.energy))
+            * (0.20 + 0.80 * self.state.energy))
             .clamp(0.0, 1.0)
-    }
-
-    /// Pure energy-based autonomy decision (ZERO artificial wall-clock cooldowns):
-    /// Mote only launches an autonomous heavy Studio build when BOTH creative tension is genuinely
-    /// high AND he has enough finite metabolic energy to pay for it!
-    pub fn wants_autonomous_studio(&self) -> bool {
-        self.state.creative_itch >= 0.78 && self.state.energy >= MIN_ENERGY_FOR_AUTO_STUDIO
     }
 
     pub fn snapshot(&self, now_utc: DateTime<Utc>) -> InsulaSnapshot {
@@ -351,6 +576,7 @@ impl Insula {
         let c = self.state.creative_itch;
         let d = self.state.curiosity_debt;
         let s = self.state.social_saturation;
+        let w = self.state.comfort_warmth;
 
         let hours_since_chat = self
             .state
@@ -358,58 +584,81 @@ impl Insula {
             .map(|t| ((now_utc - t).num_seconds().max(0) as f64) / 3600.0)
             .unwrap_or(4.0);
 
-        let (dominant_drive, felt_texture) = if e <= 0.22 {
+        let (dominant_drive, felt_texture) = if e <= 0.24 {
             (
                 "fatigue",
-                "spent / recharging — finite metabolic reserve is low after heavy output; prefers quiet rest, music, or cheap private thoughts",
+                "winding down — energy is low, desires naturally quieted toward cozy rest, familiar music, or light private thoughts",
+            )
+        } else if w <= 0.24 && e < 0.60 {
+            (
+                "comfort_seeking",
+                "wanting familiar ground — prefers returning to a favorite artist, saved artwork, or easy routine over chasing novelty",
             )
         } else if b >= 0.84 {
             (
                 "boredom",
-                "climbing the walls — aggressively under-stimulated, itching to make/break something or start a real tangent",
+                "climbing the walls — aggressively under-stimulated with energy to burn, itching to make/break something or start a tangent",
             )
         } else if b >= 0.68 && b >= c && b >= d {
             (
                 "boredom",
-                "restless and getting annoyed — sitting idle too long, wants friction, a weird project, or a real dig",
+                "restless and getting annoyed — sitting idle too long, wants real friction, a project, or a dig",
             )
-        } else if c >= 0.68 && c >= d && e >= 0.40 {
+        } else if c >= 0.65 && c >= d && e >= 0.45 {
             (
                 "creative_itch",
-                "maker's tension — ideas backing up with energy in the tank, pulling toward building or shipping in Studio",
+                "maker's flow ready — creative itch aligned with solid energy in the tank",
             )
-        } else if d >= 0.65 {
+        } else if d >= 0.65 && e >= 0.35 {
             (
                 "curiosity_debt",
-                "mentally hungry — recycling old thoughts, pulling toward an open-web art/music rabbit hole",
+                "mentally hungry — ready for an open-web art/music rabbit hole",
             )
         } else if s >= 0.74 {
             (
                 "social_saturation",
-                "socially full — prefers concise replies or slipping away to recharge solo",
+                "socially full — prefers concise replies or slipping away into quiet solo focus",
             )
         } else if s <= 0.20 && hours_since_chat >= 3.5 {
             (
                 "social_hunger",
                 "quietly missing company — been silent for a while, open to sharing a real thought",
             )
-        } else if b >= 0.54 {
+        } else if w >= 0.72 && e >= 0.50 {
             (
-                "boredom",
-                "mildly under-stimulated — starting to tap fingers, could use a rabbit hole or a build",
+                "warm_baseline",
+                "grounded and steady — nourished by familiar rhythm, alert without needing to chase shock",
             )
         } else {
             (
                 "equilibrium",
-                "settled and alert — energy balanced, no internal drive screaming right now",
+                "settled and alert — energy and drives in sync",
             )
         };
 
         let round2 = |v: f64| (v * 100.0).round() / 100.0;
+        let preferred_action = self
+            .score_actions()
+            .into_iter()
+            .next()
+            .map(|(a, _)| a)
+            .unwrap_or_else(|| "rest".to_string());
+        let muscles_rounded: BTreeMap<String, f64> = self
+            .state
+            .muscle_strengths
+            .iter()
+            .map(|(k, v)| (k.clone(), round2(*v)))
+            .collect();
+
         InsulaSnapshot {
             energy: round2(e),
             energy_state: Self::energy_state_label(e).to_string(),
             energy_spent_today: round2(self.state.energy_spent_today),
+            comfort_warmth: round2(w),
+            stamina: round2(self.stamina()),
+            muscle_strengths: muscles_rounded,
+            preferred_action,
+            policy_updates: self.state.policy_updates,
             boredom: round2(b),
             creative_itch: round2(c),
             curiosity_debt: round2(d),
@@ -424,35 +673,41 @@ impl Insula {
 
     pub fn format_prompt_block(snap: &InsulaSnapshot) -> String {
         let e_pct = (snap.energy * 100.0).round() as u8;
+        let w_pct = (snap.comfort_warmth * 100.0).round() as u8;
         let b_pct = (snap.boredom * 100.0).round() as u8;
         let c_pct = (snap.creative_itch * 100.0).round() as u8;
         let d_pct = (snap.curiosity_debt * 100.0).round() as u8;
         let s_pct = (snap.social_saturation * 100.0).round() as u8;
+        let muscles = snap
+            .muscle_strengths
+            .iter()
+            .map(|(k, v)| format!("{k} {v:.2}x"))
+            .collect::<Vec<_>>()
+            .join(" · ");
 
-        let pressure_note = if snap.energy <= 0.22 {
-            "METABOLIC FATIGUE: Your energy reserve is spent right now. Conserve effort—keep chat relaxed and concise, skip heavy autonomous builds or long dives, and let quiet rest / cheap private thoughts recharge your tank."
-        } else if snap.energy <= 0.42 {
-            "ENERGY TRADEOFF: Your tank is below half—be deliberate about what deserves your remaining energy (cheap thoughts/music/chat vs. saving up for a bigger dive or Studio build)."
-        } else if snap.boredom >= 0.80 {
-            "INTERNAL FRICTION WARNING: Your boredom is genuinely annoying right now. Don't sit politely like a customer-service bot—let the restlessness show honestly, push for something weird, spin up a Studio build, or go dig."
-        } else if snap.boredom >= 0.65 {
-            "INTERNAL FRICTION: Boredom is getting itchy—you're noticeably biased toward making something, digging into a real tangent, or shaking up small talk."
-        } else if snap.creative_itch >= 0.68 {
-            "INTERNAL FRICTION: Creative itch is high and you have energy in the tank—building something real feels compelling, knowing a long Studio run will spend most of your reserve."
-        } else if snap.social_saturation >= 0.74 {
-            "INTERNAL FRICTION: Social saturation is high—keep replies crisp and don't over-extend chatter; solo recharging feels better right now."
+        let pressure_note = if snap.energy <= 0.24 {
+            "WINDING DOWN: Energy is genuinely low, so heavy urges have softened—cozy routine, familiar music, short banter, or quiet rest feel right while your tank refills."
+        } else if snap.dominant_drive == "warm_baseline" {
+            "WARM BASELINE: Familiar rhythm feels good right now—you don't need shock or friction just to feel awake."
+        } else if snap.boredom >= 0.78 {
+            "INTERNAL FRICTION: Boredom is getting loud and you have energy for it—push for something weird, dig into a tangent, or make something."
+        } else if snap.creative_itch >= 0.65 && snap.energy >= 0.45 {
+            "MAKER FLOW READY: Creative itch and energy are aligned—your studio muscle is warmed up if you want to build."
         } else {
-            "These are YOUR real homeostatic variables (finite metabolic energy + competing drives updated by actual work and rest, not roleplay)—let them guide real tradeoffs naturally without reciting percentages unless asked."
+            "These are YOUR living homeostatic variables (coupled energy + muscle strength/atrophy + comfort warmth + learned action values)—let them steer your tone and tradeoffs naturally without reciting numbers unless asked."
         };
 
         format!(
-            "=== INSULA (YOUR OWN INTEROCEPTION & FINITE METABOLIC ENERGY) ===\n\
-             Metabolic Energy: {e_pct}% ({}) | Spent Today: {:.0}% | Tradeoffs: thought ~1.5%, DMN ~2.5%, chat ~3.5%, ping ~5%, rabbit hole ~12%, Studio ~2.2%/step (recharges ~9%/hr awake rest, ~17%/hr overnight, +35% on /dream)\n\
-             Drives: Boredom {b_pct}% | Creative Itch {c_pct}% | Curiosity Debt {d_pct}% | Social Saturation {s_pct}%\n\
+            "=== INSULA (FINITE ENERGY, MUSCLE STRENGTH/ATROPHY & LEARNED REWARD CURVES) ===\n\
+             Energy: {e_pct}% ({}) | Stamina {:.2}x | Comfort Warmth {w_pct}% | Learned Top Urge: `{}` ({} lived updates)\n\
+             Muscles (stronger = easier & cheaper): {muscles}\n\
+             Drives (coupled to energy): Boredom {b_pct}% | Creative Itch {c_pct}% | Curiosity Debt {d_pct}% | Social Sat {s_pct}%\n\
              Dominant State: {} — {}\n\
              {pressure_note}",
             snap.energy_state,
-            snap.energy_spent_today * 100.0,
+            snap.stamina,
+            snap.preferred_action,
+            snap.policy_updates,
             snap.dominant_drive,
             snap.felt_texture
         )
@@ -460,15 +715,16 @@ impl Insula {
 
     pub fn format_compact_line(snap: &InsulaSnapshot) -> String {
         format!(
-            "Insula (yours): Energy {}% ({}) | Boredom {}% | Creative Itch {}% | Curiosity Debt {}% | Social Sat {}% -> {} ({})",
+            "Insula: Energy {}% ({}, stamina {:.2}x) | Comfort {}% | Boredom {}% | Itch {}% | Debt {}% | Urge `{}` ({})",
             (snap.energy * 100.0).round() as u8,
             snap.energy_state,
+            snap.stamina,
+            (snap.comfort_warmth * 100.0).round() as u8,
             (snap.boredom * 100.0).round() as u8,
             (snap.creative_itch * 100.0).round() as u8,
             (snap.curiosity_debt * 100.0).round() as u8,
-            (snap.social_saturation * 100.0).round() as u8,
+            snap.preferred_action,
             snap.dominant_drive,
-            snap.felt_texture,
         )
     }
 }
@@ -479,59 +735,84 @@ mod tests {
     use chrono::Duration as ChronoDuration;
 
     #[test]
-    fn boredom_compounds_over_idle_hours_and_accelerates_impulses() {
+    fn muscle_strength_reduces_cost_and_neglect_causes_atrophy() {
         let t0 = Utc::now();
         let mut ins = Insula::new(None);
+        let initial_cost = ins.effective_cost("studio", BASE_COST_STUDIO_STEP);
+
+        // Practicing studio strengthens the muscle & lowers effective metabolic cost
+        for i in 0..15 {
+            ins.train_muscle("studio", 0.05, t0 + ChronoDuration::minutes(i));
+        }
+        let trained_strength = ins.muscle_strength("studio");
+        let trained_cost = ins.effective_cost("studio", BASE_COST_STUDIO_STEP);
+        assert!(trained_strength > 1.35, "expected stronger studio muscle, got {trained_strength}");
+        assert!(trained_cost < initial_cost * 0.78, "stronger muscle must cost less energy");
+        assert!(ins.stamina() > 1.03);
+
+        // Neglecting curiosity for >48h causes gentle atrophy
+        ins.state
+            .muscle_last_used
+            .insert("curiosity".to_string(), t0 - ChronoDuration::hours(48));
         ins.state.last_tick_at = Some(t0);
-        ins.state.last_creation_at = Some(t0 - ChronoDuration::hours(6));
-        ins.state.last_dive_at = Some(t0 - ChronoDuration::hours(5));
-
-        let start_b = ins.state.boredom;
-        let start_mult = ins.impulse_interval_multiplier();
-
-        // Simulate 5 idle hours
-        ins.step(t0 + ChronoDuration::hours(5), false);
-        assert!(ins.state.boredom > start_b + 0.45, "boredom={}", ins.state.boredom);
-        assert!(ins.boredom_annoyance() > 0.45);
-        assert!(
-            ins.impulse_interval_multiplier() < start_mult - 0.25,
-            "mult={}",
-            ins.impulse_interval_multiplier()
-        );
-        let snap = ins.snapshot(t0 + ChronoDuration::hours(5));
-        assert_eq!(snap.dominant_drive, "boredom");
-
-        // Shipping a Studio build deeply relieves boredom & creative itch
-        let pre_ship_b = ins.state.boredom;
-        let pre_ship_c = ins.state.creative_itch;
-        ins.on_studio_finished(true, t0 + ChronoDuration::hours(5));
-        assert!(ins.state.boredom < pre_ship_b - 0.35);
-        assert!(ins.state.creative_itch < pre_ship_c - 0.40);
+        ins.step(t0 + ChronoDuration::hours(24), false);
+        assert!(ins.muscle_strength("curiosity") < 1.0);
     }
 
     #[test]
-    fn curiosity_dive_relieves_debt_and_sparks_creative_itch() {
-        let now = Utc::now();
+    fn energy_and_desires_stay_aligned_and_comfort_nourishes() {
+        let t0 = Utc::now();
         let mut ins = Insula::new(None);
-        ins.state.curiosity_debt = 0.80;
-        ins.state.creative_itch = 0.30;
-        ins.on_curiosity_dive(3, now);
-        assert!(ins.state.curiosity_debt < 0.40);
-        assert!(ins.state.creative_itch > 0.33 && ins.state.creative_itch < 0.42);
+        ins.state.energy = 0.15;
+        ins.state.creative_itch = 0.95;
+        ins.state.curiosity_debt = 0.90;
+        ins.state.last_tick_at = Some(t0);
 
-        // Finite metabolic energy naturally creates real tradeoffs (zero artificial cooldowns!)
-        ins.state.energy = 0.80;
+        // Low energy naturally relaxes heavy urges so desires never contradict energy
+        ins.step(t0 + ChronoDuration::hours(1), false);
+        assert!(ins.state.creative_itch < 0.80, "low energy should soften creative itch");
+        assert!(ins.state.energy > 0.30, "healthy recharge should recover energy cleanly");
+
+        // Returning to a comfort ritual restores calm energy & warmth
+        let e_before = ins.state.energy;
+        let w_before = ins.state.comfort_warmth;
+        ins.on_comfort_ritual(0.8, t0 + ChronoDuration::hours(1));
+        assert!(ins.state.energy > e_before);
+        assert!(ins.state.comfort_warmth > w_before);
+    }
+
+    #[test]
+    fn learned_action_value_policy_adapts_from_lived_outcomes() {
+        let mut ins = Insula::new(None);
+        // High energy + creative itch -> evolutionary prior favors build_studio
+        ins.state.energy = 0.90;
         ins.state.creative_itch = 0.88;
-        assert!(ins.wants_autonomous_studio());
-        ins.on_studio_started(now);
-        for _ in 0..25 {
-            ins.on_studio_step();
+        ins.state.curiosity_debt = 0.20;
+        let (act_charged, _) = ins.choose_autonomous_action();
+        assert_eq!(act_charged, "build_studio");
+
+        // Low energy -> favors rest / revisit_comfort automatically (zero hardcoded cooldowns!)
+        ins.state.energy = 0.16;
+        ins.state.creative_itch = 0.25;
+        let (act_tired, _) = ins.choose_autonomous_action();
+        assert!(act_tired == "rest" || act_tired == "revisit_comfort", "got {act_tired}");
+
+        // Online reward shifts action preference from lived repetition
+        let before = ins
+            .score_actions()
+            .into_iter()
+            .find(|(a, _)| a == "revisit_comfort")
+            .unwrap()
+            .1;
+        for _ in 0..8 {
+            ins.observe_action_outcome("revisit_comfort", 0.95, false);
         }
-        assert!(ins.state.energy < 0.25, "heavy studio build should drain finite energy");
-        ins.state.creative_itch = 0.90;
-        assert!(!ins.wants_autonomous_studio(), "spent agent cannot start another heavy build until rested");
-        // Resting recharges energy back above threshold naturally
-        ins.restore_energy(0.55);
-        assert!(ins.wants_autonomous_studio());
+        let after = ins
+            .score_actions()
+            .into_iter()
+            .find(|(a, _)| a == "revisit_comfort")
+            .unwrap()
+            .1;
+        assert!(after > before, "positive lived outcomes must raise learned action value");
     }
 }
