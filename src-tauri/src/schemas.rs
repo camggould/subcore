@@ -584,6 +584,12 @@ pub struct DmnSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InsulaSnapshot {
+    #[serde(default = "default_insula_energy")]
+    pub energy: f64,
+    #[serde(default = "default_energy_state")]
+    pub energy_state: String,
+    #[serde(default)]
+    pub energy_spent_today: f64,
     pub boredom: f64,
     pub creative_itch: f64,
     pub curiosity_debt: f64,
@@ -595,9 +601,20 @@ pub struct InsulaSnapshot {
     pub felt_texture: String,
 }
 
+fn default_insula_energy() -> f64 {
+    0.78
+}
+
+fn default_energy_state() -> String {
+    "charged".to_string()
+}
+
 impl Default for InsulaSnapshot {
     fn default() -> Self {
         Self {
+            energy: 0.78,
+            energy_state: "charged".to_string(),
+            energy_spent_today: 0.0,
             boredom: 0.34,
             creative_itch: 0.38,
             curiosity_debt: 0.42,

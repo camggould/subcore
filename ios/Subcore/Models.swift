@@ -472,6 +472,9 @@ struct AgentPlaylistSnapshot: Codable {
 }
 
 struct InsulaSnapshot: Codable {
+    let energy: Double?
+    let energyState: String?
+    let energySpentToday: Double?
     let boredom: Double
     let creativeItch: Double
     let curiosityDebt: Double
@@ -483,7 +486,9 @@ struct InsulaSnapshot: Codable {
     let feltTexture: String
 
     enum CodingKeys: String, CodingKey {
-        case boredom
+        case energy, boredom
+        case energyState = "energy_state"
+        case energySpentToday = "energy_spent_today"
         case creativeItch = "creative_itch"
         case curiosityDebt = "curiosity_debt"
         case socialSaturation = "social_saturation"

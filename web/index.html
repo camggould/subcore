@@ -1808,8 +1808,9 @@
       const ins = snap.insula;
       const insEl = document.getElementById("valInsula");
       if (ins && insEl) {
-        insEl.textContent = `B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}% · D ${Math.round(ins.curiosity_debt * 100)}% · S ${Math.round(ins.social_saturation * 100)}%`;
-        insEl.title = `${ins.dominant_drive}: ${ins.felt_texture}`;
+        const ePct = Math.round((ins.energy ?? 0.78) * 100);
+        insEl.textContent = `⚡${ePct}% · B ${Math.round(ins.boredom * 100)}% · C ${Math.round(ins.creative_itch * 100)}% · D ${Math.round(ins.curiosity_debt * 100)}%`;
+        insEl.title = `Energy ${ePct}% (${ins.energy_state || "charged"}) · Social Sat ${Math.round(ins.social_saturation * 100)}% · ${ins.dominant_drive}: ${ins.felt_texture}`;
       }
       const mv = snap.memory_vitality;
       const mvEl = document.getElementById("valMemoryVitality");

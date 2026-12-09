@@ -34,7 +34,10 @@ use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::dmn::{DefaultModeNetwork, DmnState};
 use crate::core::energy::EnergyMeter;
-use crate::core::insula::{Insula, InsulaState};
+use crate::core::insula::{
+    Insula, InsulaState, MIN_ENERGY_FOR_AUTO_STUDIO, MIN_ENERGY_FOR_CURIOSITY, MIN_ENERGY_FOR_DMN,
+    MIN_ENERGY_FOR_PROACTIVE_PING,
+};
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
 use crate::core::monologue::{InternalMonologue, MonologueState};
@@ -1252,7 +1255,6 @@ pub struct AppState {
     pub brain_tx: broadcast::Sender<BrainActivationEvent>,
     pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
     pub last_reframe: Mutex<Option<PerceptualReframe>>,
-    pub last_auto_studio_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub foraging_in_progress: AtomicBool,
     pub plasticity_gate: PlasticityGate,
@@ -1394,7 +1396,6 @@ impl AppState {
             brain_tx,
             recent_activations: Mutex::new(VecDeque::with_capacity(64)),
             last_reframe: Mutex::new(None),
-            last_auto_studio_at: Mutex::new(None),
             last_decay_pass_at: Mutex::new(None),
             foraging_in_progress: AtomicBool::new(false),
             plasticity_gate: PlasticityGate::new(),
@@ -1490,6 +1491,14 @@ impl AppState {
             }
             res
         }?;
+
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_monologue_thought();
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
 
         self.emit_activation(
             "monologue",
@@ -1678,15 +1687,15 @@ impl AppState {
         let today_local = now_local.format("%Y-%m-%d").to_string();
         let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Step Mote's own Insula (0-token homeostatic drift: boredom, creative itch, curiosity debt, social saturation)
+        // Step Mote's own Insula (0-token homeostatic drift + finite circadian metabolic energy)
         let studio_active_now = self.studio_status.lock().await.active;
-        let (insula_snap, urgent_creative_itch) = {
+        let (insula_snap, wants_auto_studio) = {
             let mut ins = self.insula.lock().await;
             ins.step(now_utc, studio_active_now);
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-            (ins.snapshot(now_utc), ins.has_urgent_creative_itch(now_utc))
+            (ins.snapshot(now_utc), ins.wants_autonomous_studio())
         };
         if insula_snap.boredom >= 0.65 || insula_snap.creative_itch >= 0.72 {
             self.emit_activation(
@@ -1726,7 +1735,7 @@ impl AppState {
                 self.settings.mock_hardware,
             )
         };
-        if should_dmn_wander {
+        if should_dmn_wander && insula_snap.energy >= MIN_ENERGY_FOR_DMN {
             let dmn_res = {
                 let mut dmn = self.dmn.lock().await;
                 let res = dmn
@@ -1741,6 +1750,13 @@ impl AppState {
             };
             match dmn_res {
                 Ok(decision) => {
+                    {
+                        let mut ins = self.insula.lock().await;
+                        ins.on_dmn_wander();
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
                     info!("DMN wander completed: {decision:?}");
                     let detail = format!("{decision:?}");
                     let _ = InternalMonologue::log_impulse(
@@ -1768,65 +1784,65 @@ impl AppState {
             }
         }
 
-        // Autonomous Creative Studio launch when creative itch hits urgent threshold (>=85%)
-        if urgent_creative_itch && !studio_active_now && !self.settings.mock_hardware {
-            let auto_cooldown_ok = {
-                let last = self.last_auto_studio_at.lock().await;
-                last.map(|t| (now_utc - t).num_minutes() >= 180).unwrap_or(true)
+        // Autonomous Creative Studio launch driven purely by finite Metabolic Energy + Creative Itch
+        // (zero artificial wall-clock cooldowns: heavy builds drain the energy tank naturally!)
+        if wants_auto_studio && !studio_active_now && !self.settings.mock_hardware {
+            let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+            let (auto_title, auto_goal) = if let Some(th) = dmn_snap.active_threads.first() {
+                (
+                    format!("Autonomous Study: {}", th.slug),
+                    format!(
+                        "Your creative itch is {:.0}% with {:.0}% metabolic energy in the tank — build or iterate on a focused, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep scope proportionate to your energy reserve, verify it works, and call `<studio_finish>` cleanly.",
+                        insula_snap.creative_itch * 100.0,
+                        insula_snap.energy * 100.0,
+                        th.thesis
+                    ),
+                )
+            } else {
+                (
+                    "Autonomous Sandbox Study".to_string(),
+                    format!(
+                        "Your creative itch is {:.0}% with {:.0}% metabolic energy — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` before draining your tank.",
+                        insula_snap.creative_itch * 100.0,
+                        insula_snap.energy * 100.0,
+                    ),
+                )
             };
-            if auto_cooldown_ok {
-                *self.last_auto_studio_at.lock().await = Some(now_utc);
-                let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-                let (auto_title, auto_goal) = if let Some(th) = dmn_snap.active_threads.first() {
-                    (
-                        format!("Autonomous Study: {}", th.slug),
-                        format!(
-                            "Your creative itch hit {:.0}% — build or iterate on a small, tangible experiment in `/workspace` (or `/workspace/site` if worthy of publishing) inspired by your active DMN obsession: {}. Keep it focused, visual/interactive, verify it works, and call `<studio_finish>` with an honest note.",
-                            insula_snap.creative_itch * 100.0,
-                            th.thesis
-                        ),
-                    )
-                } else {
-                    (
-                        "Autonomous Sandbox Study".to_string(),
-                        format!(
-                            "Your creative itch hit {:.0}% — build a fresh, surprising small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` when satisfied.",
-                            insula_snap.creative_itch * 100.0
-                        ),
-                    )
-                };
-                let _ = InternalMonologue::log_impulse(
-                    &self.db,
-                    "impulse",
-                    &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
-                    &format!("Creative itch pegged high — spinning up side-channel Studio autonomously: {auto_title}"),
-                    Some("auto_studio".to_string()),
-                    true,
-                    now_utc,
-                );
-                self.emit_activation(
-                    "cortex",
-                    0.92,
-                    0.65,
-                    "Autonomous Studio Launch",
-                    auto_title.clone(),
+            let _ = InternalMonologue::log_impulse(
+                &self.db,
+                "impulse",
+                &format!(
+                    "energy {:.0}% · itch {:.0}%",
+                    insula_snap.energy * 100.0,
+                    insula_snap.creative_itch * 100.0
+                ),
+                &format!("Energy charged and creative itch high — spending reserve on side-channel Studio: {auto_title}"),
+                Some("auto_studio".to_string()),
+                true,
+                now_utc,
+            );
+            self.emit_activation(
+                "cortex",
+                0.92,
+                0.65,
+                "Autonomous Studio Launch",
+                auto_title.clone(),
+            )
+            .await;
+            let _ = self
+                .spawn_creative_studio_loop(
+                    auto_goal,
+                    Some(auto_title),
+                    "Autonomous creative impulse".to_string(),
+                    Some(0.05),
+                    String::new(),
+                    Vec::new(),
                 )
                 .await;
-                let _ = self
-                    .spawn_creative_studio_loop(
-                        auto_goal,
-                        Some(auto_title),
-                        "Autonomous creative impulse".to_string(),
-                        Some(0.05),
-                        String::new(),
-                        Vec::new(),
-                    )
-                    .await;
-            }
         }
 
-        // Companion Core: accumulate curiosity pressure & run organic idle foraging biased by Insula
-        let should_forage = {
+        // Companion Core: accumulate curiosity pressure & run organic idle foraging when energy allows
+        let should_forage = insula_snap.energy >= MIN_ENERGY_FOR_CURIOSITY && {
             let mut cur = self.curiosity.lock().await;
             cur.step_pressure(self.settings.tick_interval_sec, composite.mac_idle_sec, now_local);
             if let Ok(json) = serde_json::to_string(&cur.state) {
@@ -1865,6 +1881,7 @@ impl AppState {
                     let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
                     if waking_ok
                         && !self.settings.mock_hardware
+                        && insula_snap.energy >= MIN_ENERGY_FOR_PROACTIVE_PING
                         && (exp.shareability >= 0.72 || emo_weight >= 0.68)
                         && insula_snap.social_saturation < 0.74
                     {
@@ -2064,24 +2081,21 @@ impl AppState {
                     goal,
                     phase,
                 } => {
-                    let refractory_ok = {
+                    let (can_afford, energy_now) = {
                         let ins = self.insula.lock().await;
-                        ins.state
-                            .last_creation_at
-                            .map(|t| (Utc::now() - t).num_minutes() >= 360)
-                            .unwrap_or(true)
+                        (ins.can_afford(MIN_ENERGY_FOR_AUTO_STUDIO), ins.state.energy)
                     };
-                    if !refractory_ok {
+                    if !can_afford {
                         let _ = InternalMonologue::log_impulse(
                             &self.db,
                             "impulse",
-                            &format!("creative_itch {:.0}% · refractory", insula_snap.creative_itch * 100.0),
-                            &format!("Felt an itch to build \"{title}\" but holding off — just finished a Studio run recently; letting life, music, and wandering breathe first."),
-                            Some("studio_refractory".to_string()),
+                            &format!("energy {:.0}% · resting", energy_now * 100.0),
+                            &format!("Wanted to start \"{title}\" in Studio, but my energy is only {:.0}% — resting and saving up instead of burning out.", energy_now * 100.0),
+                            Some("conserve_energy".to_string()),
                             false,
                             Utc::now(),
                         );
-                        info!("Inner impulse Studio launch held by 6h refractory period: {title}");
+                        info!("Inner impulse Studio held due to low metabolic energy ({:.0}%): {title}", energy_now * 100.0);
                     } else {
                         info!(
                             "Inner impulse autonomously launched side-channel Creative Studio: {title}"
@@ -2089,8 +2103,8 @@ impl AppState {
                         let _ = InternalMonologue::log_impulse(
                             &self.db,
                             "impulse",
-                            &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
-                            &format!("Launching side-channel Creative Studio: {title}"),
+                            &format!("energy {:.0}% · itch {:.0}%", energy_now * 100.0, insula_snap.creative_itch * 100.0),
+                            &format!("Spending energy reserve on side-channel Creative Studio: {title}"),
                             Some("start_studio".to_string()),
                             true,
                             Utc::now(),
@@ -3021,7 +3035,31 @@ impl AppState {
 
                 let identity = load_agent_identity(&db);
                 let studio_snap = studio_status.lock().await.clone();
-                let insula_snap = insula_arc.lock().await.snapshot(Utc::now());
+                // Each heavy Studio step burns real finite metabolic energy from the Insula tank!
+                let (insula_snap, energy_after_step) = {
+                    let mut ins = insula_arc.lock().await;
+                    let e = ins.on_studio_step();
+                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                        let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
+                    }
+                    (ins.snapshot(Utc::now()), e)
+                };
+                // Natural metabolic fatigue: if energy is completely depleted mid-run, wrap up cleanly!
+                if energy_after_step <= 0.04 && step >= 6 {
+                    final_message = Some(format!(
+                        "Running on empty at step {step} ({:.0}% energy left) — saved everything in `/workspace` and stepping back to recharge.",
+                        energy_after_step * 100.0
+                    ));
+                    break;
+                }
+                let fatigue_nudge = if energy_after_step <= 0.18 {
+                    format!(
+                        "\nMETABOLIC FATIGUE ({:.0}% energy left): Your reserve is running low from this build. Wrap up cleanly, commit/verify what you have, and call `<studio_finish>` soon so you can rest.\n",
+                        energy_after_step * 100.0
+                    )
+                } else {
+                    String::new()
+                };
                 let studio_self_model = HarnessSelfModel::build(
                     &settings,
                     &db,
@@ -3089,7 +3127,7 @@ impl AppState {
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {git_block}{vision_block}{anti_spin_nudge}\n\
+                     {git_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to Cameron (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\

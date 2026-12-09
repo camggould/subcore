@@ -269,10 +269,18 @@ async fn api_dream(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<crate::cortex::sleep_cycle::SleepCycleSummary>, (StatusCode, String)> {
     let cur = state.current_state.lock().await.clone();
-    run_sleep_cycle(&state.settings, &state.db, &cur)
+    let res = run_sleep_cycle(&state.settings, &state.db, &cur)
         .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    // Sleep consolidation genuinely restores Mote's finite metabolic energy!
+    {
+        let mut ins = state.insula.lock().await;
+        ins.restore_energy(0.35);
+        if let Ok(json) = serde_json::to_string(&ins.state) {
+            let _ = state.db.set_kv("insula_state_v1", &json);
+        }
+    }
+    Ok(Json(res))
 }
 
 async fn api_note(

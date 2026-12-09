@@ -184,7 +184,13 @@ struct VibeView: View {
                     .foregroundStyle(SubcoreTheme.secondary)
             }
 
+            let energyPct = Int(((ins?.energy ?? 0.78) * 100).rounded())
             VStack(spacing: 8) {
+                driveMeterRow(
+                    label: "Metabolic Energy (\(ins?.energyState ?? "charged"))",
+                    pct: energyPct,
+                    color: energyPct <= 25 ? Color(hex: 0xFB7185) : Color(hex: 0x10B981)
+                )
                 driveMeterRow(
                     label: "Boredom",
                     pct: boredomPct,
