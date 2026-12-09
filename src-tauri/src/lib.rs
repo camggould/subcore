@@ -1455,6 +1455,7 @@ pub struct AppState {
     pub vision: Mutex<AmbientVision>,
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
+    pub bluesky_signal_in_flight: AtomicBool,
 }
 
 impl AppState {
@@ -1603,6 +1604,7 @@ impl AppState {
             vision: Mutex::new(vision),
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
+            bluesky_signal_in_flight: AtomicBool::new(false),
         })
     }
 
@@ -3013,6 +3015,19 @@ impl AppState {
         if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
             return Ok((0, 0, 0));
         }
+        if self
+            .bluesky_signal_in_flight
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok((0, 0, 0));
+        }
+        let res = self.poll_bluesky_sensory_signals_inner().await;
+        self.bluesky_signal_in_flight.store(false, Ordering::SeqCst);
+        res
+    }
+
+    async fn poll_bluesky_sensory_signals_inner(&self) -> Result<(u64, u64, u64), String> {
         let now_utc = Utc::now();
         let now_local = Local::now();
         let locked = self.plasticity_gate.is_locked();
@@ -3317,8 +3332,22 @@ impl AppState {
             *self.current_lc.lock().await = lc.snapshot(None);
         }
 
+        // Re-load fresh state from SQLite before persisting counters/seen URIs so we NEVER
+        // clobber `recent_posts` / `replies_total` / `likes_given_total` written mid-loop!
+        let mut latest_st = BlueskyClient::load_state(&self.db);
+        latest_st.last_poll_at = Some(now_utc);
+        for u in st.seen_notif_uris {
+            if !latest_st.seen_notif_uris.iter().any(|x| x == &u) {
+                latest_st.seen_notif_uris.push_back(u);
+            }
+        }
+        while latest_st.seen_notif_uris.len() > 200 {
+            latest_st.seen_notif_uris.pop_front();
+        }
+        latest_st.engagement_received_total += new_engagement;
+        latest_st.hijack_attempts_blocked += hijacks_blocked;
+
         if new_engagement > 0 {
-            st.engagement_received_total += new_engagement;
             let mut ins = self.insula.lock().await;
             ins.train_muscle("public_social", 0.03 * (new_engagement.min(4) as f64), now_utc);
             ins.on_comfort_ritual((0.25 * (new_engagement.min(3) as f64)).min(0.65), now_utc);
@@ -3332,7 +3361,7 @@ impl AppState {
             }
         }
 
-        BlueskyClient::save_state(&self.db, &st);
+        BlueskyClient::save_state(&self.db, &latest_st);
         Ok((new_engagement, replies_sent, hijacks_blocked))
     }
 
