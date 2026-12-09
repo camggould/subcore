@@ -59,6 +59,9 @@ fn temp_test_settings(name: &str, ios_token: Option<&str>) -> (Settings, PathBuf
         creative_effort: "high".to_string(),
         creative_timeout_sec: 180,
         creative_max_steps: 20,
+        small_llm_url: None,
+        small_llm_model: "qwen2.5:3b".to_string(),
+        small_llm_api_key: None,
     };
     (settings, dir)
 }

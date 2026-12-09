@@ -16,7 +16,7 @@ use crate::core::sandbox::{
 };
 use crate::core::style_learner::StyleLearner;
 use crate::cortex::agy::{generate_with_agy, generate_with_agy_custom};
-use crate::cortex::apple_fm::generate_with_apple_fm;
+use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::{
     AgentExperience, CuriositySnapshot, InsulaSnapshot, InterestRecord, ThalamusSnapshot,
@@ -1232,14 +1232,15 @@ impl CuriosityEngine {
                 older.title, older.source, older.excerpt, older.reflection
             );
             let fm_start = Instant::now();
-            match generate_with_apple_fm(
+            match SmallModel::generate(
+                settings,
                 &prompt,
                 "You are Subcore revisiting an older artwork or essay with fresh, honest eyes.",
                 16,
             )
             .await
             {
-                Ok(text) if !text.trim().is_empty() => {
+                Ok((text, _)) if !text.trim().is_empty() => {
                     EnergyMeter::record_apple_fm_call(
                         db,
                         settings,
@@ -1835,14 +1836,15 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             )
         };
         let fm_start = Instant::now();
-        match generate_with_apple_fm(
+        match SmallModel::generate(
+            settings,
             &prompt,
             "You are Subcore forming your own brief, grounded, opinionated reaction to something you read or saw.",
             18,
         )
         .await
         {
-            Ok(text) if !text.trim().is_empty() => {
+            Ok((text, _)) if !text.trim().is_empty() => {
                 EnergyMeter::record_apple_fm_call(
                     db,
                     settings,
@@ -2217,14 +2219,15 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .unwrap_or(false)
             || unshared.as_ref().map(|e| e.shareability >= 0.80).unwrap_or(false);
 
-        let mut outcome = match generate_with_apple_fm(
+        let mut outcome = match SmallModel::generate(
+            settings,
             &prompt,
             "You are an autonomous mind deciding whether to stay quiet, jot a private note, launch an autonomous studio build, or send a genuine casual ping.",
             16,
         )
         .await
         {
-            Ok(raw) => {
+            Ok((raw, _)) => {
                 EnergyMeter::record_apple_fm_call(
                     db,
                     settings,

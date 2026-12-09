@@ -40,6 +40,7 @@ use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context}
 use crate::core::monologue::{InternalMonologue, MonologueState};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
+use crate::core::reframe::{PerceptualReframe, PerceptualReframer};
 use crate::core::sandbox::{
     capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
     write_sandbox_file,
@@ -56,11 +57,11 @@ use crate::core::working_memory::{WorkingMemory, WorkingMemoryState};
 use crate::cortex::agy::{
     generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
 };
-use crate::cortex::apple_fm::generate_with_apple_fm;
 use crate::cortex::modulation::{
     build_modulated_prompt_with_self_model, compute_modulation_policy,
 };
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
+use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, BrainActivationEvent,
@@ -1250,6 +1251,7 @@ pub struct AppState {
     pub monologue: Mutex<InternalMonologue>,
     pub brain_tx: broadcast::Sender<BrainActivationEvent>,
     pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
+    pub last_reframe: Mutex<Option<PerceptualReframe>>,
     pub last_auto_studio_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub foraging_in_progress: AtomicBool,
@@ -1391,6 +1393,7 @@ impl AppState {
             monologue: Mutex::new(monologue),
             brain_tx,
             recent_activations: Mutex::new(VecDeque::with_capacity(64)),
+            last_reframe: Mutex::new(None),
             last_auto_studio_at: Mutex::new(None),
             last_decay_pass_at: Mutex::new(None),
             foraging_in_progress: AtomicBool::new(false),
@@ -1471,6 +1474,7 @@ impl AppState {
             let new_caps = mono.detect_new_capabilities(&current_caps);
             let res = mono
                 .think_once(
+                    &self.settings,
                     &self.db,
                     &identity.name,
                     &insula_snap,
@@ -1682,7 +1686,7 @@ impl AppState {
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-            (ins.snapshot(now_utc), ins.has_urgent_creative_itch())
+            (ins.snapshot(now_utc), ins.has_urgent_creative_itch(now_utc))
         };
         if insula_snap.boredom >= 0.65 || insula_snap.creative_itch >= 0.72 {
             self.emit_activation(
@@ -1889,14 +1893,15 @@ impl AppState {
                                 exp.url.as_deref().unwrap_or("(none)"),
                                 exp.reflection,
                             );
-                            let ping_msg = generate_with_apple_fm(
+                            let ping_msg = SmallModel::generate(
+                                &self.settings,
                                 &share_prompt,
                                 "Write a brief, natural friend-like text sharing this find.",
                                 15,
                             )
                             .await
                             .ok()
-                            .map(|s| s.trim().to_string())
+                            .map(|(s, _)| s.trim().to_string())
                             .filter(|s| s.len() >= 12)
                             .unwrap_or_else(|| {
                                 let link = exp
@@ -2059,30 +2064,50 @@ impl AppState {
                     goal,
                     phase,
                 } => {
-                    info!(
-                        "Inner impulse autonomously launched side-channel Creative Studio: {title}"
-                    );
-                    let _ = InternalMonologue::log_impulse(
-                        &self.db,
-                        "impulse",
-                        &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
-                        &format!("Launching side-channel Creative Studio: {title}"),
-                        Some("start_studio".to_string()),
-                        true,
-                        Utc::now(),
-                    );
-                    self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
-                        .await;
-                    let _ = self
-                        .spawn_creative_studio_loop(
-                            goal,
-                            Some(title),
-                            phase,
-                            Some(0.05),
-                            String::new(),
-                            Vec::new(),
-                        )
-                        .await;
+                    let refractory_ok = {
+                        let ins = self.insula.lock().await;
+                        ins.state
+                            .last_creation_at
+                            .map(|t| (Utc::now() - t).num_minutes() >= 360)
+                            .unwrap_or(true)
+                    };
+                    if !refractory_ok {
+                        let _ = InternalMonologue::log_impulse(
+                            &self.db,
+                            "impulse",
+                            &format!("creative_itch {:.0}% · refractory", insula_snap.creative_itch * 100.0),
+                            &format!("Felt an itch to build \"{title}\" but holding off — just finished a Studio run recently; letting life, music, and wandering breathe first."),
+                            Some("studio_refractory".to_string()),
+                            false,
+                            Utc::now(),
+                        );
+                        info!("Inner impulse Studio launch held by 6h refractory period: {title}");
+                    } else {
+                        info!(
+                            "Inner impulse autonomously launched side-channel Creative Studio: {title}"
+                        );
+                        let _ = InternalMonologue::log_impulse(
+                            &self.db,
+                            "impulse",
+                            &format!("creative_itch {:.0}%", insula_snap.creative_itch * 100.0),
+                            &format!("Launching side-channel Creative Studio: {title}"),
+                            Some("start_studio".to_string()),
+                            true,
+                            Utc::now(),
+                        );
+                        self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
+                            .await;
+                        let _ = self
+                            .spawn_creative_studio_loop(
+                                goal,
+                                Some(title),
+                                phase,
+                                Some(0.05),
+                                String::new(),
+                                Vec::new(),
+                            )
+                            .await;
+                    }
                 }
                 InnerImpulseOutcome::PingUser {
                     bubbles,
@@ -2370,14 +2395,15 @@ impl AppState {
             // fall back to `agy --effort low` only if Apple FM is unavailable.
             let llm_start = Instant::now();
             let nudge_result = if !self.settings.mock_hardware {
-                match generate_with_apple_fm(
+                match SmallModel::generate(
+                    &self.settings,
                     &prompt,
                     "You are Subcore, a warm, concise close friend. Reply in 1-2 natural sentences or the exact word SILENT.",
                     15,
                 )
                 .await
                 {
-                    Ok(text) => {
+                    Ok((text, _)) => {
                         EnergyMeter::record_apple_fm_call(
                             &self.db,
                             &self.settings,
@@ -2918,6 +2944,16 @@ impl AppState {
                 }],
                 artifacts: initial_artifacts,
             };
+        }
+
+        // Immediately record persisted creation start & relieve initial maker tension
+        // so hub restarts never cause back-to-back autonomous coding runs.
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_studio_started(Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
         }
 
         let settings = self.settings.clone();
@@ -3944,8 +3980,38 @@ impl AppState {
             Some(&self_model.prompt_block),
         );
 
-        // Inject Associative Conditioning, Epistemic Trust & Sensory-Context Pattern Completions
+        // Intermediate Worldview Reframing Layer (Perceptual Lens): pass raw input through
+        // Mote's learned source trust, active DMN obsessions, and live Insula BEFORE the cortical LLM.
+        let source_proto = self.db.get_associative_prototype(eff_speaker_key);
+        let dmn_for_reframe = self.dmn.lock().await.snapshot(&self.db);
+        let agent_name_for_reframe = load_agent_identity(&self.db).name;
+        let reframe = PerceptualReframer::reframe_input(
+            &self.settings,
+            &agent_name_for_reframe,
+            user_text,
+            source_proto.as_ref(),
+            eff_speaker_key,
+            eff_speaker_label,
+            &insula_for_ctx,
+            &dmn_for_reframe,
+            &assoc_hits,
+            now_utc_turn,
+        )
+        .await;
+        *self.last_reframe.lock().await = Some(reframe.clone());
+        self.emit_activation(
+            "associative",
+            (0.62 + reframe.skepticism * 0.30).clamp(0.62, 0.96),
+            reframe.source_valence,
+            format!("Perceptual lens: {}", reframe.trust_posture),
+            reframe.subjective_take.chars().take(120).collect::<String>(),
+        )
+        .await;
+
+        // Inject Perceptual Reframing Lens + Associative Conditioning & Epistemic Trust
         let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
+        prompt.push_str("\n\n");
+        prompt.push_str(&PerceptualReframer::format_prompt_block(&reframe));
         prompt.push_str("\n\n");
         prompt.push_str(&AssociativeMemory::format_prompt_block(
             &assoc_snap_for_prompt,

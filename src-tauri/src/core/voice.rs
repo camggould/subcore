@@ -189,12 +189,23 @@ pub async fn synthesize_local_speech_m4a(
         let wav_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.wav"));
         let m4a_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.m4a"));
         if tokio::fs::write(&wav_path, &wav_bytes).await.is_ok() {
-            let conv = Command::new("/usr/bin/afconvert")
-                .args(["-f", "m4af", "-d", "aac"])
-                .arg(&wav_path)
-                .arg(&m4a_path)
-                .output()
-                .await;
+            // Prefer macOS native afconvert; fall back to cross-platform ffmpeg on Linux containers
+            let conv = if std::path::Path::new("/usr/bin/afconvert").is_file() {
+                Command::new("/usr/bin/afconvert")
+                    .args(["-f", "m4af", "-d", "aac"])
+                    .arg(&wav_path)
+                    .arg(&m4a_path)
+                    .output()
+                    .await
+            } else {
+                Command::new("ffmpeg")
+                    .args(["-y", "-loglevel", "error", "-i"])
+                    .arg(&wav_path)
+                    .args(["-c:a", "aac", "-b:a", "96k"])
+                    .arg(&m4a_path)
+                    .output()
+                    .await
+            };
             let _ = tokio::fs::remove_file(&wav_path).await;
             if matches!(conv, Ok(ref o) if o.status.success()) {
                 if let Ok(m4a_bytes) = tokio::fs::read(&m4a_path).await {

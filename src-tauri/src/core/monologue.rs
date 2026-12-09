@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::config::Settings;
+use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::{
     DmnSnapshot, InsulaSnapshot, MonologueEntry, MonologueSnapshot, WorkingMemorySnapshot,
@@ -146,6 +148,7 @@ impl InternalMonologue {
     /// interoceptive reflection if the chip is unavailable, costing 0 cloud tokens either way).
     pub async fn think_once(
         &mut self,
+        settings: &Settings,
         db: &EpisodicDb,
         agent_name: &str,
         insula: &InsulaSnapshot,
@@ -177,14 +180,15 @@ impl InternalMonologue {
             "thought"
         };
 
-        let raw_thought = match crate::cortex::apple_fm::generate_with_apple_fm(
+        let raw_thought = match SmallModel::generate(
+            settings,
             &prompt,
             "You are thinking privately inside your own Internal Monologue. Output 1-3 short, raw, natural first-person sentences only.",
             20,
         )
         .await
         {
-            Ok(txt) if !txt.trim().is_empty() => txt.trim().to_string(),
+            Ok((txt, _backend)) if !txt.trim().is_empty() => txt.trim().to_string(),
             _ => {
                 // Zero-token fallback reflection from pure subcortical state
                 if !new_capabilities.is_empty() {

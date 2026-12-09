@@ -28,6 +28,7 @@ use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::core::associative::AssociativeMemory;
 use crate::core::monologue::InternalMonologue;
+use crate::core::reframe::PerceptualReframe;
 use crate::core::sandbox::{
     ensure_dir, exec_in_sandbox, get_sandbox_status, list_sandbox_artifacts, run_sandbox_script,
     SandboxArtifact, SandboxRunResult, SandboxStatus,
@@ -903,6 +904,12 @@ async fn api_associative(State(state): State<Arc<AppState>>) -> Json<Associative
     Json(AssociativeMemory::snapshot(&state.db))
 }
 
+async fn api_reframe_last(
+    State(state): State<Arc<AppState>>,
+) -> Json<Option<PerceptualReframe>> {
+    Json(state.last_reframe.lock().await.clone())
+}
+
 async fn api_voice_turn(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VoiceTurnRequest>,
@@ -972,6 +979,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/monologue/think", post(api_monologue_think))
         .route("/api/working-memory", get(api_working_memory))
         .route("/api/associative", get(api_associative))
+        .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/voice/turn", post(api_voice_turn))
         .route("/api/voice/speaker/rename", post(api_voice_speaker_rename))
         .route("/api/actuators", get(api_list_actuators))

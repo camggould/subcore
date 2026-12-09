@@ -48,6 +48,11 @@ pub struct Settings {
     pub creative_effort: String,
     pub creative_timeout_sec: u64,
     pub creative_max_steps: usize,
+    // Pluggable Local Small Reflex Model (Linux/Docker Ollama or llama.cpp OpenAI-compatible
+    // endpoint; defaults to macOS Apple ~3B FoundationModel when unset)
+    pub small_llm_url: Option<String>,
+    pub small_llm_model: String,
+    pub small_llm_api_key: Option<String>,
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -178,6 +183,10 @@ impl Settings {
             .and_then(|v| v.parse::<usize>().ok())
             .map(|v| v.clamp(1, 100))
             .unwrap_or(40);
+        let small_llm_url = non_empty_env("SMALL_LLM_URL");
+        let small_llm_model =
+            non_empty_env("SMALL_LLM_MODEL").unwrap_or_else(|| "qwen2.5:3b".to_string());
+        let small_llm_api_key = non_empty_env("SMALL_LLM_API_KEY");
 
         Self {
             mock_hardware,
@@ -220,6 +229,9 @@ impl Settings {
             creative_effort,
             creative_timeout_sec,
             creative_max_steps,
+            small_llm_url,
+            small_llm_model,
+            small_llm_api_key,
         }
     }
 }

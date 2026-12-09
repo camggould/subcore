@@ -101,8 +101,8 @@ impl Insula {
             let boredom_rate = 0.095 * stale_mult * agitation_mult;
             self.state.boredom = Self::clamp01(self.state.boredom + dt_hours * boredom_rate);
 
-            // Creative itch accumulates steadily when nothing has been made
-            let itch_rate = if hours_since_creation >= 6.0 { 0.085 } else { 0.055 };
+            // Creative itch accumulates gently over half a day rather than pegging every 30m
+            let itch_rate = if hours_since_creation >= 8.0 { 0.045 } else { 0.024 };
             self.state.creative_itch =
                 Self::clamp01(self.state.creative_itch + dt_hours * itch_rate);
 
@@ -132,7 +132,7 @@ impl Insula {
         if substantive {
             self.state.last_novel_event_at = Some(now_utc);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.15);
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.06);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.02);
             self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.045);
         } else {
             self.state.boredom = Self::clamp01(self.state.boredom - 0.03);
@@ -154,7 +154,23 @@ impl Insula {
             0.18 + 0.03 * h
         };
         self.state.boredom = Self::clamp01(self.state.boredom - boredom_drop);
-        self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.14);
+        // Only nudge creative itch gently from reading (respect post-creation satiation)
+        let recent_creation = self
+            .state
+            .last_creation_at
+            .map(|t| (now_utc - t).num_hours() < 4)
+            .unwrap_or(false);
+        let itch_gain = if recent_creation { 0.02 } else { 0.05 };
+        self.state.creative_itch = Self::clamp01(self.state.creative_itch + itch_gain);
+    }
+
+    /// Launching a Studio session immediately marks creation start (persisted refractory anchor)
+    /// and vents initial maker tension so restarts never trigger back-to-back coding loops.
+    pub fn on_studio_started(&mut self, now_utc: DateTime<Utc>) {
+        self.state.last_creation_at = Some(now_utc);
+        self.state.last_novel_event_at = Some(now_utc);
+        self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.28);
+        self.state.boredom = Self::clamp01(self.state.boredom - 0.18);
     }
 
     /// Writing sandbox code/files provides partial maker relief.
@@ -166,17 +182,18 @@ impl Insula {
     }
 
     /// Shipping or completing a Creative Studio build deeply satisfies creative itch & boredom,
-    /// while naturally leaving a slight hunger for fresh external inspiration.
+    /// leaving a genuine post-creation refractory period so Mote explores, listens to music,
+    /// and chats instead of turning into a one-dimensional coding loop.
     pub fn on_studio_finished(&mut self, wrote_files: bool, now_utc: DateTime<Utc>) {
         self.state.last_creation_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
         if wrote_files {
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.54);
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.44);
-            self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + 0.09);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.78);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.45);
+            self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + 0.16);
         } else {
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.14);
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.10);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.25);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.12);
         }
     }
 
@@ -221,9 +238,16 @@ impl Insula {
         (self.state.creative_itch * 0.68 + self.state.boredom * 0.32).clamp(0.0, 1.0)
     }
 
-    /// True when creative tension is pegged high enough that Mote should convert reading into making.
-    pub fn has_urgent_creative_itch(&self) -> bool {
-        self.state.creative_itch >= 0.85
+    /// True when creative tension is pegged high AND enough real time (>= 6 hours) has passed
+    /// since the last Studio session so Mote stays multi-dimensional (art, music, chat, reflection)
+    /// rather than firing back-to-back coding runs.
+    pub fn has_urgent_creative_itch(&self, now_utc: DateTime<Utc>) -> bool {
+        let hours_since_creation = self
+            .state
+            .last_creation_at
+            .map(|t| ((now_utc - t).num_seconds().max(0) as f64) / 3600.0)
+            .unwrap_or(12.0);
+        self.state.creative_itch >= 0.85 && hours_since_creation >= 6.0
     }
 
     pub fn snapshot(&self, now_utc: DateTime<Utc>) -> InsulaSnapshot {
@@ -378,6 +402,13 @@ mod tests {
         ins.state.creative_itch = 0.30;
         ins.on_curiosity_dive(3, now);
         assert!(ins.state.curiosity_debt < 0.40);
-        assert!(ins.state.creative_itch > 0.40);
+        assert!(ins.state.creative_itch > 0.33 && ins.state.creative_itch < 0.42);
+
+        // Persisted 6h refractory guard prevents back-to-back coding runs
+        ins.state.creative_itch = 0.96;
+        ins.on_studio_started(now);
+        ins.state.creative_itch = 0.92;
+        assert!(!ins.has_urgent_creative_itch(now + ChronoDuration::hours(2)));
+        assert!(ins.has_urgent_creative_itch(now + ChronoDuration::hours(7)));
     }
 }

@@ -10,7 +10,7 @@ use crate::core::curiosity::CuriosityEngine;
 use crate::core::energy::EnergyMeter;
 use crate::core::insula::Insula;
 use crate::cortex::agy::generate_with_agy;
-use crate::cortex::apple_fm::generate_with_apple_fm;
+use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::{DmnSnapshot, DmnThread, InsulaSnapshot};
 
@@ -232,14 +232,15 @@ impl DefaultModeNetwork {
 
             // Prefer Apple's on-device 3B FoundationModel (0 cloud tokens); fallback to `agy --effort low`
             let fm_start = Instant::now();
-            let raw = match generate_with_apple_fm(
+            let raw = match SmallModel::generate(
+                settings,
                 &prompt,
                 "You are an autonomous mind's Default Mode Network quietly stitching distant memories into evolving stances and occasional genuine mind-changes. Output exactly one formatted line.",
                 18,
             )
             .await
             {
-                Ok(text) if !text.trim().is_empty() => {
+                Ok((text, _backend)) if !text.trim().is_empty() => {
                     EnergyMeter::record_apple_fm_call(
                         db,
                         settings,

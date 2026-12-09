@@ -45,10 +45,12 @@ Instead of routing every perception, memory lookup, and habit decision through a
    - **Locus Coeruleus, Basal Ganglia, PredictiveCore, VibeLearner, StyleLearner & SocialRhythm** — LIF arousal gating, Go/No-Go contextual bandit learning, 24h circadian baselines with Plasticity Lock, online LVQ 5-Vibe classification, cadence mirroring + **0-token Conversational Closure Gate** (lets you have the last word without waking the LLM), and learned circadian chat habits.
    - **Energy Metering Ledger (`core/energy.rs`)** — Continuously tracks local subcortical vs. cortical Joules, average milliwatts relative to the 20W human brain, offload ratio, and wake-ups saved.
 
-2. **Layer 2 — On-Device Reflex Chip (Apple ~3B FoundationModel, 0 Cloud Tokens)**
+2. **Layer 2 — Pluggable On-Device / Local Reflex Model (`cortex/small_model.rs`, 0 Cloud Tokens)**
+   - Runs natively on **Apple's on-device ~3B FoundationModel** on macOS, OR swaps seamlessly to any local **OpenAI-compatible server** (Ollama, `llama.cpp`, vLLM running e.g. Qwen3-4B / Gemma 3 4B) on headless **Linux / Docker** by setting `SMALL_LLM_URL` + `SMALL_LLM_MODEL`.
+   - **Perceptual Worldview Reframing Layer (`core/reframe.rs`)** — Sits *between* incoming text/voice/web stimuli and the cortical LLM, producing a fast subjective gut read conditioned on learned Rescorla-Wagner source `(trust, valence, familiarity)`, active DMN obsessions, live Insula drives, and sensory recall hits before the cortical core speaks.
    - **Private Internal Monologue (`core/monologue.rs`)** — A dedicated, zero-social-pressure thinking space where the agent can think aloud, chew on drives and impulses, and notice newly wired organs in its own harness without draining `social_saturation`. Users get a read-only peek into its thoughts and held/acted impulses.
    - **Default Mode Network (`core/dmn.rs`)** — Rotates through distant episodic memories and experiences during idle periods to stitch together evolving long-arc obsessions and genuine mind-changes over time.
-   - **Quiet-Default Inner Impulses (`core/curiosity.rs`)** — Decouples waking up from messaging. Stays quiet by default while still allowing excitement-triggered outreach, urgent creative studio launches, and private notebook reflections.
+   - **Quiet-Default Inner Impulses (`core/curiosity.rs`)** — Decouples waking up from messaging, with a persisted 6-hour post-creation refractory period so autonomous builds stay balanced with music, art, conversation, and quiet wandering.
 
 3. **Layer 3 — Cortical Core (`agy`) & Live Actuators**
    - **Proprioceptive Harness Self-Model (`core/self_model.rs`)** — Dynamically compiled from live runtime state on every cortical turn (and exposed at `GET /api/self-model`) so the core model always knows its exact identity, organs, senses, sandbox, playlist, and boundaries.
@@ -155,6 +157,7 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/brain/activations` | Recent neural activation ring buffer |
 | `GET /api/monologue` / `POST /api/monologue/think` | Read-only peek into the Private Internal Monologue & impulses, or trigger an on-demand low-power Apple 3B thought |
 | `GET /api/working-memory` / `GET /api/associative` | Inspect active Prefrontal Working Memory scratchpad, Sensory Engrams, Voiceprint speakers & Epistemic Trust |
+| `GET /api/reframe/last` | Inspect the most recent Perceptual Worldview Reframing appraisal |
 | `GET /api/self-model` | Inspect the agent's live proprioceptive `HarnessSelfModel` |
 | `GET /api/insula` / `GET /api/dmn` / `POST /api/dmn/wander` | Inspect homeostatic drives and evolving DMN obsessions |
 | `GET /api/curiosity` / `POST /api/curiosity/forage` | Inspect Interest Graph & trigger open-ended art/music/sandbox exploration |
