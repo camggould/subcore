@@ -415,17 +415,17 @@ impl StyleLearner {
         };
 
         if !plasticity_locked {
-            // 1. Update global cadence & lexical fingerprint EMAs
+            // 1. Update global cadence & lexical fingerprint EMAs (high perpetual plasticity so voice stays malleable)
             self.state.user_avg_words =
-                (self.state.user_avg_words * 0.82 + word_count * 0.18).clamp(5.0, 90.0);
+                (self.state.user_avg_words * 0.78 + word_count * 0.22).clamp(5.0, 90.0);
             self.state.casual_register =
-                (self.state.casual_register * 0.85 + casual * 0.15).clamp(0.10, 1.0);
+                (self.state.casual_register * 0.78 + casual * 0.22).clamp(0.10, 1.0);
             self.state.lowercase_ratio =
-                (self.state.lowercase_ratio * 0.85 + starts_lower * 0.15).clamp(0.0, 1.0);
+                (self.state.lowercase_ratio * 0.78 + starts_lower * 0.22).clamp(0.0, 1.0);
             self.state.punctuation_loose_ratio =
-                (self.state.punctuation_loose_ratio * 0.85 + loose_punct * 0.15).clamp(0.0, 1.0);
+                (self.state.punctuation_loose_ratio * 0.78 + loose_punct * 0.22).clamp(0.0, 1.0);
             self.state.humor_slang_ratio =
-                (self.state.humor_slang_ratio * 0.85 + humor_slang * 0.15).clamp(0.0, 1.0);
+                (self.state.humor_slang_ratio * 0.78 + humor_slang * 0.22).clamp(0.0, 1.0);
             self.state.turns_observed += 1;
 
             // Keep rolling sample of representative user messages (4..36 words, non-command)
@@ -457,9 +457,9 @@ impl StyleLearner {
                     samples: 0,
                 });
 
-            // Reply budget tracks ~1.5x the user's own message length (clamped 16..75 words)
+            // Reply budget tracks ~1.5x the user's own message length (clamped 16..75 words, perpetual plasticity)
             let mirrored_target = (word_count * 1.55).clamp(16.0, 75.0);
-            entry.target_words = (entry.target_words * 0.85 + mirrored_target * 0.15).clamp(14.0, 80.0);
+            entry.target_words = (entry.target_words * 0.78 + mirrored_target * 0.22).clamp(14.0, 80.0);
             if brushoff {
                 // User gave a curt brush-off -> trim verbosity and drop trailing questions
                 entry.target_words = (entry.target_words - 4.0).max(14.0);

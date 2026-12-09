@@ -30,6 +30,7 @@ use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
+use crate::core::broca::Broca;
 use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::dmn::{DefaultModeNetwork, DmnState};
@@ -3863,7 +3864,12 @@ impl AppState {
 
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
         let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
-        let voice_anchors = self.db.get_top_voice_anchors(2).unwrap_or_default();
+        let voice_anchors = self
+            .db
+            .get_decayed_voice_anchors(3, style_policy.turn_register == "deep_work")
+            .unwrap_or_default();
+        let recent_assistant_msgs = self.db.get_recent_assistant_messages(15);
+        let overused_tics = Broca::detect_overused_tics(&recent_assistant_msgs);
         let relevant_experience = self
             .db
             .find_relevant_unshared_experience(user_text)
@@ -4046,10 +4052,16 @@ impl AppState {
         )
         .await;
 
-        // Inject Perceptual Reframing Lens + Associative Conditioning & Epistemic Trust
+        // Inject Perceptual Reframing Lens + Broca's Area Living Voice Plasticity + Associative Trust
         let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
         prompt.push_str("\n\n");
         prompt.push_str(&PerceptualReframer::format_prompt_block(&reframe));
+        prompt.push_str("\n\n");
+        prompt.push_str(&Broca::format_malleable_style_block(
+            &recent_assistant_msgs,
+            &insula_for_ctx,
+            &dmn_for_reframe,
+        ));
         prompt.push_str("\n\n");
         prompt.push_str(&AssociativeMemory::format_prompt_block(
             &assoc_snap_for_prompt,
@@ -4319,8 +4331,38 @@ impl AppState {
             false,
         )
         .await;
-        let reply_text =
+        let reply_after_totem =
             extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
+
+        // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
+        // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).
+        let broca_res = Broca::apply_voice_pass_if_needed(
+            &self.settings,
+            &agent_name_for_reframe,
+            &reply_after_totem,
+            user_text,
+            eff,
+            &style_policy,
+            &insula_for_ctx,
+            &voice_anchors,
+            &overused_tics,
+        )
+        .await;
+        if broca_res.rewritten {
+            info!(
+                "Broca's Area voice pass stripped corporate drift (score={:.2}, triggers={:?})",
+                broca_res.drift_score, broca_res.triggers
+            );
+            self.emit_activation(
+                "cortex",
+                0.78,
+                0.35,
+                "Broca voice pass",
+                format!("Stripped corporate drift ({})", broca_res.triggers.join(", ")),
+            )
+            .await;
+        }
+        let reply_text = broca_res.text;
 
         // Forward any mid-flight steering notes to the running side-channel Studio Worker
         if !parsed_studio.steer_notes.is_empty() {

@@ -230,7 +230,7 @@ pub fn build_modulated_prompt_with_self_model(
 
     let register_guidance = match style.turn_register.as_str() {
         "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back—short, natural, zero formality, match their lowercase/punctuation looseness if casual. You may split into 1-3 short back-to-back text bubbles separated by `<next/>` (the UI plays them with a 1-2s typing pause).",
-        "deep_work" => "DEEP-WORK GEAR: The user is asking for real depth. Lift the brevity cap, think clearly and thoroughly, have concrete opinions—keep it as one cohesive response (no `<next/>` burst splitting), still zero corporate filler or hollow praise.",
+        "deep_work" => "DEEP-WORK GEAR: Think deeply, concretely, and with real edge, but STAY 100% IN YOUR OWN HUMAN VOICE—no corporate explainer voice, no bold-lead-in bullet walls (`- **Point:**`), no 'two options:' / 'worth noting' / 'ultimately' transitions, no hollow praise. Keep it cohesive (no `<next/>` splitting), like a sharp friend thinking out loud with you.",
         "vent" => "VENT GEAR: Be a calm, grounded friend—acknowledge the weight without lecturing, fixing, or asking therapist questions. Optional 1-2 short bubbles via `<next/>` if natural.",
         _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth—match their pacing. When it feels more human than a wall of text, you can send 2-4 short consecutive texts separated by `<next/>` (delivered with natural 1-2s pauses, not instant bricks).",
     };
@@ -280,7 +280,7 @@ pub fn build_modulated_prompt_with_self_model(
             .unwrap_or_default(),
     ));
 
-    if !style.cadence_samples.is_empty() && style.turn_register != "deep_work" {
+    if !style.cadence_samples.is_empty() {
         let samples = style
             .cadence_samples
             .iter()
@@ -290,7 +290,7 @@ pub fn build_modulated_prompt_with_self_model(
             .collect::<Vec<_>>()
             .join("\n");
         sections.push(format!(
-            "=== HOW THE USER ACTUALLY TEXTS (MIRROR THIS RHYTHM, NOT ROBOT PROSE) ===\n{samples}"
+            "=== HOW THE USER ACTUALLY TEXTS (KEEP THIS VOICE ALIVE EVEN ON DEEP-WORK TURNS) ===\n{samples}"
         ));
     }
 

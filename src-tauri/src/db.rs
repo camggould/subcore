@@ -654,9 +654,17 @@ impl EpisodicDb {
         Ok(())
     }
 
-    /// Retrieves real past (User -> Subcore) pairs with high implicit/explicit engagement
-    /// to serve as grounded in-context Voice Anchors instead of bland persona adjectives.
+    /// Retrieves real past (User -> Subcore) pairs weighted by engagement AND recency decay
+    /// (72h half-life) so Mote's voice keeps evolving instead of freezing on all-time winners.
     pub fn get_top_voice_anchors(&self, limit: usize) -> Result<Vec<VoiceAnchor>, String> {
+        self.get_decayed_voice_anchors(limit, false)
+    }
+
+    pub fn get_decayed_voice_anchors(
+        &self,
+        limit: usize,
+        prefer_deep_work: bool,
+    ) -> Result<Vec<VoiceAnchor>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
@@ -666,33 +674,81 @@ impl EpisodicDb {
                      ORDER BY u.id DESC LIMIT 1) AS user_text,
                     a.content,
                     a.mode,
-                    a.engagement_score
+                    a.engagement_score,
+                    a.timestamp
                  FROM chat_messages a
                  WHERE a.role = 'assistant'
-                   AND a.engagement_score >= 0.5
-                   AND length(a.content) BETWEEN 12 AND 360
-                 ORDER BY a.engagement_score DESC, a.id DESC
-                 LIMIT ?1",
+                   AND a.engagement_score >= 0.4
+                   AND length(a.content) BETWEEN 12 AND 780
+                 ORDER BY a.id DESC
+                 LIMIT 48",
             )
             .map_err(|e| e.to_string())?;
+        let now = Utc::now();
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
+            .query_map([], |row| {
                 let user_opt: Option<String> = row.get(0)?;
-                Ok(user_opt.map(|u| VoiceAnchor {
-                    user_text: u,
-                    assistant_text: row.get(1).unwrap_or_default(),
-                    mode: row.get(2).ok(),
-                    engagement_score: row.get(3).unwrap_or(0.0),
-                }))
+                let content: String = row.get(1).unwrap_or_default();
+                let mode: Option<String> = row.get(2).ok();
+                let eng: f64 = row.get(3).unwrap_or(0.0);
+                let ts_raw: String = row.get(4).unwrap_or_default();
+                Ok((user_opt, content, mode, eng, ts_raw))
             })
             .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
+
+        let mut scored: Vec<(f64, VoiceAnchor)> = Vec::new();
         for item in rows {
-            if let Some(anchor) = item.map_err(|e| e.to_string())? {
-                out.push(anchor);
+            let (user_opt, content, mode, eng, ts_raw) = item.map_err(|e| e.to_string())?;
+            let Some(user_text) = user_opt else {
+                continue;
+            };
+            // Skip robotic actuator-only echoes or sandbox error lines
+            if content.contains("*Aux skipped:") || content.contains("Antigravity CLI is temporarily") {
+                continue;
             }
+            let age_hours = DateTime::parse_from_rfc3339(&ts_raw)
+                .map(|dt| ((now - dt.with_timezone(&Utc)).num_seconds().max(0) as f64) / 3600.0)
+                .unwrap_or(24.0);
+            // Smooth 72-hour half-life so recent chemistry continuously rotates Mote's voice
+            let recency = 0.5_f64.powf(age_hours / 72.0).max(0.18);
+            let words = content.split_whitespace().count();
+            let register_fit = if prefer_deep_work {
+                if words >= 28 { 1.35 } else { 0.85 }
+            } else if words <= 45 {
+                1.15
+            } else {
+                0.90
+            };
+            let rank = eng * recency * register_fit;
+            scored.push((
+                rank,
+                VoiceAnchor {
+                    user_text,
+                    assistant_text: content,
+                    mode,
+                    engagement_score: eng,
+                },
+            ));
         }
-        Ok(out)
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(scored.into_iter().take(limit).map(|(_, a)| a).collect())
+    }
+
+    pub fn get_recent_assistant_messages(&self, limit: usize) -> Vec<String> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT content FROM chat_messages
+             WHERE role = 'assistant' AND length(content) >= 10
+             ORDER BY id DESC LIMIT ?1",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        rows.flatten().collect()
     }
 
     pub fn list_checkins(&self) -> Result<Vec<ScheduledCheckin>, String> {

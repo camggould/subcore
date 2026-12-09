@@ -1,6 +1,7 @@
 pub mod amygdala;
 pub mod associative;
 pub mod basal_ganglia;
+pub mod broca;
 pub mod chronos;
 pub mod consolidator;
 pub mod curiosity;
