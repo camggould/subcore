@@ -20,6 +20,7 @@ struct SubcoreApp: App {
 
 struct RootTabView: View {
     @EnvironmentObject var hub: HubClient
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
 
     var body: some View {
@@ -67,6 +68,14 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { _ in
             selectedTab = 0
             Task { await hub.refreshSnapshot() }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active && hub.isConfigured {
+                Task {
+                    await hub.refreshSnapshot()
+                    await PushNotificationManager.shared.syncTokenToHubIfPossible(force: false)
+                }
+            }
         }
         .task {
             PushNotificationManager.shared.hubClient = hub

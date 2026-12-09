@@ -165,6 +165,19 @@ pub async fn try_send_apns_push(
     title: &str,
     body: &str,
 ) -> Option<PushDeliveryResult> {
+    try_send_apns_push_with_kind(settings, db, title, body, None).await
+}
+
+/// Sends a native iOS APNs notification with an optional `subcore_kind` tag in `userInfo`
+/// (e.g. `"chat_reply"` so the iOS app suppresses foreground banners while still notifying
+/// when backgrounded or locked).
+pub async fn try_send_apns_push_with_kind(
+    settings: &Settings,
+    db: &EpisodicDb,
+    title: &str,
+    body: &str,
+    kind: Option<&str>,
+) -> Option<PushDeliveryResult> {
     if !is_apns_configured(settings) {
         return None;
     }
@@ -218,7 +231,7 @@ pub async fn try_send_apns_push(
         }
     };
 
-    let payload = json!({
+    let mut payload = json!({
         "aps": {
             "alert": {
                 "title": title,
@@ -228,6 +241,9 @@ pub async fn try_send_apns_push(
             "interruption-level": "active",
         }
     });
+    if let Some(k) = kind {
+        payload["subcore_kind"] = json!(k);
+    }
 
     let mut delivered = 0usize;
     let mut last_error: Option<String> = None;

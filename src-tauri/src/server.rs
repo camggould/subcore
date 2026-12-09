@@ -12,7 +12,7 @@ use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
 use crate::actuators::push_apns::{
-    is_apns_configured, load_apns_devices, register_apns_device,
+    is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
 };
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
@@ -30,6 +30,8 @@ use crate::{read_workspace_file_inner, AppState};
 #[derive(Deserialize)]
 struct TextPayload {
     text: String,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,11 +147,54 @@ async fn api_message(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TextPayload>,
 ) -> Result<Json<crate::ChatReply>, (StatusCode, String)> {
-    state
-        .process_user_message(&body.text, None)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+    let text = body.text;
+    let from_ios = body
+        .source
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case("ios"))
+        .unwrap_or(false);
+    let state_bg = Arc::clone(&state);
+
+    // Spawn onto the Tokio runtime so leaving/locking the iPhone app (which drops the HTTP
+    // socket) NEVER cancels LLM generation or drops the reply.
+    let handle = tokio::spawn(async move {
+        let res = state_bg.process_user_message(&text, None).await;
+        if let Ok(ref reply) = res {
+            if from_ios && !reply.silent_closure {
+                let raw_preview = if !reply.bubbles.is_empty() {
+                    reply.bubbles.join("\n")
+                } else {
+                    reply.text.clone()
+                };
+                let preview = raw_preview.trim();
+                if !preview.is_empty() {
+                    let clipped: String = if preview.chars().count() > 220 {
+                        format!("{}…", preview.chars().take(219).collect::<String>())
+                    } else {
+                        preview.to_string()
+                    };
+                    let agent_name = crate::load_agent_identity(&state_bg.db).name;
+                    let _ = try_send_apns_push_with_kind(
+                        &state_bg.settings,
+                        &state_bg.db,
+                        &agent_name,
+                        &clipped,
+                        Some("chat_reply"),
+                    )
+                    .await;
+                }
+            }
+        }
+        res
+    });
+
+    match handle.await {
+        Ok(res) => res.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e)),
+        Err(join_err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Message task panicked: {join_err}"),
+        )),
+    }
 }
 
 async fn api_sync(

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 final class HubClient: ObservableObject {
@@ -25,6 +26,7 @@ final class HubClient: ObservableObject {
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
+    @Published var pendingOutgoingMessage: String?
     @Published var isExploring: Bool = false
     @Published var lastError: String?
     @Published var statusBanner: String?
@@ -188,12 +190,34 @@ final class HubClient: ObservableObject {
         }
 
         isSending = true
-        defer { isSending = false }
+        pendingOutgoingMessage = trimmed
+
+        // Ask iOS for background execution time so leaving or locking the phone right after
+        // tapping Send still finishes delivering the request to the Mac Hub cleanly.
+        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "SubcoreSendMessage") {
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+        defer {
+            isSending = false
+            pendingOutgoingMessage = nil
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+
         do {
             var req = URLRequest(url: try endpoint("/api/message"))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode(["text": trimmed])
+            req.httpBody = try JSONEncoder().encode([
+                "text": trimmed,
+                "source": "ios",
+            ])
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -205,7 +229,12 @@ final class HubClient: ObservableObject {
             }
             await refreshSnapshot()
         } catch {
-            self.lastError = error.localizedDescription
+            // If iOS suspended the socket after backgrounding, the Mac hub still finishes
+            // generating the reply and pushes it via APNs; avoid a spurious offline error.
+            let isBackgroundDisconnect = UIApplication.shared.applicationState != .active
+            if !isBackgroundDisconnect {
+                self.lastError = error.localizedDescription
+            }
         }
     }
 

@@ -60,7 +60,7 @@ const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
 const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
 const AGENT_IDENTITY_KV_KEY: &str = "agent_identity_v1";
 
-fn load_agent_identity(db: &EpisodicDb) -> AgentIdentity {
+pub(crate) fn load_agent_identity(db: &EpisodicDb) -> AgentIdentity {
     db.get_kv(AGENT_IDENTITY_KV_KEY)
         .ok()
         .flatten()

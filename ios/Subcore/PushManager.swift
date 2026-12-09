@@ -114,12 +114,18 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         }
     }
 
-    // Show banner + sound even while Subcore is open in the foreground.
+    // Suppress redundant banners for normal chat replies while already active inside the app,
+    // but always show proactive pings, test pushes, and any notification when backgrounded/locked.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let kind = notification.request.content.userInfo["subcore_kind"] as? String
+        if kind == "chat_reply" && UIApplication.shared.applicationState == .active {
+            completionHandler([])
+            return
+        }
         completionHandler([.banner, .sound, .list])
     }
 

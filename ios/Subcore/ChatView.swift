@@ -177,6 +177,23 @@ struct ChatView: View {
                             .id(msg.stableId)
                     }
 
+                    if let pending = hub.pendingOutgoingMessage {
+                        HStack {
+                            Spacer(minLength: 48)
+                            Text(pending)
+                                .font(.system(size: 15))
+                                .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(SubcoreTheme.accent.opacity(0.35), lineWidth: 1)
+                                )
+                        }
+                        .id("pending-outgoing")
+                    }
+
                     if hub.isSending {
                         HStack(spacing: 8) {
                             ProgressView()
