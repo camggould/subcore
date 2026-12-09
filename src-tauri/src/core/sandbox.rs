@@ -294,32 +294,30 @@ async fn install_repo_scoped_deploy_key(abs_sandbox_dir: &Path) {
     if !key_path.exists() {
         return;
     }
-    let _ = timeout(
-        Duration::from_secs(4),
-        Command::new("docker")
-            .args([
-                "cp",
-                &key_path.to_string_lossy(),
-                &format!("{PERSISTENT_CONTAINER_NAME}:/home/sandbox/.ssh/id_ed25519"),
-            ])
-            .output(),
-    )
-    .await;
-    let _ = timeout(
-        Duration::from_secs(4),
-        Command::new("docker")
-            .args([
-                "exec",
-                "-u",
-                "0",
-                PERSISTENT_CONTAINER_NAME,
-                "sh",
-                "-lc",
-                "chown 1000:1000 /home/sandbox/.ssh/id_ed25519 && chmod 600 /home/sandbox/.ssh/id_ed25519",
-            ])
-            .output(),
-    )
-    .await;
+    let Ok(key_bytes) = fs::read(&key_path) else {
+        return;
+    };
+    use tokio::io::AsyncWriteExt;
+    if let Ok(mut child) = Command::new("docker")
+        .args([
+            "exec",
+            "-i",
+            PERSISTENT_CONTAINER_NAME,
+            "sh",
+            "-lc",
+            "umask 077 && cat > /home/sandbox/.ssh/id_ed25519 && chmod 600 /home/sandbox/.ssh/id_ed25519",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&key_bytes).await;
+            let _ = stdin.shutdown().await;
+        }
+        let _ = timeout(Duration::from_secs(4), child.wait()).await;
+    }
     let _ = timeout(
         Duration::from_secs(4),
         Command::new("docker")

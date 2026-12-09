@@ -30,9 +30,8 @@ fi
 echo "Registering write-enabled deploy key strictly scoped to $REPO..."
 gh repo deploy-key add "$PUB_PATH" --repo "$REPO" --title "subcore-sandbox-write" --allow-write || true
 
-# Recreate or update subcore-playground with the repo-scoped key injected
-docker cp "$KEY_PATH" subcore-playground:/home/sandbox/.ssh/id_ed25519
-docker exec -u 0 subcore-playground sh -lc "chown 1000:1000 /home/sandbox/.ssh/id_ed25519 && chmod 600 /home/sandbox/.ssh/id_ed25519"
+# Inject the repo-scoped key owned directly by sandbox (uid 1000, mode 600)
+docker exec -i subcore-playground sh -lc "rm -f /home/sandbox/.ssh/id_ed25519 && umask 077 && cat > /home/sandbox/.ssh/id_ed25519 && chmod 600 /home/sandbox/.ssh/id_ed25519" < "$KEY_PATH"
 docker exec subcore-playground git config --global core.sshCommand \
   "ssh -i /home/sandbox/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 
