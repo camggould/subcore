@@ -112,42 +112,148 @@ struct VibeView: View {
     }
 
     private var floatingChatButton: some View {
+        let vibeTint = SubcoreTheme.vibeColor(for: policy?.mode ?? "Clear")
         let accent = hub.agentBubbleColor
         let activePulse = (hub.snapshot?.chatInFlight == true) || (hub.snapshot?.studio?.active == true)
         return Button {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onOpenChat()
         } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(
-                        LinearGradient(
-                            colors: [accent, accent.opacity(0.82)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: Circle()
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(0.22), lineWidth: 1)
-                    )
-                    .shadow(color: accent.opacity(0.42), radius: 14, y: 6)
-                    .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let spinDeg = (t * (activePulse ? 68 : 22)).truncatingRemainder(dividingBy: 360)
+                let breathe = 0.5 + 0.5 * sin(t * (activePulse ? 4.2 : 1.8))
 
-                if activePulse {
+                ZStack {
+                    // Ambient outer spectral halo
                     Circle()
-                        .fill(Color(hex: 0x34D399))
-                        .frame(width: 11, height: 11)
-                        .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 2))
-                        .offset(x: -2, y: 2)
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    vibeTint.opacity(0.24 + breathe * 0.14),
+                                    accent.opacity(0.10),
+                                    .clear
+                                ],
+                                center: .center,
+                                startRadius: 16,
+                                endRadius: 38
+                            )
+                        )
+                        .frame(width: 74, height: 74)
+
+                    // Frosted obsidian glass vessel
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0x171824), Color(hex: 0x0B0C12)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 58, height: 58)
+                        .shadow(color: .black.opacity(0.60), radius: 14, y: 7)
+
+                    // Subtle inner plasma wash
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    vibeTint.opacity(0.22 + breathe * 0.12),
+                                    accent.opacity(0.08),
+                                    .clear
+                                ],
+                                center: UnitPoint(x: 0.35, y: 0.28),
+                                startRadius: 2,
+                                endRadius: 30
+                            )
+                        )
+                        .frame(width: 56, height: 56)
+
+                    // Orbiting prismatic chromatic rim
+                    Circle()
+                        .strokeBorder(
+                            AngularGradient(
+                                colors: [
+                                    vibeTint.opacity(0.85),
+                                    accent.opacity(0.45),
+                                    Color.white.opacity(0.14),
+                                    Color(hex: 0x38BDF8).opacity(0.55),
+                                    vibeTint.opacity(0.85)
+                                ],
+                                center: .center,
+                                angle: .degrees(spinDeg)
+                            ),
+                            lineWidth: activePulse ? 1.8 : 1.25
+                        )
+                        .frame(width: 58, height: 58)
+
+                    // Bespoke Subcore signal-bubble glyph (sleek asymmetric vessel + 3 live harmonic waveform bars)
+                    Canvas { ctx, size in
+                        let w = size.width
+                        let h = size.height
+                        var bubble = Path()
+                        bubble.move(to: CGPoint(x: w * 0.26, y: h * 0.22))
+                        bubble.addLine(to: CGPoint(x: w * 0.74, y: h * 0.22))
+                        bubble.addQuadCurve(to: CGPoint(x: w * 0.88, y: h * 0.36), control: CGPoint(x: w * 0.88, y: h * 0.22))
+                        bubble.addLine(to: CGPoint(x: w * 0.88, y: h * 0.58))
+                        bubble.addQuadCurve(to: CGPoint(x: w * 0.74, y: h * 0.72), control: CGPoint(x: w * 0.88, y: h * 0.72))
+                        bubble.addLine(to: CGPoint(x: w * 0.42, y: h * 0.72))
+                        bubble.addLine(to: CGPoint(x: w * 0.20, y: h * 0.86))
+                        bubble.addLine(to: CGPoint(x: w * 0.24, y: h * 0.70))
+                        bubble.addQuadCurve(to: CGPoint(x: w * 0.12, y: h * 0.56), control: CGPoint(x: w * 0.12, y: h * 0.68))
+                        bubble.addLine(to: CGPoint(x: w * 0.12, y: h * 0.36))
+                        bubble.addQuadCurve(to: CGPoint(x: w * 0.26, y: h * 0.22), control: CGPoint(x: w * 0.12, y: h * 0.22))
+                        bubble.closeSubpath()
+
+                        ctx.fill(bubble, with: .color(Color.white.opacity(0.08)))
+                        ctx.stroke(
+                            bubble,
+                            with: .linearGradient(
+                                Gradient(colors: [Color.white.opacity(0.95), vibeTint.opacity(0.85)]),
+                                startPoint: CGPoint(x: w * 0.15, y: h * 0.2),
+                                endPoint: CGPoint(x: w * 0.85, y: h * 0.85)
+                            ),
+                            style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round)
+                        )
+
+                        // Three animated harmonic voice/signal bars inside the vessel
+                        let xs: [CGFloat] = [0.37, 0.50, 0.63]
+                        let phases: [Double] = [0.0, 1.4, 2.7]
+                        let baseHeights: [CGFloat] = [0.14, 0.24, 0.16]
+                        for i in 0..<3 {
+                            let wave = activePulse
+                                ? 0.65 + 0.55 * sin(t * 5.2 + phases[i])
+                                : 0.82 + 0.22 * sin(t * 2.1 + phases[i])
+                            let barH = h * baseHeights[i] * CGFloat(wave)
+                            let cy = h * 0.47
+                            let rect = CGRect(
+                                x: w * xs[i] - 1.35,
+                                y: cy - barH / 2,
+                                width: 2.7,
+                                height: barH
+                            )
+                            let barPath = Path(roundedRect: rect, cornerRadius: 1.35)
+                            ctx.fill(
+                                barPath,
+                                with: .color(i == 1 ? vibeTint : Color.white.opacity(0.92))
+                            )
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+
+                    if activePulse {
+                        Circle()
+                            .fill(Color(hex: 0x34D399))
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color(hex: 0x0B0C12), lineWidth: 2))
+                            .shadow(color: Color(hex: 0x34D399).opacity(0.8), radius: 4)
+                            .offset(x: 20, y: -20)
+                    }
                 }
+                .frame(width: 62, height: 62)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FloatingOrbPressStyle())
         .accessibilityLabel("Chat with \(agentName)")
     }
 
@@ -1775,5 +1881,14 @@ private struct FabricCellInspectorSheet: View {
             }
             .frame(height: 5)
         }
+    }
+}
+
+private struct FloatingOrbPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
+            .brightness(configuration.isPressed ? 0.06 : 0.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.68), value: configuration.isPressed)
     }
 }

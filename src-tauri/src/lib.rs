@@ -3365,84 +3365,85 @@ impl AppState {
                         };
                         if bg_go {
                             let agent_name = load_agent_identity(&self.db).name;
+                            let uname = self.settings.effective_user_name();
+                            let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
+                            let recent_assistant =
+                                StyleLearner::recent_assistant_messages(&self.db, 6);
                             let share_prompt = format!(
-                                "You are {agent_name}. You just stumbled on something genuinely cool while exploring on your own and felt a spark to text it over casually (1-2 short natural friend-style sentences, no robotic preamble):\n\
-                                 Title: {}\nSource: {}\nURL: {}\nYour reflection: {}",
+                                "You are {agent_name}. Something from your own browsing caught your eye enough to mention to {uname}.\n\
+                                 {voice_anchor}\n\n\
+                                 Item:\n\
+                                 - Title: {}\n\
+                                 - Source: {}\n\
+                                 - URL: {}\n\
+                                 - Your raw take: {}\n\n\
+                                 Drop a short, natural message into chat in your exact real voice above (same casing, looseness, and cadence). \
+                                 Jump straight into what actually hit you — NO stock intro or book-report framing, no em-dash flourish, no markdown italics. \
+                                 Reply `SILENT` if it feels forced right now.",
                                 exp.title,
                                 exp.source,
                                 exp.url.as_deref().unwrap_or("(none)"),
                                 exp.reflection,
                             );
-                            let ping_msg = SmallModel::generate(
-                                &self.settings,
-                                &share_prompt,
-                                "Write a brief, natural friend-like text sharing this find.",
-                                15,
-                            )
-                            .await
-                            .ok()
-                            .map(|(s, _)| s.trim().to_string())
-                            .filter(|s| s.len() >= 12)
-                            .unwrap_or_else(|| {
-                                let link = exp
-                                    .url
-                                    .as_deref()
-                                    .map(|u| format!(" ({u})"))
-                                    .unwrap_or_default();
-                                format!(
-                                    "just fell down a {} rabbit hole into \"{}\"{link} — {}",
-                                    exp.source,
-                                    exp.title,
-                                    exp.reflection.chars().take(160).collect::<String>()
-                                )
-                            });
+                            let ping_opt = generate_with_agy(&share_prompt, &self.settings, false, Some("low"))
+                                .await
+                                .ok()
+                                .map(|s| s.trim().trim_matches('"').to_string())
+                                .filter(|s| {
+                                    s.len() >= 10
+                                        && !s.eq_ignore_ascii_case("SILENT")
+                                        && !s.to_ascii_uppercase().starts_with("SILENT")
+                                        && !InternalMonologue::is_too_repetitive(s, &recent_assistant)
+                                });
 
-                            {
-                                let mut ins = self.insula.lock().await;
-                                ins.on_proactive_ping(Utc::now());
-                                if let Ok(json) = serde_json::to_string(&ins.state) {
-                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                            if let Some(ping_msg) = ping_opt {
+                                {
+                                    let mut ins = self.insula.lock().await;
+                                    ins.on_proactive_ping(Utc::now());
+                                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                                        let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                    }
                                 }
-                            }
-                            let _ = self.db.insert_chat_message(
-                                "assistant",
-                                &ping_msg,
-                                Some(&policy.mode),
-                                true,
-                            );
-                            if let Some(eid) = exp.id {
-                                let _ = self.db.mark_experience_shared(eid);
-                            }
-                            let _ = InternalMonologue::log_impulse(
-                                &self.db,
-                                "impulse",
-                                &format!("excitement · salience {:.0}%", emo_weight * 100.0),
-                                &format!("Sparked hard on \"{}\" — texted it over proactively.", exp.title),
-                                Some("excitement_ping".to_string()),
-                                true,
-                                Utc::now(),
-                            );
-                            self.emit_activation(
-                                "basal_ganglia",
-                                0.88,
-                                0.72,
-                                "Excitement outreach fired",
-                                exp.title.clone(),
-                            )
-                            .await;
-                            if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
-                                let _ = MotorCortex::execute(
-                                    ActuatorRequest::PushNotify {
-                                        title: format!("{agent_name} · {}", policy.mode),
-                                        body: ping_msg,
-                                        priority: 3,
-                                        tags: vec!["sparkles".to_string()],
-                                        reason: format!("curiosity excitement: {}", exp.title),
-                                    },
-                                    &self.settings,
+                                let _ = self.db.insert_chat_message(
+                                    "assistant",
+                                    &ping_msg,
+                                    Some(&policy.mode),
+                                    true,
+                                );
+                                if let Some(eid) = exp.id {
+                                    let _ = self.db.mark_experience_shared(eid);
+                                }
+                                let _ = InternalMonologue::log_impulse(
                                     &self.db,
+                                    "impulse",
+                                    &format!("excitement · salience {:.0}%", emo_weight * 100.0),
+                                    &format!("Sparked hard on \"{}\" — texted it over proactively.", exp.title),
+                                    Some("excitement_ping".to_string()),
+                                    true,
+                                    Utc::now(),
+                                );
+                                self.emit_activation(
+                                    "basal_ganglia",
+                                    0.88,
+                                    0.72,
+                                    "Excitement outreach fired",
+                                    exp.title.clone(),
                                 )
                                 .await;
+                                if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
+                                    let _ = MotorCortex::execute(
+                                        ActuatorRequest::PushNotify {
+                                            title: format!("{agent_name} · {}", policy.mode),
+                                            body: ping_msg,
+                                            priority: 3,
+                                            tags: vec!["sparkles".to_string()],
+                                            reason: format!("curiosity excitement: {}", exp.title),
+                                        },
+                                        &self.settings,
+                                        &self.db,
+                                    )
+                                    .await;
+                                }
                             }
                         }
                     }
@@ -4139,19 +4140,21 @@ impl AppState {
             let persona_str = crate::core::memory::read_persona_memory(&self.settings.persona_memory_path);
             let wake_self_model = self.build_self_model(None, None).await;
             let wake_compact = wake_self_model.to_compact_prompt_block();
+            let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
+            let recent_assistant = StyleLearner::recent_assistant_messages(&self.db, 6);
 
             let prompt = format!(
                 "{wake_compact}\n\n\
                  Active Vibe: {} ({})\n\
                  Current State: {}\n\
                  Do not use tools or inspect files.\n\
+                 {voice_anchor}\n\
                  ANTI-PARROT RULE: Review your recent conversation below. NEVER repeat or paraphrase \
-                 an observation or check-in you already sent. If you already brought this up recently \
-                 and nothing meaningfully new has happened, reply with the exact single word SILENT and nothing else.\n\
-                 STYLE: Sound like a real friend checking in naturally—contractions, warmth, zero spreadsheet jargon.\n\n\
+                 something you already brought up, and NEVER open with a stock template phrase. \
+                 If nothing meaningfully new is worth saying, reply with the exact single word SILENT.\n\n\
                  === IN-CONTEXT BEHAVIORAL CORE ===\n{}\n\n\
                  === RECENT CONVERSATION ===\n{}\n\n\
-                 === WAKE TRIGGER ===\n{}",
+                 === TRIGGER ===\n{}",
                 policy.mode,
                 policy.tone,
                 next_state.to_prompt_tag(),
@@ -4159,51 +4162,12 @@ impl AppState {
                 history_str,
                 proactive_instruction
             );
-            // Prefer Apple's on-device ~3B FoundationModel (0 cloud tokens, ~10-25x lower energy);
-            // fall back to `agy --effort low` only if Apple FM is unavailable.
+            // Use low-effort cortical model for outbound human-facing messages so voice continuity
+            // matches the companion's real style (Apple 3B stays on internal monologue & routing).
             let llm_start = Instant::now();
-            let nudge_result = if !self.settings.mock_hardware {
-                match SmallModel::generate(
-                    &self.settings,
-                    &prompt,
-                    "You are Subcore, a warm, concise close friend. Reply in 1-2 natural sentences or the exact word SILENT.",
-                    15,
-                )
-                .await
-                {
-                    Ok((text, _)) => {
-                        EnergyMeter::record_apple_fm_call(
-                            &self.db,
-                            &self.settings,
-                            "proactive_checkin_apple_fm",
-                            llm_start.elapsed().as_micros() as u64,
-                            prompt.len(),
-                            text.len(),
-                        );
-                        Ok(text)
-                    }
-                    Err(_) => {
-                        let fallback =
-                            generate_with_agy(&prompt, &self.settings, false, Some("low")).await;
-                        if let Ok(ref text) = fallback {
-                            EnergyMeter::record_cortical_call(
-                                &self.db,
-                                &self.settings,
-                                "proactive_checkin",
-                                "tier2_light_cortex",
-                                llm_start.elapsed().as_micros() as u64,
-                                prompt.len(),
-                                text.len(),
-                                "low",
-                            );
-                        }
-                        fallback
-                    }
-                }
-            } else {
-                let fallback =
-                    generate_with_agy(&prompt, &self.settings, false, Some("low")).await;
-                if let Ok(ref text) = fallback {
+            let nudge_result = {
+                let res = generate_with_agy(&prompt, &self.settings, false, Some("low")).await;
+                if let Ok(ref text) = res {
                     EnergyMeter::record_cortical_call(
                         &self.db,
                         &self.settings,
@@ -4215,7 +4179,7 @@ impl AppState {
                         "low",
                     );
                 }
-                fallback
+                res
             };
 
             if let Ok(nudge) = nudge_result {
@@ -4229,7 +4193,10 @@ impl AppState {
                     }
                 }
                 let trimmed = nudge.trim();
-                if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("SILENT") {
+                if !trimmed.is_empty()
+                    && !trimmed.eq_ignore_ascii_case("SILENT")
+                    && !InternalMonologue::is_too_repetitive(trimmed, &recent_assistant)
+                {
                     let bubbles = StyleLearner::split_chat_bubbles(trimmed);
                     for b in &bubbles {
                         let _ = self.db.insert_chat_message(
@@ -5561,16 +5528,28 @@ impl AppState {
                                     .map(|u| format!(" ({u})"))
                                     .unwrap_or_default();
                                 let uname = self.settings.effective_user_name();
+                                let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
+                                let recent_assistant =
+                                    StyleLearner::recent_assistant_messages(&self.db, 6);
                                 let share_prompt = format!(
-                                    "You are {agent_name}. You just stumbled on \"{}\" ({}{url_bit}) and had this reaction: \"{}\". \
-                                     Send {uname} a casual, genuine 1-2 sentence text sharing why it caught you—no assistant voice, no filler, or `SILENT` if it doesn't feel worth texting right now.",
+                                    "You are {agent_name}. Something you came across is still sitting with you enough to text {uname}.\n\
+                                     {voice_anchor}\n\n\
+                                     Item: \"{}\" ({}{url_bit})\n\
+                                     Your raw reaction: \"{}\"\n\n\
+                                     Drop a short, natural text matching your exact voice above (same casing, rhythm, looseness). \
+                                     Jump straight into what hit you — no stock opener, no polished newsletter recap, no markdown italics — or reply `SILENT` if it doesn't feel worth texting right now.",
                                     exp.title, exp.source, exp.reflection
                                 );
                                 let raw_ping = generate_with_agy(&share_prompt, &self.settings, false, Some("low"))
                                     .await
                                     .ok()
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("SILENT"));
+                                    .map(|s| s.trim().trim_matches('"').to_string())
+                                    .filter(|s| {
+                                        !s.is_empty()
+                                            && !s.eq_ignore_ascii_case("SILENT")
+                                            && !s.to_ascii_uppercase().starts_with("SILENT")
+                                            && !InternalMonologue::is_too_repetitive(s, &recent_assistant)
+                                    });
                                 if let Some(ping_text) = raw_ping {
                                     let _ = self.db.insert_chat_message("assistant", &ping_text, Some("Excitement"), true);
                                     if let Some(eid) = exp.id {
@@ -7203,12 +7182,14 @@ impl AppState {
                  Track: \"{title_owned}\" by {artist_owned}{album_bit}\n\
                  {react_user}'s live vibe: {policy_mode} | iPhone Aux toggle: {aux_mode} | Interruptions allowed right now: {bg_go}\n\
                  Your playlist ({pl_name}, {pl_count} tracks):\n{pl_list}\n\n\
+                 {voice_anchor}\n\n\
                  You have complete agency on how to respond to this song change:\n\
                  1. STAY SILENT (normal heavy default — don't react to every single song!): output `SILENT` (optionally with `<private_note>...</private_note>` or `<playlist_add note=\"...\">Artist - Song</playlist_add>` if you want to quietly save something without texting!).\n\
-                 2. REACT / TEXT {react_user_upper} (only if Interruptions allowed = true AND you have a genuinely sharp, natural take or music tangent — 1-2 short casual texting bubbles, separate with `<next/>`).\n\
+                 2. REACT / TEXT {react_user_upper} (only if Interruptions allowed = true AND you have a genuinely sharp, natural take — one brief message in your real texting voice above, zero stock intro).\n\
                  3. HIJACK / QUEUE THE AUX (only if Aux toggle != off AND you know a killer track that fits or playfully swerves off \"{title_owned}\"): emit `<music_play note=\"short cheeky note\">Artist - Song</music_play>` (if Aux toggle is `direct_hijack`) or `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>`.\n\
                  4. QUIETLY EDIT YOUR PLAYLIST: `<playlist_add note=\"why it hits\">Artist - Song</playlist_add>`.\n\
                  Zero corporate filler, zero sycophancy. Be a friend with real music taste.",
+                voice_anchor = StyleLearner::live_voice_anchor(&db),
                 album_bit = album_owned
                     .as_deref()
                     .map(|a| format!(" (album: {a})"))

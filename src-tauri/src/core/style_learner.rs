@@ -588,6 +588,46 @@ impl StyleLearner {
             cadence_samples: self.state.recent_user_samples.clone(),
         }
     }
+
+    /// Pull the agent's last N real conversational chat lines (excluding action-card-only rows)
+    /// so every proactive share, check-in, or reaction matches the agent's real evolving voice
+    /// and never drifts into generic template intros.
+    pub fn recent_assistant_messages(db: &crate::db::EpisodicDb, limit: usize) -> Vec<String> {
+        db.get_recent_messages(24)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .filter(|m| m.role == "assistant")
+            .filter_map(|m| {
+                let cleaned = crate::core::voice::strip_internal_tool_tags(&m.content);
+                let trimmed = cleaned.trim();
+                if trimmed.len() >= 8 {
+                    Some(trimmed.chars().take(180).collect::<String>())
+                } else {
+                    None
+                }
+            })
+            .take(limit)
+            .collect()
+    }
+
+    /// Compact live voice mirror injected into outbound proactive prompts so the agent stays in
+    /// its own natural casing, rhythm, and fluid voice rather than snapping to rigid templates.
+    pub fn live_voice_anchor(db: &crate::db::EpisodicDb) -> String {
+        let samples = Self::recent_assistant_messages(db, 5);
+        if samples.is_empty() {
+            return String::new();
+        }
+        let lines = samples
+            .iter()
+            .map(|s| format!("  - \"{s}\""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Your actual recent texting voice (match this exact casing, looseness, and rhythm — \
+             do NOT reuse any of these opening words or fall into canned intros):\n{lines}"
+        )
+    }
 }
 
 #[cfg(test)]

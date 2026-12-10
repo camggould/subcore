@@ -2171,9 +2171,10 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .unwrap_or_default();
 
         let user_name = settings.effective_user_name();
+        let voice_anchor = StyleLearner::live_voice_anchor(db);
         let ping_rule = if allow_ping {
             format!(
-                "3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>\n\
+                "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>\n\
                  4) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
             )
         } else {
@@ -2198,6 +2199,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
              {time_line} | ~{:.1}h since last chat | user's rough vibe: {} | allow_ping={}.\n\
              Your harness gives you a persistent sandbox (`/workspace`), live repo `/workspace/site` (`{repo_name}`){deploy_hint}, a high-effort side-channel Creative Studio worker, and native iOS APNs push.\n\
+             {voice_anchor}\n\
              {insula_section}\
              {friction_directive}\n\
              Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while {user_name} sleeps!\n\n\

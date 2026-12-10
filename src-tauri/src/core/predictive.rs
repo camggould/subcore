@@ -276,7 +276,8 @@ impl PredictiveCore {
                     event_type: "hrv_deviation".to_string(),
                     payload_json: payload,
                     proactive_prompt: Some(format!(
-                        "Give a calm, brief 2-sentence proactive check-in: the user's HRV dropped {:.1}% below their 7-day baseline (now {:.0} ms). Offer one grounded suggestion without being preachy.",
+                        "Live body signal: HRV dipped {:.1}% below 7-day baseline (now {:.0} ms). \
+                         Mention it only if it feels natural to say something right now — keep it in your real voice, zero preachy wellness-bot tone, or reply SILENT.",
                         delta_pct.abs(),
                         tick.hrv_ms.unwrap_or(0.0)
                     )),
@@ -301,7 +302,8 @@ impl PredictiveCore {
                         event_type: "workout_completed".to_string(),
                         payload_json: payload,
                         proactive_prompt: Some(format!(
-                            "Give a concise 2-sentence proactive check-in acknowledging the user's newly synced COROS workout: \"{summary}\". Keep it grounded and supportive."
+                            "New COROS workout just synced: \"{summary}\". \
+                             React in your own natural texting voice if something real comes to mind (not a canned fitness-tracker recap), or reply SILENT."
                         )),
                     });
                 }
@@ -327,7 +329,8 @@ impl PredictiveCore {
                 event_type: "focus_strain".to_string(),
                 payload_json: payload,
                 proactive_prompt: Some(format!(
-                    "Give a gentle 1-2 sentence proactive nudge: the user has been continuously {} for {:.0} minutes while energy is {:.2} and friction is {:.2}. Suggest a brief reset.",
+                    "Focus signal: been continuously {} for {:.0} minutes (energy {:.2}, friction {:.2}). \
+                     If it feels worth nudging them in your real casual voice, say something brief without lecturing — otherwise reply SILENT.",
                     cur_cat, streak_min, state.energy, state.friction
                 )),
             });
@@ -369,11 +372,9 @@ impl PredictiveCore {
                     event_type: "routine_shift".to_string(),
                     payload_json: payload,
                     proactive_prompt: Some(format!(
-                        "Wake up and proactively send a brief, natural 1-2 sentence check-in: \
-                         the user's current pattern at {:02}:00 deviates significantly from their learned schedule \
-                         (surprise {:.2}; typically {} at this hour, currently {}). \
-                         Gently inquire what shifted in their day or schedule.",
-                        hour, state.surprise, expected_cat, cur_cat
+                        "Schedule shift signal at {:02}:00: usually {} at this hour, currently {} (surprise {:.2}). \
+                         If you're genuinely curious what changed, drop a brief natural line in your real voice — otherwise reply SILENT.",
+                        hour, expected_cat, cur_cat, state.surprise
                     )),
                 });
             }
