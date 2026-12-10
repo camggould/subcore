@@ -973,6 +973,44 @@ final class HubClient: ObservableObject {
         await fetchFabric()
     }
 
+    func markStoryViewed(id: Int) async {
+        guard let url = try? endpoint("/api/stories/\(id)/view") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
+        await refreshSnapshot()
+    }
+
+    func reactToStory(id: Int, reaction: String) async {
+        guard let url = try? endpoint("/api/stories/\(id)/react") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["reaction": reaction])
+        _ = try? await session.data(for: req)
+        await refreshSnapshot()
+    }
+
+    func replyToStory(id: Int, text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = try? endpoint("/api/stories/\(id)/reply") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": trimmed])
+        do {
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if ok {
+                flashStatus("Replied to story")
+                await refreshSnapshot()
+            }
+            return ok
+        } catch {
+            return false
+        }
+    }
+
     func flashStatus(_ message: String) {
         statusBanner = message
         Task {

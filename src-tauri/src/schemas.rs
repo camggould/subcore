@@ -870,6 +870,42 @@ pub struct ScreenTimeSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentStory {
+    pub id: i64,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// exploration | studio | music | media | thought
+    pub kind: String,
+    pub caption: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub media_path: Option<String>,
+    #[serde(default)]
+    pub mood_color: Option<String>,
+    #[serde(default)]
+    pub viewed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub reaction: Option<String>,
+    #[serde(default)]
+    pub replied: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StoriesSnapshot {
+    #[serde(default)]
+    pub active_stories: Vec<AgentStory>,
+    #[serde(default)]
+    pub unseen_count: usize,
+    #[serde(default)]
+    pub total_posted: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
     pub policy: ModulationPolicy,
@@ -906,6 +942,8 @@ pub struct LiveSnapshot {
     pub associative: AssociativeSnapshot,
     #[serde(default)]
     pub monologue: MonologueSnapshot,
+    #[serde(default)]
+    pub stories: StoriesSnapshot,
     #[serde(default)]
     pub chat_in_flight: bool,
 }

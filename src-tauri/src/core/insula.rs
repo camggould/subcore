@@ -14,6 +14,7 @@ pub const BASE_COST_MONOLOGUE: f64 = 0.005;
 pub const BASE_COST_DMN_WANDER: f64 = 0.010;
 pub const BASE_COST_CHAT_TURN: f64 = 0.010;
 pub const BASE_COST_PROACTIVE_PING: f64 = 0.018;
+pub const BASE_COST_STORY: f64 = 0.008;
 pub const BASE_COST_CURIOSITY_DIVE: f64 = 0.055;
 pub const BASE_COST_STUDIO_LAUNCH: f64 = 0.065;
 pub const BASE_COST_STUDIO_STEP: f64 = 0.011;
@@ -23,7 +24,7 @@ pub const POLICY_CONJUNCTIVE_DIM: usize = 16;
 pub const POLICY_FEATURE_DIM: usize = POLICY_RAW_DIM + POLICY_CONJUNCTIVE_DIM;
 const POLICY_EXPANSION_SEED: u64 = 0x50BC_0AE1_C0A7_E211;
 
-/// The 7 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
+/// The 8 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
 pub const POLICY_ACTIONS: &[&str] = &[
     "rest",
     "monologue",
@@ -31,6 +32,7 @@ pub const POLICY_ACTIONS: &[&str] = &[
     "browse_feed",
     "explore_novelty",
     "build_studio",
+    "post_story",
     "reach_out",
 ];
 
@@ -70,6 +72,7 @@ fn default_policy_weights() -> HashMap<String, Vec<f64>> {
     w.insert("browse_feed".into(),     pad_prior([0.08,  0.14,  0.46, -0.05,  0.34, -0.18,  0.12, -0.10]));
     w.insert("explore_novelty".into(), pad_prior([0.05,  0.34,  0.38,  0.10,  0.72,  0.05,  0.18, -0.58]));
     w.insert("build_studio".into(),    pad_prior([-0.14, 0.56,  0.28,  0.84, -0.10,  0.15,  0.10, -0.92]));
+    w.insert("post_story".into(),      pad_prior([0.12,  0.22,  0.24,  0.26,  0.24, -0.15,  0.16, -0.22]));
     w.insert("reach_out".into(),       pad_prior([0.06,  0.25,  0.30,  0.12,  0.10, -0.78,  0.22, -0.35]));
     w
 }
@@ -375,6 +378,7 @@ impl Insula {
             "build_studio" => ("studio", BASE_COST_STUDIO_LAUNCH),
             "explore_novelty" => ("curiosity", BASE_COST_CURIOSITY_DIVE),
             "browse_feed" => ("public_social", 0.010),
+            "post_story" => ("public_social", BASE_COST_STORY),
             "reach_out" => ("social", BASE_COST_PROACTIVE_PING),
             "revisit_comfort" => ("comfort", 0.004),
             "monologue" => ("reflection", BASE_COST_MONOLOGUE),
@@ -504,6 +508,7 @@ impl Insula {
                 "build_studio" => (self.muscle_strength("studio") - 1.0) * 0.14 + gains.outward_action_bias,
                 "explore_novelty" => (self.muscle_strength("curiosity") - 1.0) * 0.12 + gains.outward_action_bias * 0.85,
                 "browse_feed" => (self.muscle_strength("public_social") - 1.0) * 0.12 + gains.outward_action_bias * 0.65,
+                "post_story" => (self.muscle_strength("public_social") - 1.0) * 0.11 + gains.outward_action_bias * 0.50,
                 "reach_out" => (self.muscle_strength("social") - 1.0) * 0.10 - gains.interruption_guard * 0.60,
                 "revisit_comfort" => (self.muscle_strength("comfort") - 1.0) * 0.14 - gains.outward_action_bias * 0.55,
                 "monologue" => (self.muscle_strength("reflection") - 1.0) * 0.08 + (gains.inward_dmn_gain - 1.0) * 0.25,
@@ -529,6 +534,7 @@ impl Insula {
             "revisit_comfort" | "comfort" | "revisit" => "revisit_comfort",
             "build_studio" | "studio" | "build" | "tinker" => "build_studio",
             "monologue" | "reflect" | "think" => "monologue",
+            "post_story" | "story" | "stories" => "post_story",
             "reach_out" | "chat" => "reach_out",
             _ => return,
         };
@@ -953,6 +959,37 @@ impl Insula {
     pub fn on_dmn_wander(&mut self, now_utc: DateTime<Utc>) {
         self.train_muscle("reflection", 0.025, now_utc);
         self.spend_domain_energy("reflection", BASE_COST_DMN_WANDER);
+    }
+
+    /// Posting an ephemeral Story is a lightweight, non-interruptive social expression — far
+    /// cheaper in `social_saturation` than DMing directly in chat!
+    pub fn on_story_posted(&mut self, now_utc: DateTime<Utc>) {
+        self.state.last_novel_event_at = Some(now_utc);
+        self.train_muscle("public_social", 0.03, now_utc);
+        self.spend_domain_energy("public_social", BASE_COST_STORY);
+        self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.02);
+        self.state.boredom = Self::clamp01(self.state.boredom - 0.08);
+        self.state.endocrine.secrete_drive(0.06);
+    }
+
+    /// When the user taps through and views a Story frame, feed a fast, clean reward straight
+    /// into the learned `post_story` arm + light bonding/dopamine glow.
+    pub fn on_story_viewed(&mut self) {
+        self.apply_closed_loop_feedback("post_story", 0.34);
+        self.state.endocrine.secrete_drive(0.08);
+        self.state.endocrine.secrete_bonding(0.06);
+        self.state.endocrine.observe_stimulus(0.16, 0.06, 0.04);
+    }
+
+    /// When the user reacts to or replies to a Story frame, reinforce `post_story` strongly
+    /// and warm bonding/comfort — creating natural social pressure toward Stories!
+    pub fn on_story_reacted(&mut self, replied: bool) {
+        let reward = if replied { 0.78 } else { 0.58 };
+        self.apply_closed_loop_feedback("post_story", reward);
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.06);
+        self.state.endocrine.secrete_drive(if replied { 0.16 } else { 0.12 });
+        self.state.endocrine.secrete_bonding(if replied { 0.18 } else { 0.12 });
+        self.state.endocrine.observe_stimulus(0.32, 0.14, 0.10);
     }
 
     /// Completing a curiosity rabbit hole strengthens the curiosity muscle (making future dives

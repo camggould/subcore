@@ -549,6 +549,15 @@
       border-color: rgba(59, 118, 255, 0.48);
     }
 
+    .story-ring-unseen {
+      padding: 2px;
+      background: conic-gradient(from 0deg, #38bdf8, #a78bfa, #f472b6, #f59e0b, #38bdf8);
+      box-shadow: 0 0 12px rgba(167, 139, 250, 0.45);
+    }
+    .story-ring-seen {
+      padding: 1.5px;
+      background: rgba(255, 255, 255, 0.24);
+    }
     ::-webkit-scrollbar {
       width: 6px;
     }
@@ -567,11 +576,14 @@
   <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-3 max-sm:pr-3 pr-3.5 border-b border-white/[0.06] bg-[#0b0b0f]/95 backdrop-blur-md flex items-center justify-between shrink-0 z-30 gap-3">
     <div data-tauri-drag-region class="flex items-center gap-3 min-w-0">
       <div class="flex items-center gap-2.5 min-w-0">
-        <img id="agentAvatarImg" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-white/[0.14] bg-[#14141a] shrink-0" />
-        <div id="headerAvatarFallback" class="w-7 h-7 rounded-full bg-[#181824] border border-white/[0.12] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">M</div>
+        <button id="storyAvatarTrigger" type="button" title="View Story" class="relative rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-default">
+          <img id="agentAvatarImg" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-[#0b0b0f] bg-[#14141a] shrink-0" />
+          <div id="headerAvatarFallback" class="w-7 h-7 rounded-full bg-[#181824] border border-white/[0.12] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
+        </button>
         <div class="flex items-baseline gap-2 min-w-0">
-          <span id="agentNameTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Mote</span>
+          <span id="agentNameTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Subcore</span>
           <span id="agentTagline" class="text-[11.5px] text-[#7a7a85] truncate max-md:hidden">quietly mutating</span>
+          <button id="storyUnseenPill" type="button" class="hidden text-[11px] font-medium text-violet-300 hover:text-violet-200 px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/25 cursor-pointer shrink-0 transition-colors"></button>
         </div>
       </div>
 
@@ -1423,6 +1435,53 @@
         </div>
       </div>
     </aside>
+
+    <!-- Full-Screen Tap-Through Story Viewer Modal -->
+    <div id="storyViewerModal" class="hidden fixed inset-0 z-[65] bg-black/88 backdrop-blur-md flex items-center justify-center p-4">
+      <div id="storyViewerCard" class="relative w-full max-w-[430px] h-[min(760px,88vh)] rounded-[28px] overflow-hidden border border-white/[0.12] bg-[#090a10] shadow-2xl flex flex-col justify-between">
+        <div id="storyBgGlow" class="pointer-events-none absolute inset-0 opacity-75"></div>
+
+        <!-- Top Progress Bars & Header -->
+        <div class="relative z-20 px-4 pt-3.5 pb-2 space-y-3 bg-gradient-to-b from-black/75 via-black/35 to-transparent">
+          <div id="storyProgressBars" class="flex items-center gap-1"></div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div id="storyHeaderAvatar" class="w-8 h-8 rounded-full overflow-hidden border border-white/15 bg-[#151622] shrink-0"></div>
+              <div class="min-w-0 leading-tight">
+                <div class="flex items-center gap-2">
+                  <span id="storyHeaderName" class="text-[13.5px] font-semibold text-white truncate"></span>
+                  <span id="storyHeaderAge" class="text-[11.5px] text-white/60 shrink-0"></span>
+                </div>
+                <div id="storyHeaderKind" class="text-[11px] font-medium text-sky-300/90"></div>
+              </div>
+            </div>
+            <button id="btnStoryClose" type="button" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer" aria-label="Close Story">✕</button>
+          </div>
+        </div>
+
+        <!-- Story Body + Left/Right Click Zones -->
+        <div class="relative z-10 flex-1 overflow-y-auto px-6 py-4 flex flex-col justify-center gap-4">
+          <div id="storyPrevZone" class="absolute inset-y-0 left-0 w-[28%] z-10 cursor-pointer" title="Previous"></div>
+          <div id="storyNextZone" class="absolute inset-y-0 right-0 w-[72%] z-10 cursor-pointer" title="Next"></div>
+          <div id="storyMediaWrap" class="hidden relative z-20"></div>
+          <div id="storyTitleWrap" class="hidden relative z-20 space-y-1">
+            <div id="storySourceLabel" class="text-[11.5px] font-semibold text-sky-300"></div>
+            <div id="storyTitleText" class="text-[18px] font-semibold text-white leading-snug"></div>
+          </div>
+          <div id="storyCaptionText" class="relative z-20 text-[19px] font-medium text-white/95 leading-relaxed whitespace-pre-wrap break-words"></div>
+          <a id="storyLinkPill" href="#" target="_blank" rel="noopener noreferrer" class="hidden relative z-20 self-start inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-[12px] font-medium text-white no-underline transition-colors"></a>
+        </div>
+
+        <!-- Bottom Quick Reactions & Inline Reply -->
+        <div class="relative z-20 px-4 pt-3 pb-4 space-y-2.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent">
+          <div id="storyReactionsRow" class="flex items-center justify-center gap-2"></div>
+          <form id="storyReplyForm" class="flex items-center gap-2">
+            <input id="storyReplyInput" type="text" placeholder="Reply to story…" class="flex-1 bg-white/10 border border-white/15 rounded-full px-4 py-2 text-[13px] text-white placeholder:text-white/45 focus:outline-none focus:border-white/35" />
+            <button id="storyReplySendBtn" type="submit" class="px-3.5 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-white text-[12.5px] font-semibold cursor-pointer transition-colors">Send</button>
+          </form>
+        </div>
+      </div>
+    </div>
 
     <!-- Full-Screen Media Lightbox Viewer (Zoom + Download) -->
     <div id="mediaLightboxModal" class="hidden fixed inset-0 z-[60] bg-black/90 backdrop-blur-md flex flex-col">
@@ -2945,20 +3004,263 @@
       if (e.target === e.currentTarget) closeMediaLightbox();
     });
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeMediaLightbox();
+      if (e.key === "Escape") {
+        closeMediaLightbox();
+        closeStoryViewer();
+      } else if (!document.getElementById("storyViewerModal")?.classList.contains("hidden")) {
+        if (document.activeElement?.id === "storyReplyInput") return;
+        if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); stepStory(1); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); stepStory(-1); }
+      }
     });
 
+    // ---- Ephemeral 24h Agent Story Viewer ----
+    const storyState = {
+      stories: [],
+      unseenCount: 0,
+      index: 0,
+      progress: 0,
+      timer: null,
+      paused: false,
+    };
+
+    function updateStoryRing(storiesSnap) {
+      const list = Array.isArray(storiesSnap?.active_stories) ? storiesSnap.active_stories : [];
+      const unseen = Number(storiesSnap?.unseen_count || 0);
+      storyState.stories = list;
+      storyState.unseenCount = unseen;
+      const trigger = document.getElementById("storyAvatarTrigger");
+      const pill = document.getElementById("storyUnseenPill");
+      if (trigger) {
+        trigger.classList.remove("story-ring-unseen", "story-ring-seen", "cursor-pointer", "cursor-default");
+        if (list.length > 0) {
+          trigger.classList.add(unseen > 0 ? "story-ring-unseen" : "story-ring-seen", "cursor-pointer");
+          trigger.title = unseen > 0 ? `${unseen} new in ${currentAgentName}'s Story` : `View ${currentAgentName}'s Story`;
+        } else {
+          trigger.classList.add("cursor-default");
+          trigger.title = currentAgentName;
+        }
+      }
+      if (pill) {
+        if (unseen > 0) {
+          pill.textContent = unseen === 1 ? "New story" : `${unseen} new stories`;
+          pill.classList.remove("hidden");
+        } else {
+          pill.classList.add("hidden");
+        }
+      }
+    }
+
+    function openStoryViewer() {
+      if (!storyState.stories.length) return;
+      const firstUnseen = storyState.stories.findIndex((s) => !s.viewed_at);
+      storyState.index = firstUnseen >= 0 ? firstUnseen : 0;
+      storyState.progress = 0;
+      storyState.paused = false;
+      document.getElementById("storyViewerModal")?.classList.remove("hidden");
+      renderCurrentStory();
+      startStoryTimer();
+    }
+
+    function closeStoryViewer() {
+      document.getElementById("storyViewerModal")?.classList.add("hidden");
+      if (storyState.timer) {
+        clearInterval(storyState.timer);
+        storyState.timer = null;
+      }
+    }
+
+    function startStoryTimer() {
+      if (storyState.timer) clearInterval(storyState.timer);
+      storyState.timer = setInterval(() => {
+        if (storyState.paused || document.activeElement?.id === "storyReplyInput") return;
+        storyState.progress += 0.05 / 6.8;
+        const activeBar = document.querySelector(`[data-story-bar="${storyState.index}"]`);
+        if (activeBar) activeBar.style.width = `${Math.min(100, storyState.progress * 100)}%`;
+        if (storyState.progress >= 1) stepStory(1);
+      }, 50);
+    }
+
+    function stepStory(delta) {
+      if (delta > 0) {
+        if (storyState.index + 1 < storyState.stories.length) {
+          storyState.index += 1;
+          storyState.progress = 0;
+          renderCurrentStory();
+        } else {
+          closeStoryViewer();
+        }
+      } else {
+        if (storyState.progress > 0.18) {
+          storyState.progress = 0;
+          renderCurrentStory();
+        } else if (storyState.index > 0) {
+          storyState.index -= 1;
+          storyState.progress = 0;
+          renderCurrentStory();
+        }
+      }
+    }
+
+    function renderCurrentStory() {
+      const s = storyState.stories[storyState.index];
+      if (!s) return closeStoryViewer();
+      const accent = s.mood_color || "#818CF8";
+      const glow = document.getElementById("storyBgGlow");
+      if (glow) {
+        glow.style.background = `radial-gradient(circle at 50% 24%, ${accent}44 0%, transparent 62%), radial-gradient(circle at 85% 84%, rgba(99,102,241,0.22) 0%, transparent 55%)`;
+      }
+      const bars = document.getElementById("storyProgressBars");
+      if (bars) {
+        bars.innerHTML = storyState.stories.map((_, i) => {
+          const w = i < storyState.index ? 100 : (i === storyState.index ? storyState.progress * 100 : 0);
+          return `<div class="flex-1 h-[2.5px] rounded-full bg-white/25 overflow-hidden"><div data-story-bar="${i}" class="h-full bg-white/95 rounded-full" style="width:${w}%"></div></div>`;
+        }).join("");
+      }
+      const avWrap = document.getElementById("storyHeaderAvatar");
+      if (avWrap) {
+        avWrap.innerHTML = "";
+        avWrap.appendChild(createAvatarNode("w-8 h-8"));
+      }
+      const nameEl = document.getElementById("storyHeaderName");
+      if (nameEl) nameEl.textContent = currentAgentName;
+      const ageEl = document.getElementById("storyHeaderAge");
+      if (ageEl) ageEl.textContent = formatRelativeTime(s.created_at) || "Just now";
+      const kindEl = document.getElementById("storyHeaderKind");
+      if (kindEl) {
+        const map = { exploration: "Explored", studio: "Studio", music: "Music", media: "Snapshot", thought: "Thought" };
+        kindEl.textContent = map[s.kind] || "Story";
+        kindEl.style.color = accent;
+      }
+      const mediaWrap = document.getElementById("storyMediaWrap");
+      if (mediaWrap) {
+        if (s.media_path) {
+          const url = resolveHubAssetUrl(s.media_path);
+          mediaWrap.innerHTML = `<img src="${escapeHtml(url)}" alt="Story visual" class="w-full max-h-[320px] object-contain rounded-2xl border border-white/15 bg-[#11121a] shadow-xl" />`;
+          mediaWrap.classList.remove("hidden");
+        } else {
+          mediaWrap.innerHTML = "";
+          mediaWrap.classList.add("hidden");
+        }
+      }
+      const titleWrap = document.getElementById("storyTitleWrap");
+      const srcEl = document.getElementById("storySourceLabel");
+      const ttlEl = document.getElementById("storyTitleText");
+      if (titleWrap && ttlEl) {
+        if (s.title) {
+          if (srcEl) {
+            srcEl.textContent = s.source || "";
+            srcEl.style.color = accent;
+          }
+          ttlEl.textContent = s.title;
+          titleWrap.classList.remove("hidden");
+        } else {
+          titleWrap.classList.add("hidden");
+        }
+      }
+      const capEl = document.getElementById("storyCaptionText");
+      if (capEl) {
+        capEl.textContent = s.caption || "";
+        capEl.className = s.media_path
+          ? "relative z-20 text-[16px] font-medium text-white/95 leading-relaxed whitespace-pre-wrap break-words"
+          : "relative z-20 text-[21px] font-medium text-white/95 leading-relaxed whitespace-pre-wrap break-words";
+      }
+      const linkEl = document.getElementById("storyLinkPill");
+      if (linkEl) {
+        if (s.url) {
+          linkEl.href = s.url;
+          let host = "Open link";
+          try { host = new URL(s.url).hostname.replace(/^www\./, ""); } catch {}
+          linkEl.textContent = `${host} ↗`;
+          linkEl.classList.remove("hidden");
+        } else {
+          linkEl.classList.add("hidden");
+        }
+      }
+      const reactRow = document.getElementById("storyReactionsRow");
+      if (reactRow) {
+        reactRow.innerHTML = ["🔥", "❤️", "👀", "✨", "💀"].map((em) => {
+          const sel = s.reaction === em;
+          return `<button type="button" data-story-react="${em}" class="w-10 h-9 rounded-full text-[18px] flex items-center justify-center cursor-pointer transition-transform active:scale-110 ${sel ? "bg-violet-500/35 border border-violet-300/70" : "bg-white/10 hover:bg-white/18 border border-white/12"}">${em}</button>`;
+        }).join("");
+        reactRow.querySelectorAll("[data-story-react]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const em = btn.dataset.storyReact;
+            s.reaction = em;
+            renderCurrentStory();
+            try {
+              const r = await fetch(resolveHubAssetUrl(`/api/stories/${s.id}/react`), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reaction: em }),
+              });
+              if (r.ok) updateStoryRing(await r.json());
+            } catch {}
+          });
+        });
+      }
+      // Mark viewed on first open -> immediate RL reward to Insula & PatternFabric!
+      if (!s.viewed_at) {
+        s.viewed_at = new Date().toISOString();
+        fetch(resolveHubAssetUrl(`/api/stories/${s.id}/view`), { method: "POST" })
+          .then((r) => r.ok ? r.json() : null)
+          .then((snap) => { if (snap) updateStoryRing(snap); })
+          .catch(() => {});
+      }
+    }
+
+    document.getElementById("storyAvatarTrigger")?.addEventListener("click", openStoryViewer);
+    document.getElementById("storyUnseenPill")?.addEventListener("click", openStoryViewer);
+    document.getElementById("btnStoryClose")?.addEventListener("click", closeStoryViewer);
+    document.getElementById("storyPrevZone")?.addEventListener("click", () => stepStory(-1));
+    document.getElementById("storyNextZone")?.addEventListener("click", () => stepStory(1));
+    document.getElementById("storyViewerModal")?.addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) closeStoryViewer();
+    });
+    document.getElementById("storyReplyForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("storyReplyInput");
+      const text = (input?.value || "").trim();
+      const s = storyState.stories[storyState.index];
+      if (!text || !s) return;
+      input.value = "";
+      closeStoryViewer();
+      try {
+        await fetch(resolveHubAssetUrl(`/api/stories/${s.id}/reply`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        await loadSnapshot();
+      } catch {}
+    });
+
+    function normalizeSvgForDisplay(rawSvg) {
+      let s = String(rawSvg || "").trim();
+      if (!s.includes("xmlns=")) {
+        s = s.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      return s;
+    }
+
     function createChatMediaThumb(imgPath, label = "Shared image") {
-      const fullUrl = resolveHubAssetUrl(imgPath);
-      const fname = (imgPath || "image").split("/").pop() || "image";
+      const isInlineSvg = typeof imgPath === "string" && imgPath.startsWith("data:image/svg+xml");
+      const fullUrl = isInlineSvg ? imgPath : resolveHubAssetUrl(imgPath);
+      const isSvg = isInlineSvg || /\.svg(\?|$)/i.test(String(imgPath || ""));
+      const fname = isInlineSvg
+        ? `diagram-${Date.now().toString(36)}.svg`
+        : ((imgPath || "image").split("/").pop() || "image");
       const wrap = document.createElement("div");
-      wrap.className = "group/media relative inline-block rounded-2xl overflow-hidden border border-white/[0.12] bg-[#14141c] shadow-md cursor-zoom-in";
+      wrap.className = "group/media relative inline-block rounded-2xl overflow-hidden border border-white/[0.12] bg-[#111219] shadow-md cursor-zoom-in"
+        + (isSvg ? " w-full max-w-[340px]" : "");
 
       const img = document.createElement("img");
       img.src = fullUrl;
       img.alt = label;
       img.loading = "lazy";
-      img.className = "block max-w-[260px] max-h-[260px] object-cover transition-transform duration-200 group-hover/media:scale-[1.02]";
+      img.className = isSvg
+        ? "block w-full min-h-[150px] max-h-[300px] object-contain p-2.5 transition-transform duration-200 group-hover/media:scale-[1.01]"
+        : "block max-w-[260px] max-h-[260px] object-cover transition-transform duration-200 group-hover/media:scale-[1.02]";
       wrap.appendChild(img);
 
       const bar = document.createElement("div");
@@ -2981,23 +3283,40 @@
       expBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
       expBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        openMediaLightbox(imgPath, fname);
+        openMediaLightbox(fullUrl, fname);
       });
 
       bar.appendChild(dlBtn);
       bar.appendChild(expBtn);
       wrap.appendChild(bar);
-      wrap.addEventListener("click", () => openMediaLightbox(imgPath, fname));
+      wrap.addEventListener("click", () => openMediaLightbox(fullUrl, fname));
       return wrap;
     }
 
     function extractChatImages(rawText) {
       const images = [];
-      const cleaned = (rawText || "").replace(/\[\[image:(\/gallery\/[A-Za-z0-9._\-]+)\]\]/g, (_, path) => {
+      let text = String(rawText || "");
+      // 1. Explicit [[image:/gallery/...]] or [[image:/sandbox/...]]
+      text = text.replace(/\[\[image:(\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+)\]\]/g, (_, path) => {
         images.push(path);
         return "";
-      }).trim();
-      return { cleaned, images };
+      });
+      // 2. Markdown linked or standalone images pointing to /gallery/ or /sandbox/ (incl. .svg)
+      text = text.replace(/\[!\[[^\]]*\]\((\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+\.(?:png|jpe?g|webp|gif|svg))\)\]\([^)]+\)/gi, (_, path) => {
+        images.push(path);
+        return "";
+      });
+      text = text.replace(/!\[[^\]]*\]\((\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+\.(?:png|jpe?g|webp|gif|svg))\)/gi, (_, path) => {
+        images.push(path);
+        return "";
+      });
+      // 3. Fenced or raw inline <svg ...>...</svg> promoted outside the bubble under the same media umbrella
+      text = text.replace(/(?:```(?:svg|xml|html)?\s*)?(<svg\b[\s\S]*?<\/svg>)(?:\s*```)?/gi, (_, svgRaw) => {
+        const normalized = normalizeSvgForDisplay(svgRaw);
+        images.push("data:image/svg+xml;charset=utf-8," + encodeURIComponent(normalized));
+        return "";
+      });
+      return { cleaned: text.trim(), images };
     }
 
     function createActionChip(action) {
@@ -3968,6 +4287,10 @@
         } else {
           dmnList.innerHTML = `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet — click Drift to wander.</div>`;
         }
+      }
+
+      if (snap.stories) {
+        updateStoryRing(snap.stories);
       }
 
       // Only use legacy associative / working_memory counts as a fallback before the live Pattern Fabric loads,

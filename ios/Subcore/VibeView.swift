@@ -3,6 +3,7 @@ import SwiftUI
 struct VibeView: View {
     @EnvironmentObject var hub: HubClient
     @ObservedObject private var music = MusicController.shared
+    @State private var showStoryViewer = false
     var onOpenChat: () -> Void = {}
     var onOpenSettings: () -> Void = {}
 
@@ -108,6 +109,19 @@ struct VibeView: View {
             await hub.refreshSnapshot()
             await hub.refreshWorldSenses()
             await hub.refreshTotem()
+        }
+        .fullScreenCover(isPresented: $showStoryViewer) {
+            StoryViewerSheet(
+                agentName: agentName,
+                agentAvatarURL: agentAvatarURL,
+                onOpenChatAfterReply: {
+                    showStoryViewer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        onOpenChat()
+                    }
+                }
+            )
+            .environmentObject(hub)
         }
     }
 
@@ -265,21 +279,79 @@ struct VibeView: View {
         let energyPct = Int(((insula?.energy ?? 0.78) * 100).rounded())
         let energyState = (insula?.energyState ?? "charged").capitalized
         let energyColor: Color = energyPct <= 25 ? Color(hex: 0xFB7185) : Color(hex: 0x10B981)
+        let activeStories = hub.snapshot?.stories?.activeStories ?? []
+        let unseenStories = hub.snapshot?.stories?.unseenCount ?? 0
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                AgentAvatarView(
-                    url: agentAvatarURL,
-                    fallbackTint: modeColor,
-                    size: 46
-                )
+                Button {
+                    if !activeStories.isEmpty {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        showStoryViewer = true
+                    }
+                } label: {
+                    ZStack {
+                        if !activeStories.isEmpty {
+                            Circle()
+                                .strokeBorder(
+                                    unseenStories > 0
+                                        ? AngularGradient(
+                                            colors: [
+                                                Color(hex: 0x38BDF8),
+                                                Color(hex: 0xA78BFA),
+                                                Color(hex: 0xF472B6),
+                                                Color(hex: 0xF59E0B),
+                                                Color(hex: 0x38BDF8)
+                                            ],
+                                            center: .center
+                                        )
+                                        : AngularGradient(
+                                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.18)],
+                                            center: .center
+                                        ),
+                                    lineWidth: unseenStories > 0 ? 2.5 : 1.6
+                                )
+                                .frame(width: 55, height: 55)
+                                .shadow(color: unseenStories > 0 ? Color(hex: 0xA78BFA).opacity(0.45) : .clear, radius: 8)
+                        }
+                        AgentAvatarView(
+                            url: agentAvatarURL,
+                            fallbackTint: modeColor,
+                            size: 46
+                        )
+                    }
+                    .frame(width: 56, height: 56)
+                }
+                .buttonStyle(.plain)
+                .disabled(activeStories.isEmpty)
+                .accessibilityLabel(activeStories.isEmpty ? agentName : "View \(agentName)'s Story (\(unseenStories) new)")
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(agentName)
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(SubcoreTheme.fg)
 
-                    if let tagline = hub.snapshot?.identity?.tagline, !tagline.isEmpty {
+                    if unseenStories > 0 {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showStoryViewer = true
+                        } label: {
+                            Text(unseenStories == 1 ? "New story — tap to view" : "\(unseenStories) new stories — tap to view")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color(hex: 0xC4B5FD))
+                        }
+                        .buttonStyle(.plain)
+                    } else if !activeStories.isEmpty {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showStoryViewer = true
+                        } label: {
+                            Text("\(activeStories.count) in story")
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    } else if let tagline = hub.snapshot?.identity?.tagline, !tagline.isEmpty {
                         Text(tagline)
                             .font(.caption)
                             .foregroundStyle(SubcoreTheme.secondary)
@@ -1890,5 +1962,397 @@ private struct FloatingOrbPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
             .brightness(configuration.isPressed ? 0.06 : 0.0)
             .animation(.spring(response: 0.24, dampingFraction: 0.68), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Full-Screen Tap-Through Story Viewer (Instagram / Snapchat style)
+
+private struct StoryViewerSheet: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    let agentName: String
+    let agentAvatarURL: URL?
+    let onOpenChatAfterReply: () -> Void
+
+    @State private var currentIndex: Int = 0
+    @State private var progress: Double = 0.0
+    @State private var isPaused: Bool = false
+    @State private var replyDraft: String = ""
+    @State private var sendingReply: Bool = false
+    @State private var sentReactionPop: String?
+    @FocusState private var replyFocused: Bool
+
+    private let frameDurationSec: Double = 6.8
+    private let quickReactions = ["🔥", "❤️", "👀", "✨", "💀"]
+
+    private var stories: [AgentStory] {
+        hub.snapshot?.stories?.activeStories ?? []
+    }
+
+    private var currentStory: AgentStory? {
+        guard !stories.isEmpty else { return nil }
+        return stories[min(max(0, currentIndex), stories.count - 1)]
+    }
+
+    private func moodAccent(for story: AgentStory) -> Color {
+        switch story.moodColor?.uppercased() {
+        case "#38BDF8": return Color(hex: 0x38BDF8)
+        case "#F59E0B": return Color(hex: 0xF59E0B)
+        case "#FB7185": return Color(hex: 0xFB7185)
+        case "#A78BFA": return Color(hex: 0xA78BFA)
+        default: return Color(hex: 0x818CF8)
+        }
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind.lowercased() {
+        case "exploration": return "Explored"
+        case "studio": return "Studio"
+        case "music": return "Music"
+        case "media": return "Snapshot"
+        default: return "Thought"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x07080D).ignoresSafeArea()
+
+            if let story = currentStory {
+                let accent = moodAccent(for: story)
+
+                // Atmospheric background wash
+                ZStack {
+                    RadialGradient(
+                        colors: [accent.opacity(0.32), Color(hex: 0x07080D)],
+                        center: UnitPoint(x: 0.5, y: 0.28),
+                        startRadius: 20,
+                        endRadius: 420
+                    )
+                    RadialGradient(
+                        colors: [Color(hex: 0x6366F1).opacity(0.18), .clear],
+                        center: UnitPoint(x: 0.85, y: 0.82),
+                        startRadius: 10,
+                        endRadius: 300
+                    )
+                }
+                .ignoresSafeArea()
+
+                // Main Story Content + Tap Zones
+                GeometryReader { geo in
+                    ZStack {
+                        storyBody(story, accent: accent)
+                            .padding(.top, 94)
+                            .padding(.bottom, 134)
+                            .padding(.horizontal, 20)
+
+                        // Left/Right tap-to-step zones (disabled while typing)
+                        if !replyFocused {
+                            HStack(spacing: 0) {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .frame(width: geo.size.width * 0.30)
+                                    .onTapGesture { stepBack() }
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .frame(width: geo.size.width * 0.70)
+                                    .onTapGesture { stepForward() }
+                            }
+                            .padding(.top, 86)
+                            .padding(.bottom, 150)
+                            .onLongPressGesture(minimumDuration: 0.18, pressing: { pressing in
+                                isPaused = pressing
+                            }, perform: {})
+                        }
+                    }
+                }
+
+                // Top Chrome: Segmented progress bars + agent header
+                VStack(spacing: 0) {
+                    VStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            ForEach(Array(stories.enumerated()), id: \.element.id) { idx, _ in
+                                GeometryReader { barGeo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.24))
+                                        let fillFrac: CGFloat = idx < currentIndex ? 1.0 : (idx == currentIndex ? CGFloat(progress) : 0.0)
+                                        Capsule()
+                                            .fill(Color.white.opacity(0.95))
+                                            .frame(width: barGeo.size.width * min(1, max(0, fillFrac)))
+                                    }
+                                }
+                                .frame(height: 2.8)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+
+                        HStack(spacing: 10) {
+                            AgentAvatarView(
+                                url: agentAvatarURL,
+                                fallbackTint: accent,
+                                size: 32
+                            )
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(agentName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text(RelativeTimeFormatter.string(from: story.createdAt))
+                                        .font(.caption)
+                                        .foregroundStyle(Color.white.opacity(0.62))
+                                }
+                                Text(kindLabel(story.kind))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(accent.opacity(0.9))
+                            }
+                            Spacer()
+                            Button {
+                                dismiss()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white.opacity(0.12), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.top, 10)
+
+                    Spacer()
+
+                    // Bottom Interaction Bar: Quick reactions + Reply to story
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            ForEach(quickReactions, id: \.self) { emoji in
+                                let selected = story.reaction == emoji
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    sentReactionPop = emoji
+                                    Task {
+                                        await hub.reactToStory(id: story.id, reaction: emoji)
+                                    }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                                        if sentReactionPop == emoji { sentReactionPop = nil }
+                                    }
+                                } label: {
+                                    Text(emoji)
+                                        .font(.system(size: 20))
+                                        .frame(width: 40, height: 38)
+                                        .background(
+                                            selected ? accent.opacity(0.32) : Color.white.opacity(0.08),
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().stroke(
+                                                selected ? accent.opacity(0.85) : Color.white.opacity(0.12),
+                                                lineWidth: 1
+                                            )
+                                        )
+                                        .scaleEffect(sentReactionPop == emoji ? 1.18 : 1.0)
+                                        .animation(.spring(response: 0.24, dampingFraction: 0.55), value: sentReactionPop)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField("Reply to \(agentName)…", text: $replyDraft)
+                                .font(.system(size: 15))
+                                .foregroundStyle(.white)
+                                .focused($replyFocused)
+                                .submitLabel(.send)
+                                .onSubmit { sendReply(for: story) }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+
+                            if !replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button {
+                                    sendReply(for: story)
+                                } label: {
+                                    if sendingReply {
+                                        ProgressView().tint(.white)
+                                            .frame(width: 38, height: 38)
+                                    } else {
+                                        Image(systemName: "arrow.up")
+                                            .font(.system(size: 15, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 38, height: 38)
+                                            .background(accent, in: Circle())
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(sendingReply)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.bottom, 12)
+                    .background(
+                        LinearGradient(
+                            colors: [.clear, Color(hex: 0x07080D).opacity(0.92), Color(hex: 0x07080D)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .ignoresSafeArea(.container, edges: .bottom)
+                    )
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Text("No active stories right now")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Button("Close") { dismiss() }
+                        .foregroundStyle(SubcoreTheme.accent)
+                }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 36)
+                .onEnded { val in
+                    if val.translation.height > 90 && abs(val.translation.height) > abs(val.translation.width) {
+                        dismiss()
+                    }
+                }
+        )
+        .onAppear {
+            if let firstUnseen = stories.firstIndex(where: { $0.viewedAt == nil }) {
+                currentIndex = firstUnseen
+            } else {
+                currentIndex = 0
+            }
+            markCurrentViewed()
+        }
+        .onChange(of: currentIndex) { _, _ in
+            progress = 0
+            markCurrentViewed()
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                if !isPaused && !replyFocused && !sendingReply && !stories.isEmpty {
+                    progress += 0.05 / frameDurationSec
+                    if progress >= 1.0 {
+                        stepForward()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func storyBody(_ story: AgentStory, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Spacer(minLength: 10)
+
+            if let mediaPath = story.mediaPath, let url = hub.resolvedAssetURL(mediaPath) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 360)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
+                    default:
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                            .frame(height: 240)
+                            .overlay(ProgressView().tint(.white))
+                    }
+                }
+            }
+
+            if let title = story.title, !title.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let src = story.source, !src.isEmpty {
+                        Text(src)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                    }
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Text(story.caption)
+                .font(.system(size: story.mediaPath != nil ? 17 : 22, weight: .medium))
+                .lineSpacing(4)
+                .foregroundStyle(.white.opacity(0.95))
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let urlStr = story.url, let linkURL = URL(string: urlStr) {
+                Link(destination: linkURL) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption.weight(.bold))
+                        Text(linkURL.host ?? "Open link")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(accent.opacity(0.26), in: Capsule())
+                    .overlay(Capsule().stroke(accent.opacity(0.55), lineWidth: 1))
+                }
+            }
+
+            Spacer(minLength: 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func markCurrentViewed() {
+        guard let story = currentStory, story.viewedAt == nil else { return }
+        Task { await hub.markStoryViewed(id: story.id) }
+    }
+
+    private func stepForward() {
+        if currentIndex + 1 < stories.count {
+            currentIndex += 1
+            progress = 0
+        } else {
+            dismiss()
+        }
+    }
+
+    private func stepBack() {
+        if progress > 0.18 {
+            progress = 0
+        } else if currentIndex > 0 {
+            currentIndex -= 1
+            progress = 0
+        } else {
+            progress = 0
+        }
+    }
+
+    private func sendReply(for story: AgentStory) {
+        let text = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sendingReply else { return }
+        sendingReply = true
+        replyFocused = false
+        Task {
+            let ok = await hub.replyToStory(id: story.id, text: text)
+            await MainActor.run {
+                sendingReply = false
+                if ok {
+                    replyDraft = ""
+                    onOpenChatAfterReply()
+                }
+            }
+        }
     }
 }

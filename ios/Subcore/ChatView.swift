@@ -5,12 +5,25 @@ import Speech
 import SwiftUI
 import WebKit
 
+private enum ExtractedChatMedia: Hashable, Identifiable {
+    case assetPath(String)
+    case inlineSVG(String)
+
+    var id: String {
+        switch self {
+        case .assetPath(let p): return "path:\(p)"
+        case .inlineSVG(let s): return "svg:\(s.hashValue)"
+        }
+    }
+}
+
 private struct MediaTarget: Identifiable {
     let id = UUID()
-    let url: URL
+    let url: URL?
+    let svgMarkup: String?
     let filename: String
     var isSVG: Bool {
-        url.pathExtension.lowercased() == "svg"
+        svgMarkup != nil || (url?.pathExtension.lowercased() == "svg")
     }
 }
 
@@ -227,12 +240,12 @@ struct ChatView: View {
             }
         }
         .background {
-            // Soft feathered veil/shadow fade instead of a hard rectangular cut above the composer
+            // Crisp feathered veil so messages dissolve cleanly without clashing behind the composer
             LinearGradient(
                 stops: [
                     .init(color: SubcoreTheme.canvas.opacity(0.0), location: 0.0),
-                    .init(color: SubcoreTheme.canvas.opacity(0.68), location: 0.34),
-                    .init(color: SubcoreTheme.canvas.opacity(0.95), location: 0.68),
+                    .init(color: SubcoreTheme.canvas.opacity(0.88), location: 0.24),
+                    .init(color: SubcoreTheme.canvas.opacity(0.98), location: 0.50),
                     .init(color: SubcoreTheme.canvas, location: 1.0),
                 ],
                 startPoint: .top,
@@ -310,21 +323,21 @@ struct ChatView: View {
         .padding(.bottom, 12)
         .background {
             ZStack(alignment: .topLeading) {
-                // Translucent obsidian glass veil with soft feathered bottom edge
+                // Solidified obsidian glass veil so scrolling bubbles never clash behind the title
                 Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.55)
+                    .fill(.regularMaterial)
+                    .opacity(0.85)
                 LinearGradient(
                     stops: [
-                        .init(color: SubcoreTheme.canvas.opacity(0.94), location: 0.0),
-                        .init(color: SubcoreTheme.canvas.opacity(0.82), location: 0.72),
+                        .init(color: SubcoreTheme.canvas.opacity(0.96), location: 0.0),
+                        .init(color: SubcoreTheme.canvas.opacity(0.92), location: 0.84),
                         .init(color: SubcoreTheme.canvas.opacity(0.0), location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 RadialGradient(
-                    colors: [vibeTint.opacity(0.18), .clear],
+                    colors: [vibeTint.opacity(0.16), .clear],
                     center: UnitPoint(x: 0.22, y: 0.45),
                     startRadius: 4,
                     endRadius: 150
@@ -590,17 +603,8 @@ struct ChatView: View {
             HStack {
                 Spacer(minLength: 52)
                 VStack(alignment: .trailing, spacing: 6) {
-                    ForEach(parsedImgs.images, id: \.self) { imgPath in
-                        if let imgURL = hub.resolvedAssetURL(imgPath) {
-                            let fname = (imgPath as NSString).lastPathComponent
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                activeMedia = MediaTarget(url: imgURL, filename: fname)
-                            } label: {
-                                ChatMediaThumbnailView(url: imgURL, maxDim: 230)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    ForEach(parsedImgs.images) { mediaItem in
+                        chatMediaButton(mediaItem, maxDim: 230)
                     }
                     if !parsedImgs.cleaned.isEmpty {
                         Text(parsedImgs.cleaned)
@@ -642,17 +646,8 @@ struct ChatView: View {
                             .padding(.leading, 4)
                     }
 
-                    ForEach(parsedImgs.images, id: \.self) { imgPath in
-                        if let imgURL = hub.resolvedAssetURL(imgPath) {
-                            let fname = (imgPath as NSString).lastPathComponent
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                activeMedia = MediaTarget(url: imgURL, filename: fname)
-                            } label: {
-                                ChatMediaThumbnailView(url: imgURL, maxDim: 250)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    ForEach(parsedImgs.images) { mediaItem in
+                        chatMediaButton(mediaItem, maxDim: 270)
                     }
 
                     if !cleaned.isEmpty {
@@ -726,24 +721,62 @@ struct ChatView: View {
         }
     }
 
-    private func extractChatImages(from raw: String) -> (cleaned: String, images: [String]) {
-        let pattern = #"\[\[image:(/gallery/[A-Za-z0-9._\-]+)\]\]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            return (raw, [])
-        }
-        let ns = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        if matches.isEmpty { return (raw, []) }
-        var images: [String] = []
-        let mutable = NSMutableString(string: raw)
-        for m in matches.reversed() {
-            if m.numberOfRanges >= 2 {
-                images.insert(ns.substring(with: m.range(at: 1)), at: 0)
+    @ViewBuilder
+    private func chatMediaButton(_ item: ExtractedChatMedia, maxDim: CGFloat) -> some View {
+        switch item {
+        case .assetPath(let imgPath):
+            if let imgURL = hub.resolvedAssetURL(imgPath) {
+                let fname = (imgPath as NSString).lastPathComponent
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeMedia = MediaTarget(url: imgURL, svgMarkup: nil, filename: fname)
+                } label: {
+                    ChatMediaThumbnailView(url: imgURL, svgMarkup: nil, maxDim: maxDim)
+                }
+                .buttonStyle(.plain)
             }
-            mutable.replaceCharacters(in: m.range, with: "")
+        case .inlineSVG(let svgRaw):
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeMedia = MediaTarget(url: nil, svgMarkup: svgRaw, filename: "diagram.svg")
+            } label: {
+                ChatMediaThumbnailView(url: nil, svgMarkup: svgRaw, maxDim: maxDim)
+            }
+            .buttonStyle(.plain)
         }
-        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (cleaned, images)
+    }
+
+    private func extractChatImages(from raw: String) -> (cleaned: String, images: [ExtractedChatMedia]) {
+        var text = raw
+        var images: [ExtractedChatMedia] = []
+
+        // Helper to run regex extraction in order
+        func peel(_ pattern: String, options: NSRegularExpression.Options = [], makeItem: (String) -> ExtractedChatMedia) {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
+            let ns = text as NSString
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            guard !matches.isEmpty else { return }
+            var found: [ExtractedChatMedia] = []
+            let mutable = NSMutableString(string: text)
+            for m in matches.reversed() {
+                if m.numberOfRanges >= 2 {
+                    found.insert(makeItem(ns.substring(with: m.range(at: 1))), at: 0)
+                }
+                mutable.replaceCharacters(in: m.range, with: "")
+            }
+            images.append(contentsOf: found)
+            text = mutable as String
+        }
+
+        // 1. Explicit [[image:/gallery/...]] or [[image:/sandbox/...]]
+        peel(#"\[\[image:(/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+)\]\]"#) { .assetPath($0) }
+        // 2. Markdown linked or standalone images pointing to /gallery/ or /sandbox/ (incl. .svg)
+        peel(#"\[!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)\]\([^)]+\)"#, options: [.caseInsensitive]) { .assetPath($0) }
+        peel(#"!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)"#, options: [.caseInsensitive]) { .assetPath($0) }
+        // 3. Fenced or raw inline <svg ...>...</svg> promoted outside chat bubble as first-class media
+        peel(#"(?:```(?:svg|xml|html)?\s*)?(<svg\b[\s\S]*?</svg>)(?:\s*```)?"#, options: [.caseInsensitive]) { .inlineSVG($0) }
+
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), images)
     }
 
     private func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
@@ -1672,18 +1705,23 @@ struct LocalVoiceSheetView: View {
 // MARK: - Rich Chat Media Thumbnail (Raster + SVG) & Full-Screen Lightbox Viewer
 
 private struct ChatMediaThumbnailView: View {
-    let url: URL
+    let url: URL?
+    let svgMarkup: String?
     let maxDim: CGFloat
+
+    private var isSVG: Bool {
+        svgMarkup != nil || url?.pathExtension.lowercased() == "svg"
+    }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            if url.pathExtension.lowercased() == "svg" {
-                SVGPreviewWebView(url: url, interactive: false)
-                    .frame(width: maxDim, height: maxDim * 0.78)
-                    .background(Color(hex: 0x13131A))
+            if isSVG {
+                SVGPreviewWebView(url: url, svgMarkup: svgMarkup, interactive: false)
+                    .frame(width: maxDim, height: maxDim * 0.66)
+                    .background(Color(hex: 0x11121A))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-            } else {
+            } else if let url {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
@@ -1725,8 +1763,19 @@ private struct ChatMediaThumbnailView: View {
 }
 
 private struct SVGPreviewWebView: UIViewRepresentable {
-    let url: URL
+    let url: URL?
+    let svgMarkup: String?
     let interactive: Bool
+
+    private static func wrapSVGHTML(_ inner: String) -> String {
+        """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes">
+        <style>
+          html,body{margin:0;padding:8px;width:100%;height:100%;box-sizing:border-box;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+          svg,img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;}
+        </style></head><body>\(inner)</body></html>
+        """
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView()
@@ -1739,10 +1788,24 @@ private struct SVGPreviewWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        if webView.url != url {
-            webView.load(URLRequest(url: url))
+        if let markup = svgMarkup {
+            let key = "\(markup.hashValue)"
+            if context.coordinator.lastKey != key {
+                context.coordinator.lastKey = key
+                webView.loadHTMLString(Self.wrapSVGHTML(markup), baseURL: nil)
+            }
+        } else if let url {
+            let key = url.absoluteString
+            if context.coordinator.lastKey != key {
+                context.coordinator.lastKey = key
+                let escaped = url.absoluteString.replacingOccurrences(of: "\"", with: "&quot;")
+                webView.loadHTMLString(Self.wrapSVGHTML("<img src=\"\(escaped)\" />"), baseURL: url.deletingLastPathComponent())
+            }
         }
     }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var lastKey: String = "" }
 }
 
 private struct MediaLightboxView: View {
@@ -1764,7 +1827,7 @@ private struct MediaLightboxView: View {
 
             Group {
                 if media.isSVG {
-                    SVGPreviewWebView(url: media.url, interactive: true)
+                    SVGPreviewWebView(url: media.url, svgMarkup: media.svgMarkup, interactive: true)
                         .ignoresSafeArea(edges: .bottom)
                         .padding(.top, 56)
                 } else if let uiImg = loadedImage {
@@ -1887,7 +1950,9 @@ private struct MediaLightboxView: View {
             }
         }
         .task {
-            if let (data, _) = try? await URLSession.shared.data(from: media.url) {
+            if let markup = media.svgMarkup {
+                rawData = markup.data(using: .utf8)
+            } else if let url = media.url, let (data, _) = try? await URLSession.shared.data(from: url) {
                 rawData = data
                 if !media.isSVG, let img = UIImage(data: data) {
                     loadedImage = img

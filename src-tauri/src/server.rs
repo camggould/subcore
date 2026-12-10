@@ -1338,6 +1338,65 @@ async fn api_monologue_think(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+async fn api_stories(State(state): State<Arc<AppState>>) -> Json<crate::schemas::StoriesSnapshot> {
+    Json(state.db.stories_snapshot(chrono::Utc::now()))
+}
+
+async fn api_stories_trigger(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<crate::schemas::AgentStory>, (StatusCode, String)> {
+    state
+        .post_autonomous_story(None)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn api_story_view(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Result<Json<crate::schemas::StoriesSnapshot>, (StatusCode, String)> {
+    state
+        .handle_story_view(id)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Deserialize)]
+struct StoryReactReq {
+    reaction: String,
+}
+
+async fn api_story_react(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    Json(req): Json<StoryReactReq>,
+) -> Result<Json<crate::schemas::StoriesSnapshot>, (StatusCode, String)> {
+    state
+        .handle_story_reaction(id, &req.reaction)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Deserialize)]
+struct StoryReplyReq {
+    text: String,
+}
+
+async fn api_story_reply(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    Json(req): Json<StoryReplyReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let reply = state
+        .handle_story_reply(id, &req.text)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "reply": reply })))
+}
+
 async fn api_working_memory(State(state): State<Arc<AppState>>) -> Json<WorkingMemorySnapshot> {
     Json(state.fabric.lock().await.project_working_memory())
 }
@@ -2214,6 +2273,11 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/brain/activations", get(api_brain_activations))
         .route("/api/monologue", get(api_monologue))
         .route("/api/monologue/think", post(api_monologue_think))
+        .route("/api/stories", get(api_stories))
+        .route("/api/stories/trigger", post(api_stories_trigger))
+        .route("/api/stories/{id}/view", post(api_story_view))
+        .route("/api/stories/{id}/react", post(api_story_react))
+        .route("/api/stories/{id}/reply", post(api_story_reply))
         .route("/api/working-memory", get(api_working_memory))
         .route("/api/atelier", get(api_atelier))
         .route("/api/associative", get(api_associative))

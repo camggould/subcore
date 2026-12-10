@@ -783,6 +783,43 @@ struct VoiceTurnResponse: Codable {
     }
 }
 
+struct AgentStory: Codable, Identifiable, Equatable {
+    let id: Int
+    let createdAt: String
+    let expiresAt: String
+    let kind: String
+    let caption: String
+    let title: String?
+    let source: String?
+    let url: String?
+    let mediaPath: String?
+    let moodColor: String?
+    let viewedAt: String?
+    let reaction: String?
+    let replied: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, caption, title, source, url, reaction, replied
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case mediaPath = "media_path"
+        case moodColor = "mood_color"
+        case viewedAt = "viewed_at"
+    }
+}
+
+struct StoriesSnapshot: Codable, Equatable {
+    let activeStories: [AgentStory]
+    let unseenCount: Int
+    let totalPosted: Int
+
+    enum CodingKeys: String, CodingKey {
+        case activeStories = "active_stories"
+        case unseenCount = "unseen_count"
+        case totalPosted = "total_posted"
+    }
+}
+
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
@@ -805,10 +842,11 @@ struct LiveSnapshot: Codable {
     let workingMemory: WorkingMemorySnapshot?
     let associative: AssociativeSnapshot?
     let monologue: MonologueSnapshot?
+    let stories: StoriesSnapshot?
     let chatInFlight: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn, associative, monologue
+        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn, associative, monologue, stories
         case chatInFlight = "chat_in_flight"
         case workingMemory = "working_memory"
         case memoryVitality = "memory_vitality"

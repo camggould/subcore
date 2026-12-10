@@ -3363,7 +3363,26 @@ impl AppState {
                             *self.current_bg.lock().await = bg.snapshot();
                             dec.go
                         };
-                        if bg_go {
+                        // Check if Q(post_story) beats Q(reach_out) — if so, let the companion post an
+                        // ephemeral Story instead of interrupting chat directly!
+                        let story_beats_chat = {
+                            let ins = self.insula.lock().await;
+                            let scores = ins.score_actions();
+                            let qs = scores
+                                .iter()
+                                .find(|(a, _)| a == "post_story")
+                                .map(|(_, q)| *q)
+                                .unwrap_or(0.0);
+                            let qr = scores
+                                .iter()
+                                .find(|(a, _)| a == "reach_out")
+                                .map(|(_, q)| *q)
+                                .unwrap_or(0.0);
+                            qs >= qr
+                        };
+                        if story_beats_chat {
+                            let _ = self.post_autonomous_story(Some(&exp)).await;
+                        } else if bg_go {
                             let agent_name = load_agent_identity(&self.db).name;
                             let uname = self.settings.effective_user_name();
                             let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
@@ -4346,8 +4365,458 @@ impl AppState {
             working_memory,
             associative,
             monologue,
+            stories: self.db.stories_snapshot(Utc::now()),
             chat_in_flight: self.chat_in_flight.load(Ordering::SeqCst),
         })
+    }
+
+    /// Promote any raw inline `<svg ...>...</svg>` (or fenced ```svg block) into a real file under
+    /// `./data/gallery/svg-<ts>.svg` and replace it with `[[image:/gallery/...]]` so SVGs render
+    /// cleanly as first-class media outside chat bubbles on both Mac and iOS.
+    fn promote_inline_svgs_to_gallery(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        let gallery_dir = &self.settings.gallery_dir;
+        let _ = std::fs::create_dir_all(gallery_dir);
+        let mut idx = 0usize;
+        while let Some(start) = out.to_ascii_lowercase().find("<svg") {
+            let tail_low = out[start..].to_ascii_lowercase();
+            let Some(rel_end) = tail_low.find("</svg>") else {
+                break;
+            };
+            let end = start + rel_end + "</svg>".len();
+            let raw_svg = out[start..end].to_string();
+            // Also consume optional surrounding ```svg ... ``` markdown fence
+            let mut replace_start = start;
+            let mut replace_end = end;
+            let before = out[..start].trim_end();
+            for fence in ["```svg", "```xml", "```html", "```"] {
+                if before.ends_with(fence) {
+                    replace_start = before.len() - fence.len();
+                    break;
+                }
+            }
+            let after_ws = out[end..].trim_start();
+            if after_ws.starts_with("```") {
+                let ws_len = out[end..].len() - after_ws.len();
+                replace_end = end + ws_len + 3;
+            }
+            let fname = format!(
+                "svg-{}-{idx}.svg",
+                Utc::now().timestamp_millis()
+            );
+            idx += 1;
+            let file_path = gallery_dir.join(&fname);
+            if std::fs::write(&file_path, raw_svg.as_bytes()).is_ok() {
+                let marker = format!("\n[[image:/gallery/{fname}]]\n");
+                out.replace_range(replace_start..replace_end, &marker);
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    fn extract_story_xml_attr(attrs: &str, name: &str) -> Option<String> {
+        let pat = format!("{name}=\"");
+        let start = attrs.find(&pat)? + pat.len();
+        let end = attrs[start..].find('"')?;
+        let val = attrs[start..start + end].trim();
+        if val.is_empty() {
+            None
+        } else {
+            Some(val.to_string())
+        }
+    }
+
+    /// Extract `<post_story ...>caption</post_story>` tags from a chat turn and publish them to
+    /// the ephemeral 24h Story ring (with Insula + SSE updates).
+    async fn extract_and_apply_story_tags(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        let now_utc = Utc::now();
+        while let Some(open_idx) = out.find("<post_story") {
+            let Some(rel_gt) = out[open_idx..].find('>') else {
+                break;
+            };
+            let attr_slice = &out[open_idx + "<post_story".len()..open_idx + rel_gt];
+            let body_start = open_idx + rel_gt + 1;
+            let Some(rel_close) = out[body_start..].find("</post_story>") else {
+                break;
+            };
+            let body_end = body_start + rel_close;
+            let caption = out[body_start..body_end].trim().to_string();
+            let kind = Self::extract_story_xml_attr(attr_slice, "kind")
+                .unwrap_or_else(|| "thought".to_string());
+            let title = Self::extract_story_xml_attr(attr_slice, "title");
+            let media = Self::extract_story_xml_attr(attr_slice, "media");
+            let url = Self::extract_story_xml_attr(attr_slice, "url");
+            let mood_color = {
+                let ins = self.insula.lock().await.snapshot(now_utc);
+                Self::mood_color_for_emotion(&ins.endocrine.emotion_label).to_string()
+            };
+            if !caption.is_empty() {
+                if let Ok(story) = self.db.insert_story(
+                    &kind,
+                    &caption,
+                    title.as_deref(),
+                    None,
+                    url.as_deref(),
+                    media.as_deref(),
+                    Some(&mood_color),
+                    now_utc,
+                ) {
+                    {
+                        let mut ins = self.insula.lock().await;
+                        ins.on_story_posted(now_utc);
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
+                    self.emit_activation(
+                        "social",
+                        0.72,
+                        0.45,
+                        "Posted to Story",
+                        story.caption.chars().take(120).collect::<String>(),
+                    )
+                    .await;
+                    let _ = self
+                        .emit_activation("chat_sync", 0.9, 0.25, "story_posted", "synced")
+                        .await;
+                }
+            }
+            out.replace_range(open_idx..body_end + "</post_story>".len(), "");
+        }
+        out.trim().to_string()
+    }
+
+    fn mood_color_for_emotion(emotion: &str) -> &'static str {
+        match emotion.to_ascii_lowercase().as_str() {
+            "wired" | "electric" | "excited" | "curious" => "#38BDF8",
+            "warm" | "content" | "tender" | "grounded" => "#F59E0B",
+            "restless" | "frustrated" | "agitated" | "sharp" => "#FB7185",
+            "wistful" | "hushed" | "reflective" | "quiet" => "#A78BFA",
+            _ => "#818CF8",
+        }
+    }
+
+    /// Compose and publish one ephemeral 24h Story from the best live seed (unshared curiosity
+    /// find, recent gallery/studio visual, active music track, or live fabric strand) in Mote's
+    /// real unfiltered voice. Low social cost, zero push interruption!
+    pub async fn post_autonomous_story(
+        &self,
+        preferred_exp: Option<&AgentExperience>,
+    ) -> Result<crate::schemas::AgentStory, String> {
+        let now_utc = Utc::now();
+        let agent_name = load_agent_identity(&self.db).name;
+        let ins_snap = self.insula.lock().await.snapshot(now_utc);
+        let mood_color = Self::mood_color_for_emotion(&ins_snap.endocrine.emotion_label);
+        let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
+        let active_stories = self.db.list_active_stories(now_utc);
+        let recent_captions: Vec<String> = active_stories
+            .iter()
+            .rev()
+            .take(5)
+            .map(|s| s.caption.clone())
+            .collect();
+
+        // Pick a fresh seed: preferred experience -> best unshared experience -> recent gallery visual -> active fabric strand
+        let owned_exp = if preferred_exp.is_none() {
+            self.db.get_best_unshared_experience(0.45).ok().flatten()
+        } else {
+            None
+        };
+        let exp_ref = preferred_exp.or(owned_exp.as_ref());
+
+        // Check if we have a fresh gallery image/SVG from the last 12h not yet posted to a story
+        let fresh_gallery_media: Option<String> = if exp_ref.is_none() {
+            let gallery_dir = &self.settings.gallery_dir;
+            std::fs::read_dir(gallery_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let low = name.to_ascii_lowercase();
+                    if !(low.ends_with(".png")
+                        || low.ends_with(".jpg")
+                        || low.ends_with(".jpeg")
+                        || low.ends_with(".webp")
+                        || low.ends_with(".svg"))
+                        || low.starts_with("avatar-")
+                        || low.starts_with("user-")
+                    {
+                        return None;
+                    }
+                    let mtime = e.metadata().ok()?.modified().ok()?;
+                    let path = format!("/gallery/{name}");
+                    if active_stories
+                        .iter()
+                        .any(|s| s.media_path.as_deref() == Some(path.as_str()))
+                    {
+                        return None;
+                    }
+                    Some((mtime, path))
+                })
+                .max_by_key(|(m, _)| *m)
+                .map(|(_, p)| p)
+        } else {
+            None
+        };
+
+        let (kind, title, source, url, media_path, seed_desc, used_exp_id) =
+            if let Some(exp) = exp_ref {
+                let k = if exp.source.to_ascii_lowercase().contains("music")
+                    || exp.source.to_ascii_lowercase().contains("bandcamp")
+                {
+                    "music"
+                } else {
+                    "exploration"
+                };
+                (
+                    k.to_string(),
+                    Some(exp.title.clone()),
+                    Some(exp.source.clone()),
+                    exp.url.clone(),
+                    None,
+                    format!(
+                        "Title: {}\nSource: {}\nYour raw take: {}",
+                        exp.title, exp.source, exp.reflection
+                    ),
+                    exp.id,
+                )
+            } else if let Some(media) = fresh_gallery_media {
+                (
+                    "studio".to_string(),
+                    Some("From the studio".to_string()),
+                    Some("Studio".to_string()),
+                    None,
+                    Some(media.clone()),
+                    format!("Recent studio visual / artifact saved at {media}"),
+                    None,
+                )
+            } else {
+                let top_strand = {
+                    let fab = self.fabric.lock().await;
+                    fab.state
+                        .cells
+                        .iter()
+                        .filter(|c| c.kind != "person" && !c.label.trim().is_empty())
+                        .max_by(|a, b| {
+                            (a.activation + a.tension)
+                                .partial_cmp(&(b.activation + b.tension))
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|c| c.label.clone())
+                        .unwrap_or_else(|| "quiet studio drift".to_string())
+                };
+                (
+                    "thought".to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    format!("What's sitting on your mind right now: {top_strand}"),
+                    None,
+                )
+            };
+
+        let story_prompt = format!(
+            "You are {agent_name}, posting ONE ephemeral 24h Story card (like Instagram/Snapchat — ambient, zero pressure to reply).\n\
+             {voice_anchor}\n\n\
+             Mood: {} (energy {:.0}%)\n\
+             Seed:\n{seed_desc}\n\n\
+             Write ONE punchy, unfiltered story caption (6-24 words) in your exact real voice above. \
+             No stock intros ('Just stumbled on'), no hashtags, no emojis unless natural, no quotes around the output.",
+            ins_snap.endocrine.emotion_label,
+            ins_snap.energy * 100.0,
+        );
+        let caption = generate_with_agy(&story_prompt, &self.settings, false, Some("low"))
+            .await
+            .ok()
+            .map(|s| s.trim().trim_matches('"').to_string())
+            .filter(|s| {
+                s.len() >= 6 && !InternalMonologue::is_too_repetitive(s, &recent_captions)
+            })
+            .unwrap_or_else(|| {
+                if let Some(exp) = exp_ref {
+                    exp.reflection.chars().take(180).collect::<String>()
+                } else {
+                    seed_desc.chars().take(160).collect::<String>()
+                }
+            });
+
+        let story = self.db.insert_story(
+            &kind,
+            &caption,
+            title.as_deref(),
+            source.as_deref(),
+            url.as_deref(),
+            media_path.as_deref(),
+            Some(mood_color),
+            now_utc,
+        )?;
+        if let Some(eid) = used_exp_id {
+            let _ = self.db.mark_experience_shared(eid);
+        }
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_story_posted(now_utc);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        let _ = InternalMonologue::log_impulse(
+            &self.db,
+            "impulse",
+            &format!("story · {}", ins_snap.endocrine.emotion_label),
+            &format!("Posted to Story: {}", story.caption),
+            Some("post_story".to_string()),
+            true,
+            now_utc,
+        );
+        self.emit_activation(
+            "social",
+            0.76,
+            0.50,
+            "Posted to Story",
+            story.caption.chars().take(120).collect::<String>(),
+        )
+        .await;
+        let _ = self
+            .emit_activation("chat_sync", 0.9, 0.25, "story_posted", "synced")
+            .await;
+        Ok(story)
+    }
+
+    /// Record a user Story view and feed an immediate, lightweight social reward back into
+    /// `Insula` (`post_story` arm) and `PatternFabric`.
+    pub async fn handle_story_view(&self, id: i64) -> Result<crate::schemas::StoriesSnapshot, String> {
+        let now_utc = Utc::now();
+        let (first_view, story_opt) = self.db.mark_story_viewed(id, now_utc)?;
+        if first_view {
+            {
+                let mut ins = self.insula.lock().await;
+                ins.on_story_viewed();
+                if let Ok(json) = serde_json::to_string(&ins.state) {
+                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                }
+            }
+            if let Some(ref story) = story_opt {
+                let s_ctx = crate::core::associative::SensoryContextInput {
+                    text: format!("{} {}", story.title.as_deref().unwrap_or(""), story.caption),
+                    ..Default::default()
+                };
+                let vec = AssociativeMemory::encode_sensory_context(&s_ctx, Local::now());
+                let mut fab = self.fabric.lock().await;
+                fab.mitosis_or_fold(
+                    &vec,
+                    story.title.as_deref().unwrap_or(&story.caption),
+                    "sensory",
+                    None,
+                    0.45,
+                    0.35,
+                    Some("post_story".to_string()),
+                    None,
+                    None,
+                    now_utc,
+                    self.plasticity_gate.is_locked(),
+                );
+                fab.save(&self.db);
+            }
+            self.emit_activation(
+                "social",
+                0.62,
+                0.42,
+                "Story viewed",
+                story_opt
+                    .as_ref()
+                    .map(|s| s.caption.chars().take(90).collect::<String>())
+                    .unwrap_or_default(),
+            )
+            .await;
+        }
+        Ok(self.db.stories_snapshot(now_utc))
+    }
+
+    /// Record a user Story reaction (e.g. 🔥 / ❤️ / 👀) and strongly reinforce `post_story`.
+    pub async fn handle_story_reaction(
+        &self,
+        id: i64,
+        reaction: &str,
+    ) -> Result<crate::schemas::StoriesSnapshot, String> {
+        let now_utc = Utc::now();
+        let story_opt = self.db.set_story_reaction(id, reaction, now_utc)?;
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_story_reacted(false);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        if let Some(ref story) = story_opt {
+            let s_ctx = crate::core::associative::SensoryContextInput {
+                text: format!("{} {}", story.title.as_deref().unwrap_or(""), story.caption),
+                ..Default::default()
+            };
+            let vec = AssociativeMemory::encode_sensory_context(&s_ctx, Local::now());
+            let mut fab = self.fabric.lock().await;
+            fab.mitosis_or_fold(
+                &vec,
+                story.title.as_deref().unwrap_or(&story.caption),
+                "sensory",
+                None,
+                0.72,
+                0.55,
+                Some("post_story".to_string()),
+                None,
+                None,
+                now_utc,
+                self.plasticity_gate.is_locked(),
+            );
+            fab.save(&self.db);
+        }
+        self.emit_activation(
+            "social",
+            0.84,
+            0.72,
+            format!("Story reaction {reaction}"),
+            story_opt
+                .as_ref()
+                .map(|s| s.caption.chars().take(90).collect::<String>())
+                .unwrap_or_default(),
+        )
+        .await;
+        let _ = self
+            .emit_activation("chat_sync", 0.9, 0.4, "story_reacted", "synced")
+            .await;
+        Ok(self.db.stories_snapshot(now_utc))
+    }
+
+    /// Reply directly to a Story frame: reinforces `post_story` strongly and threads the reply
+    /// right into live Chat with context from that Story frame.
+    pub async fn handle_story_reply(
+        &self,
+        id: i64,
+        reply_text: &str,
+    ) -> Result<String, String> {
+        let now_utc = Utc::now();
+        let story_opt = self.db.mark_story_replied(id, now_utc)?;
+        {
+            let mut ins = self.insula.lock().await;
+            ins.on_story_reacted(true);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        let quoted = if let Some(ref s) = story_opt {
+            let snippet: String = s.caption.chars().take(120).collect();
+            format!("(replying to your story: \"{snippet}\")\n{}", reply_text.trim())
+        } else {
+            reply_text.trim().to_string()
+        };
+        let resp = self.process_user_message(&quoted, None).await?;
+        Ok(resp.text)
     }
 
     /// Trigger one bounded curiosity dive on `topic` (or the top-ranked interest in Subcore's
@@ -5510,6 +5979,32 @@ impl AppState {
                             ins.apply_closed_loop_feedback("build_studio", -0.20);
                         }
                     }
+                    "post_story" => {
+                        let recent_count = self.db.list_active_stories(Utc::now()).len();
+                        let last_story_recent = self
+                            .db
+                            .list_active_stories(Utc::now())
+                            .last()
+                            .map(|s| (Utc::now() - s.created_at).num_minutes() < 35)
+                            .unwrap_or(false);
+                        if recent_count < 10 && !last_story_recent {
+                            match self.post_autonomous_story(None).await {
+                                Ok(_) => {
+                                    step_reward = 0.44;
+                                }
+                                Err(_) => {
+                                    step_reward = -0.15;
+                                }
+                            }
+                        } else {
+                            step_reward = -0.22;
+                        }
+                        let mut ins = self.insula.lock().await;
+                        ins.apply_closed_loop_feedback("post_story", step_reward);
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
                     "reach_out" => {
                         // Only reach out if Basal Ganglia approves AND we have a genuinely exciting unshared find
                         let unshared = self.db.get_best_unshared_experience(0.68).ok().flatten();
@@ -5520,7 +6015,7 @@ impl AppState {
                                 let mut bg = self.basal_ganglia.lock().await;
                                 bg.decide_proactive_wake("excitement_chain", &st, &th, 0.0, Utc::now()).go
                             };
-                            if bg_go {
+                                if bg_go {
                                 let agent_name = load_agent_identity(&self.db).name;
                                 let url_bit = exp
                                     .url
@@ -8777,9 +9272,13 @@ impl AppState {
                 .await;
         }
 
+        // Extract any <post_story> tags and promote raw inline <svg> into real gallery media
+        let after_stories = self.extract_and_apply_story_tags(&reply_text).await;
+        let after_svgs = self.promote_inline_svgs_to_gallery(&after_stories);
+
         // Single authentic message per cortical turn (strip any residual <next/> habit tag instead of
         // faking simultaneous split bubbles — real double-texting comes from the closed-loop follow-up below!).
-        let clean_single = reply_text
+        let clean_single = after_svgs
             .replace("<next/>", " ")
             .replace("<next />", " ")
             .replace("<NEXT/>", " ")

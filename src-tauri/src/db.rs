@@ -257,6 +257,22 @@ impl EpisodicDb {
                 impulse_action TEXT,
                 acted_on INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS agent_stories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                caption TEXT NOT NULL,
+                title TEXT,
+                source TEXT,
+                url TEXT,
+                media_path TEXT,
+                mood_color TEXT,
+                viewed_at TEXT,
+                reaction TEXT,
+                replied INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_stories_expires ON agent_stories(expires_at);
             ",
         )
         .map_err(|e| format!("schema init failed: {e}"))?;
@@ -3264,6 +3280,201 @@ impl EpisodicDb {
             hourly,
             recent_activity,
         })
+    }
+
+    // -------------------------------------------------------------------------
+    // Ephemeral Agent Stories (24h Instagram/Snapchat-style ambient expression)
+    // -------------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_story(
+        &self,
+        kind: &str,
+        caption: &str,
+        title: Option<&str>,
+        source: Option<&str>,
+        url: Option<&str>,
+        media_path: Option<&str>,
+        mood_color: Option<&str>,
+        now_utc: DateTime<Utc>,
+    ) -> Result<crate::schemas::AgentStory, String> {
+        let expires_at = now_utc + chrono::Duration::hours(24);
+        let clean_caption: String = caption.trim().chars().take(420).collect();
+        let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
+        conn.execute(
+            "INSERT INTO agent_stories (created_at, expires_at, kind, caption, title, source, url, media_path, mood_color)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                now_utc.to_rfc3339(),
+                expires_at.to_rfc3339(),
+                kind,
+                clean_caption,
+                title,
+                source,
+                url,
+                media_path,
+                mood_color,
+            ],
+        )
+        .map_err(|e| format!("insert_story failed: {e}"))?;
+        let id = conn.last_insert_rowid();
+        Ok(crate::schemas::AgentStory {
+            id,
+            created_at: now_utc,
+            expires_at,
+            kind: kind.to_string(),
+            caption: clean_caption,
+            title: title.map(str::to_string),
+            source: source.map(str::to_string),
+            url: url.map(str::to_string),
+            media_path: media_path.map(str::to_string),
+            mood_color: mood_color.map(str::to_string),
+            viewed_at: None,
+            reaction: None,
+            replied: false,
+        })
+    }
+
+    fn map_story_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<crate::schemas::AgentStory> {
+        let created_s: String = r.get(1)?;
+        let expires_s: String = r.get(2)?;
+        let viewed_s: Option<String> = r.get(10)?;
+        let created_at = DateTime::parse_from_rfc3339(&created_s)
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now());
+        let expires_at = DateTime::parse_from_rfc3339(&expires_s)
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_else(|_| created_at + chrono::Duration::hours(24));
+        let viewed_at = viewed_s
+            .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+            .map(|d| d.with_timezone(&Utc));
+        let replied_i: i64 = r.get(12)?;
+        Ok(crate::schemas::AgentStory {
+            id: r.get(0)?,
+            created_at,
+            expires_at,
+            kind: r.get(3)?,
+            caption: r.get(4)?,
+            title: r.get(5)?,
+            source: r.get(6)?,
+            url: r.get(7)?,
+            media_path: r.get(8)?,
+            mood_color: r.get(9)?,
+            viewed_at,
+            reaction: r.get(11)?,
+            replied: replied_i != 0,
+        })
+    }
+
+    pub fn get_story(&self, id: i64) -> Result<Option<crate::schemas::AgentStory>, String> {
+        let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, created_at, expires_at, kind, caption, title, source, url, media_path, mood_color, viewed_at, reaction, replied
+                 FROM agent_stories WHERE id = ?1",
+            )
+            .map_err(|e| format!("prepare get_story: {e}"))?;
+        let mut rows = stmt
+            .query_map(params![id], Self::map_story_row)
+            .map_err(|e| format!("query get_story: {e}"))?;
+        Ok(rows.next().transpose().map_err(|e| format!("row: {e}"))?)
+    }
+
+    pub fn list_active_stories(&self, now_utc: DateTime<Utc>) -> Vec<crate::schemas::AgentStory> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, created_at, expires_at, kind, caption, title, source, url, media_path, mood_color, viewed_at, reaction, replied
+             FROM agent_stories
+             WHERE expires_at > ?1
+             ORDER BY created_at ASC, id ASC
+             LIMIT 24",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![now_utc.to_rfc3339()], Self::map_story_row) else {
+            return Vec::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn mark_story_viewed(
+        &self,
+        id: i64,
+        now_utc: DateTime<Utc>,
+    ) -> Result<(bool, Option<crate::schemas::AgentStory>), String> {
+        let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
+        let changed = conn
+            .execute(
+                "UPDATE agent_stories SET viewed_at = ?1 WHERE id = ?2 AND viewed_at IS NULL",
+                params![now_utc.to_rfc3339(), id],
+            )
+            .map_err(|e| format!("mark_story_viewed: {e}"))?;
+        drop(conn);
+        let story = self.get_story(id)?;
+        Ok((changed > 0, story))
+    }
+
+    pub fn set_story_reaction(
+        &self,
+        id: i64,
+        reaction: &str,
+        now_utc: DateTime<Utc>,
+    ) -> Result<Option<crate::schemas::AgentStory>, String> {
+        let clean: String = reaction.trim().chars().take(16).collect();
+        let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
+        conn.execute(
+            "UPDATE agent_stories
+             SET reaction = ?1, viewed_at = COALESCE(viewed_at, ?2)
+             WHERE id = ?3",
+            params![clean, now_utc.to_rfc3339(), id],
+        )
+        .map_err(|e| format!("set_story_reaction: {e}"))?;
+        drop(conn);
+        self.get_story(id)
+    }
+
+    pub fn mark_story_replied(
+        &self,
+        id: i64,
+        now_utc: DateTime<Utc>,
+    ) -> Result<Option<crate::schemas::AgentStory>, String> {
+        let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
+        conn.execute(
+            "UPDATE agent_stories
+             SET replied = 1, viewed_at = COALESCE(viewed_at, ?1)
+             WHERE id = ?2",
+            params![now_utc.to_rfc3339(), id],
+        )
+        .map_err(|e| format!("mark_story_replied: {e}"))?;
+        drop(conn);
+        self.get_story(id)
+    }
+
+    pub fn stories_snapshot(&self, now_utc: DateTime<Utc>) -> crate::schemas::StoriesSnapshot {
+        let active_stories = self.list_active_stories(now_utc);
+        let unseen_count = active_stories
+            .iter()
+            .filter(|s| s.viewed_at.is_none())
+            .count();
+        let total_posted: u64 = self
+            .conn
+            .lock()
+            .ok()
+            .and_then(|c| {
+                c.query_row("SELECT COUNT(*) FROM agent_stories", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .ok()
+            })
+            .unwrap_or(0)
+            .max(0) as u64;
+        crate::schemas::StoriesSnapshot {
+            active_stories,
+            unseen_count,
+            total_posted,
+        }
     }
 }
 

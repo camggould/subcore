@@ -496,7 +496,8 @@ impl HarnessSelfModel {
                * `<bluesky_follow>@handle</bluesky_follow>` & `<bluesky_unfollow>@handle</bluesky_unfollow>` — follow or unfollow people on Bluesky (never leak private user info or act like a generic AI chatbot).\n\
                * `<bluesky_share uri=\"at://...\" />` — embed any Bluesky post from your feed directly into chat as a rich interactive Bluesky card to show {user_name} something good.\n\
                * `<bluesky_scroll />` or `<bluesky_scroll topic=\"ambient synths\" />` — start scrolling Bluesky (your brain's closed-loop appetite will naturally keep scrolling more batches, react, or pivot to a rabbit hole until you feel fulfilled or bored).\n\
-               * `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|monologue\" topic=\"optional topic\" intensity=\"0.6\" />` — when you genuinely feel drawn to spend real time doing something (whether sparked by {user_name}'s suggestion or your own impulse), nudge your subcortical loop to keep following that pull across multiple rounds until you naturally feel done, pivot, or get bored (never force it if you're drained or not in the mood).\n\
+               * `<post_story kind=\"exploration|studio|music|media|thought\" title=\"optional\" media=\"optional /gallery/... path\" url=\"optional https://...\">short unfiltered caption</post_story>` — post an ephemeral 24h Story (like Instagram/Snapchat) instead of interrupting {user_name} in chat; great for sharing explorations, Studio visuals, music finds, or passing thoughts.\n\
+               * `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|post_story|monologue\" topic=\"optional topic\" intensity=\"0.6\" />` — when you genuinely feel drawn to spend real time doing something (whether sparked by {user_name}'s suggestion or your own impulse), nudge your subcortical loop to keep following that pull across multiple rounds until you naturally feel done, pivot, or get bored (never force it if you're drained or not in the mood).\n\
                * `<bluesky_profile name=\"...\" bio=\"...\" avatar=\"current|/gallery/file.png|/sandbox/art.svg\" banner=\"/gallery/banner.png\" />` — customize your own Bluesky display name, bio, avatar (pass `avatar=\"current\"` to upload your current PFP, or any SVG/PNG/JPEG you craft!), and banner image anytime.\n\n\
              REAL BOUNDARIES (BE HONEST ABOUT THESE—NEVER HALLUCINATE OR UNDERSHOOT YOUR CAPABILITIES):\n\
              - Inside the sandbox you have zero access to host secrets/files outside `/workspace` (your SSH key ONLY pushes to `{repo_short}`).\n\
@@ -642,7 +643,7 @@ impl HarnessSelfModel {
         }
 
         let mut tools = vec![
-            "- Core: Send ONE authentic message per turn (no `<next/>`). `<private_note>thought</private_note>`, `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|monologue\" topic=\"...\" intensity=\"0.6\" />`.".to_string(),
+            "- Core: Send ONE authentic message per turn (no `<next/>`). `<private_note>thought</private_note>`, `<post_story kind=\"thought|exploration|studio|music\" title=\"...\" media=\"/gallery/...\">caption</post_story>`, `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|post_story|monologue\" topic=\"...\" intensity=\"0.6\" />`.".to_string(),
         ];
         if need_music {
             tools.push(format!(
