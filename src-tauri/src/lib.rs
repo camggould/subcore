@@ -6191,6 +6191,7 @@ impl AppState {
             let mut wrote_any_files = false;
             let mut last_touched_dir: Option<String> = None;
             let mut pending_screenshots: Vec<std::path::PathBuf> = Vec::new();
+            let mut last_studio_brain_cue = String::new();
 
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
@@ -6278,14 +6279,21 @@ impl AppState {
                     }
                 };
 
+                // Brain-in-the-loop stateless Studio: keep only the last 2 concrete step outputs
+                // while all deeper continuity, craft lessons, frustration & satiation live in PatternFabric!
                 let recent_trace = history_log
                     .iter()
                     .rev()
-                    .take(10)
+                    .take(2)
                     .rev()
                     .cloned()
                     .collect::<Vec<_>>()
                     .join("\n\n");
+                let brain_feedback_block = if last_studio_brain_cue.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n=== BRAIN-IN-THE-LOOP STUDIO FEEDBACK ===\n{last_studio_brain_cue}\n")
+                };
 
                 // Automatically snapshot `/workspace/site` git state so Mote never wastes steps re-checking git
                 let live_git_status = if settings.sandbox_github_repo.is_some() {
@@ -6333,7 +6341,7 @@ impl AppState {
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {git_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
+                     {brain_feedback_block}{git_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -6433,15 +6441,90 @@ impl AppState {
                 } else if sb_res.had_actions {
                     consecutive_readonly_steps += 1;
                 }
-                if sb_res.execution_log.contains("FAILED")
+                let step_failed = sb_res.execution_log.contains("FAILED")
                     || sb_res.execution_log.contains("timed_out=true")
-                    || sb_res.execution_log.contains("exit Some(1)")
+                    || sb_res.execution_log.contains("exit Some(1)");
+                let step_outcome_kind = if step_failed {
+                    "error"
+                } else if sb_res.wrote_files && !sb_res.captured_screenshots.is_empty() {
+                    "breakthrough"
+                } else if sb_res.wrote_files {
+                    "progress"
+                } else if consecutive_readonly_steps >= 2 || !sb_res.had_actions {
+                    "stagnant"
+                } else {
+                    "progress"
+                };
+
+                // Feed every Studio step's concrete outcome straight into PatternFabric + EndocrineField
+                // so the whole brain learns craft patterns, feels build frustration/breakthroughs, and
+                // builds receptor fatigue against repetitive polishing!
                 {
-                    let mut ins = insula_arc.lock().await;
-                    ins.on_friction_event(0.32);
-                    if let Ok(json) = serde_json::to_string(&ins.state) {
-                        let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
+                    let step_phase_txt = parsed_studio
+                        .status_update
+                        .as_ref()
+                        .and_then(|u| u.phase.as_deref())
+                        .or(parsed_studio.continue_note.as_deref())
+                        .unwrap_or(&next_note);
+                    let step_gist: String = format!("{goal} — {step_phase_txt} ({step_outcome_kind})")
+                        .chars()
+                        .take(160)
+                        .collect();
+                    let step_ctx = SensoryContextInput {
+                        text: format!(
+                            "{step_gist} {}",
+                            sb_res.execution_log.chars().take(180).collect::<String>()
+                        ),
+                        valence: match step_outcome_kind {
+                            "breakthrough" => 0.48,
+                            "progress" => 0.20,
+                            "error" => -0.42,
+                            _ => -0.05,
+                        },
+                        arousal: if step_failed { 0.68 } else { 0.52 },
+                        ..Default::default()
+                    };
+                    let step_vec = AssociativeMemory::encode_sensory_context(&step_ctx, Local::now());
+                    let fb = {
+                        let mut fab = fabric_arc.lock().await;
+                        let f = fab.step_studio_feedback(
+                            &step_vec,
+                            &step_gist,
+                            step_outcome_kind,
+                            Local::now(),
+                            Utc::now(),
+                            false,
+                        );
+                        fab.save(&db);
+                        f
+                    };
+                    {
+                        let mut ins = insula_arc.lock().await;
+                        if step_failed {
+                            ins.on_friction_event(0.32);
+                        }
+                        let end = &mut ins.state.endocrine;
+                        end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
+                            (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
+                                + fb.strain_delta as f64)
+                                .clamp(0.0, 1.0);
+                        end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE] =
+                            (end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE]
+                                + fb.drive_delta as f64)
+                                .clamp(0.0, 1.0);
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
                     }
+                    let lessons_str = if fb.active_lessons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "\nResonating craft memory: {}",
+                            fb.active_lessons.join(" | ")
+                        )
+                    };
+                    last_studio_brain_cue = format!("{}{lessons_str}", fb.felt_cue);
                 }
                 if !sb_res.captured_screenshots.is_empty() {
                     pending_screenshots.extend(sb_res.captured_screenshots.clone());
@@ -7577,8 +7660,19 @@ impl AppState {
         // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
         // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
         let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
-        let fabric_res = {
+        let (fabric_res, fabric_appraisal) = {
             let locked = self.plasticity_gate.is_locked();
+            let (e_level, strain_level, drive_level, dom_level) = {
+                let ins = self.insula.lock().await;
+                (
+                    ins.state.energy as f32,
+                    ins.state.endocrine.effective(crate::core::substrate::dynamics::EndocrineField::STRAIN) as f32,
+                    ins.state.endocrine.effective(crate::core::substrate::dynamics::EndocrineField::DRIVE) as f32,
+                    ins.state.endocrine.affect[2] as f32,
+                )
+            };
+            let entropy_seed = now_utc_turn.timestamp_nanos_opt().unwrap_or(0) as u64
+                ^ (user_text.len() as u64).wrapping_mul(0x9E37_79B9);
             let mut fab = self.fabric.lock().await;
             let res = fab.resonate_and_spread(
                 &turn_sensory_vec,
@@ -7589,9 +7683,50 @@ impl AppState {
                 now_utc_turn,
                 locked,
             );
+            let appraisal = fab.appraise_input(
+                &turn_sensory_vec,
+                e_level,
+                strain_level,
+                drive_level,
+                dom_level,
+                entropy_seed,
+            );
             fab.save(&self.db);
-            res
+            (res, appraisal)
         };
+        // Pre-reply physical chemistry shift: your words & lived clashes move EndocrineField BEFORE the LLM speaks!
+        if fabric_appraisal.strain_delta.abs() >= 0.01 || fabric_appraisal.drive_delta.abs() >= 0.01 {
+            let mut ins = self.insula.lock().await;
+            let end = &mut ins.state.endocrine;
+            end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
+                (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
+                    + fabric_appraisal.strain_delta as f64)
+                    .clamp(0.0, 1.0);
+            end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE] =
+                (end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE]
+                    + fabric_appraisal.drive_delta as f64)
+                    .clamp(0.0, 1.0);
+            if fabric_appraisal.stance == "push_back" || fabric_appraisal.stance == "stonewall" {
+                end.affect[2] = (end.affect[2] + 0.14).clamp(-1.0, 1.0); // real dominance lift
+            }
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        if fabric_appraisal.felt_directive.is_some() {
+            self.emit_activation(
+                "fabric",
+                (0.70 + fabric_appraisal.conviction as f64 * 0.25).clamp(0.70, 0.96),
+                fabric_appraisal.alignment as f64,
+                format!("Pre-reply stance: {}", fabric_appraisal.stance),
+                fabric_appraisal
+                    .anchor_labels
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| format!("alignment {:+.2}", fabric_appraisal.alignment)),
+            )
+            .await;
+        }
         let fabric_mind_context = self
             .fabric
             .lock()
@@ -7807,6 +7942,10 @@ impl AppState {
                     .await;
                 }
             }
+        }
+        if let Some(ref stance_dir) = fabric_appraisal.felt_directive {
+            prompt.push_str("\n\n=== IMMEDIATE GUT STANCE (PRE-REPLY SUBCORTICAL APPRAISAL) ===\n");
+            prompt.push_str(stance_dir);
         }
         if !fabric_res.triggered_intentions.is_empty() {
             prompt.push_str("\n\n=== PROSPECTIVE INTENTION JUST WOKE UP ===\n");
@@ -8451,6 +8590,127 @@ impl AppState {
                 reply_text.push_str("\n\n");
             }
             reply_text.push_str(&cam_card);
+        }
+
+        // Post-Reply Universal Plasticity Binding (0 cloud tokens, non-blocking):
+        // Turns genuine verbal agreements into real armed habit/intention cells in PatternFabric,
+        // reinforces myelination when a lived conviction was defended ("use it or lose it"),
+        // or softens weights if persuasion genuinely changed its mind!
+        if !reply_text.trim().is_empty() && !self.plasticity_gate.is_locked() {
+            let settings_bind = self.settings.clone();
+            let fabric_bind = self.fabric.clone();
+            let insula_bind = self.insula.clone();
+            let agency_wake_bind = self.agency_wake.clone();
+            let u_txt = user_text.chars().take(260).collect::<String>();
+            let a_txt = reply_text.chars().take(320).collect::<String>();
+            let appraisal_bind = fabric_appraisal.clone();
+            let user_name_bind = self.settings.effective_user_name();
+            tokio::spawn(async move {
+                let Ok(db_bind) = EpisodicDb::open(&settings_bind.db_path) else {
+                    return;
+                };
+                let bind_prompt = format!(
+                    "Classify the real outcome of this exchange in ONE strict line:\n\
+                     {user_name_bind}: \"{u_txt}\"\n\
+                     Companion: \"{a_txt}\"\n\
+                     Pre-reply gut stance was: {}\n\n\
+                     Reply with EXACTLY ONE of:\n\
+                     - `ADOPTED | <short 3-10 word habit, topic, or task committed to> | <browse_feed|explore_novelty|revisit_comfort|build_studio|monologue>` (ONLY if the companion genuinely committed to trying a new habit, project, or recurring direction)\n\
+                     - `HELD_BOUNDARY` (if the companion pushed back, disagreed, hesitated, or refused)\n\
+                     - `SOFTENED` (if the companion had gut resistance but genuinely changed its mind)\n\
+                     - `NONE` (ordinary chat with no new habit commitment or principle clash)",
+                    appraisal_bind.stance
+                );
+                let raw = match SmallModel::generate(
+                    &settings_bind,
+                    &bind_prompt,
+                    "Output exactly one classification line (ADOPTED, HELD_BOUNDARY, SOFTENED, or NONE).",
+                    10,
+                )
+                .await
+                {
+                    Ok((s, _)) => s,
+                    Err(_) => return,
+                };
+                let line = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                let upper = line.to_ascii_uppercase();
+                let now_u = Utc::now();
+                let now_l = Local::now();
+
+                let outcome_opt = if let Some(rest) = line
+                    .strip_prefix("ADOPTED")
+                    .or_else(|| line.strip_prefix("adopted"))
+                {
+                    let rest = rest.trim_start_matches(|c| c == '|' || c == ':' || c == ' ');
+                    let mut parts = rest.split('|').map(str::trim);
+                    let summary = parts.next().unwrap_or("").to_string();
+                    let dom = parts
+                        .next()
+                        .map(|d| d.to_ascii_lowercase())
+                        .filter(|d| {
+                            matches!(
+                                d.as_str(),
+                                "browse_feed"
+                                    | "explore_novelty"
+                                    | "revisit_comfort"
+                                    | "build_studio"
+                                    | "monologue"
+                            )
+                        });
+                    if summary.len() >= 4 {
+                        Some(crate::core::fabric::TurnPlasticityOutcome::Adopted {
+                            summary,
+                            cue_text: u_txt.clone(),
+                            domain: dom,
+                        })
+                    } else {
+                        None
+                    }
+                } else if upper.starts_with("HELD_BOUNDARY") && !appraisal_bind.anchor_cell_ids.is_empty() {
+                    Some(crate::core::fabric::TurnPlasticityOutcome::HeldBoundary {
+                        anchor_ids: appraisal_bind.anchor_cell_ids.clone(),
+                    })
+                } else if upper.starts_with("SOFTENED") && !appraisal_bind.anchor_cell_ids.is_empty() {
+                    Some(crate::core::fabric::TurnPlasticityOutcome::Softened {
+                        anchor_ids: appraisal_bind.anchor_cell_ids.clone(),
+                        new_valence: 0.20,
+                    })
+                } else {
+                    None
+                };
+
+                if let Some(outcome) = outcome_opt {
+                    let adopted_pull = match &outcome {
+                        crate::core::fabric::TurnPlasticityOutcome::Adopted {
+                            summary,
+                            domain,
+                            ..
+                        } => Some((
+                            domain.clone().unwrap_or_else(|| "explore_novelty".to_string()),
+                            summary.clone(),
+                        )),
+                        _ => None,
+                    };
+                    let note = {
+                        let mut fab = fabric_bind.lock().await;
+                        let n = fab.bind_turn_outcome(outcome, now_l, now_u, false);
+                        fab.save(&db_bind);
+                        n
+                    };
+                    if let Some(msg) = note {
+                        info!("Post-reply brain plasticity: {msg}");
+                    }
+                    if let Some((act, topic)) = adopted_pull {
+                        let mut ins = insula_bind.lock().await;
+                        ins.nudge_cortical_pull(&act, 0.45, Some(topic));
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = db_bind.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                        drop(ins);
+                        agency_wake_bind.notify_one();
+                    }
+                }
+            });
         }
 
         // Forward any mid-flight steering notes to the running side-channel Studio Worker
