@@ -4449,7 +4449,7 @@ impl AppState {
             };
             let body_end = body_start + rel_close;
             let caption = out[body_start..body_end].trim().to_string();
-            let kind = Self::extract_story_xml_attr(attr_slice, "kind")
+            let mut kind = Self::extract_story_xml_attr(attr_slice, "kind")
                 .unwrap_or_else(|| "thought".to_string());
             let title = Self::extract_story_xml_attr(attr_slice, "title");
             let raw_media = Self::extract_story_xml_attr(attr_slice, "media");
@@ -4482,6 +4482,9 @@ impl AppState {
                         if std::fs::copy(&frame_path, &dest).is_ok() {
                             media = Some(format!("/gallery/{fname}"));
                             source_opt = Some("Through his eyes".to_string());
+                            if kind.eq_ignore_ascii_case("thought") {
+                                kind = "media".to_string();
+                            }
                         }
                     }
                 } else {

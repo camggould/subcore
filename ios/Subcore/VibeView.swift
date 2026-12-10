@@ -2008,13 +2008,22 @@ struct StoryViewerSheet: View {
         }
     }
 
-    private func kindLabel(_ kind: String) -> String {
-        switch kind.lowercased() {
+    private func kindLabel(for story: AgentStory) -> String {
+        let k = story.kind.lowercased()
+        if k == "media"
+            || story.mediaPath?.contains("eyes-") == true
+            || story.source?.lowercased().contains("eyes") == true
+            || story.source?.lowercased() == "ambient_vision"
+        {
+            return "Through his eyes"
+        }
+        switch k {
         case "exploration": return "Explored"
         case "studio": return "Studio"
         case "music": return "Listening & Music"
-        case "media": return "Through his eyes"
-        default: return "Thought"
+        default:
+            if story.mediaPath != nil { return "Snapshot" }
+            return "Thought"
         }
     }
 
@@ -2065,12 +2074,7 @@ struct StoryViewerSheet: View {
                 // Main Story Content + Tap Zones
                 GeometryReader { geo in
                     ZStack {
-                        storyBody(story, accent: accent)
-                            .padding(.top, 94)
-                            .padding(.bottom, 134)
-                            .padding(.horizontal, 20)
-
-                        // Left/Right tap-to-step zones (disabled while typing)
+                        // Left/Right tap-to-step zones (behind interactive Link pills, disabled while typing)
                         if !replyFocused {
                             HStack(spacing: 0) {
                                 Color.clear
@@ -2082,13 +2086,17 @@ struct StoryViewerSheet: View {
                                     .frame(width: geo.size.width * 0.70)
                                     .onTapGesture { stepForward() }
                             }
-                            .padding(.top, 86)
-                            .padding(.bottom, 150)
+                            .frame(width: geo.size.width, height: geo.size.height)
                             .onLongPressGesture(minimumDuration: 0.18, pressing: { pressing in
                                 isPaused = pressing
                             }, perform: {})
                         }
+
+                        storyBody(story, accent: accent, canvasSize: geo.size)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
                 }
 
                 // Top Chrome: Segmented progress bars + agent header
@@ -2125,7 +2133,7 @@ struct StoryViewerSheet: View {
                                         .font(.caption)
                                         .foregroundStyle(Color.white.opacity(0.62))
                                 }
-                                Text(kindLabel(story.kind))
+                                Text(kindLabel(for: story))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(accent.opacity(0.9))
                             }
@@ -2315,70 +2323,72 @@ struct StoryViewerSheet: View {
     }
 
     @ViewBuilder
-    private func storyBody(_ story: AgentStory, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Spacer(minLength: 10)
+    private func storyBody(_ story: AgentStory, accent: Color, canvasSize: CGSize) -> some View {
+        let contentWidth = max(240, canvasSize.width - 36)
+        let maxPhotoHeight = max(220, min(canvasSize.height * 0.46, 390))
+        let headerKind = kindLabel(for: story)
 
+        VStack(alignment: .leading, spacing: 16) {
             if let mediaPath = story.mediaPath, let url = hub.resolvedAssetURL(mediaPath) {
-                ZStack(alignment: .bottomLeading) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 380)
-                                .clipped()
-                        default:
-                            Rectangle()
-                                .fill(Color.white.opacity(0.06))
-                                .frame(height: 320)
-                                .overlay(ProgressView().tint(.white))
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: contentWidth, maxHeight: maxPhotoHeight)
+                            .overlay(alignment: .bottomLeading) {
+                                LinearGradient(
+                                    colors: [.clear, Color.black.opacity(0.38)],
+                                    startPoint: .center,
+                                    endPoint: .bottom
+                                )
+                                .allowsHitTesting(false)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.50), radius: 22, y: 10)
+                    default:
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                            .frame(width: contentWidth, height: min(contentWidth * 0.75, maxPhotoHeight))
+                            .overlay(ProgressView().tint(.white))
+                    }
+                }
+                .frame(maxWidth: contentWidth, alignment: .center)
+                .allowsHitTesting(false)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                if let title = story.title, !title.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let src = story.source, !src.isEmpty {
+                            let label = prettySource(src)
+                            if label.caseInsensitiveCompare(headerKind) != .orderedSame {
+                                Text(label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(accent)
+                            }
                         }
-                    }
-                    LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.75)],
-                        startPoint: .center,
-                        endPoint: .bottom
-                    )
-                    if let src = story.source, !src.isEmpty {
-                        Text(prettySource(src))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(14)
+                        Text(title)
+                            .font(.system(size: story.mediaPath != nil ? 20 : 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
-            }
 
-            if let title = story.title, !title.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let src = story.source, !src.isEmpty, story.mediaPath == nil {
-                        Text(prettySource(src))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(accent)
-                    }
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(story.caption)
+                    .font(.system(size: story.mediaPath != nil ? 16.5 : 21, weight: .medium))
+                    .lineSpacing(4)
+                    .foregroundStyle(.white.opacity(0.94))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Text(story.caption)
-                .font(.system(size: story.mediaPath != nil ? 17 : 22, weight: .medium))
-                .lineSpacing(4)
-                .foregroundStyle(.white.opacity(0.95))
-                .fixedSize(horizontal: false, vertical: true)
+            .frame(width: contentWidth, alignment: .leading)
+            .allowsHitTesting(false)
 
             if let urlStr = story.url, let linkURL = URL(string: urlStr) {
                 Link(destination: linkURL) {
@@ -2396,10 +2406,10 @@ struct StoryViewerSheet: View {
                     .overlay(Capsule().stroke(accent.opacity(0.55), lineWidth: 1))
                 }
             }
-
-            Spacer(minLength: 10)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(width: contentWidth, alignment: .leading)
+        .padding(.top, 82)
+        .padding(.bottom, 146)
     }
 
     private func markCurrentViewed() {

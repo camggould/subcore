@@ -3166,16 +3166,22 @@
         return String(raw || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
       };
       const kindEl = document.getElementById("storyHeaderKind");
+      const isEyesStory = s.kind === "media"
+        || String(s.media_path || "").includes("eyes-")
+        || String(s.source || "").toLowerCase().includes("eyes")
+        || String(s.source || "").toLowerCase() === "ambient_vision";
+      const headerKindLabel = isEyesStory
+        ? "Through his eyes"
+        : ({ exploration: "Explored", studio: "Studio", music: "Listening & Music", thought: s.media_path ? "Snapshot" : "Thought" }[s.kind] || "Story");
       if (kindEl) {
-        const map = { exploration: "Explored", studio: "Studio", music: "Listening & Music", media: "Through his eyes", thought: "Thought" };
-        kindEl.textContent = map[s.kind] || "Story";
+        kindEl.textContent = headerKindLabel;
         kindEl.style.color = accent;
       }
       const mediaWrap = document.getElementById("storyMediaWrap");
       if (mediaWrap) {
         if (s.media_path) {
           const url = resolveHubAssetUrl(s.media_path);
-          mediaWrap.innerHTML = `<img src="${escapeHtml(url)}" alt="Story visual" class="w-full max-h-[340px] object-cover rounded-2xl border border-white/15 bg-[#11121a] shadow-xl" />`;
+          mediaWrap.innerHTML = `<img src="${escapeHtml(url)}" alt="Story visual" class="block mx-auto max-w-full w-auto h-auto max-h-[340px] object-contain rounded-2xl border border-white/15 bg-[#11121a] shadow-xl" />`;
           mediaWrap.classList.remove("hidden");
         } else {
           mediaWrap.innerHTML = "";
@@ -3188,7 +3194,8 @@
       if (titleWrap && ttlEl) {
         if (s.title) {
           if (srcEl) {
-            srcEl.textContent = s.source ? humanizeStorySource(s.source) : "";
+            const pretty = s.source ? humanizeStorySource(s.source) : "";
+            srcEl.textContent = pretty.toLowerCase() === headerKindLabel.toLowerCase() ? "" : pretty;
             srcEl.style.color = accent;
           }
           ttlEl.textContent = s.title;
