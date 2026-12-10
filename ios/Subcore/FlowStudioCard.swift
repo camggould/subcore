@@ -191,7 +191,8 @@ struct FlowStudioCard: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, expanded ? 11 : 7)
+            .padding(.top, expanded ? 11 : 8)
+            .padding(.bottom, 22)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 ZStack {
@@ -222,9 +223,9 @@ struct FlowStudioCard: View {
                     )
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
                     .stroke(
                         LinearGradient(
                             colors: [borderTop, borderMid, borderBot],
@@ -234,7 +235,7 @@ struct FlowStudioCard: View {
                         lineWidth: 1
                     )
             )
-            .shadow(color: hslColor(hue, s: 0.92, b: 0.78, a: 0.16), radius: 14, y: 4)
+            .shadow(color: hslColor(hue, s: 0.92, b: 0.78, a: 0.14), radius: 12, y: -2)
         }
     }
 }

@@ -132,14 +132,81 @@
       box-shadow: 0 0 8px var(--aura-color, #34d399);
     }
 
-    /* Compact Peeking Studio Bar attached cleanly to composer rim */
-    .flow-studio-shell.is-peeking {
-      border-radius: 16px 16px 12px 12px;
-      margin-bottom: -10px;
-      z-index: 0;
+    /* Tactile real button styles (distinct from non-interactive tags) */
+    .ui-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #e4e4ec;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.04));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease, color 140ms ease;
     }
-    .flow-studio-shell.is-peeking .flow-studio-card {
-      border-radius: 15px 15px 11px 11px;
+    .ui-btn:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.07));
+      border-color: rgba(255, 255, 255, 0.20);
+      color: #ffffff;
+    }
+    .ui-btn:active:not(:disabled) {
+      transform: translateY(0.5px);
+    }
+    .ui-btn:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+    .ui-btn-accent {
+      color: #eaf3ff;
+      background: linear-gradient(180deg, rgba(59, 118, 255, 0.34), rgba(59, 118, 255, 0.20));
+      border-color: rgba(96, 165, 250, 0.38);
+    }
+    .ui-btn-accent:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(59, 118, 255, 0.46), rgba(59, 118, 255, 0.30));
+      border-color: rgba(125, 185, 255, 0.56);
+    }
+    .ui-btn-emerald {
+      color: #d7fce9;
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.28), rgba(16, 185, 129, 0.16));
+      border-color: rgba(52, 211, 153, 0.36);
+    }
+    .ui-btn-emerald:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.38), rgba(16, 185, 129, 0.24));
+      border-color: rgba(110, 231, 183, 0.52);
+    }
+
+    /* Seamless Studio Sleeve fused directly behind top rim of composer */
+    .flow-studio-shell {
+      --flow-h: 206;
+      position: relative;
+      border-radius: 20px 20px 0 0;
+      padding: 1px 1px 0 1px;
+      margin-bottom: -18px;
+      z-index: 0;
+      background: linear-gradient(
+        135deg,
+        hsla(var(--flow-h), 92%, 68%, 0.44),
+        hsla(var(--flow-h), 85%, 56%, 0.14) 55%,
+        hsla(var(--flow-h), 92%, 68%, 0.30)
+      );
+      box-shadow: 0 -6px 26px hsla(var(--flow-h), 95%, 55%, 0.12);
+    }
+    .flow-studio-card {
+      position: relative;
+      border-radius: 19px 19px 0 0;
+      padding-bottom: 18px;
+      background: radial-gradient(
+        115% 145% at 50% 95%,
+        hsla(var(--flow-h), 72%, 18%, 0.65) 0%,
+        #090a11 58%,
+        #07070b 100%
+      );
+      overflow: hidden;
     }
     .flow-studio-shell.is-peeking .flow-studio-orb-slot {
       width: 28px;
@@ -149,7 +216,7 @@
       display: none;
     }
     .flow-studio-shell.is-peeking #studioCardBody {
-      padding: 7px 11px 13px;
+      padding: 8px 12px 6px;
       gap: 0;
     }
     .flow-studio-shell.is-peeking #studioCardPhase {
@@ -172,6 +239,7 @@
     /* Snapchat-style peeking PFP over composer */
     .composer-peek-wrap {
       position: relative;
+      z-index: 2;
       max-width: 42rem;
       margin-inline: auto;
       padding-top: 22px;
@@ -245,31 +313,7 @@
       30% { transform: translateY(-3.5px) scale(1.08); opacity: 0.98; }
     }
 
-    /* Smoked-glass unison-shifting Flow Studio Card */
-    .flow-studio-shell {
-      --flow-h: 206;
-      position: relative;
-      border-radius: 22px;
-      padding: 1px;
-      background: linear-gradient(
-        135deg,
-        hsla(var(--flow-h), 92%, 68%, 0.44),
-        hsla(var(--flow-h), 85%, 56%, 0.14) 55%,
-        hsla(var(--flow-h), 92%, 68%, 0.34)
-      );
-      box-shadow: 0 10px 30px hsla(var(--flow-h), 95%, 55%, 0.14);
-    }
-    .flow-studio-card {
-      position: relative;
-      border-radius: 21px;
-      background: radial-gradient(
-        115% 145% at 50% 95%,
-        hsla(var(--flow-h), 72%, 18%, 0.65) 0%,
-        #090a11 58%,
-        #07070b 100%
-      );
-      overflow: hidden;
-    }
+    /* Smoked-glass unison-shifting Flow Studio Background Layers */
     .flow-studio-bg {
       position: absolute;
       inset: 0;
@@ -590,198 +634,211 @@
             <div id="screenTimeCategories" class="space-y-2 pt-2 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Card 2: Abstract Energy & Resonance Field -->
-          <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative">
-            <div class="flex items-start justify-between gap-3">
+          <!-- Card 2: Full-Bleed Harmonized Resonance & Drives -->
+          <div class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative min-h-[290px]">
+            <canvas id="energyAuraCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-85" width="560" height="320"></canvas>
+            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0d13]/75 via-[#0d0d13]/30 to-[#0c0c12]/90"></div>
+
+            <div class="relative z-10 flex items-start justify-between gap-3">
+              <div class="space-y-1">
+                <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Resonance &amp; Drives</h2>
+                <p id="hubFeltTexture" class="text-[12px] text-[#b4b8c8] leading-snug max-w-[300px]">Settling into baseline…</p>
+              </div>
+              <div class="text-right shrink-0 space-y-0.5">
+                <div id="valSubstratePolicy" class="text-[11.5px] font-medium text-[#e4e4ec]">Steady</div>
+                <div id="hubStaminaBadge" class="text-[11px] text-emerald-300/90 tabular">--</div>
+              </div>
+            </div>
+
+            <div class="relative z-10 flex-1 flex items-end pb-1">
+              <span id="hubDominantPull" class="text-[11.5px] font-medium text-white/75 tracking-tight">Calm focus</span>
+            </div>
+
+            <div id="hubDrivesList" class="relative z-10 grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]"></div>
+          </div>
+
+          <!-- Card 3: Full-Bleed Anatomical Neural Visual (Zero Live Badge, Zero Canvas Labels) -->
+          <div id="brainMapSection" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[300px]">
+            <canvas id="brainConstellationCanvas" class="pointer-events-none absolute inset-0 w-full h-full block" width="580" height="330"></canvas>
+            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0c0d14]/75 via-transparent to-[#0b0c12]/92"></div>
+
+            <div class="relative z-10 min-w-0">
+              <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Neural Activity</h2>
+              <p id="brainTicker" class="text-[12px] text-[#9aa0b4] truncate mt-0.5">Quiet synaptic baseline</p>
+            </div>
+
+            <div class="relative z-10 h-[155px] pointer-events-none"></div>
+
+            <div class="relative z-10 grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]">
               <div>
-                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Resonance &amp; Drives</h2>
-                <p id="hubFeltTexture" class="text-[12px] text-[#9a9aa6] mt-0.5 leading-snug max-w-[310px]">Settling into baseline…</p>
+                <div class="text-[11px] text-[#8a8e9c]">Engrams</div>
+                <div id="valEngramsCount" class="text-[15px] font-semibold text-[#f0f2f8] tabular mt-0.5">--</div>
               </div>
-              <span id="valSubstratePolicy" class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-violet-500/12 border border-violet-400/25 text-violet-300 shrink-0">--</span>
-            </div>
-
-            <div class="relative rounded-xl bg-[#0a0b12] border border-white/[0.05] overflow-hidden h-[138px]">
-              <canvas id="energyAuraCanvas" class="w-full h-full block" width="520" height="160"></canvas>
-              <div class="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center justify-between text-[11px]">
-                <span id="hubDominantPull" class="px-2.5 py-0.5 rounded-full bg-black/55 backdrop-blur-xs border border-white/[0.08] text-[#e4e4e7]">Calm focus</span>
-                <span id="hubStaminaBadge" class="px-2.5 py-0.5 rounded-full bg-black/55 backdrop-blur-xs border border-white/[0.08] text-emerald-300 tabular">--</span>
+              <div>
+                <div class="text-[11px] text-[#8a8e9c]">Voices</div>
+                <div id="valVoicesCount" class="text-[15px] font-semibold text-sky-300 tabular mt-0.5">--</div>
               </div>
-            </div>
-
-            <div id="hubDrivesList" class="grid grid-cols-3 gap-2.5"></div>
-          </div>
-
-          <!-- Card 3: Upgraded Larger Techno-Sci-Fi Brain Constellation -->
-          <div id="brainMapSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
-            <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Neural Constellation</h2>
-                <p id="brainTicker" class="text-[11.5px] text-[#8a8a94] truncate">Listening to live synaptic pulses…</p>
-              </div>
-              <span id="brainStreamBadge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-cyan-500/12 border border-cyan-400/25 text-cyan-300 shrink-0">
-                <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-                <span>Live</span>
-              </span>
-            </div>
-
-            <div class="rounded-xl bg-[#080910] border border-white/[0.06] overflow-hidden h-[204px] relative">
-              <canvas id="brainConstellationCanvas" class="w-full h-full block" width="560" height="220"></canvas>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2">
-              <div class="rounded-xl bg-[#0e0f16] border border-white/[0.05] px-3 py-2">
-                <div class="text-[10.5px] text-[#7a7a85]">Engrams</div>
-                <div id="valEngramsCount" class="text-[14px] font-semibold text-[#e4e4e7] tabular mt-0.5">--</div>
-              </div>
-              <div class="rounded-xl bg-[#0e0f16] border border-white/[0.05] px-3 py-2">
-                <div class="text-[10.5px] text-[#7a7a85]">Voices</div>
-                <div id="valVoicesCount" class="text-[14px] font-semibold text-sky-300 tabular mt-0.5">--</div>
-              </div>
-              <div class="rounded-xl bg-[#0e0f16] border border-white/[0.05] px-3 py-2 min-w-0">
-                <div class="text-[10.5px] text-[#7a7a85]">Thread</div>
-                <div id="valWorkMem" class="text-[12.5px] font-medium text-violet-300 truncate mt-0.5">--</div>
+                <div class="text-[11px] text-[#8a8e9c]">Active Thread</div>
+                <div id="valWorkMem" class="text-[13px] font-medium text-violet-300 truncate mt-1">--</div>
               </div>
             </div>
           </div>
 
-          <!-- Card 4: Fluid Bluesky + Vibrant Music Stack -->
+          <!-- Card 4: Clean Flush Bluesky + Flush Music Stack (Zero Nested Cards, Real Buttons) -->
           <div class="space-y-4 flex flex-col justify-between">
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-4 space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-7 h-7 rounded-full bg-[#0085ff]/18 border border-sky-400/30 flex items-center justify-center shrink-0">
-                    <svg viewBox="0 0 600 530" class="w-3.5 h-3.5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-10 h-10 rounded-xl bg-[#0085ff]/18 border border-sky-400/25 flex items-center justify-center shrink-0">
+                    <svg viewBox="0 0 600 530" class="w-5 h-5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
                   </span>
-                  <div class="min-w-0">
-                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[13.5px] font-semibold text-[#f0f0f2] hover:text-sky-300 truncate block">@subcortical.org</a>
-                    <span id="hubBskyLastTime" class="text-[11px] text-[#7a7a85]">Active feed</span>
+                  <div class="min-w-0 leading-tight">
+                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">@subcortical.org</a>
+                    <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Active feed</span>
                   </div>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button type="button" data-jump-world="bluesky" class="text-[11px] px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#c4c4cc] cursor-pointer">Open feed</button>
-                  <button id="btnBskyPulse" type="button" class="text-[11px] px-2.5 py-1 rounded-full bg-[#0085ff]/18 hover:bg-[#0085ff]/28 border border-sky-400/30 text-sky-300 font-medium cursor-pointer">Pulse</button>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" data-jump-world="bluesky" class="ui-btn">Feed</button>
+                  <button id="btnBskyPulse" type="button" class="ui-btn ui-btn-accent">Pulse</button>
                 </div>
               </div>
 
-              <div id="hubBskyStatsGrid" class="grid grid-cols-4 gap-1.5 text-center"></div>
-              <div id="hubBskyPreview" class="text-[12.5px] text-[#d4d8e2] rounded-xl bg-[#0c0e16] border border-sky-400/15 px-3.5 py-2.5 leading-relaxed">
+              <div id="hubBskyStatsGrid" class="grid grid-cols-4 border-y border-white/[0.06] py-2.5 divide-x divide-white/[0.06] text-center"></div>
+              <div id="hubBskyPreview" class="text-[13px] text-[#d4d8e2] border-l-2 border-sky-400/50 pl-3.5 py-0.5 leading-relaxed">
                 Listening on Bluesky…
               </div>
             </div>
 
-            <div class="music-shell rounded-2xl p-4 space-y-3">
+            <div class="music-shell rounded-2xl p-5 space-y-3.5">
               <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="w-7 h-7 rounded-full bg-[#fa2d48]/20 border border-rose-400/35 flex items-center justify-center text-rose-300 text-[12px] shrink-0">♫</span>
-                  <div class="min-w-0">
-                    <div id="hubPlaylistTitle" class="text-[13.5px] font-semibold text-[#f7f2f4] truncate">Mote's Rotation</div>
-                    <div id="hubPlaylistCount" class="text-[11px] text-rose-300/80 tabular">0 tracks</div>
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/20 border border-rose-400/30 flex items-center justify-center text-rose-300 text-[15px] shrink-0">♫</span>
+                  <div class="min-w-0 leading-tight">
+                    <div id="hubPlaylistTitle" class="text-[14.5px] font-semibold text-[#f7f2f4] truncate">Mote's Rotation</div>
+                    <div id="hubPlaylistCount" class="text-[12px] text-rose-300/80 tabular mt-0.5">0 tracks</div>
                   </div>
                 </div>
-                <button type="button" data-jump-world="music" class="text-[11px] px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 text-rose-200 cursor-pointer shrink-0">
+                <button type="button" data-jump-world="music" class="ui-btn shrink-0">
                   Browse
                 </button>
               </div>
-              <div id="hubPlaylistPreview" class="space-y-1.5 text-[12px]"></div>
+              <div id="hubPlaylistPreview" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
             </div>
           </div>
         </section>
 
-        <!-- HUB TAB 2: MIND (Vibrant Aurora Obsessions, Living Telemetry, Paginated Thoughts & Actions) -->
+        <!-- HUB TAB 2: MIND (Segmented Sub-Tabs matching World: Overview | Thoughts | Actions) -->
         <section data-hub-panel="inner" class="hidden space-y-4">
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div id="dmnSection" class="aurora-shell p-5 space-y-4">
-              <canvas id="obsessionsAuroraCanvas" class="pointer-events-none absolute inset-0 w-full h-full opacity-55" width="520" height="280"></canvas>
-              <div class="relative z-10 flex items-center justify-between gap-2">
-                <div>
-                  <h2 class="text-[15px] font-semibold text-[#f6f4ff]">Obsessions &amp; Mind Shifts</h2>
-                  <p class="text-[11.5px] text-violet-200/70 mt-0.5">Long-arc convictions &amp; memory vitality</p>
-                </div>
-                <button id="btnDmnDrift" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/32 border border-violet-300/35 text-violet-100 font-medium cursor-pointer backdrop-blur-xs">
-                  Drift
-                </button>
-              </div>
-
-              <div id="memoryVitalityGrid" class="relative z-10 grid grid-cols-3 gap-2"></div>
-              <div id="dmnList" class="relative z-10 space-y-2.5 text-[12.5px]"></div>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
+              <button type="button" data-mind-subtab="overview" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Overview</button>
+              <button type="button" data-mind-subtab="thoughts" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Thoughts</button>
+              <button type="button" data-mind-subtab="actions" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Actions</button>
             </div>
 
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
-              <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <button id="btnMonologueThink" type="button" class="ui-btn">Think</button>
+              <button id="btnDmnDrift" type="button" class="ui-btn ui-btn-accent">Drift</button>
+            </div>
+          </div>
+
+          <!-- Mind Sub-Tab 1: Overview (Obsessions Aurora + Clean Vitality Engine) -->
+          <div data-mind-panel="overview" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div id="dmnSection" class="aurora-shell p-5 flex flex-col justify-between gap-4">
+              <canvas id="obsessionsAuroraCanvas" class="pointer-events-none absolute inset-0 w-full h-full opacity-55" width="520" height="320"></canvas>
+              <div class="relative z-10 space-y-4">
                 <div>
-                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Vitality Engine</h2>
-                  <p class="text-[11.5px] text-[#7a7a85]">Live power, local offload &amp; arousal cadence</p>
+                  <h2 class="text-[15px] font-semibold text-[#f6f4ff]">Obsessions &amp; Mind Shifts</h2>
+                  <p class="text-[12px] text-violet-200/70 mt-0.5">Long-arc convictions &amp; memory vitality</p>
                 </div>
-                <span id="valEnergy" class="text-[13px] font-semibold text-cyan-300 tabular">--</span>
+
+                <div id="memoryVitalityGrid" class="grid grid-cols-3 border-y border-violet-300/15 py-2.5 divide-x divide-violet-300/15"></div>
+                <div id="dmnList" class="divide-y divide-violet-300/15 text-[12.5px]"></div>
+              </div>
+            </div>
+
+            <div class="rounded-2xl bg-[#101118] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative">
+              <canvas id="powerScopeCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-35 blur-[1.5px]" width="520" height="280"></canvas>
+              <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0f1018]/65 via-[#0f1018]/78 to-[#0f1018]/95"></div>
+
+              <div class="relative z-10 flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-[15px] font-semibold text-[#f4f4f8]">Vitality Engine</h2>
+                  <p class="text-[12px] text-[#8a8e9c] mt-0.5">Power draw, local offload &amp; arousal</p>
+                </div>
+                <div class="text-right shrink-0">
+                  <div id="valEnergy" class="text-[16px] font-semibold text-cyan-300 tabular leading-tight">--</div>
+                  <div id="valArousal" class="text-[11.5px] text-emerald-300/85 tabular mt-0.5">--</div>
+                </div>
               </div>
 
-              <div class="rounded-xl bg-[#080a10] border border-white/[0.06] overflow-hidden h-[96px] relative">
-                <canvas id="powerScopeCanvas" class="w-full h-full block" width="520" height="100"></canvas>
-                <div class="pointer-events-none absolute top-2 left-3 text-[10.5px] text-cyan-300/80">Power &amp; LIF Arousal Trace</div>
-                <div id="valArousal" class="pointer-events-none absolute top-2 right-3 text-[10.5px] font-mono text-emerald-300/90 tabular">--</div>
-              </div>
-
-              <div class="grid grid-cols-3 gap-2.5">
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3 flex items-center gap-2.5">
-                  <svg class="w-10 h-10 -rotate-90 shrink-0" viewBox="0 0 36 36">
+              <div class="relative z-10 grid grid-cols-2 gap-x-6 gap-y-4 pt-3 border-t border-white/[0.08]">
+                <div class="flex items-center gap-3">
+                  <svg class="w-11 h-11 -rotate-90 shrink-0" viewBox="0 0 36 36">
                     <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" />
                     <circle id="offloadRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="15" />
                   </svg>
                   <div class="min-w-0">
-                    <div class="text-[10.5px] text-[#7a7a85]">Offload</div>
-                    <div id="valOffload" class="text-[13px] font-semibold text-emerald-300 tabular truncate">--</div>
+                    <div class="text-[11px] text-[#8a8e9c]">Local offload</div>
+                    <div id="valOffload" class="text-[16px] font-semibold text-emerald-300 tabular">--</div>
                   </div>
                 </div>
 
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3">
-                  <div class="text-[10.5px] text-[#7a7a85]">Voice Register</div>
-                  <div id="valStyle" class="text-[12.5px] font-semibold text-[#e4e4e7] mt-0.5 truncate">--</div>
-                  <div id="valSocialRhythm" class="text-[10.5px] text-[#7a7a85] truncate mt-0.5">--</div>
+                <div class="min-w-0">
+                  <div class="text-[11px] text-[#8a8e9c]">Voice register</div>
+                  <div id="valStyle" class="text-[14px] font-semibold text-[#f0f2f8] mt-0.5">--</div>
+                  <div id="valSocialRhythm" class="text-[11.5px] text-[#8a8e9c] mt-0.5">--</div>
                 </div>
 
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3">
-                  <div class="text-[10.5px] text-[#7a7a85]">Curiosity</div>
-                  <div id="valCuriosity" class="text-[12.5px] font-semibold text-violet-300 mt-0.5 truncate">--</div>
-                  <div id="valInsula" class="text-[10.5px] text-amber-300/80 truncate mt-0.5">--</div>
+                <div class="min-w-0 pt-3 border-t border-white/[0.06]">
+                  <div class="text-[11px] text-[#8a8e9c]">Curiosity pressure</div>
+                  <div id="valCuriosity" class="text-[14px] font-semibold text-violet-300 mt-0.5 tabular">--</div>
+                </div>
+
+                <div class="min-w-0 pt-3 border-t border-white/[0.06]">
+                  <div class="text-[11px] text-[#8a8e9c]">Internal warmth</div>
+                  <div id="valInsula" class="text-[14px] font-semibold text-amber-300 mt-0.5 tabular">--</div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Mind Sub-Tab 2: Private Thoughts Stream (Clean Flush List, Zero Nested Cards) -->
+          <div data-mind-panel="thoughts" class="hidden">
             <div id="monologueSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between pb-2 border-b border-white/[0.06]">
                 <div>
-                  <h2 class="text-[14.5px] font-semibold text-[#f0f0f2]">Private Thoughts</h2>
-                  <p class="text-[11.5px] text-[#7a7a85]">Internal monologue with zero social pressure</p>
+                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Private Thoughts</h2>
+                  <p class="text-[12px] text-[#7a7a85]">Internal monologue with zero social pressure</p>
                 </div>
-                <button id="btnMonologueThink" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-300 font-medium cursor-pointer">
-                  Think
-                </button>
               </div>
-              <div id="monologueList" class="space-y-2 text-[12px]"></div>
-              <button id="btnLoadMoreThoughts" type="button" class="hidden w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[12px] text-[#b4b8c6] cursor-pointer transition-colors">
+              <div id="monologueList" class="divide-y divide-white/[0.06] text-[13px]"></div>
+              <button id="btnLoadMoreThoughts" type="button" class="hidden ui-btn w-full py-2 mt-2">
                 Load older thoughts
               </button>
             </div>
+          </div>
 
+          <!-- Mind Sub-Tab 3: Actions Audit Stream (Clean Flush Table, Zero Nested Cards) -->
+          <div data-mind-panel="actions" class="hidden">
             <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between pb-2 border-b border-white/[0.06]">
                 <div>
-                  <h2 class="text-[14.5px] font-semibold text-[#f0f0f2]">Actions Audit</h2>
-                  <p class="text-[11.5px] text-[#7a7a85]">Chronological record of autonomous actions</p>
+                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Actions Audit</h2>
+                  <p class="text-[12px] text-[#7a7a85]">Chronological record of autonomous actions</p>
                 </div>
-                <span id="actionsAuditCount" class="text-[11px] text-[#7a7a85] tabular"></span>
+                <span id="actionsAuditCount" class="text-[11.5px] text-[#7a7a85] tabular"></span>
               </div>
-              <div id="actionsAuditList" class="space-y-2 text-[12px]"></div>
-              <button id="btnLoadMoreActions" type="button" class="hidden w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[12px] text-[#b4b8c6] cursor-pointer transition-colors">
+              <div id="actionsAuditList" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+              <button id="btnLoadMoreActions" type="button" class="hidden ui-btn w-full py-2 mt-2">
                 Load older actions
               </button>
             </div>
           </div>
         </section>
 
-        <!-- HUB TAB 3: WORLD CATALOGUE (Segmented Sub-Tabs + Pagination) -->
+        <!-- HUB TAB 3: WORLD CATALOGUE (Clean Header, Collapsible Recent Topics, Side-by-Side Music) -->
         <section data-hub-panel="world" class="hidden space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
@@ -792,35 +849,41 @@
             </div>
 
             <div class="flex items-center gap-2">
-              <button id="btnTinkerNow" type="button" class="text-[12px] px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 font-medium cursor-pointer">
-                Tinker
+              <button id="btnToggleTopics" type="button" class="ui-btn">
+                <span id="topicsBtnLabel">Recent topics</span>
+                <span id="topicsBtnChev" class="text-[10px] opacity-70">▾</span>
               </button>
-              <button id="btnExploreNow" type="button" class="text-[12px] px-3 py-1.5 rounded-full bg-[#3b76ff]/15 hover:bg-[#3b76ff]/25 border border-[#3b76ff]/30 text-[#9ebcff] font-medium cursor-pointer">
-                Explore
-              </button>
+              <button id="btnTinkerNow" type="button" class="ui-btn ui-btn-emerald">Tinker</button>
+              <button id="btnExploreNow" type="button" class="ui-btn ui-btn-accent">Explore</button>
             </div>
           </div>
 
-          <div id="interestsChips" class="flex flex-wrap gap-1.5"></div>
+          <!-- Collapsible Recent Topics Tray (zero permanent visual clutter) -->
+          <div id="topicsTray" class="hidden rounded-xl bg-[#121218] border border-white/[0.08] px-4 py-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11.5px] font-medium text-[#8a8e9c]">Click any topic to explore it right now</span>
+            </div>
+            <div id="interestsChips" class="flex flex-wrap gap-1.5"></div>
+          </div>
 
           <div data-world-panel="bluesky" class="space-y-3">
             <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
               <div class="flex items-center justify-between gap-3">
-                <div class="flex items-center gap-2.5">
-                  <span class="w-8 h-8 rounded-full bg-[#0085ff]/20 border border-sky-400/35 flex items-center justify-center">
-                    <svg viewBox="0 0 600 530" class="w-4 h-4 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
+                <div class="flex items-center gap-3">
+                  <span class="w-10 h-10 rounded-xl bg-[#0085ff]/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+                    <svg viewBox="0 0 600 530" class="w-5 h-5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
                   </span>
-                  <div>
-                    <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Bluesky Feed</h2>
-                    <div id="bskyMeta" class="text-[11.5px] text-[#8a8a94]">@subcortical.org</div>
+                  <div class="leading-tight">
+                    <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Bluesky Feed</h2>
+                    <div id="bskyMeta" class="text-[12px] text-[#8a8a94] mt-0.5">@subcortical.org</div>
                   </div>
                 </div>
-                <button type="button" onclick="document.getElementById('btnBskyPulse')?.click()" class="text-[12px] px-3.5 py-1.5 rounded-full bg-[#0085ff]/18 hover:bg-[#0085ff]/28 border border-sky-400/30 text-sky-300 font-medium cursor-pointer">
+                <button type="button" onclick="document.getElementById('btnBskyPulse')?.click()" class="ui-btn ui-btn-accent">
                   Pulse
                 </button>
               </div>
               <div id="hubBskyRecentList" class="divide-y divide-white/[0.06]"></div>
-              <button id="btnLoadMoreBsky" type="button" class="hidden w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[12px] text-[#b4b8c6] cursor-pointer">
+              <button id="btnLoadMoreBsky" type="button" class="hidden ui-btn w-full py-2">
                 Show older posts
               </button>
             </div>
@@ -828,30 +891,41 @@
 
           <div data-world-panel="news" class="hidden space-y-3">
             <div id="worldNewsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
-            <button id="btnLoadMoreNews" type="button" class="hidden w-full py-2.5 rounded-xl bg-[#121217] hover:bg-[#191922] border border-white/[0.07] text-[12px] text-[#b4b8c6] cursor-pointer">
+            <button id="btnLoadMoreNews" type="button" class="hidden ui-btn w-full py-2.5">
               Load more discoveries
             </button>
           </div>
 
           <div data-world-panel="building" class="hidden space-y-3">
             <div id="worldBuildingGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
-            <button id="btnLoadMoreBuilding" type="button" class="hidden w-full py-2.5 rounded-xl bg-[#121217] hover:bg-[#191922] border border-white/[0.07] text-[12px] text-[#b4b8c6] cursor-pointer">
+            <button id="btnLoadMoreBuilding" type="button" class="hidden ui-btn w-full py-2.5">
               Load more builds
             </button>
           </div>
 
-          <div data-world-panel="music" class="hidden space-y-4">
-            <div class="music-shell rounded-2xl p-5 space-y-3.5">
-              <div class="flex items-center justify-between">
+          <!-- World Music: Side-by-Side 1D Flush Playlist + Editorial Music Research -->
+          <div data-world-panel="music" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div class="lg:col-span-5 music-shell rounded-2xl p-5 space-y-3.5">
+              <div class="flex items-start justify-between gap-2 pb-2 border-b border-rose-300/12">
                 <div>
                   <h2 class="text-[15px] font-semibold text-[#f8f0f3]">Curated Rotation</h2>
-                  <p class="text-[11.5px] text-rose-200/70">Tracks Mote quietly adds to your Apple Music rotation</p>
+                  <p class="text-[11.5px] text-rose-200/70 mt-0.5">Apple Music playlist curated by Mote</p>
                 </div>
-                <span id="worldMusicCount" class="text-[12px] font-medium text-rose-300 tabular"></span>
+                <span id="worldMusicCount" class="text-[12px] font-medium text-rose-300 tabular shrink-0"></span>
               </div>
-              <div id="hubPlaylistFullList" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[12.5px]"></div>
+              <div id="hubPlaylistFullList" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
+              <button id="btnExpandPlaylist" type="button" class="hidden ui-btn w-full py-2 mt-1">
+                Show all tracks
+              </button>
             </div>
-            <div id="worldMusicDigsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+            <div class="lg:col-span-7 space-y-3">
+              <div class="flex items-center justify-between px-0.5">
+                <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Music Research &amp; Digs</h3>
+                <span class="text-[11.5px] text-[#7a7a85]">Click any note to read</span>
+              </div>
+              <div id="worldMusicDigsGrid" class="grid grid-cols-1 gap-3.5"></div>
+            </div>
           </div>
         </section>
 
@@ -866,7 +940,7 @@
               <div class="px-5 pb-5 pt-1 space-y-1.5 relative z-10">
                 <div class="flex items-baseline justify-between gap-2">
                   <h2 id="heroVibe" class="text-[20px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
-                  <span id="heroTone" class="text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-white/[0.06] text-[#93c5fd]">low effort</span>
+                  <span id="heroTone" class="text-[12px] font-medium text-[#93c5fd]">Low effort</span>
                 </div>
                 <p id="heroWhisper" class="text-[12.5px] text-[#9a9aa6] leading-relaxed">
                   Steady baseline.
@@ -884,72 +958,89 @@
           </div>
 
           <div class="space-y-4">
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <h2 class="text-[14.5px] font-semibold text-[#f0f0f2]">Live Physiology</h2>
-                  <p id="physSubline" class="text-[11.5px] text-[#7a7a85]">COROS biometrics &amp; circadian rhythm</p>
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
+              <!-- Heart Rate Full-Bleed Softly Blurred Background Header -->
+              <div class="relative p-5 border-b border-white/[0.06] overflow-hidden">
+                <canvas id="ecgPulseCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-35 blur-[1.2px]" width="480" height="120"></canvas>
+                <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#121217]/90 via-[#121217]/45 to-[#121217]/80"></div>
+
+                <div class="relative z-10 flex items-start justify-between gap-3">
+                  <div>
+                    <h2 class="text-[14.5px] font-semibold text-[#f0f0f2]">Live Physiology</h2>
+                    <p id="physSubline" class="text-[11.5px] text-[#8a8a96]">COROS biometrics &amp; circadian rhythm</p>
+                  </div>
+                  <button id="btnCorosSync" type="button" class="ui-btn shrink-0">
+                    Sync COROS
+                  </button>
                 </div>
-                <button id="btnCorosSync" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.09] text-[#d4d4dc] font-medium cursor-pointer transition-colors">
-                  Sync COROS
-                </button>
+
+                <div class="relative z-10 mt-4 flex items-baseline gap-4">
+                  <div>
+                    <div id="valHr" class="text-[28px] font-semibold text-[#f8fafc] tabular leading-none tracking-tight">--</div>
+                    <div id="valHrv" class="text-[12px] text-emerald-300 tabular mt-1.5">HRV --</div>
+                  </div>
+                </div>
               </div>
 
-              <div class="rounded-xl bg-[#090a10] border border-white/[0.06] p-3.5 flex items-center gap-4">
-                <div class="shrink-0">
-                  <div class="text-[10.5px] text-[#7a7a85]">Heart rate</div>
-                  <div id="valHr" class="text-[22px] font-semibold text-rose-400 tabular leading-tight">--</div>
-                  <div id="valHrv" class="text-[11px] text-emerald-300 tabular mt-0.5">HRV --</div>
-                </div>
-                <div class="flex-1 min-w-0 h-[56px]">
-                  <canvas id="ecgPulseCanvas" class="w-full h-full block" width="280" height="60"></canvas>
-                </div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2.5">
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3 flex items-center gap-3">
+              <!-- Flush Physiology Grid: Recovery, Sleep, Stress (separate), Illustrative Mac Focus & Solar Phase -->
+              <div class="grid grid-cols-3 divide-x divide-white/[0.06] border-b border-white/[0.06]">
+                <div class="p-4 flex items-center gap-3">
                   <svg class="w-10 h-10 -rotate-90 shrink-0" viewBox="0 0 36 36">
                     <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" />
-                    <circle id="recoveryRingArc" cx="18" cy="18" r="14" fill="none" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="20" />
+                    <circle id="recoveryRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="20" />
                   </svg>
-                  <div>
-                    <div class="text-[10.5px] text-[#7a7a85]">Recovery</div>
-                    <div id="valRecovery" class="text-[15px] font-semibold text-[#f0f0f2] tabular">--</div>
+                  <div class="min-w-0">
+                    <div class="text-[11px] text-[#8a8a96]">Recovery</div>
+                    <div id="valRecovery" class="text-[15px] font-semibold text-[#f4f4f6] tabular">--</div>
                   </div>
                 </div>
 
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3 space-y-1.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-[10.5px] text-[#7a7a85]">Sleep</span>
-                    <span id="valSleep" class="text-[12.5px] font-semibold text-indigo-300 tabular">--</span>
-                  </div>
+                <div class="p-4 space-y-1.5">
+                  <div class="text-[11px] text-[#8a8a96]">Sleep</div>
+                  <div id="valSleep" class="text-[14px] font-semibold text-indigo-300 tabular">--</div>
                   <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
                     <div id="sleepBarFill" class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-violet-400" style="width: 75%"></div>
                   </div>
-                  <div class="flex items-center justify-between text-[10.5px]">
-                    <span class="text-[#7a7a85]">Stress</span>
-                    <span id="valStress" class="text-amber-300 tabular">--</span>
+                </div>
+
+                <div class="p-4 space-y-1.5">
+                  <div class="text-[11px] text-[#8a8a96]">Stress</div>
+                  <div id="valStress" class="text-[14px] font-semibold text-amber-300 tabular">--</div>
+                  <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+                    <div id="stressBarFill" class="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-400" style="width: 35%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Illustrative Mac Focus + Illustrative Solar Phase -->
+              <div class="grid grid-cols-2 divide-x divide-white/[0.06] border-b border-white/[0.06]">
+                <div class="p-4 flex items-center gap-3 min-w-0">
+                  <div id="macFocusIconSlot" class="w-10 h-10 rounded-xl bg-sky-500/12 border border-sky-400/20 text-sky-300 flex items-center justify-center shrink-0"></div>
+                  <div class="min-w-0">
+                    <div class="text-[11px] text-[#8a8a96]">Mac focus</div>
+                    <div id="valFocus" class="text-[13.5px] font-semibold text-[#f0f0f2] capitalize truncate">--</div>
+                    <div id="valFocusStreak" class="text-[11px] text-[#7a7a88] tabular"></div>
                   </div>
                 </div>
 
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3">
-                  <div class="text-[10.5px] text-[#7a7a85]">Mac focus</div>
-                  <div id="valFocus" class="text-[13px] font-medium text-[#e4e4e7] capitalize mt-0.5 truncate">--</div>
-                </div>
-
-                <div class="rounded-xl bg-[#0e1017] border border-white/[0.06] p-3">
-                  <div class="text-[10.5px] text-[#7a7a85]">Solar phase</div>
-                  <div id="valSolar" class="text-[13px] font-medium text-amber-200 capitalize mt-0.5 truncate">--</div>
+                <div class="p-4 flex items-center gap-3 min-w-0">
+                  <div id="solarArtSlot" class="w-12 h-10 shrink-0 flex items-center justify-center"></div>
+                  <div class="min-w-0">
+                    <div class="text-[11px] text-[#8a8a96]">Solar phase</div>
+                    <div id="valSolar" class="text-[13.5px] font-semibold text-amber-200 capitalize truncate">--</div>
+                    <div id="valSolarElev" class="text-[11px] text-[#7a7a88] tabular"></div>
+                  </div>
                 </div>
               </div>
 
-              <div id="workoutSummary" class="text-[11.5px] text-[#7a7a85] rounded-lg bg-[#0d0e14] border border-white/[0.05] px-3 py-2">
-                Syncing latest workout…
+              <!-- Kickass Latest Workout / Run Showcase -->
+              <div id="workoutSummary" class="p-4 bg-gradient-to-r from-emerald-500/[0.06] via-transparent to-sky-500/[0.05]">
+                <div class="text-[12px] text-[#7a7a85]">Syncing latest workout…</div>
               </div>
 
-              <div id="salienceSection" class="hidden space-y-1.5 pt-1">
+              <div id="salienceSection" class="hidden px-4 pb-4 space-y-1.5">
                 <div class="text-[11.5px] font-medium text-[#8a8a94]">Active shifts</div>
-                <div id="salienceList" class="space-y-1 text-[11.5px]"></div>
+                <div id="salienceList" class="divide-y divide-white/[0.06] text-[12px]"></div>
               </div>
             </div>
 
@@ -957,16 +1048,16 @@
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Room Lights</h2>
-                  <span id="hubTotemBadge" class="text-[11px] text-emerald-300">checking…</span>
+                  <span id="hubTotemBadge" class="text-[11.5px] text-emerald-300">checking…</span>
                 </div>
-                <button id="btnOpenSmartHomeSettings" type="button" title="Smart home settings & rename lights" class="w-7 h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[#9a9aa6] hover:text-[#f4f4f6] flex items-center justify-center cursor-pointer transition-colors">
+                <button id="btnOpenSmartHomeSettings" type="button" title="Smart home settings & rename lights" class="ui-btn px-2 py-1.5">
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="8" cy="8" r="2.2" />
                     <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
                   </svg>
                 </button>
               </div>
-              <div id="hubTotemDevices" class="grid grid-cols-2 gap-2 text-[12px]"></div>
+              <div id="hubTotemDevices" class="grid grid-cols-2 gap-2.5 text-[12px]"></div>
             </div>
 
             <div id="eventsList" class="hidden"></div>
@@ -1104,24 +1195,24 @@
       </div>
     </aside>
 
-    <!-- Slide-Over Linked File / Discovery Reader Drawer -->
-    <aside id="fileDrawer" class="hidden w-[440px] max-w-[46vw] shrink-0 h-full bg-[#0e0e12] border-l border-white/[0.07] flex flex-col">
-      <div class="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
-        <div class="min-w-0">
-          <div id="drawerFileName" class="text-[13px] font-semibold text-[#f0f0f2] truncate">Reader</div>
-          <div id="drawerFilePath" class="text-[11px] text-[#7a7a85] truncate"></div>
+    <!-- Centered Spacious Reader / Sandbox Modal (never crushes workspace) -->
+    <div id="fileDrawer" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6">
+      <div id="readerModalShell" class="w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-white/[0.07] flex items-center justify-between gap-3 shrink-0 bg-[#0d0d12]">
+          <div class="min-w-0">
+            <div id="drawerFileName" class="text-[14.5px] font-semibold text-[#f4f4f6] truncate">Reader</div>
+            <div id="drawerFilePath" class="text-[11.5px] text-[#8a8a96] truncate mt-0.5"></div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="drawerOpenBtn" type="button" class="ui-btn">Open</button>
+            <button id="drawerCloseBtn" type="button" aria-label="Close reader" class="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
+              ✕
+            </button>
+          </div>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button id="drawerOpenBtn" type="button" class="text-[11.5px] px-2.5 py-1 rounded-md bg-[#18181f] hover:bg-[#22222c] border border-white/[0.08] text-[#d4d4d8] cursor-pointer">
-            Open
-          </button>
-          <button id="drawerCloseBtn" type="button" aria-label="Close reader" class="w-7 h-7 rounded-md hover:bg-[#18181f] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
-            ✕
-          </button>
-        </div>
+        <div id="drawerBody" class="flex-1 overflow-y-auto p-6 select-text"></div>
       </div>
-      <div id="drawerBody" class="flex-1 overflow-y-auto p-5 select-text"></div>
-    </aside>
+    </div>
   </div>
 
   <!-- Spacious Settings Workspace (2-Column Breathing Layout) -->
@@ -1187,40 +1278,54 @@
           </details>
         </div>
 
-        <div data-settings-panel="shortcuts" class="hidden flex-1 overflow-y-auto p-6 space-y-4">
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <div>
-                <div class="text-[13.5px] font-semibold text-[#f0f0f2]">COROS Biometrics</div>
-                <div class="text-[12px] text-[#8a8a94]">Heart rate, HRV, recovery, sleep &amp; workouts</div>
-              </div>
-              <button type="button" onclick="document.getElementById('btnCorosSync')?.click()" class="px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-[12px] text-[#e4e4e7] font-medium cursor-pointer">
-                Sync Now
-              </button>
+        <div data-settings-panel="shortcuts" class="hidden flex-1 overflow-y-auto p-6 space-y-5">
+          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">COROS Biometrics</div>
+              <div id="settingsCorosNote" class="text-[12px] text-[#8a8a94] mt-0.5">Heart rate, HRV, recovery, sleep &amp; workouts</div>
             </div>
+            <button id="btnSettingsCorosSync" type="button" class="ui-btn shrink-0">
+              Sync Now
+            </button>
           </div>
 
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-3.5">
-            <div class="flex items-center justify-between">
-              <div>
-                <div class="text-[13.5px] font-semibold text-[#f0f0f2]">iPhone Shortcuts Automations</div>
-                <div class="text-[12px] text-[#8a8a94]">Send arrival, Focus mode, or bedtime signals directly from Apple Shortcuts.</div>
-              </div>
-              <span class="text-[11px] font-mono text-sky-300 bg-sky-500/12 border border-sky-400/25 px-2.5 py-0.5 rounded-full">POST /api/ingest/ios</span>
+          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">iPhone Context &amp; Shortcuts</div>
+              <div class="text-[12px] text-[#8a8a94] mt-0.5">Set a shared ingest token here, then paste the same token in the Subcore iPhone app (Settings → Mac Hub) to enable one-tap phone signals and Apple Shortcuts automations.</div>
             </div>
 
-            <ol class="text-[12px] text-[#c4c4cc] space-y-2 list-decimal pl-4 leading-relaxed">
-              <li>Open Apple <strong>Shortcuts → Automation → +</strong> (e.g. <em>Arrive Home</em>, <em>Focus Turns On</em>, or <em>Charger Connected</em>).</li>
-              <li>Add a <strong>Get Contents of URL</strong> action targeting your Mac Hub Tailscale URL + <code class="text-sky-300">/api/ingest/ios</code>.</li>
-              <li>Set Method to <strong>POST</strong>, add Header <code class="text-sky-300">X-Subcore-Token</code> with your <code class="text-[#e4e4e7]">IOS_INGEST_TOKEN</code>, and send JSON body:</li>
-            </ol>
+            <div class="space-y-2 pt-1">
+              <div class="flex items-center justify-between text-[11.5px]">
+                <label for="iosIngestTokenInput" class="font-medium text-[#d4d4dc]">Shared Ingest Token (IOS_INGEST_TOKEN)</label>
+                <span id="iosTokenSourceBadge" class="text-[#7a7a88]">Optional</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input id="iosIngestTokenInput" type="text" placeholder="Leave blank for open Tailnet, or click Generate" class="flex-1 bg-[#0d0d13] border border-white/[0.09] rounded-lg px-3 py-2 text-[12.5px] font-mono text-[#e8ecf4] placeholder:text-[#555562] focus:outline-none focus:border-[#3b76ff]" />
+                <button id="btnGenIosToken" type="button" class="ui-btn shrink-0">Generate</button>
+                <button id="btnSaveIosToken" type="button" class="ui-btn ui-btn-accent shrink-0">Save</button>
+              </div>
+              <div id="iosTokenStatusMsg" class="hidden text-[11.5px] text-emerald-300"></div>
+            </div>
 
-            <pre class="text-[11.5px] font-mono bg-[#0b0b10] border border-white/[0.07] rounded-xl p-3 text-[#c8d4f0] overflow-x-auto select-text">{
+            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
+              <div class="text-[12px] font-medium text-[#d4d4dc]">Apple Shortcuts Automation (optional background triggers)</div>
+              <ol class="text-[12px] text-[#b4b8c6] space-y-1.5 list-decimal pl-4 leading-relaxed">
+                <li>In Apple <strong>Shortcuts → Automation → +</strong>, pick a trigger (Arrive Home, Focus Turns On, or Charger Connected).</li>
+                <li>Add <strong>Get Contents of URL</strong> targeting <code class="text-sky-300">https://your-mac.ts.net/api/ingest/ios</code> with Method <strong>POST</strong>.</li>
+                <li>Add header <code class="text-sky-300">X-Subcore-Token</code> with the token above, and paste this JSON body:</li>
+              </ol>
+
+              <div class="relative">
+                <pre id="shortcutsJsonSample" class="text-[11.5px] font-mono bg-[#0b0b10] border border-white/[0.07] rounded-xl p-3.5 text-[#c8d4f0] overflow-x-auto select-text">{
   "event_type": "arrived_home",
   "location_context": "home",
   "focus_mode": "none",
   "is_charging": false
 }</pre>
+                <button id="btnCopyShortcutsJson" type="button" class="ui-btn absolute top-2.5 right-2.5 text-[11px] py-1 px-2.5">Copy</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1449,7 +1554,36 @@
     const railSettingsBtn = document.getElementById("railSettingsBtn");
 
     let activeHubTab = "overview";
+    let activeMindSubtab = "overview";
     let activeWorldSubtab = "bluesky";
+    let playlistExpanded = false;
+    let cachedPlaylistTracks = [];
+
+    function setMindSubtab(subtab) {
+      activeMindSubtab = subtab;
+      document.querySelectorAll("[data-mind-panel]").forEach((el) => {
+        el.classList.toggle("hidden", el.dataset.mindPanel !== subtab);
+      });
+      document.querySelectorAll(".mind-subtab-btn").forEach((btn) => {
+        const active = btn.dataset.mindSubtab === subtab;
+        btn.className = active
+          ? "mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors";
+      });
+      if (subtab === "thoughts") ensureThoughtsLoaded();
+      if (subtab === "actions") ensureActionsAuditLoaded();
+    }
+    document.querySelectorAll("[data-mind-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => setMindSubtab(btn.dataset.mindSubtab));
+    });
+
+    const btnToggleTopics = document.getElementById("btnToggleTopics");
+    const topicsTray = document.getElementById("topicsTray");
+    const topicsBtnChev = document.getElementById("topicsBtnChev");
+    btnToggleTopics?.addEventListener("click", () => {
+      const hidden = topicsTray?.classList.toggle("hidden");
+      if (topicsBtnChev) topicsBtnChev.textContent = hidden ? "▾" : "▴";
+    });
 
     function setHubTab(tabName) {
       activeHubTab = tabName;
@@ -1475,8 +1609,8 @@
       }
       if (tabName === "overview") refreshWorldSenses(true);
       if (tabName === "inner") {
-        ensureThoughtsLoaded();
-        ensureActionsAuditLoaded();
+        if (activeMindSubtab === "thoughts") ensureThoughtsLoaded();
+        if (activeMindSubtab === "actions") ensureActionsAuditLoaded();
       }
     }
     document.querySelectorAll("[data-hub-tab]").forEach((btn) => {
@@ -1790,9 +1924,11 @@
       const fullUrl = resolveHubAssetUrl(sandboxHref);
       activeDrawerPath = `./data${sandboxHref}`;
       activeDrawerUrl = fullUrl;
+      const shell = document.getElementById("readerModalShell");
+      if (shell) shell.className = "w-full max-w-4xl h-[84vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden";
       drawerFileName.textContent = sandboxHref.split("/").pop() || "Sandbox";
       drawerFilePath.textContent = sandboxHref;
-      drawerBody.classList.remove("p-5");
+      drawerBody.classList.remove("p-6");
       drawerBody.classList.add("p-0");
       drawerBody.innerHTML = `<iframe src="${escapeHtml(fullUrl)}" title="Subcore Sandbox" class="w-full h-full border-0 bg-[#0a0a0d]" sandbox="allow-scripts allow-same-origin"></iframe>`;
       fileDrawer.classList.remove("hidden");
@@ -1801,10 +1937,12 @@
     async function openFileDrawer(filePath) {
       activeDrawerPath = filePath;
       activeDrawerUrl = null;
+      const shell = document.getElementById("readerModalShell");
+      if (shell) shell.className = "w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden";
       drawerFileName.textContent = filePath.split("/").pop() || filePath;
       drawerFilePath.textContent = filePath;
       drawerBody.classList.remove("p-0");
-      drawerBody.classList.add("p-5");
+      drawerBody.classList.add("p-6");
       drawerBody.innerHTML = `<div class="text-[12.5px] text-[#7a7a85]">Loading…</div>`;
       fileDrawer.classList.remove("hidden");
 
@@ -1828,12 +1966,22 @@
       }
     }
 
-    drawerCloseBtn.addEventListener("click", () => {
+    function closeReaderModal() {
       fileDrawer.classList.add("hidden");
       if (activeDrawerUrl) {
-        // Stop any running WebAudio / animation loops when closing sandbox drawer
         drawerBody.innerHTML = "";
         activeDrawerUrl = null;
+      }
+    }
+    drawerCloseBtn.addEventListener("click", closeReaderModal);
+    fileDrawer.addEventListener("click", (e) => {
+      if (e.target === fileDrawer) closeReaderModal();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!fileDrawer.classList.contains("hidden")) closeReaderModal();
+        if (!settingsModal.classList.contains("hidden")) settingsModal.classList.add("hidden");
+        if (smartHomeModal && !smartHomeModal.classList.contains("hidden")) smartHomeModal.classList.add("hidden");
       }
     });
 
@@ -2502,6 +2650,142 @@
       }
 
       const t = snap.latest_tick;
+    function renderMacFocusIcon(category) {
+      const cat = String(category || "").toLowerCase();
+      if (cat.includes("code") || cat.includes("dev") || cat.includes("terminal")) {
+        return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
+      }
+      if (cat.includes("browser") || cat.includes("web")) {
+        return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 0 0 18M12 3a13 13 0 0 1 0 18"/></svg>`;
+      }
+      if (cat.includes("writ") || cat.includes("note") || cat.includes("doc")) {
+        return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+      }
+      if (cat.includes("comm") || cat.includes("chat") || cat.includes("mail")) {
+        return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>`;
+      }
+      return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`;
+    }
+
+    function renderSolarIllustration(phaseRaw, elevDeg) {
+      const p = String(phaseRaw || "").toLowerCase();
+      const isNight = p.includes("night") || (elevDeg != null && elevDeg < -6);
+      const isTwilight = p.includes("dusk") || p.includes("dawn") || p.includes("twilight") || p.includes("golden");
+      if (isNight) {
+        return `<svg width="44" height="36" viewBox="0 0 44 36" fill="none">
+          <line x1="4" y1="28" x2="40" y2="28" stroke="rgba(148,163,184,0.22)" stroke-width="1.2" stroke-linecap="round"/>
+          <path d="M25 9.5a8.5 8.5 0 1 0 7.5 12.2A7 7 0 0 1 25 9.5Z" fill="#a5b4fc" fill-opacity="0.88"/>
+          <circle cx="11" cy="11" r="1.1" fill="#e2e8f0" opacity="0.7"/>
+          <circle cx="35" cy="10" r="0.9" fill="#e2e8f0" opacity="0.55"/>
+          <circle cx="15" cy="20" r="0.8" fill="#c7d2fe" opacity="0.5"/>
+        </svg>`;
+      }
+      const norm = Math.max(0, Math.min(1, ((elevDeg ?? 25) + 5) / 65));
+      const sy = (26 - norm * 17).toFixed(1);
+      const sx = isTwilight ? 30 : 22;
+      const sunColor = isTwilight ? "#fb923c" : "#fcd34d";
+      return `<svg width="44" height="36" viewBox="0 0 44 36" fill="none">
+        <path d="M6 28 A16 16 0 0 1 38 28" stroke="rgba(252,211,77,0.28)" stroke-width="1.2" stroke-dasharray="2.5 2.5"/>
+        <line x1="4" y1="28" x2="40" y2="28" stroke="rgba(148,163,184,0.25)" stroke-width="1.2" stroke-linecap="round"/>
+        <circle cx="${sx}" cy="${sy}" r="5.5" fill="${sunColor}" opacity="0.25"/>
+        <circle cx="${sx}" cy="${sy}" r="3.4" fill="${sunColor}"/>
+      </svg>`;
+    }
+
+    function renderWorkoutShowcase(summaryText) {
+      const raw = String(summaryText || "").trim();
+      if (!raw) return `<div class="text-[12px] text-[#7a7a85]">No workouts recorded yet.</div>`;
+      // Parse standard COROS summary: "2026-12-01 Indoor Run: 38:47, 4.38 km, avg HR 160 bpm, pace 8:51 /km"
+      const m = /^(\d{4}-\d{2}-\d{2})\s+([^:]+):\s*(.+)$/.exec(raw);
+      if (!m) {
+        return `<div class="flex items-center gap-3"><span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 flex items-center justify-center shrink-0">⚡</span><div class="text-[12.5px] text-[#d4d8e2]">${escapeHtml(raw)}</div></div>`;
+      }
+      const [, dateStr, title, body] = m;
+      const prettyDate = formatRelativeTime(`${dateStr}T12:00:00Z`) || dateStr;
+      const parts = body.split(",").map((s) => s.trim()).filter(Boolean);
+      let duration = "--", distance = "--", avgHr = "--", pace = "--";
+      for (const p of parts) {
+        if (/km|mi\b/i.test(p) && !/\/km|\/mi/i.test(p)) distance = p;
+        else if (/pace/i.test(p)) pace = p.replace(/^pace\s*/i, "");
+        else if (/hr|bpm/i.test(p)) avgHr = p.replace(/^avg\s*hr\s*/i, "");
+        else if (/^\d+:\d+/.test(p)) duration = p;
+      }
+      const isRun = /run|trail|track/i.test(title);
+      const sportGlyph = isRun
+        ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="4.5" r="1.8"/><path d="m7 21 3-6 2.5 2 1.5 4M9.5 11.5l3-3 3.5 2 3-1.5M6 13.5l3.5-2"/></svg>`
+        : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`;
+      return `
+        <div class="space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 flex items-center justify-center shrink-0">${sportGlyph}</span>
+              <div class="min-w-0 leading-tight">
+                <div class="text-[13.5px] font-semibold text-[#f4f6fa] truncate">${escapeHtml(title.trim())}</div>
+                <div class="text-[11px] text-emerald-300/75 mt-0.5">Latest Activity</div>
+              </div>
+            </div>
+            <span class="text-[11.5px] text-[#8a8e9c] shrink-0">${escapeHtml(prettyDate)}</span>
+          </div>
+          <div class="grid grid-cols-4 gap-3 pt-2.5 border-t border-white/[0.06]">
+            <div>
+              <div class="text-[10.5px] text-[#7a7e8c]">Distance</div>
+              <div class="text-[13.5px] font-semibold text-[#f4f6fa] tabular mt-0.5">${escapeHtml(distance)}</div>
+            </div>
+            <div>
+              <div class="text-[10.5px] text-[#7a7e8c]">Duration</div>
+              <div class="text-[13.5px] font-semibold text-[#f4f6fa] tabular mt-0.5">${escapeHtml(duration)}</div>
+            </div>
+            <div>
+              <div class="text-[10.5px] text-[#7a7e8c]">Avg HR</div>
+              <div class="text-[13.5px] font-semibold text-rose-300 tabular mt-0.5">${escapeHtml(avgHr)}</div>
+            </div>
+            <div>
+              <div class="text-[10.5px] text-[#7a7e8c]">Pace</div>
+              <div class="text-[13.5px] font-semibold text-sky-300 tabular mt-0.5">${escapeHtml(pace)}</div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderPlaylistTracklist(tracks) {
+      cachedPlaylistTracks = tracks || [];
+      const prevEl = document.getElementById("hubPlaylistPreview");
+      const fullEl = document.getElementById("hubPlaylistFullList");
+      const expBtn = document.getElementById("btnExpandPlaylist");
+
+      const renderRow = (tr, idx, showNote = false) => `
+        <div class="py-2.5 flex items-start gap-3 hover:bg-white/[0.025] -mx-2 px-2 rounded-lg transition-colors">
+          <span class="w-5 text-right text-[11px] text-rose-300/55 tabular pt-0.5 shrink-0">${idx + 1}</span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[#f7f2f4] font-medium truncate">${escapeHtml(tr.title)}</div>
+            <div class="text-[11.5px] text-rose-200/70 truncate">${escapeHtml(tr.artist)}</div>
+            ${showNote && tr.note ? `<div class="text-[11.5px] text-[#a4929e] mt-1 leading-relaxed">${escapeHtml(tr.note)}</div>` : ""}
+          </div>
+          ${tr.added_at ? `<span class="text-[11px] text-rose-200/50 shrink-0 tabular pt-0.5">${formatRelativeTime(tr.added_at)}</span>` : ""}
+        </div>`;
+
+      if (prevEl) {
+        prevEl.innerHTML = cachedPlaylistTracks.length
+          ? cachedPlaylistTracks.slice(0, 3).map((tr, i) => renderRow(tr, i, false)).join("")
+          : `<div class="py-2 text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
+      }
+      if (fullEl) {
+        const limit = playlistExpanded ? cachedPlaylistTracks.length : 6;
+        fullEl.innerHTML = cachedPlaylistTracks.length
+          ? cachedPlaylistTracks.slice(0, limit).map((tr, i) => renderRow(tr, i, true)).join("")
+          : `<div class="py-2 text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
+      }
+      if (expBtn) {
+        const needsToggle = cachedPlaylistTracks.length > 6;
+        expBtn.classList.toggle("hidden", !needsToggle);
+        if (needsToggle) {
+          expBtn.textContent = playlistExpanded
+            ? "Collapse tracklist"
+            : `Show all ${cachedPlaylistTracks.length} tracks`;
+        }
+      }
+    }
+
       if (t) {
         if (t.hr_bpm != null) liveVisualState.hrBpm = Number(t.hr_bpm);
         const hrEl = document.getElementById("valHr");
@@ -2518,7 +2802,12 @@
           recArc.setAttribute("stroke", recPct >= 70 ? "#34d399" : recPct >= 40 ? "#38bdf8" : "#fb7185");
         }
         const stressEl = document.getElementById("valStress");
-        if (stressEl) stressEl.textContent = t.stress_score != null ? `${Math.round(t.stress_score)}` : "--";
+        const stressVal = t.stress_score != null ? Math.round(t.stress_score) : null;
+        if (stressEl) stressEl.textContent = stressVal != null ? `${stressVal}` : "--";
+        const stressBar = document.getElementById("stressBarFill");
+        if (stressBar && stressVal != null) {
+          stressBar.style.width = `${Math.max(6, Math.min(100, stressVal))}%`;
+        }
         const sleepHrs = t.sleep_hours != null ? ` (${t.sleep_hours.toFixed(1)}h)` : "";
         const sleepEl = document.getElementById("valSleep");
         if (sleepEl) sleepEl.textContent = t.sleep_score != null ? `${Math.round(t.sleep_score)}${sleepHrs}` : "--";
@@ -2526,34 +2815,44 @@
         if (sleepBar && t.sleep_score != null) {
           sleepBar.style.width = `${Math.max(6, Math.min(100, Math.round(t.sleep_score)))}%`;
         }
-        const focusMin = p ? ` · ${Math.round(p.focus_streak_min)}m` : "";
         const focusEl = document.getElementById("valFocus");
-        if (focusEl) focusEl.textContent = t.mac_app_category ? `${t.mac_app_category}${focusMin}` : "--";
+        const focusStreakEl = document.getElementById("valFocusStreak");
+        const focusIconSlot = document.getElementById("macFocusIconSlot");
+        if (focusEl) focusEl.textContent = t.mac_app_category || "Idle";
+        if (focusStreakEl) {
+          const mins = p ? Math.round(p.focus_streak_min) : 0;
+          focusStreakEl.textContent = mins > 0 ? `${mins}m streak` : "Active now";
+        }
+        if (focusIconSlot) focusIconSlot.innerHTML = renderMacFocusIcon(t.mac_app_category);
+
         const wkEl = document.getElementById("workoutSummary");
         if (wkEl && t.last_workout_summary) {
-          wkEl.textContent = t.last_workout_summary;
+          wkEl.innerHTML = renderWorkoutShowcase(t.last_workout_summary);
         }
       }
 
       const th = snap.thalamus;
       if (th) {
         const solarEl = document.getElementById("valSolar");
-        if (solarEl) {
-          const phase = (th.solar_phase || "").replaceAll("_", " ");
-          const deg = th.solar_elevation_deg != null ? ` · ${Math.round(th.solar_elevation_deg)}°` : "";
-          solarEl.textContent = phase ? `${phase}${deg}` : "--";
+        const solarElevEl = document.getElementById("valSolarElev");
+        const solarArtSlot = document.getElementById("solarArtSlot");
+        const phase = (th.solar_phase || "").replaceAll("_", " ");
+        if (solarEl) solarEl.textContent = phase || "--";
+        if (solarElevEl) {
+          solarElevEl.textContent = th.solar_elevation_deg != null ? `${Math.round(th.solar_elevation_deg)}° altitude` : "";
         }
+        if (solarArtSlot) solarArtSlot.innerHTML = renderSolarIllustration(th.solar_phase, th.solar_elevation_deg);
       }
 
       const en = snap.energy;
       const enEl = document.getElementById("valEnergy");
       if (en && enEl) {
         const powerStr = en.avg_total_mw >= 1000
-          ? `${(en.avg_total_mw / 1000).toFixed(2)} W`
-          : `${en.avg_total_mw.toFixed(1)} mW`;
+          ? `${(en.avg_total_mw / 1000).toFixed(1)} W`
+          : `${en.avg_total_mw.toFixed(0)} mW`;
         enEl.textContent = en.battery_system_watts != null ? `${en.battery_system_watts.toFixed(1)} W` : powerStr;
         enEl.title = `Subcore: ${powerStr} | Local: ${en.local_joules_24h} J | Saved: ${en.est_joules_saved_24h} J`;
-        const wNorm = Math.max(0.08, Math.min(1, (en.battery_system_watts ?? (en.avg_total_mw / 1000)) / 35));
+        const wNorm = Math.max(0.08, Math.min(1, (en.battery_system_watts ?? (en.avg_total_mw / 1000)) / 45));
         liveVisualState.powerWatts = en.battery_system_watts ?? (en.avg_total_mw / 1000);
         liveVisualState.powerHistory.push(wNorm);
         if (liveVisualState.powerHistory.length > 48) liveVisualState.powerHistory.shift();
@@ -2570,29 +2869,36 @@
       const arEl = document.getElementById("valArousal");
       if (lc && arEl) {
         liveVisualState.arousal = Number(lc.arousal || 0.4);
-        arEl.textContent = `${Math.round(lc.arousal * 100)}% · ${lc.recommended_poll_sec}s`;
+        arEl.textContent = `Arousal ${Math.round(lc.arousal * 100)}%`;
       }
       const sty = snap.style;
       const styEl = document.getElementById("valStyle");
       if (sty && styEl) {
-        styEl.textContent = `${sty.turn_register || "riff"} (~${sty.target_words}w)`;
+        const reg = (sty.turn_register || "riff").replace(/^./, (c) => c.toUpperCase());
+        styEl.textContent = `${reg} (~${sty.target_words}w)`;
       }
       const sr = snap.social_rhythm;
       const srEl = document.getElementById("valSocialRhythm");
       if (sr && srEl) {
-        const peaks = (sr.peak_hours || []).slice(0, 2).map((h) => `${String(h).padStart(2, "0")}:00`).join(", ");
-        srEl.textContent = peaks ? `Peaks ${peaks}` : `${sr.total_chats_observed} chats`;
+        const fmtHr = (h) => {
+          const hr = Number(h) % 24;
+          if (hr === 0) return "12a";
+          if (hr < 12) return `${hr}a`;
+          if (hr === 12) return "12p";
+          return `${hr - 12}p`;
+        };
+        const peaks = (sr.peak_hours || []).slice(0, 3).map(fmtHr).join(", ");
+        srEl.textContent = peaks ? `Peak hours ${peaks}` : `${sr.total_chats_observed} chats`;
       }
       const cur = snap.curiosity;
       const curEl = document.getElementById("valCuriosity");
       if (cur && curEl) {
-        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% (${cur.forages_today}/${cur.daily_cap})`;
+        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% (${cur.forages_today} of ${cur.daily_cap})`;
       }
 
       const ins = snap.insula;
       if (ins) {
         const eVal = Math.max(0, Math.min(1, Number(ins.energy ?? 0.78)));
-        const ePct = Math.round(eVal * 100);
         const wPct = Math.round((ins.comfort_warmth ?? 0.55) * 100);
         const bPct = Math.round((ins.boredom ?? 0) * 100);
         const cPct = Math.round((ins.creative_itch ?? 0) * 100);
@@ -2602,20 +2908,19 @@
         liveVisualState.boredom = Number(ins.boredom ?? 0);
         liveVisualState.itch = Number(ins.creative_itch ?? 0);
         liveVisualState.curiosity = Number(ins.curiosity_debt ?? 0);
+        liveVisualState.socialSat = Number(ins.social_saturation ?? 0);
 
         const insEl = document.getElementById("valInsula");
-        if (insEl) {
-          insEl.textContent = `Warmth ${wPct}% · Itch ${cPct}%`;
-        }
+        if (insEl) insEl.textContent = `${wPct}%`;
 
-        // Abstract Charge Aura in sticky header (zero raw percentage)
+        // Abstract Charge Aura in sticky header
         const auraEl = document.getElementById("hubEnergyAura");
         const auraBars = document.getElementById("chargeAuraBars");
         const auraLbl = document.getElementById("hubEnergyStateLabel");
         const stLabel = (ins.energy_state || "charged").replace(/^./, (c) => c.toUpperCase());
         const auraColor = eVal <= 0.25 ? "#fb7185" : eVal <= 0.55 ? "#fbbf24" : "#34d399";
         if (auraLbl) auraLbl.textContent = stLabel;
-        if (auraEl) auraEl.title = `${stLabel} · ${ins.felt_texture || ""}`;
+        if (auraEl) auraEl.title = `${stLabel} — ${ins.felt_texture || ""}`;
         if (auraBars) {
           const spans = auraBars.querySelectorAll("span");
           const heights = [0.45, 0.75, 1.0, 0.8, 0.52];
@@ -2644,7 +2949,7 @@
         const texEl = document.getElementById("hubFeltTexture");
         if (texEl && ins.felt_texture) texEl.textContent = ins.felt_texture;
 
-        // 3 high-signal drive tiles (reduced clutter)
+        // Clean spacious borderless flush drive meters (zero squishing, zero nested boxes)
         const drivesEl = document.getElementById("hubDrivesList");
         if (drivesEl) {
           const tiles = [
@@ -2653,12 +2958,10 @@
             { label: "Restlessness", val: `${bPct}%`, pct: bPct, color: bPct >= 65 ? "#fb7185" : "#a78bfa" },
           ];
           drivesEl.innerHTML = tiles.map((r) => `
-            <div class="rounded-xl bg-[#0e0f16] border border-white/[0.05] px-3 py-2 space-y-1.5">
-              <div class="flex items-center justify-between text-[11px]">
-                <span class="text-[#8a8a94]">${r.label}</span>
-                <span class="tabular font-semibold text-[#e4e4e7]">${r.val}</span>
-              </div>
-              <div class="w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
+            <div class="min-w-0 space-y-1.5">
+              <div class="text-[11px] text-[#9aa0b4] truncate">${r.label}</div>
+              <div class="text-[15px] font-semibold text-[#f4f6fa] tabular leading-none">${r.val}</div>
+              <div class="w-full h-1 rounded-full bg-white/[0.10] overflow-hidden">
                 <div class="h-full rounded-full transition-all duration-300" style="width:${Math.max(4, r.pct)}%;background:${r.color}"></div>
               </div>
             </div>
@@ -2666,88 +2969,65 @@
         }
       }
 
-      // Music rotation (vibrant rose aesthetic matching chat, zero "Synced" clutter)
+      // Music rotation (clean 1D flush rows, zero nested cards)
       const pl = snap.playlist;
       if (pl) {
         const tracks = pl.tracks || [];
         const tEl = document.getElementById("hubPlaylistTitle");
         const cEl = document.getElementById("hubPlaylistCount");
         const wCountEl = document.getElementById("worldMusicCount");
-        const prevEl = document.getElementById("hubPlaylistPreview");
-        const fullEl = document.getElementById("hubPlaylistFullList");
         if (tEl) tEl.textContent = pl.name || "Mote's Rotation";
         if (cEl) cEl.textContent = `${tracks.length} tracks`;
         if (wCountEl) wCountEl.textContent = `${tracks.length} tracks`;
-        const renderTrackRow = (tr, showNote = false) => `
-          <div class="rounded-xl bg-[#160f16]/85 border border-rose-400/15 hover:border-rose-400/30 px-3 py-2 flex items-center gap-2.5 transition-colors">
-            <span class="w-7 h-7 rounded-lg bg-gradient-to-br from-[#fa2d48]/30 to-[#a855f7]/25 border border-rose-400/25 flex items-center justify-center text-rose-300 text-[11px] shrink-0">♪</span>
-            <div class="min-w-0 flex-1">
-              <div class="text-[#f7f2f4] font-medium truncate">${escapeHtml(tr.title)}</div>
-              <div class="text-[11px] text-rose-200/70 truncate">${escapeHtml(tr.artist)}</div>
-              ${showNote && tr.note ? `<div class="text-[11px] text-[#9b8a95] mt-0.5 leading-snug line-clamp-2">${escapeHtml(tr.note)}</div>` : ""}
-            </div>
-            ${tr.added_at ? `<span class="text-[10.5px] text-rose-200/50 shrink-0 tabular">${formatRelativeTime(tr.added_at)}</span>` : ""}
-          </div>
-        `;
-        if (prevEl) {
-          prevEl.innerHTML = tracks.length
-            ? tracks.slice(0, 3).map((tr) => renderTrackRow(tr, false)).join("")
-            : `<div class="text-[11.5px] text-rose-200/60">No curated tracks yet.</div>`;
-        }
-        if (fullEl) {
-          fullEl.innerHTML = tracks.length
-            ? tracks.slice(0, 16).map((tr) => renderTrackRow(tr, true)).join("")
-            : `<div class="text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
-        }
+        renderPlaylistTracklist(tracks);
       }
 
-      // Structured Memory Vitality tiles (zero dot-separated string)
+      // Flush Memory Vitality columns (zero nested boxes)
       const mv = snap.memory_vitality;
       const mvGrid = document.getElementById("memoryVitalityGrid");
       if (mv && mvGrid) {
         mvGrid.innerHTML = `
-          <div class="rounded-xl bg-black/30 backdrop-blur-xs border border-violet-300/20 px-3 py-2">
-            <div class="text-[10.5px] text-violet-200/70">Vivid</div>
-            <div class="text-[15px] font-semibold text-violet-100 tabular">${mv.vivid_count}</div>
+          <div class="pr-3">
+            <div class="text-[11px] text-violet-200/70">Vivid</div>
+            <div class="text-[16px] font-semibold text-violet-100 tabular mt-0.5">${mv.vivid_count}</div>
           </div>
-          <div class="rounded-xl bg-black/30 backdrop-blur-xs border border-sky-300/15 px-3 py-2">
-            <div class="text-[10.5px] text-sky-200/70">Fading</div>
-            <div class="text-[15px] font-semibold text-sky-200 tabular">${mv.blurred_count}</div>
+          <div class="px-3">
+            <div class="text-[11px] text-sky-200/70">Fading</div>
+            <div class="text-[16px] font-semibold text-sky-200 tabular mt-0.5">${mv.blurred_count}</div>
           </div>
-          <div class="rounded-xl bg-black/30 backdrop-blur-xs border border-white/[0.08] px-3 py-2">
-            <div class="text-[10.5px] text-[#8a8a9a]">Forgotten</div>
-            <div class="text-[15px] font-semibold text-[#b4b8c6] tabular">${mv.faded_count}</div>
+          <div class="pl-3">
+            <div class="text-[11px] text-[#9a9eb0]">Forgotten</div>
+            <div class="text-[16px] font-semibold text-[#c4c8d6] tabular mt-0.5">${mv.faded_count}</div>
           </div>
         `;
       }
 
-      // Obsessions & Mind Shifts (with relative timestamps)
+      // Flush Obsessions & Mind Shifts (zero nested cards)
       const dmn = snap.dmn;
       const dmnList = document.getElementById("dmnList");
       if (dmn && dmnList) {
         const items = [...(dmn.active_threads || []), ...(dmn.evolved_threads || [])].slice(0, 4);
         if (items.length > 0) {
           dmnList.innerHTML = items.map((item) => {
-            const tag = item.status === "evolved" ? "Mind shifted" : `${Math.round(item.conviction * 100)}% conviction`;
+            const tag = item.status === "evolved" ? "Mind shifted" : `${Math.round(item.conviction * 100)}%`;
             const ago = formatRelativeTime(item.updated_at || item.created_at);
             return `
-              <div class="rounded-xl bg-black/35 backdrop-blur-xs border border-violet-300/18 px-3.5 py-2.5 space-y-1">
+              <div class="py-3 first:pt-1 last:pb-0 space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[#f4f2ff] font-medium capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
-                  <div class="flex items-center gap-2 shrink-0">
-                    ${ago ? `<span class="text-[10.5px] text-violet-200/55">${ago}</span>` : ""}
-                    <span class="text-[10.5px] px-2 py-0.5 rounded-full bg-violet-400/18 text-violet-200">${tag}</span>
+                  <span class="text-[#f4f2ff] font-semibold capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
+                  <div class="flex items-center gap-2.5 shrink-0 text-[11px]">
+                    ${ago ? `<span class="text-violet-200/55">${ago}</span>` : ""}
+                    <span class="text-violet-200 font-medium tabular">${tag}</span>
                   </div>
                 </div>
-                <div class="text-[#c6c4dc] text-[12px] leading-relaxed">${escapeHtml(item.thesis)}</div>
+                <div class="text-[#c6c4dc] text-[12.5px] leading-relaxed">${escapeHtml(item.thesis)}</div>
               </div>`;
           }).join("");
         } else {
-          dmnList.innerHTML = `<div class="text-[12px] text-violet-200/60">No active obsessions yet — tap Drift to wander.</div>`;
+          dmnList.innerHTML = `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet — click Drift to wander.</div>`;
         }
       }
 
-      // Structured Neural Constellation stats (zero dot-separated string)
       const assoc = snap.associative;
       if (assoc) {
         const engEl = document.getElementById("valEngramsCount");
@@ -2758,28 +3038,33 @@
       const wm = snap.working_memory;
       const valWmEl = document.getElementById("valWorkMem");
       if (wm && valWmEl) {
-        valWmEl.textContent = wm.active_topic || wm.emotional_climate || "Idle";
-        valWmEl.title = `Present: ${(wm.active_speakers || []).join(", ") || "you"}`;
+        const rawTopic = (wm.active_topic || wm.emotional_climate || "Idle").replaceAll(" · ", ", ");
+        valWmEl.textContent = rawTopic;
+        valWmEl.title = rawTopic;
       }
 
       refreshWorldSenses();
 
-      // Private Thoughts (initial seed from snapshot if user hasn't paginated yet)
       const mono = snap.monologue;
       if (mono && !thoughtsPaginated) {
         renderThoughtsEntries(mono.recent_entries || [], false);
       }
 
-      // Interest chips on World tab
+      // Collapsible Recent Topics tray (clickable buttons to trigger exploration!)
       const chipsEl = document.getElementById("interestsChips");
+      const topicsLbl = document.getElementById("topicsBtnLabel");
       if (cur && chipsEl) {
+        const topList = (cur.top_interests || []).slice(0, 8);
+        if (topicsLbl) topicsLbl.textContent = topList.length ? `Topics (${topList.length})` : "Topics";
         chipsEl.innerHTML = "";
-        for (const item of (cur.top_interests || []).slice(0, 7)) {
-          const chip = document.createElement("span");
-          chip.className = "text-[11px] px-2.5 py-1 rounded-full bg-[#13131b] border border-white/[0.07] text-[#a8a8b6]";
-          chip.textContent = item.topic;
-          chip.title = `${item.category} · salience ${Math.round(item.salience * 100)}%`;
-          chipsEl.appendChild(chip);
+        for (const item of topList) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ui-btn text-[11.5px] py-1 px-2.5";
+          btn.textContent = item.topic;
+          btn.title = `Explore ${item.topic}`;
+          btn.addEventListener("click", () => runCuriosityForage(item.topic, null));
+          chipsEl.appendChild(btn);
         }
       }
 
@@ -2793,9 +3078,9 @@
             salList.innerHTML = "";
             for (const d of deltas) {
               const row = document.createElement("div");
-              row.className = "rounded-lg bg-[#0e1017] border border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2";
+              row.className = "py-2 flex items-center justify-between gap-2";
               const sign = d.z_score >= 0 ? "+" : "";
-              row.innerHTML = `<span class="text-[#d4d4d8] truncate" title="${escapeHtml(d.detail)}">${escapeHtml(d.label)}</span><span class="tabular font-mono text-[10.5px] text-sky-300 shrink-0">${sign}${d.z_score.toFixed(1)}σ</span>`;
+              row.innerHTML = `<span class="text-[#d4d4d8] truncate" title="${escapeHtml(d.detail)}">${escapeHtml(d.label)}</span><span class="tabular font-mono text-[11px] text-sky-300 shrink-0">${sign}${d.z_score.toFixed(1)}σ</span>`;
               salList.appendChild(row);
             }
           } else {
@@ -2862,19 +3147,79 @@
       }
     }
 
+    function setCorosSyncButtonsState(state, detail = "") {
+      const btns = [
+        document.getElementById("btnCorosSync"),
+        document.getElementById("btnSettingsCorosSync"),
+      ].filter(Boolean);
+      const physSub = document.getElementById("physSubline");
+      const setNote = document.getElementById("settingsCorosNote");
+      const spinnerSvg = `<svg class="animate-spin w-3.5 h-3.5 text-sky-300" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4Z"/></svg>`;
+      const checkSvg = `<svg class="w-3.5 h-3.5 text-emerald-300" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10.5 8 14.5 16 6"/></svg>`;
+
+      for (const btn of btns) {
+        if (state === "busy") {
+          btn.disabled = true;
+          btn.innerHTML = `${spinnerSvg}<span>Syncing…</span>`;
+        } else if (state === "done") {
+          btn.disabled = false;
+          btn.innerHTML = `${checkSvg}<span class="text-emerald-300">Synced</span>`;
+        } else if (state === "error") {
+          btn.disabled = false;
+          btn.innerHTML = `<span class="text-rose-300">Sync failed</span>`;
+        } else {
+          btn.disabled = false;
+          btn.textContent = btn.id === "btnSettingsCorosSync" ? "Sync Now" : "Sync COROS";
+        }
+      }
+      if (state === "done") {
+        const msg = detail || "Synced just now";
+        if (physSub) physSub.textContent = msg;
+        if (setNote) setNote.textContent = msg;
+      } else if (state === "error") {
+        const msg = detail || "COROS sync failed — check credentials";
+        if (physSub) physSub.textContent = msg;
+        if (setNote) setNote.textContent = msg;
+      }
+    }
+
     async function triggerCorosSync() {
-      showIsland("busy", "Syncing…");
+      clearTimeout(islandResetTimer);
+      setCorosSyncButtonsState("busy");
       try {
         const snap = await invoke("sync_coros_now");
         renderSnapshot(snap);
-        showIsland("done", "Synced");
+        setCorosSyncButtonsState("done", "Synced just now");
+        islandResetTimer = setTimeout(() => setCorosSyncButtonsState("rest"), 2400);
       } catch (err) {
-        appendMessage("assistant", `COROS sync failed: ${err}`);
-        showIsland("rest");
+        setCorosSyncButtonsState("error", `Sync failed: ${err}`);
+        islandResetTimer = setTimeout(() => setCorosSyncButtonsState("rest"), 3500);
       }
     }
 
     document.getElementById("btnCorosSync")?.addEventListener("click", triggerCorosSync);
+    document.getElementById("btnSettingsCorosSync")?.addEventListener("click", triggerCorosSync);
+    document.getElementById("btnExpandPlaylist")?.addEventListener("click", () => {
+      playlistExpanded = !playlistExpanded;
+      const expBtn = document.getElementById("btnExpandPlaylist");
+      const fullEl = document.getElementById("hubPlaylistFullList");
+      if (fullEl && cachedPlaylistTracks.length) {
+        const limit = playlistExpanded ? cachedPlaylistTracks.length : 6;
+        fullEl.innerHTML = cachedPlaylistTracks.slice(0, limit).map((tr, i) => `
+          <div class="py-2.5 flex items-start gap-3 hover:bg-white/[0.025] -mx-2 px-2 rounded-lg transition-colors">
+            <span class="w-5 text-right text-[11px] text-rose-300/55 tabular pt-0.5 shrink-0">${i + 1}</span>
+            <div class="min-w-0 flex-1">
+              <div class="text-[#f7f2f4] font-medium truncate">${escapeHtml(tr.title)}</div>
+              <div class="text-[11.5px] text-rose-200/70 truncate">${escapeHtml(tr.artist)}</div>
+              ${tr.note ? `<div class="text-[11.5px] text-[#a4929e] mt-1 leading-relaxed">${escapeHtml(tr.note)}</div>` : ""}
+            </div>
+            ${tr.added_at ? `<span class="text-[11px] text-rose-200/50 shrink-0 tabular pt-0.5">${formatRelativeTime(tr.added_at)}</span>` : ""}
+          </div>`).join("");
+      }
+      if (expBtn && cachedPlaylistTracks.length > 6) {
+        expBtn.textContent = playlistExpanded ? "Collapse tracklist" : `Show all ${cachedPlaylistTracks.length} tracks`;
+      }
+    });
 
     plasticityToggle.addEventListener("click", async () => {
       try {
@@ -3393,7 +3738,7 @@
 
           const meta = document.createElement("div");
           meta.className = "min-w-0";
-          const kindLabel = item.kind === "daily" ? `Daily · ${item.trigger_key}` : `Trigger · ${item.trigger_key.replaceAll("_", " ")}`;
+          const kindLabel = item.kind === "daily" ? `Daily at ${item.trigger_key}` : `Trigger: ${item.trigger_key.replaceAll("_", " ")}`;
           meta.innerHTML = `<div class="text-[13px] font-medium text-[#f0f0f2] truncate">${item.label}</div><div class="text-[11px] text-[#7a7a85]">${kindLabel}</div>`;
 
           const right = document.createElement("div");
@@ -3472,9 +3817,78 @@
           : "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
       });
       if (target === "checkins") loadCheckins();
+      if (target === "shortcuts") loadIosIngestSettings();
     }
     document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
+    });
+
+    async function loadIosIngestSettings() {
+      const inp = document.getElementById("iosIngestTokenInput");
+      const badge = document.getElementById("iosTokenSourceBadge");
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"));
+        if (!r.ok) return;
+        const data = await r.json();
+        if (inp) inp.value = data.token || "";
+        if (badge) {
+          badge.textContent = data.source === "app"
+            ? "Saved in Mac app"
+            : data.source === "env"
+              ? "Loaded from .env"
+              : "Not required (open Tailnet)";
+        }
+      } catch (_) {}
+    }
+
+    function flashIosTokenStatus(msg) {
+      const el = document.getElementById("iosTokenStatusMsg");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      setTimeout(() => el.classList.add("hidden"), 2600);
+    }
+
+    document.getElementById("btnGenIosToken")?.addEventListener("click", async () => {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ generate: true }),
+        });
+        if (!r.ok) return;
+        const data = await r.json();
+        const inp = document.getElementById("iosIngestTokenInput");
+        if (inp) inp.value = data.token || "";
+        await loadIosIngestSettings();
+        try { await navigator.clipboard?.writeText(data.token || ""); } catch (_) {}
+        flashIosTokenStatus("Generated, saved, and copied to clipboard.");
+      } catch (_) {}
+    });
+
+    document.getElementById("btnSaveIosToken")?.addEventListener("click", async () => {
+      const inp = document.getElementById("iosIngestTokenInput");
+      const token = inp ? inp.value.trim() : "";
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }),
+        });
+        if (!r.ok) return;
+        await loadIosIngestSettings();
+        flashIosTokenStatus(token ? "Token saved — active immediately." : "Token cleared.");
+      } catch (_) {}
+    });
+
+    document.getElementById("btnCopyShortcutsJson")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const sample = document.getElementById("shortcutsJsonSample")?.textContent || "";
+      try {
+        await navigator.clipboard?.writeText(sample);
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+      } catch (_) {}
     });
 
     // Dedicated Smart Home Settings Modal (custom light names + autonomic habits)
@@ -3609,7 +4023,7 @@
           btn.className = isOn
             ? "px-3 py-2.5 rounded-xl bg-[#191922] hover:bg-[#22222f] border border-amber-400/35 text-left cursor-pointer transition-colors"
             : "px-3 py-2.5 rounded-xl bg-[#14141b] hover:bg-[#1c1c26] border border-white/[0.07] text-left cursor-pointer transition-colors";
-          btn.innerHTML = `<div class="font-medium text-[#f0f0f2] truncate">${escapeHtml(label)}</div><div class="text-[11px] ${isOn ? "text-amber-300" : "text-[#7a7a85]"} truncate mt-0.5">${escapeHtml(d.room ? `${d.room} · ${d.state}` : d.state)}</div>`;
+          btn.innerHTML = `<div class="font-medium text-[#f0f0f2] truncate">${escapeHtml(label)}</div><div class="flex items-center justify-between gap-2 text-[11px] mt-0.5"><span class="text-[#7a7a85] truncate">${escapeHtml(d.room || "Room")}</span><span class="${isOn ? "text-amber-300" : "text-[#6e6e7a]"} shrink-0">${escapeHtml(d.state)}</span></div>`;
           btn.addEventListener("click", async () => {
             try {
               await invoke("trigger_totem_action", { action: isOn ? "off" : "on", target: targetName, reason: "Hub tap" });
@@ -3665,22 +4079,32 @@
         if (last?.id != null) thoughtsOldestId = Number(last.id);
       }
       if (thoughtsEntries.length === 0) {
-        monoList.innerHTML = `<div class="text-[12px] text-[#6e6e77]">Quiet inner pocket — tap Think to peek inside.</div>`;
+        monoList.innerHTML = `<div class="py-4 text-[12.5px] text-[#6e6e77]">Quiet inner pocket — click Think to peek inside.</div>`;
       } else {
+        const formatThoughtLabel = (e) => {
+          if (e.acted_on) {
+            const act = (e.impulse_action || "action").replaceAll("_", " ");
+            return { text: `Acted on ${act}`, color: "text-emerald-300" };
+          }
+          if (e.impulse_action) {
+            const act = e.impulse_action.replaceAll("_", " ");
+            return { text: `Held ${act}`, color: "text-[#9a9aa6]" };
+          }
+          const k = String(e.kind || "thought").toLowerCase();
+          if (k === "dmn_whisper") return { text: "Obsession drift", color: "text-violet-300" };
+          if (k === "autonomic") return { text: "Autonomic reflex", color: "text-amber-300" };
+          return { text: "Inner thought", color: "text-teal-300" };
+        };
         monoList.innerHTML = thoughtsEntries.map((e) => {
-          const badge = e.acted_on
-            ? `<span class="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">Acted · ${escapeHtml((e.impulse_action || "yes").replaceAll("_", " "))}</span>`
-            : e.impulse_action
-              ? `<span class="text-[10.5px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#9a9aa6]">Held · ${escapeHtml(e.impulse_action.replaceAll("_", " "))}</span>`
-              : `<span class="text-[10.5px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 capitalize">${escapeHtml(e.kind || "thought")}</span>`;
+          const lbl = formatThoughtLabel(e);
           const ago = formatRelativeTime(e.timestamp);
           return `
-            <div class="rounded-xl bg-[#0e1016] border border-white/[0.06] px-3.5 py-2.5 space-y-1.5">
+            <div class="py-3.5 first:pt-1 space-y-1.5">
               <div class="flex items-center justify-between gap-2">
-                ${badge}
-                <span class="text-[11px] text-[#7a7a85] shrink-0">${ago || ""}</span>
+                <span class="text-[11.5px] font-medium ${lbl.color}">${escapeHtml(lbl.text)}</span>
+                <span class="text-[11px] text-[#7a7a88] shrink-0">${ago || ""}</span>
               </div>
-              <div class="text-[#d4d6e0] leading-relaxed">${escapeHtml(e.content)}</div>
+              <div class="text-[#d6d8e2] leading-relaxed">${escapeHtml(e.content)}</div>
             </div>`;
         }).join("");
       }
@@ -3734,23 +4158,32 @@
       }
       if (countEl) countEl.textContent = actionsEntries.length ? `${actionsEntries.length} shown` : "";
       if (actionsEntries.length === 0) {
-        list.innerHTML = `<div class="text-[12px] text-[#6e6e77]">No autonomous actions recorded yet.</div>`;
+        list.innerHTML = `<div class="py-4 text-[12.5px] text-[#6e6e77]">No autonomous actions recorded yet.</div>`;
       } else {
+        const prettyActuator = (raw) => {
+          const key = String(raw || "action").toLowerCase();
+          if (key === "ios_push") return "iOS Push";
+          if (key === "apple_music") return "Apple Music";
+          if (key === "agent_playlist") return "Playlist";
+          if (key === "totem" || key === "totem_home") return "Smart Home";
+          if (key === "bluesky") return "Bluesky";
+          return key.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        };
         list.innerHTML = actionsEntries.map((a) => {
           const ago = formatRelativeTime(a.timestamp);
           const ok = String(a.status || "").toLowerCase() === "executed" || String(a.status || "").toLowerCase() === "ok";
           const dotColor = ok ? "bg-emerald-400" : "bg-amber-400";
-          const label = (a.actuator || "action").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+          const label = prettyActuator(a.actuator);
           return `
-            <div class="rounded-xl bg-[#0e1016] border border-white/[0.06] px-3.5 py-2.5 space-y-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="inline-flex items-center gap-2 font-medium text-[#e8ecf4] truncate">
+            <div class="py-3 first:pt-1 flex items-start justify-between gap-4">
+              <div class="min-w-0 space-y-0.5">
+                <div class="inline-flex items-center gap-2 font-medium text-[#e8ecf4]">
                   <span class="w-1.5 h-1.5 rounded-full ${dotColor} shrink-0"></span>
-                  <span class="truncate">${escapeHtml(label)}</span>
-                </span>
-                <span class="text-[11px] text-[#7a7a85] shrink-0">${ago || ""}</span>
+                  <span>${escapeHtml(label)}</span>
+                </div>
+                <div class="text-[12px] text-[#9a9aa8] leading-snug">${escapeHtml(a.summary)}</div>
               </div>
-              <div class="text-[11.5px] text-[#9a9aa6] leading-snug">${escapeHtml(a.summary)}</div>
+              <span class="text-[11px] text-[#7a7a88] shrink-0 pt-0.5">${ago || ""}</span>
             </div>`;
         }).join("");
       }
@@ -3794,21 +4227,22 @@
       }
       activeDrawerPath = null;
       activeDrawerUrl = ex.url || null;
+      const shell = document.getElementById("readerModalShell");
+      if (shell) shell.className = "w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden";
+      const modeClean = (ex.mode || ex.source || "discovery").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      const ago = formatRelativeTime(ex.created_at || ex.timestamp);
       drawerFileName.textContent = ex.title || "Discovery";
-      drawerFilePath.textContent = [
-        (ex.mode || ex.source || "forage").replaceAll("_", " "),
-        formatRelativeTime(ex.created_at || ex.timestamp),
-      ].filter(Boolean).join(" · ");
+      drawerFilePath.textContent = ago ? `${modeClean} — ${ago}` : modeClean;
       drawerBody.classList.remove("p-0");
-      drawerBody.classList.add("p-5");
+      drawerBody.classList.add("p-6");
       const imgSrc = ex.image_url ? resolveHubAssetUrl(ex.image_url) : "";
       const imgHtml = imgSrc
-        ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ex.title)}" class="w-full max-h-60 object-cover rounded-xl border border-white/[0.08] mb-4" />`
+        ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ex.title)}" class="w-full max-h-72 object-cover rounded-xl border border-white/[0.08] mb-5" />`
         : "";
       const extBtn = ex.url
-        ? `<div class="pt-4 mt-4 border-t border-white/[0.06]"><a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#3b76ff]/20 hover:bg-[#3b76ff]/30 border border-[#3b76ff]/35 text-[#9ebcff] text-[12px] font-medium">Open source ↗</a></div>`
+        ? `<div class="pt-4 mt-5 border-t border-white/[0.06]"><a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="ui-btn ui-btn-accent no-underline">Open original source ↗</a></div>`
         : "";
-      drawerBody.innerHTML = `${imgHtml}<h3 class="text-[16px] font-semibold text-[#f4f4f6] mb-2 leading-snug">${escapeHtml(ex.title)}</h3><div class="md-prose text-[13.5px] text-[#c8cad6] leading-relaxed">${renderMarkdownHtml(ex.reflection || "")}</div>${extBtn}`;
+      drawerBody.innerHTML = `${imgHtml}<h3 class="text-[18px] font-semibold text-[#f4f4f6] mb-3 leading-snug">${escapeHtml(ex.title)}</h3><div class="md-prose text-[14px] text-[#c8cad6] leading-relaxed">${renderMarkdownHtml(ex.reflection || "")}</div>${extBtn}`;
       wireFileLinks(drawerBody);
       fileDrawer.classList.remove("hidden");
     }
@@ -3826,35 +4260,43 @@
         const emptyText = cat === "building"
           ? "No sandbox builds yet — click Tinker to spark one."
           : cat === "music"
-            ? "No music digs yet."
+            ? "No music research notes yet."
             : "No discoveries yet — click Explore to forage.";
         grid.innerHTML = `<div class="col-span-full rounded-2xl bg-[#121217] border border-white/[0.07] p-6 text-center text-[12.5px] text-[#7a7a85]">${emptyText}</div>`;
       } else {
+        const prettyMode = (raw) => {
+          const k = String(raw || "discovery").toLowerCase();
+          if (k === "sandbox_tinker") return "Sandbox Build";
+          if (k === "visual_art") return "Visual Art";
+          if (k === "essay_critique") return "Essay";
+          if (k === "music_dig") return "Music Dig";
+          if (k === "revisit") return "Revisit";
+          return k.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        };
         for (const ex of st.items) {
           const card = document.createElement("article");
-          card.className = "group rounded-2xl bg-[#121217] hover:bg-[#171720] border border-white/[0.07] hover:border-white/[0.14] overflow-hidden flex flex-col cursor-pointer transition-all";
+          card.className = "group rounded-2xl bg-[#121217] hover:bg-[#171720] border border-white/[0.07] hover:border-white/[0.15] overflow-hidden flex flex-col cursor-pointer transition-all";
           const imgSrc = ex.image_url ? resolveHubAssetUrl(ex.image_url) : "";
           const ago = formatRelativeTime(ex.created_at || ex.timestamp);
-          const modeLabel = (ex.mode || ex.source || "discovery").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-          const pillClass = cat === "building"
-            ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/25"
+          const modeLabel = prettyMode(ex.mode || ex.source);
+          const accentText = cat === "building"
+            ? "text-emerald-300"
             : cat === "music"
-              ? "bg-rose-500/15 text-rose-300 border-rose-400/25"
-              : "bg-sky-500/15 text-sky-300 border-sky-400/25";
+              ? "text-rose-300"
+              : "text-sky-300";
           card.innerHTML = `
-            ${imgSrc ? `<div class="h-36 w-full overflow-hidden bg-[#0a0b10] border-b border-white/[0.05]"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ex.title)}" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" /></div>` : ""}
-            <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+            ${imgSrc ? `<div class="h-40 w-full overflow-hidden bg-[#0a0b10] border-b border-white/[0.05]"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ex.title)}" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" /></div>` : ""}
+            <div class="p-4 flex-1 flex flex-col justify-between gap-2.5">
               <div class="space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-full border ${pillClass}">${escapeHtml(modeLabel)}</span>
-                  <span class="text-[11px] text-[#7a7a85]">${ago || ""}</span>
+                <div class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="font-medium ${accentText}">${escapeHtml(modeLabel)}</span>
+                  <span class="text-[#7a7a88]">${ago || ""}</span>
                 </div>
-                <h3 class="text-[14px] font-semibold text-[#f2f4f8] leading-snug group-hover:text-white line-clamp-2">${escapeHtml(ex.title)}</h3>
-                <p class="text-[12px] text-[#9a9aa6] leading-relaxed line-clamp-3">${escapeHtml(ex.reflection || "")}</p>
+                <h3 class="text-[14.5px] font-semibold text-[#f4f6fa] leading-snug group-hover:text-white line-clamp-2">${escapeHtml(ex.title)}</h3>
+                <p class="text-[12.5px] text-[#9a9aa8] leading-relaxed line-clamp-3">${escapeHtml(ex.reflection || "")}</p>
               </div>
-              <div class="flex items-center justify-between text-[11px] pt-1 border-t border-white/[0.05]">
-                <span class="text-[#7a7a85]">${ex.shared_at ? "Shared in chat" : "Pocketed"}</span>
-                <span class="text-[#9ebcff] font-medium">${ex.mode === "sandbox_tinker" ? "Launch sandbox ↗" : "Read more →"}</span>
+              <div class="pt-1 text-[11.5px] font-medium text-[#9ebcff] opacity-85 group-hover:opacity-100">
+                ${ex.mode === "sandbox_tinker" ? "Launch interactive build →" : "Read note →"}
               </div>
             </div>
           `;
@@ -3918,29 +4360,29 @@
       loadCheckins();
     });
 
-    // Live Brain Constellation SSE Pulses
+    // Anatomical Brain Regions (normalized within full-bleed silhouette — zero labels on canvas!)
     const BRAIN_NODES = {
-      thalamus:    { x: 0.16, y: 0.50, label: "Thalamus",    color: "#38bdf8" },
-      amygdala:    { x: 0.34, y: 0.24, label: "Amygdala",    color: "#fb7185" },
-      insula:      { x: 0.34, y: 0.76, label: "Insula",      color: "#fbbf24" },
-      cortex:      { x: 0.55, y: 0.50, label: "Cortex",      color: "#818cf8" },
-      hippocampus: { x: 0.74, y: 0.24, label: "Hippocampus", color: "#34d399" },
-      dmn:         { x: 0.74, y: 0.76, label: "DMN",         color: "#c084fc" },
-      monologue:   { x: 0.90, y: 0.50, label: "Inner Voice", color: "#2dd4bf" },
+      cortex:      { x: 0.30, y: 0.42, color: "#818cf8" }, // Prefrontal / Frontal lobe
+      insula:      { x: 0.46, y: 0.50, color: "#f59e0b" }, // Insular cortex
+      amygdala:    { x: 0.48, y: 0.64, color: "#fb7185" }, // Deep limbic amygdala
+      thalamus:    { x: 0.55, y: 0.57, color: "#38bdf8" }, // Central thalamus relay
+      hippocampus: { x: 0.61, y: 0.63, color: "#34d399" }, // Temporal / Hippocampus
+      dmn:         { x: 0.69, y: 0.41, color: "#c084fc" }, // Posterior parietal / DMN
+      monologue:   { x: 0.43, y: 0.34, color: "#2dd4bf" }, // Broca / Inner voice
     };
     const BRAIN_EDGES = [
-      ["thalamus", "amygdala"], ["thalamus", "insula"], ["thalamus", "cortex"],
-      ["amygdala", "cortex"], ["insula", "cortex"], ["amygdala", "hippocampus"],
-      ["insula", "dmn"], ["cortex", "hippocampus"], ["cortex", "dmn"],
-      ["hippocampus", "monologue"], ["dmn", "monologue"], ["cortex", "monologue"],
+      ["cortex", "monologue"], ["cortex", "insula"], ["cortex", "thalamus"],
+      ["monologue", "insula"], ["monologue", "dmn"], ["insula", "amygdala"],
+      ["insula", "thalamus"], ["amygdala", "thalamus"], ["amygdala", "hippocampus"],
+      ["thalamus", "hippocampus"], ["thalamus", "dmn"], ["hippocampus", "dmn"],
     ];
 
     function pulseBrainNode(ev) {
       if (!ev || !ev.organ) return;
       const ticker = document.getElementById("brainTicker");
       if (ticker) {
-        const ago = formatRelativeTime(ev.timestamp);
-        ticker.textContent = `${ev.label}${ev.detail ? " — " + ev.detail : ""}${ago ? " · " + ago : ""}`;
+        const cleanDetail = ev.detail && ev.detail !== ev.label ? ` — ${ev.detail}` : "";
+        ticker.textContent = `${ev.label}${cleanDetail}`;
       }
       const mapOrgan = (o) => {
         if (o === "curiosity" || o === "basal_ganglia" || o === "voice") return "monologue";
@@ -3948,7 +4390,7 @@
         return "cortex";
       };
       const target = mapOrgan(ev.organ);
-      liveVisualState.brainNodeHeat[target] = Math.min(1, (liveVisualState.brainNodeHeat[target] || 0.3) + 0.7);
+      liveVisualState.brainNodeHeat[target] = Math.min(1, (liveVisualState.brainNodeHeat[target] || 0.3) + 0.72);
       const color = ev.valence > 0.25 ? "#34d399" : ev.valence < -0.25 ? "#fb7185" : (BRAIN_NODES[target]?.color || "#38bdf8");
       for (const [a, b] of BRAIN_EDGES) {
         if (a === target || b === target) {
@@ -3956,18 +4398,17 @@
             from: a === target ? a : b,
             to: a === target ? b : a,
             t: 0,
-            speed: 0.014 + Math.random() * 0.012,
+            speed: 0.013 + Math.random() * 0.011,
             color,
           });
         }
       }
-      if (liveVisualState.brainPulses.length > 26) {
-        liveVisualState.brainPulses.splice(0, liveVisualState.brainPulses.length - 26);
+      if (liveVisualState.brainPulses.length > 28) {
+        liveVisualState.brainPulses.splice(0, liveVisualState.brainPulses.length - 28);
       }
     }
 
     function connectBrainStream() {
-      const badge = document.getElementById("brainStreamBadge");
       fetch(resolveHubAssetUrl("/api/brain/activations"))
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => {
@@ -3987,12 +4428,6 @@
             pulseBrainNode(ev);
           } catch {}
         });
-        es.onopen = () => {
-          if (badge) badge.querySelector("span:last-child").textContent = "Live";
-        };
-        es.onerror = () => {
-          if (badge) badge.querySelector("span:last-child").textContent = "Reconnecting";
-        };
       } catch {}
     }
 
@@ -4134,7 +4569,7 @@
         const data = await r.json();
         if (data.speaker && speakerEl) {
           const tag = data.speaker.is_novel ? "New voice" : `Match ${Math.round(data.speaker.similarity * 100)}%`;
-          speakerEl.textContent = `Speaker: ${data.speaker.label} (${tag} · trust ${Math.round(data.speaker.trust * 100)}%)`;
+          speakerEl.textContent = `Speaker: ${data.speaker.label} (${tag}, ${Math.round(data.speaker.trust * 100)}% trust)`;
         }
         if (statusEl) statusEl.textContent = data.reply_text;
         if (data.audio_base64) {
@@ -4290,9 +4725,9 @@
               { label: "Following", val: bsky.follows_total || 0 },
             ];
             statsGrid.innerHTML = cells.map((c) => `
-              <div class="rounded-xl bg-[#0c0e15] border border-white/[0.05] py-1.5 px-1">
-                <div class="text-[13px] font-semibold text-[#e8eef8] tabular">${c.val}</div>
-                <div class="text-[10px] text-[#7a7a85]">${c.label}</div>
+              <div class="px-1">
+                <div class="text-[14px] font-semibold text-[#eef2f8] tabular">${c.val}</div>
+                <div class="text-[10.5px] text-[#7a7e8c] mt-0.5">${c.label}</div>
               </div>
             `).join("");
           }
@@ -4327,8 +4762,8 @@
           }
           if (meta) {
             meta.textContent = auto.last_reflex_summary
-              ? `${auto.reflexes_fired_total} reflexes · ${auto.last_reflex_summary}`
-              : `${auto.reflexes_fired_total} reflexes · ${auto.overrides_learned} overrides learned`;
+              ? `${auto.reflexes_fired_total} reflexes — ${auto.last_reflex_summary}`
+              : `${auto.reflexes_fired_total} reflexes, ${auto.overrides_learned} overrides learned`;
           }
         }
         if (st) {
@@ -4386,7 +4821,10 @@
                     <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
                     <span class="truncate">${c.label}</span>
                   </span>
-                  <span class="tabular text-[#9a9aa6] shrink-0">${fmtMin(c.minutes)} · ${c.actions}</span>
+                  <span class="flex items-center gap-2.5 tabular shrink-0">
+                    <span class="text-[#d4d6e0] font-medium">${fmtMin(c.minutes)}</span>
+                    <span class="text-[#6e7280] text-[11px]">${c.actions}</span>
+                  </span>
                 `;
                 catsEl.appendChild(row);
               }
@@ -4425,133 +4863,181 @@
       const t = now * 0.001;
 
       if (activeHubTab === "overview") {
-        // 1. Energy & Resonance Field Canvas
+        // 1. Full-Bleed Harmonized Resonance Field (Warmth warms palette into amber/gold; Itch adds cyan; Boredom adds violet)
         const ec = document.getElementById("energyAuraCanvas");
         if (ec) {
           const ctx = ec.getContext("2d");
           const w = ec.width, h = ec.height;
           ctx.clearRect(0, 0, w, h);
-          const hue = liveVisualState.energy <= 0.25 ? 350 : (165 + (1 - liveVisualState.energy) * 105);
+          const warmth = Math.max(0, Math.min(1, liveVisualState.warmth ?? 0.55));
+          const itch = Math.max(0, Math.min(1, liveVisualState.itch ?? 0.1));
+          const bored = Math.max(0, Math.min(1, liveVisualState.boredom ?? 0.1));
+          const energy = Math.max(0.15, Math.min(1, liveVisualState.energy ?? 0.78));
+          const sat = Math.max(0, Math.min(1, liveVisualState.socialSat ?? 0.3));
+
+          // Blend primary hue smoothly: high warmth pulls deeply toward luminous golden amber (34°),
+          // high creative itch pulls toward electric cyan (196°), high boredom adds magenta-violet (285°)
+          const baseHue = warmth * 34 + (1 - warmth) * (186 + bored * 95);
+          const speedScale = 0.55 + (1 - sat * 0.45) * (0.45 + itch * 0.8 + bored * 0.6);
+
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
-          const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.55);
-          grad.addColorStop(0, `hsla(${hue}, 90%, 58%, 0.26)`);
-          grad.addColorStop(0.55, `hsla(${(hue + 48) % 360}, 85%, 45%, 0.10)`);
-          grad.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = grad;
+
+          // Warm full-card atmospheric glow responding directly to warmth + energy
+          const g1 = ctx.createRadialGradient(w * (0.34 + 0.08 * Math.sin(t * 0.3)), h * 0.44, 14, w * 0.42, h * 0.46, w * 0.68);
+          g1.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 92%, 56%, ${(0.22 + warmth * 0.16).toFixed(3)})`);
+          g1.addColorStop(0.55, `hsla(${((baseHue + 28) % 360).toFixed(1)}, 86%, 44%, ${(0.09 + energy * 0.08).toFixed(3)})`);
+          g1.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g1;
           ctx.fillRect(0, 0, w, h);
-          const layers = [
-            { freq: 4.2, speed: 1.1, amp: 24 * (0.45 + liveVisualState.energy * 0.7), hOff: 0, a: 0.75, lw: 2.0 },
-            { freq: 6.8, speed: -0.85, amp: 16 * (0.4 + liveVisualState.itch * 0.9), hOff: 38, a: 0.45, lw: 1.4 },
-            { freq: 2.9, speed: 0.55, amp: 20 * (0.4 + liveVisualState.warmth * 0.6), hOff: -32, a: 0.35, lw: 1.2 },
+
+          if (itch > 0.08 || bored > 0.08) {
+            const secHue = itch >= bored ? 196 : 284;
+            const secStrength = Math.max(itch, bored);
+            const g2 = ctx.createRadialGradient(w * 0.74, h * 0.52, 8, w * 0.74, h * 0.52, w * 0.48);
+            g2.addColorStop(0, `hsla(${secHue}, 94%, 60%, ${(0.10 + secStrength * 0.24).toFixed(3)})`);
+            g2.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = g2;
+            ctx.fillRect(0, 0, w, h);
+          }
+
+          // Multi-drive harmonic silk ribbons bleeding edge-to-edge
+          const ribbons = [
+            { freq: 2.6, speed: 0.75 * speedScale, amp: 24 * (0.45 + warmth * 0.65), hue: 34 + (1 - warmth) * 145, a: 0.30 + warmth * 0.42, lw: 2.2, yOff: 0.52 },
+            { freq: 4.4, speed: -0.95 * speedScale, amp: 18 * (0.25 + itch * 0.95 + energy * 0.3), hue: 196, a: 0.16 + itch * 0.58 + (1 - warmth) * 0.22, lw: 1.6, yOff: 0.48 },
+            { freq: 3.5, speed: 0.6 * speedScale, amp: 20 * (0.22 + bored * 0.9 + warmth * 0.25), hue: bored > 0.25 ? 286 : 16, a: 0.16 + bored * 0.5 + warmth * 0.2, lw: 1.3, yOff: 0.55 },
           ];
-          for (const ly of layers) {
+          for (const rb of ribbons) {
             ctx.beginPath();
-            for (let i = 0; i <= 72; i++) {
-              const u = i / 72;
-              const env = Math.sin(u * Math.PI);
-              const y = h * 0.48 + Math.sin(u * ly.freq * Math.PI + t * ly.speed) * ly.amp * env;
+            for (let i = 0; i <= 84; i++) {
+              const u = i / 84;
+              const env = Math.pow(Math.sin(u * Math.PI), 0.8);
+              const y = h * rb.yOff + Math.sin(u * rb.freq * Math.PI + t * rb.speed) * rb.amp * env;
               if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
             }
-            ctx.strokeStyle = `hsla(${(hue + ly.hOff + 360) % 360}, 95%, 68%, ${ly.a})`;
-            ctx.lineWidth = ly.lw;
-            ctx.shadowColor = `hsla(${(hue + ly.hOff + 360) % 360}, 100%, 62%, 0.7)`;
-            ctx.shadowBlur = 12;
+            ctx.strokeStyle = `hsla(${rb.hue.toFixed(1)}, 95%, 68%, ${Math.min(0.85, rb.a).toFixed(3)})`;
+            ctx.lineWidth = rb.lw;
+            ctx.shadowColor = `hsla(${rb.hue.toFixed(1)}, 100%, 62%, 0.65)`;
+            ctx.shadowBlur = 14;
             ctx.stroke();
           }
           ctx.restore();
         }
 
-        // 2. Neural Constellation Canvas (with live SSE synaptic pulses!)
+        // 2. Full-Bleed Organic Stylized Anatomical Brain (glowing regions, ZERO text labels)
         const bc = document.getElementById("brainConstellationCanvas");
         if (bc) {
           const ctx = bc.getContext("2d");
           const w = bc.width, h = bc.height;
           ctx.clearRect(0, 0, w, h);
-          // Subtle radial deep-space backdrop
-          const bg = ctx.createRadialGradient(w * 0.52, h * 0.5, 10, w * 0.52, h * 0.5, w * 0.58);
-          bg.addColorStop(0, "rgba(56, 189, 248, 0.08)");
-          bg.addColorStop(0.6, "rgba(139, 92, 246, 0.04)");
-          bg.addColorStop(1, "rgba(8, 9, 16, 0)");
-          ctx.fillStyle = bg;
-          ctx.fillRect(0, 0, w, h);
 
-          // Occasional ambient spontaneous pulse so it always feels quietly alive
-          if (Math.random() < 0.04 && liveVisualState.brainPulses.length < 8) {
+          // Occasional ambient spontaneous pulse
+          if (Math.random() < 0.045 && liveVisualState.brainPulses.length < 10) {
             const edge = BRAIN_EDGES[Math.floor(Math.random() * BRAIN_EDGES.length)];
             const rev = Math.random() > 0.5;
             const from = rev ? edge[1] : edge[0];
             const to = rev ? edge[0] : edge[1];
             liveVisualState.brainPulses.push({
-              from, to, t: 0, speed: 0.012 + Math.random() * 0.008,
+              from, to, t: 0, speed: 0.011 + Math.random() * 0.008,
               color: BRAIN_NODES[from].color,
             });
           }
 
-          // Draw synaptic edges
-          for (const [a, b] of BRAIN_EDGES) {
-            const na = BRAIN_NODES[a], nb = BRAIN_NODES[b];
+          // Stylized lateral brain cortical silhouette + subtle sulci contours (blends organically into card)
+          ctx.save();
+          ctx.beginPath();
+          // Frontal pole -> superior crown -> occipital lobe -> cerebellum -> brainstem -> temporal base -> frontal
+          ctx.moveTo(w * 0.21, h * 0.48);
+          ctx.bezierCurveTo(w * 0.20, h * 0.26, w * 0.36, h * 0.16, w * 0.53, h * 0.18);
+          ctx.bezierCurveTo(w * 0.72, h * 0.19, w * 0.82, h * 0.34, w * 0.79, h * 0.52);
+          ctx.bezierCurveTo(w * 0.77, h * 0.66, w * 0.67, h * 0.72, w * 0.59, h * 0.71);
+          ctx.bezierCurveTo(w * 0.56, h * 0.76, w * 0.52, h * 0.81, w * 0.48, h * 0.80);
+          ctx.bezierCurveTo(w * 0.46, h * 0.73, w * 0.42, h * 0.69, w * 0.35, h * 0.67);
+          ctx.bezierCurveTo(w * 0.24, h * 0.64, w * 0.21, h * 0.57, w * 0.21, h * 0.48);
+          ctx.closePath();
+
+          const silFill = ctx.createRadialGradient(w * 0.50, h * 0.47, 16, w * 0.50, h * 0.47, w * 0.34);
+          silFill.addColorStop(0, "rgba(129, 140, 248, 0.09)");
+          silFill.addColorStop(0.65, "rgba(56, 189, 248, 0.04)");
+          silFill.addColorStop(1, "rgba(15, 17, 26, 0.01)");
+          ctx.fillStyle = silFill;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(165, 180, 252, 0.16)";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          // Soft organic cortical folds (sulci lines inside the brain)
+          const sulci = [
+            [[0.31, 0.25], [0.37, 0.38], [0.34, 0.52]],
+            [[0.46, 0.20], [0.49, 0.34], [0.44, 0.47]],
+            [[0.61, 0.22], [0.58, 0.37], [0.64, 0.50]],
+            [[0.36, 0.55], [0.49, 0.53], [0.64, 0.58]],
+            [[0.67, 0.32], [0.73, 0.45], [0.69, 0.60]],
+          ];
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
+          ctx.lineWidth = 1.1;
+          for (const [p0, p1, p2] of sulci) {
             ctx.beginPath();
-            ctx.moveTo(na.x * w, na.y * h);
-            ctx.lineTo(nb.x * w, nb.y * h);
-            ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-            ctx.lineWidth = 1.1;
+            ctx.moveTo(w * p0[0], h * p0[1]);
+            ctx.quadraticCurveTo(w * p1[0], h * p1[1], w * p2[0], h * p2[1]);
             ctx.stroke();
           }
 
-          // Update & draw traveling synaptic light packets
-          ctx.save();
+          // Bioluminescent regional lobe glows that bloom softly when activated
           ctx.globalCompositeOperation = "lighter";
+          for (const [key, n] of Object.entries(BRAIN_NODES)) {
+            const heat = liveVisualState.brainNodeHeat[key] || 0.22;
+            liveVisualState.brainNodeHeat[key] = Math.max(0.18, heat * 0.986);
+            const nx = n.x * w, ny = n.y * h;
+            const breathe = 0.88 + 0.12 * Math.sin(t * 1.9 + n.x * 11);
+            const bloomR = (28 + heat * 46) * breathe;
+            const alphaHex = Math.round(Math.min(0.62, 0.12 + heat * 0.46) * 255).toString(16).padStart(2, "0");
+            const gr = ctx.createRadialGradient(nx, ny, 2, nx, ny, bloomR);
+            gr.addColorStop(0, `${n.color}${alphaHex}`);
+            gr.addColorStop(0.5, `${n.color}22`);
+            gr.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = gr;
+            ctx.beginPath();
+            ctx.arc(nx, ny, bloomR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Curved white-matter tracts + traveling bioluminescent light packets
+          for (const [a, b] of BRAIN_EDGES) {
+            const na = BRAIN_NODES[a], nb = BRAIN_NODES[b];
+            const mx = ((na.x + nb.x) * 0.5) * w;
+            const my = ((na.y + nb.y) * 0.5 - 0.03) * h;
+            ctx.beginPath();
+            ctx.moveTo(na.x * w, na.y * h);
+            ctx.quadraticCurveTo(mx, my, nb.x * w, nb.y * h);
+            ctx.strokeStyle = "rgba(186, 204, 255, 0.09)";
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          }
+
           for (let i = liveVisualState.brainPulses.length - 1; i >= 0; i--) {
             const p = liveVisualState.brainPulses[i];
             p.t += p.speed;
             if (p.t >= 1) {
-              liveVisualState.brainNodeHeat[p.to] = Math.min(1, (liveVisualState.brainNodeHeat[p.to] || 0.2) + 0.35);
+              liveVisualState.brainNodeHeat[p.to] = Math.min(1, (liveVisualState.brainNodeHeat[p.to] || 0.2) + 0.42);
               liveVisualState.brainPulses.splice(i, 1);
               continue;
             }
             const na = BRAIN_NODES[p.from], nb = BRAIN_NODES[p.to];
-            const px = (na.x + (nb.x - na.x) * p.t) * w;
-            const py = (na.y + (nb.y - na.y) * p.t) * h;
-            const gr = ctx.createRadialGradient(px, py, 0.5, px, py, 9);
+            const mx = (na.x + nb.x) * 0.5;
+            const my = (na.y + nb.y) * 0.5 - 0.03;
+            const u = p.t, inv = 1 - u;
+            const px = (inv * inv * na.x + 2 * inv * u * mx + u * u * nb.x) * w;
+            const py = (inv * inv * na.y + 2 * inv * u * my + u * u * nb.y) * h;
+            const gr = ctx.createRadialGradient(px, py, 0.5, px, py, 10);
             gr.addColorStop(0, p.color);
             gr.addColorStop(1, "rgba(0,0,0,0)");
             ctx.fillStyle = gr;
             ctx.beginPath();
-            ctx.arc(px, py, 9, 0, Math.PI * 2);
+            ctx.arc(px, py, 10, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
-
-          // Draw organ nodes + labels
-          for (const [key, n] of Object.entries(BRAIN_NODES)) {
-            const heat = liveVisualState.brainNodeHeat[key] || 0.25;
-            liveVisualState.brainNodeHeat[key] = Math.max(0.22, heat * 0.985);
-            const nx = n.x * w, ny = n.y * h;
-            const pulse = 0.85 + 0.15 * Math.sin(t * 2.2 + n.x * 8);
-            const rad = (key === "cortex" ? 11 : 8) + heat * 4 * pulse;
-
-            const halo = ctx.createRadialGradient(nx, ny, 2, nx, ny, rad * 2.4);
-            halo.addColorStop(0, n.color + "66");
-            halo.addColorStop(1, "rgba(0,0,0,0)");
-            ctx.fillStyle = halo;
-            ctx.beginPath();
-            ctx.arc(nx, ny, rad * 2.4, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.arc(nx, ny, rad * 0.65, 0, Math.PI * 2);
-            ctx.fillStyle = "#0b0d16";
-            ctx.fill();
-            ctx.lineWidth = 1.8;
-            ctx.strokeStyle = n.color;
-            ctx.stroke();
-
-            ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
-            ctx.font = "500 10.5px Inter, -apple-system, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(n.label, nx, ny + rad * 0.65 + 15);
-          }
         }
       } else if (activeHubTab === "inner") {
         // 3. Obsessions Aurora Canvas

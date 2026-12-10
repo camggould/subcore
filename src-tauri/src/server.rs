@@ -187,6 +187,63 @@ struct TotemActionPayload {
     reason: Option<String>,
 }
 
+fn resolve_ios_ingest_token(state: &AppState) -> (Option<String>, &'static str) {
+    if let Ok(Some(saved)) = state.db.get_kv("ios_ingest_token_override") {
+        let trimmed = saved.trim().to_string();
+        if !trimmed.is_empty() {
+            return (Some(trimmed), "app");
+        }
+    }
+    if let Some(env_tok) = state.settings.ios_ingest_token.as_ref() {
+        let trimmed = env_tok.trim().to_string();
+        if !trimmed.is_empty() {
+            return (Some(trimmed), "env");
+        }
+    }
+    (None, "none")
+}
+
+#[derive(Deserialize)]
+struct IosTokenUpdatePayload {
+    token: Option<String>,
+    generate: Option<bool>,
+}
+
+async fn api_get_ios_ingest_settings(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    let (tok, source) = resolve_ios_ingest_token(&state);
+    Json(serde_json::json!({
+        "configured": tok.is_some(),
+        "token": tok.unwrap_or_default(),
+        "source": source,
+    }))
+}
+
+async fn api_set_ios_ingest_settings(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<IosTokenUpdatePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let next_token = if body.generate.unwrap_or(false) {
+        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) as u64;
+        let pid = std::process::id() as u64;
+        let mix = now.wrapping_mul(6364136223846793005).wrapping_add(pid ^ 0x9e3779b97f4a7c15);
+        format!("subcore_{:016x}{:08x}", mix, (now >> 16) as u32)
+    } else {
+        body.token.unwrap_or_default().trim().to_string()
+    };
+    state
+        .db
+        .set_kv("ios_ingest_token_override", &next_token)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let (tok, source) = resolve_ios_ingest_token(&state);
+    Ok(Json(serde_json::json!({
+        "configured": tok.is_some(),
+        "token": tok.unwrap_or_default(),
+        "source": source,
+    })))
+}
+
 fn verify_ios_ingest_auth(headers: &HeaderMap, expected: Option<&str>) -> Result<(), (StatusCode, String)> {
     let Some(secret) = expected else {
         return Ok(());
@@ -362,7 +419,8 @@ async fn api_ingest_ios(
     headers: HeaderMap,
     Json(payload): Json<IosSignalPayload>,
 ) -> Result<Json<IosIngestResponse>, (StatusCode, String)> {
-    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let (expected_tok, _) = resolve_ios_ingest_token(&state);
+    verify_ios_ingest_auth(&headers, expected_tok.as_deref())?;
     state
         .ingest_ios_signal(payload)
         .await
@@ -375,7 +433,8 @@ async fn api_register_ios_device_token(
     headers: HeaderMap,
     Json(payload): Json<DeviceTokenPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let (expected_tok, _) = resolve_ios_ingest_token(&state);
+    verify_ios_ingest_auth(&headers, expected_tok.as_deref())?;
     let devices = register_apns_device(
         &state.db,
         &payload.device_token,
@@ -417,7 +476,8 @@ async fn api_ios_music_state(
     headers: HeaderMap,
     Json(payload): Json<IosMusicStatePayload>,
 ) -> Result<Json<crate::schemas::NowPlayingState>, (StatusCode, String)> {
-    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let (expected_tok, _) = resolve_ios_ingest_token(&state);
+    verify_ios_ingest_auth(&headers, expected_tok.as_deref())?;
     let prev = load_now_playing(&state.db);
     let record = crate::schemas::NowPlayingState {
         is_playing: payload.is_playing,
@@ -457,7 +517,8 @@ async fn api_playlist_mark_synced(
     headers: HeaderMap,
     Json(payload): Json<PlaylistSyncedPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    verify_ios_ingest_auth(&headers, state.settings.ios_ingest_token.as_deref())?;
+    let (expected_tok, _) = resolve_ios_ingest_token(&state);
+    verify_ios_ingest_auth(&headers, expected_tok.as_deref())?;
     let updated = state
         .db
         .mark_playlist_tracks_synced(&payload.track_ids)
@@ -1431,6 +1492,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/monologue/page", get(api_monologue_page))
         .route("/api/actions/page", get(api_actions_page))
         .route("/api/experiences/page", get(api_experiences_page))
+        .route(
+            "/api/settings/ios-ingest",
+            get(api_get_ios_ingest_settings).post(api_set_ios_ingest_settings),
+        )
         .route("/api/energy", get(api_energy))
         .route("/api/memory/search", get(api_memory_search))
         .route("/api/memory/topics", get(api_memory_topics))

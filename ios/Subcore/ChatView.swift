@@ -33,22 +33,28 @@ struct ChatView: View {
                     unconfiguredEmptyState
                 } else {
                     chatStream
-                    if let studio = hub.snapshot?.studio, studio.active {
-                        FlowStudioCard(
-                            studio: studio,
-                            avatarURL: agentAvatarURL,
-                            onPause: {
-                                Task { await hub.stopStudioLoop() }
-                            }
-                        )
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
                     if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
                         pendingImagePreviewBar(uiImg)
                     }
-                    composerBar
+                    ZStack(alignment: .bottom) {
+                        VStack(spacing: 0) {
+                            if let studio = hub.snapshot?.studio, studio.active {
+                                FlowStudioCard(
+                                    studio: studio,
+                                    avatarURL: agentAvatarURL,
+                                    onPause: {
+                                        Task { await hub.stopStudioLoop() }
+                                    }
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, -18)
+                                .zIndex(0)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                            composerBar
+                                .zIndex(1)
+                        }
+                    }
                 }
             }
             .background(SubcoreTheme.canvas.ignoresSafeArea())
@@ -911,9 +917,9 @@ struct ChatView: View {
             .zIndex(1)
         }
         .padding(.horizontal, 14)
-        .padding(.top, (hub.isConnected && !isStudioActive) ? 24 : 10)
+        .padding(.top, (hub.isConnected && !isStudioActive) ? 24 : 0)
         .padding(.bottom, 10)
-        .background(SubcoreTheme.canvas)
+        .background(isStudioActive ? Color.clear : SubcoreTheme.canvas)
         .animation(.spring(response: 0.35, dampingFraction: 0.78), value: hub.isConnected)
     }
 

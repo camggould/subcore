@@ -65,18 +65,18 @@ pub fn compute_modulation_policy(
             if bits.is_empty() {
                 format!("Low readiness ({:.0}%) — keeping things light.", state.energy * 100.0)
             } else {
-                format!("{}.", bits.join(" · "))
+                format!("{}.", bits.join(", "))
             }
         }
         "Locked In" => {
             if focus_streak_min >= 5.0 {
-                format!("Steady {app} flow ({:.0}m) · low noise.", focus_streak_min)
+                format!("Steady {app} flow for {:.0}m with low noise.", focus_streak_min)
             } else if ios.and_then(|i| i.focus_mode.as_deref()) == Some("work")
                 || ios.and_then(|i| i.location_context.as_deref()) == Some("work")
             {
                 "Work Focus active with steady physiology.".to_string()
             } else {
-                format!("High engagement & readiness ({:.0}%).", state.energy * 100.0)
+                format!("High engagement and readiness ({:.0}%).", state.energy * 100.0)
             }
         }
         "Scattered" => {
@@ -87,15 +87,18 @@ pub fn compute_modulation_policy(
             }
         }
         "Off-Beat" => format!(
-            "Novel pattern vs. your {}h learned baseline (surprise {:.0}%).",
+            "Novel pattern vs. your {}h learned baseline ({:.0}% surprise).",
             learned_hours,
             state.surprise * 100.0
         ),
-        _ => format!(
-            "Steady baseline ({:.0}% readiness · {} prototype updates).",
-            state.energy * 100.0,
-            vibe_learner.state.total_corrections
-        ),
+        _ => {
+            let pct = state.energy * 100.0;
+            if vibe_learner.state.total_corrections > 0 {
+                format!("Steady baseline at {pct:.0}% readiness, calibrated from your feedback.")
+            } else {
+                format!("Steady baseline at {pct:.0}% readiness.")
+            }
+        }
     };
 
     let effort = if matches!(primary, "Locked In" | "Off-Beat") {

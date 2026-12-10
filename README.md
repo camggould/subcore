@@ -179,6 +179,7 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/screen-time` | 24-hour Apple Screen Time-style activity breakdown (categories, hourly buckets, recent activity) |
 | `GET /api/export/lora-jsonl` | Exports surviving high-engagement conversational exchanges as JSONL for future local LoRA fine-tuning |
 | `POST /api/ingest/ios` | Ingest iPhone Shortcuts telemetry (authenticated via `IOS_INGEST_TOKEN`) |
+| `GET /api/settings/ios-ingest` / `POST /api/settings/ios-ingest` | Read, save, or generate the shared `IOS_INGEST_TOKEN` directly from the Mac Hub UI |
 
 ---
 

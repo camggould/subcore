@@ -596,6 +596,7 @@ struct ExploreDetailView: View {
 struct HomeAndVibeDetailView: View {
     @EnvironmentObject var hub: HubClient
     @State private var showSmartHomeSettings = false
+    @State private var corosJustSynced = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -682,10 +683,17 @@ struct HomeAndVibeDetailView: View {
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(SubcoreTheme.fg)
                                         .lineLimit(1)
-                                    Text(dev.room.map { "\($0) · \(dev.state)" } ?? dev.state)
-                                        .font(.caption2)
-                                        .foregroundStyle(SubcoreTheme.secondary)
-                                        .lineLimit(1)
+                                    HStack {
+                                        Text(dev.room ?? "Room")
+                                            .font(.caption2)
+                                            .foregroundStyle(SubcoreTheme.secondary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(dev.state)
+                                            .font(.caption2)
+                                            .foregroundStyle(dev.isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.faint)
+                                            .lineLimit(1)
+                                    }
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -830,15 +838,29 @@ struct HomeAndVibeDetailView: View {
                 Spacer()
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { await hub.syncCorosNow() }
+                    Task {
+                        await hub.syncCorosNow()
+                        corosJustSynced = true
+                        try? await Task.sleep(for: .seconds(2.2))
+                        corosJustSynced = false
+                    }
                 } label: {
-                    Text(hub.isSyncing ? "Syncing…" : "Sync COROS")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(SubcoreTheme.elevated, in: Capsule())
-                        .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    HStack(spacing: 5) {
+                        if hub.isSyncing {
+                            ProgressView().controlSize(.mini)
+                        } else if corosJustSynced {
+                            Image(systemName: "checkmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Color(hex: 0x34D399))
+                        }
+                        Text(hub.isSyncing ? "Syncing…" : (corosJustSynced ? "Synced" : "Sync COROS"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(corosJustSynced ? Color(hex: 0x34D399) : SubcoreTheme.fg)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
                 }
                 .disabled(hub.isSyncing)
             }
@@ -851,10 +873,8 @@ struct HomeAndVibeDetailView: View {
             signalRow("Mac focus", focusDisplay)
 
             if let workout = tick?.lastWorkoutSummary, !workout.isEmpty {
-                Text(workout)
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .padding(.top, 4)
+                Divider().overlay(SubcoreTheme.hairline).padding(.vertical, 4)
+                workoutShowcaseView(workout)
             }
         }
         .padding(16)
@@ -960,7 +980,82 @@ struct HomeAndVibeDetailView: View {
     private var focusDisplay: String {
         guard let cat = tick?.macAppCategory else { return "--" }
         let mins = Int((policy?.focusStreakMin ?? 0).rounded())
-        return "\(cat.capitalized) · \(mins)m"
+        return mins > 0 ? "\(cat.capitalized) (\(mins)m)" : cat.capitalized
+    }
+
+    @ViewBuilder
+    private func workoutShowcaseView(_ raw: String) -> some View {
+        let parsed = parseWorkout(raw)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: parsed.title.lowercased().contains("run") ? "figure.run" : "flame.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x34D399))
+                    .frame(width: 30, height: 30)
+                    .background(Color(hex: 0x10B981).opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(parsed.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text("Latest activity")
+                        .font(.caption2)
+                        .foregroundStyle(Color(hex: 0x6EE7B7))
+                }
+                Spacer()
+                if !parsed.dateLabel.isEmpty {
+                    Text(parsed.dateLabel)
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
+            }
+            HStack(spacing: 12) {
+                workoutStat("Distance", parsed.distance, SubcoreTheme.fg)
+                workoutStat("Duration", parsed.duration, SubcoreTheme.fg)
+                workoutStat("Avg HR", parsed.avgHr, Color(hex: 0xFB7185))
+                workoutStat("Pace", parsed.pace, Color(hex: 0x38BDF8))
+            }
+        }
+    }
+
+    private func workoutStat(_ label: String, _ value: String, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(SubcoreTheme.faint)
+            Text(value)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(tint)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func parseWorkout(_ raw: String) -> (title: String, dateLabel: String, distance: String, duration: String, avgHr: String, pace: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colonIdx = trimmed.firstIndex(of: ":") else {
+            return (trimmed, "", "--", "--", "--", "--")
+        }
+        let head = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespaces)
+        let body = String(trimmed[trimmed.index(after: colonIdx)...])
+        let headParts = head.split(separator: " ", maxSplits: 1)
+        let dateRaw = headParts.count == 2 ? String(headParts[0]) : ""
+        let title = headParts.count == 2 ? String(headParts[1]) : head
+        let dateLabel = dateRaw.isEmpty ? "" : RelativeTimeFormatter.string(from: "\(dateRaw)T12:00:00Z")
+
+        var duration = "--", distance = "--", avgHr = "--", pace = "--"
+        for seg in body.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            let low = seg.lowercased()
+            if (low.contains("km") || low.contains("mi")) && !low.contains("/km") && !low.contains("/mi") {
+                distance = seg
+            } else if low.contains("pace") {
+                pace = seg.replacingOccurrences(of: "pace ", with: "", options: .caseInsensitive)
+            } else if low.contains("hr") || low.contains("bpm") {
+                avgHr = seg.replacingOccurrences(of: "avg HR ", with: "", options: .caseInsensitive)
+            } else if seg.contains(":") {
+                duration = seg
+            }
+        }
+        return (title, dateLabel.isEmpty ? dateRaw : dateLabel, distance, duration, avgHr, pace)
     }
 }
 

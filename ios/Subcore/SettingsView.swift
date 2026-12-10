@@ -492,6 +492,10 @@ private struct ScheduledCheckinsSettingsView: View {
 // MARK: - Sub-screen: iPhone Shortcuts Guide
 
 private struct ShortcutsGuideSettingsView: View {
+    @EnvironmentObject var hub: HubClient
+    @State private var copiedBanner = false
+    @State private var firingEvent: String?
+
     private let sampleJSON = """
     {
       "event_type": "arrived_home",
@@ -501,35 +505,97 @@ private struct ShortcutsGuideSettingsView: View {
     }
     """
 
+    private let quickSignals: [(id: String, title: String, icon: String, tint: Color, payload: IosSignalPayload)] = [
+        ("arrived_home", "Arrived Home", "house.fill", Color(hex: 0x34D399), IosSignalPayload(eventType: "arrived_home", locationContext: "home", focusMode: "none", isCharging: nil)),
+        ("left_home", "Left Home", "figure.walk", Color(hex: 0x38BDF8), IosSignalPayload(eventType: "left_home", locationContext: "away", focusMode: "none", isCharging: nil)),
+        ("focus_work", "Focus On", "moon.stars.fill", Color(hex: 0xA78BFA), IosSignalPayload(eventType: "focus_changed", locationContext: nil, focusMode: "work", isCharging: nil)),
+        ("bedtime", "Wind Down", "bed.double.fill", Color(hex: 0xF59E0B), IosSignalPayload(eventType: "bedtime", locationContext: "home", focusMode: "sleep", isCharging: true)),
+    ]
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Stream Context from Apple Shortcuts")
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("One-Tap Phone Signals")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(SubcoreTheme.fg)
-                    Text("Trigger arrival, Focus Mode, CarPlay, or bedtime signals automatically without opening the app.")
+                    Text("Send live context directly to your Mac Hub right now — no Shortcuts setup needed.")
                         .font(.footnote)
                         .foregroundStyle(SubcoreTheme.secondary)
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(quickSignals, id: \.id) { item in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                firingEvent = item.id
+                                Task {
+                                    await hub.sendIosSignal(item.payload)
+                                    firingEvent = nil
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if firingEvent == item.id {
+                                        ProgressView().controlSize(.mini).tint(item.tint)
+                                    } else {
+                                        Image(systemName: item.icon)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(item.tint)
+                                    }
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 12)
+                                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!hub.isConnected || firingEvent != nil)
+                        }
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    stepRow("1", "Open Apple Shortcuts → Automation → + and choose a trigger (Arrive Home, Focus Turns On, Charger Connected).")
-                    stepRow("2", "Add Get Contents of URL pointing to your Mac Hub URL + /api/ingest/ios.")
-                    stepRow("3", "Set Method to POST, add Header X-Subcore-Token with your IOS_INGEST_TOKEN, and send JSON:")
+                    HStack {
+                        Text("Apple Shortcuts Automation")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                        Spacer()
+                        Button {
+                            let endpoint = (hub.normalizedBaseURL?.absoluteString ?? "https://your-mac.ts.net") + "/api/ingest/ios"
+                            let tokenLine = hub.iosIngestToken.isEmpty ? "(optional)" : hub.iosIngestToken
+                            UIPasteboard.general.string = "URL: \(endpoint)\nHeader X-Subcore-Token: \(tokenLine)\n\n\(sampleJSON)"
+                            copiedBanner = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(1.8))
+                                copiedBanner = false
+                            }
+                        } label: {
+                            Label(copiedBanner ? "Copied" : "Copy Config", systemImage: copiedBanner ? "checkmark" : "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(copiedBanner ? Color(hex: 0x34D399) : Color(hex: 0x8AB4FF))
+                        }
+                    }
+
+                    stepRow("1", "Set a shared token in Mac Preferences → Connections & Shortcuts, and enter the same token in Settings → Mac Hub.")
+                    stepRow("2", "In Apple Shortcuts → Automation → +, pick a trigger (Arrive Home, Focus Turns On, Charger Connected).")
+                    stepRow("3", "Add Get Contents of URL targeting your Hub URL + /api/ingest/ios (Method POST, Header X-Subcore-Token) with JSON:")
+
+                    Text(sampleJSON)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0xBAE6FD))
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: 0x0B0C12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
                 }
                 .padding(14)
                 .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
-
-                Text(sampleJSON)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Color(hex: 0xBAE6FD))
-                    .textSelection(.enabled)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: 0x0B0C12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
             }
             .padding(16)
         }

@@ -259,7 +259,7 @@ struct VibeView: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color(hex: 0xC4B5FD))
                 .lineLimit(1)
-            Text("\(thoughts) thoughts · \(obsessions) active")
+            Text("\(thoughts) thoughts, \(obsessions) active")
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.secondary)
                 .lineLimit(1)
@@ -286,7 +286,7 @@ struct VibeView: View {
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.secondary)
                 .lineLimit(1)
-            Text("\(likes) likes · \(b?.followsTotal ?? 0) following")
+            Text("\(likes) likes, \(b?.followsTotal ?? 0) following")
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.faint)
                 .lineLimit(1)
@@ -552,9 +552,14 @@ struct ScreenTimeDetailView: View {
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(SubcoreTheme.fg)
                                     Spacer()
-                                    Text("\(formatScreenMinutes(cat.minutes)) · \(cat.actions)")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(SubcoreTheme.secondary)
+                                    HStack(spacing: 8) {
+                                        Text(formatScreenMinutes(cat.minutes))
+                                            .font(.caption.weight(.medium).monospacedDigit())
+                                            .foregroundStyle(SubcoreTheme.fg)
+                                        Text("\(cat.actions)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                    }
                                 }
                                 GeometryReader { geo in
                                     ZStack(alignment: .leading) {
@@ -790,7 +795,7 @@ struct InnerLifeDetailView: View {
                         let ago = RelativeTimeFormatter.string(from: entry.timestamp)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text(entry.actedOn ? "Acted · \((entry.impulseAction ?? "yes").replacingOccurrences(of: "_", with: " "))" : (entry.impulseAction.map { "Held · \($0.replacingOccurrences(of: "_", with: " "))" } ?? entry.kind.capitalized))
+                                Text(entry.actedOn ? "Acted on \((entry.impulseAction ?? "action").replacingOccurrences(of: "_", with: " "))" : (entry.impulseAction.map { "Held \($0.replacingOccurrences(of: "_", with: " "))" } ?? (entry.kind == "dmn_whisper" ? "Obsession drift" : "Inner thought")))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(entry.actedOn ? Color(hex: 0x34D399) : Color(hex: 0x5EEAD4))
                                 Spacer()
