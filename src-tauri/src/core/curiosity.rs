@@ -253,11 +253,10 @@ impl CuriosityEngine {
             return;
         }
         let starters = [
-            ("generative art and architecture", "art", 0.55),
-            ("ambient electronic and tape loop music", "music", 0.58),
-            ("neuroscience of curiosity and habit", "science", 0.56),
-            ("indie creative software tools", "tech", 0.54),
-            ("minimalist industrial design and printmaking", "art", 0.54),
+            ("continual learning and adaptive systems", "science", 0.58),
+            ("ambient electronic and experimental music", "music", 0.56),
+            ("artificial life and dynamical systems", "science", 0.56),
+            ("local-first software and systems engineering", "tech", 0.55),
         ];
         for (topic, cat, sal) in starters {
             let slug = Self::slugify(topic);
@@ -1131,11 +1130,11 @@ impl CuriosityEngine {
         }
 
         let prefer_music = mode_hint == Some("music_dig")
-            || (mode_hint.is_none() && (category == "music" || forage_count % 4 == 1));
+            || (mode_hint.is_none() && (category == "music" || forage_count % 5 == 1));
         let prefer_art = mode_hint == Some("visual_art")
-            || (mode_hint.is_none() && (category == "art" || forage_count % 4 == 2));
+            || (mode_hint.is_none() && category == "art");
         let prefer_hn = mode_hint == Some("essay_critique")
-            || (mode_hint.is_none() && (category == "tech" || category == "ideas"));
+            || (mode_hint.is_none() && (category == "tech" || category == "science" || category == "ideas"));
 
         if prefer_music {
             if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
@@ -1176,13 +1175,6 @@ impl CuriosityEngine {
         }
         if !prefer_hn {
             if let Some(hit) = Self::fetch_hacker_news(&client, trimmed_topic, db).await {
-                return Ok(hit);
-            }
-        }
-        if !prefer_art {
-            if let Some(hit) =
-                Self::fetch_art_institute(&client, trimmed_topic, db, &settings.gallery_dir).await
-            {
                 return Ok(hit);
             }
         }

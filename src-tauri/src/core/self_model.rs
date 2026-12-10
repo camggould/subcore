@@ -357,12 +357,12 @@ impl HarnessSelfModel {
 
         let repo_line = match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
             (Some(repo), Some(url)) => format!(
-                "Repo `{repo}` at `/workspace/site` (repo-scoped write SSH deploy key) -> GitHub Actions -> LIVE Vercel deploy `{url}` + headless Chrome visual screenshots."
+                "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live interactive UI in the app's Lab tab at `/sandbox/organism/index.html`, real room/touch sensors via `/api/organism/sensors`, persisted weights in `state.json`, mandatory falsifiable benchmark gate `node /workspace/organism/bench.mjs` — zero LLM and zero hardcoded mood/mode labels inside the organism). Secondary site repo `{repo}` at `/workspace/site` -> `{url}`."
             ),
             (Some(repo), None) => format!(
-                "Repo `{repo}` at `/workspace/site` (repo-scoped write SSH deploy key) -> Vercel auto-deploy + headless Chrome visual screenshots."
+                "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live UI `/sandbox/organism/index.html`, bench gate `node /workspace/organism/bench.mjs`). Secondary repo `{repo}` at `/workspace/site`."
             ),
-            _ => "No external GitHub repo bound (local persistent `/workspace` sandbox only).".to_string(),
+            _ => "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live UI `/sandbox/organism/index.html`, bench gate `node /workspace/organism/bench.mjs`).".to_string(),
         };
 
         let user_name = crate::config::current_user_name();
@@ -537,12 +537,12 @@ impl HarnessSelfModel {
         let user_name = crate::config::current_user_name();
         let repo_line = match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
             (Some(repo), Some(url)) => format!(
-                "LIVE DEPLOY REPO: `{repo}` at `/workspace/site` -> GitHub Actions -> live Vercel site `{url}` (use `<sandbox_screenshot url=\"{url}\" viewport=\"both\" />` after deploy to visually inspect your rendered desktop & mobile pixels via `read_file`!)."
+                "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live interactive app tab `/sandbox/organism/index.html` (wired to real room/touch sensors via `/api/organism/sensors` & `/api/organism/state`). RULE: Every change to `/workspace/organism/engine.js` MUST pass `node /workspace/organism/bench.mjs` (exit 0) — zero LLM, zero hardcoded emotion/mode strings, real online weight updates only.\nSecondary deploy repo: `{repo}` at `/workspace/site` -> `{url}` (use `<sandbox_screenshot url=\"{url}\" viewport=\"both\" />` to inspect visual renders)."
             ),
             (Some(repo), None) => format!(
-                "LIVE DEPLOY REPO: `{repo}` at `/workspace/site` -> Vercel auto-deploy on `git push origin main`."
+                "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live app tab `/sandbox/organism/index.html` (must pass `node /workspace/organism/bench.mjs`). Secondary repo: `{repo}` at `/workspace/site`."
             ),
-            _ => "Local persistent `/workspace` sandbox (playable web previews at `/sandbox/<path>`).".to_string(),
+            _ => "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live app tab `/sandbox/organism/index.html` (must pass `node /workspace/organism/bench.mjs`).".to_string(),
         };
         format!(
             "=== HARNESS SELF-MODEL (CREATIVE STUDIO WORKER) ===\n\

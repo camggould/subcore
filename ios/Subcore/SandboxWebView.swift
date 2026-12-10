@@ -33,8 +33,9 @@ struct SandboxSheetView: View {
     }
 }
 
-private struct SandboxWKWebView: UIViewRepresentable {
+struct SandboxWKWebView: UIViewRepresentable {
     let url: URL
+    var reloadNonce: Int = 0
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
@@ -45,10 +46,53 @@ private struct SandboxWKWebView: UIViewRepresentable {
         webView.backgroundColor = UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0)
         webView.scrollView.bounces = false
         webView.load(URLRequest(url: url))
+        context.coordinator.lastNonce = reloadNonce
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if context.coordinator.lastNonce != reloadNonce {
+            context.coordinator.lastNonce = reloadNonce
+            uiView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var lastNonce: Int = 0 }
+}
+
+/// Dedicated native iOS screen for interacting live with `subcore-organism`.
+struct OrganismLiveView: View {
+    @EnvironmentObject var hub: HubClient
+    @State private var reloadNonce: Int = 0
+
+    var body: some View {
+        Group {
+            if let url = hub.resolvedAssetURL("/sandbox/organism/index.html") {
+                SandboxWKWebView(url: url, reloadNonce: reloadNonce)
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                ContentUnavailableView(
+                    "Hub Not Connected",
+                    systemImage: "waveform.path.ecg",
+                    description: Text("Configure your Subcore hub URL in Settings to interact with the organism.")
+                )
+            }
+        }
+        .background(SubcoreTheme.canvas)
+        .navigationTitle("Organism Lab")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    reloadNonce += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("Reload Organism")
+            }
+        }
+    }
 }
 
 struct SandboxTarget: Identifiable {

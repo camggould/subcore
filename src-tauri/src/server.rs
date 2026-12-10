@@ -1361,6 +1361,150 @@ async fn api_sandbox_exec(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+const ORGANISM_TELEMETRY_KV_KEY: &str = "organism_telemetry_v1";
+
+fn organism_dir(state: &AppState) -> std::path::PathBuf {
+    state.settings.sandbox_dir.join("organism")
+}
+
+/// Pure-Rust live physical sensor feed for `subcore-organism` (~0 ms, 0 tokens, zero mood labels).
+async fn api_organism_sensors(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    use chrono::Timelike;
+    let now_local = chrono::Local::now();
+    let hour = now_local.hour() as f64 + (now_local.minute() as f64 / 60.0);
+
+    let (ambient_light, ambient_motion) = {
+        let vis = state.vision.lock().await;
+        let luma = vis.state.last_luma.unwrap_or_else(|| {
+            // Smooth circadian daylight fallback when camera sensor is resting
+            let rad = std::f64::consts::PI * ((hour - 6.0) / 12.0);
+            (0.15 + 0.70 * rad.sin().max(0.0)).clamp(0.05, 0.95)
+        });
+        let motion = vis.state.last_motion.unwrap_or(0.0);
+        (luma.clamp(0.0, 1.0), motion.clamp(0.0, 1.0))
+    };
+
+    let (sound_energy, sound_low, sound_high) = {
+        let ss = state.soundscape.lock().await;
+        (
+            ss.state.energy_norm.clamp(0.0, 1.0),
+            ss.state.band_low.clamp(0.0, 1.0),
+            ss.state.band_high.clamp(0.0, 1.0),
+        )
+    };
+
+    let music_playing = load_now_playing(&state.db)
+        .as_ref()
+        .map(is_actively_listening)
+        .unwrap_or(false);
+
+    Json(serde_json::json!({
+        "hour": hour,
+        "ambient_light": ambient_light,
+        "ambient_motion": ambient_motion,
+        "sound_energy": if music_playing { sound_energy.max(0.35) } else { sound_energy },
+        "sound_low": sound_low,
+        "sound_high": sound_high,
+        "music_playing": music_playing,
+        "updated_at": chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
+/// Read persisted organism weights/state + latest falsifiable benchmark result.
+async fn api_organism_state_get(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let dir = organism_dir(&state);
+    let state_val: Option<serde_json::Value> = std::fs::read_to_string(dir.join("state.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let last_bench: Option<serde_json::Value> =
+        std::fs::read_to_string(dir.join("last_bench.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+    let telemetry: Option<serde_json::Value> = state
+        .db
+        .get_kv(ORGANISM_TELEMETRY_KV_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
+    Json(serde_json::json!({
+        "repo": "camggould/subcore-organism",
+        "url": "/sandbox/organism/index.html",
+        "installed": dir.join("engine.js").is_file(),
+        "state": state_val,
+        "telemetry": telemetry,
+        "last_bench": last_bench,
+    }))
+}
+
+#[derive(Deserialize)]
+struct OrganismStatePostPayload {
+    state: serde_json::Value,
+    #[serde(default)]
+    telemetry: Option<serde_json::Value>,
+}
+
+/// Atomically persist organism learned weights/state + raw telemetry snapshot.
+async fn api_organism_state_post(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<OrganismStatePostPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let dir = organism_dir(&state);
+    let _ = ensure_dir(&dir);
+    let serialized = serde_json::to_string(&body.state)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("invalid state json: {e}")))?;
+    if serialized.len() > 512 * 1024 {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "organism state exceeds 512 KB cap".to_string(),
+        ));
+    }
+    let tmp = dir.join("state.json.tmp");
+    let dst = dir.join("state.json");
+    std::fs::write(&tmp, serialized.as_bytes())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    std::fs::rename(&tmp, &dst)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    if let Some(ref tel) = body.telemetry {
+        if let Ok(tel_json) = serde_json::to_string(tel) {
+            let _ = state.db.set_kv(ORGANISM_TELEMETRY_KV_KEY, &tel_json);
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "bytes": serialized.len() })))
+}
+
+/// Run the falsifiable continual-learning benchmark (`node bench.mjs`) on `data/sandbox/organism`.
+async fn api_organism_bench(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let dir = organism_dir(&state);
+    let bench_path = dir.join("bench.mjs");
+    if !bench_path.is_file() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "data/sandbox/organism/bench.mjs not found".to_string(),
+        ));
+    }
+    let mut cmd = tokio::process::Command::new("node");
+    cmd.arg(&bench_path).current_dir(&dir).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(15), cmd.output())
+        .await
+        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "bench.mjs timed out".to_string()))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("failed running node: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let parsed: Option<serde_json::Value> = std::fs::read_to_string(dir.join("last_bench.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    Ok(Json(serde_json::json!({
+        "passed": out.status.success(),
+        "bench": parsed,
+        "stdout": stdout,
+        "stderr": stderr,
+    })))
+}
+
 /// Same-origin reverse proxy for full-stack HTTP backends running inside `subcore-playground`
 /// on ports 9000..=9009. Works seamlessly on Mac desktop AND iPhone over Tailscale with zero CORS!
 async fn proxy_sandbox_port(
@@ -2506,6 +2650,12 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/status", get(api_sandbox_status))
         .route("/api/sandbox/run", post(api_sandbox_run))
         .route("/api/sandbox/exec", post(api_sandbox_exec))
+        .route("/api/organism/sensors", get(api_organism_sensors))
+        .route(
+            "/api/organism/state",
+            get(api_organism_state_get).post(api_organism_state_post),
+        )
+        .route("/api/organism/bench", post(api_organism_bench))
         .route("/api/studio/status", get(api_studio_status))
         .route("/api/studio/stop", post(api_studio_stop))
         .route("/sandbox-api/{port}", any(api_sandbox_proxy_root))

@@ -68,8 +68,9 @@ pub struct BrocaRuntimeState {
 impl Default for BrocaRuntimeState {
     fn default() -> Self {
         Self {
-            // Experimental branch default: Brain decides, Local 3B articulates!
-            mode: BrocaMode::LocalBroca,
+            // Lean Path 1 default: sparse frontier (`agy`) for actual conversation & coding;
+            // no pinned local 12B server burning RAM/watts on idle.
+            mode: BrocaMode::Legacy,
             local_broca_turns: 0,
             frontier_broca_turns: 0,
             legacy_turns: 0,

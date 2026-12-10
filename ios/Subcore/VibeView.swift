@@ -74,6 +74,13 @@ struct VibeView: View {
                             homeAndVibeHubTile
                         }
                         .buttonStyle(.plain)
+
+                        NavigationLink {
+                            OrganismLiveView()
+                        } label: {
+                            organismHubTile
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -616,6 +623,26 @@ struct VibeView: View {
                 .foregroundStyle(SubcoreTheme.vibeColor(for: mode))
                 .lineLimit(1)
             Text(tick?.hrvMs.map { "HRV \(Int($0.rounded())) ms" } ?? "Room & biometrics")
+                .font(.caption)
+                .foregroundStyle(SubcoreTheme.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var organismHubTile: some View {
+        hubTileShell(
+            title: "Organism Lab",
+            icon: "circle.circle",
+            tint: Color(hex: 0x38BDF8)
+        ) {
+            Text("Live")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(SubcoreTheme.fg)
+            Text("subcore-organism")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color(hex: 0x38BDF8))
+                .lineLimit(1)
+            Text("Touch & sensor learner")
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.secondary)
                 .lineLimit(1)

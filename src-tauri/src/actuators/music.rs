@@ -93,6 +93,15 @@ pub async fn add_track_to_agent_playlist(
         resolve_apple_music_track(query).await?
     };
 
+    let existing_tracks = db.list_playlist_tracks(250).unwrap_or_default();
+    if let Some(existing) = existing_tracks.into_iter().find(|t| {
+        t.track_id == resolved.track_id
+            || (t.title.eq_ignore_ascii_case(&resolved.title)
+                && t.artist.eq_ignore_ascii_case(&resolved.artist))
+    }) {
+        return Ok(existing);
+    }
+
     let clean_note = note
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -595,6 +604,19 @@ mod tests {
         .await
         .unwrap();
         assert!(!added.synced_to_ios);
+
+        // Adding the exact same track again should be a no-op (no duplicate actuator spam)
+        let dup = add_track_to_agent_playlist(
+            &settings,
+            &db,
+            "Boards of Canada - Dayvan Cowboy",
+            Some("duplicate note"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dup.track_id, added.track_id);
+        let actions = db.get_recent_actuator_actions(10).unwrap_or_default();
+        assert_eq!(actions.len(), 1, "duplicate playlist add must not log duplicate actuator action");
 
         let snap = load_playlist_snapshot(&db);
         assert_eq!(snap.name, "Late Night Ink");

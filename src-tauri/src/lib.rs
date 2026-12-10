@@ -2197,6 +2197,11 @@ fn is_creative_work_request(text: &str) -> bool {
         "canvas",
         "svg",
         "/workspace/site",
+        "/workspace/organism",
+        "subcore-organism",
+        "organism",
+        "creature",
+        "learning rule",
         "keep iterating",
         "go ham",
     ];
@@ -3192,68 +3197,8 @@ impl AppState {
             }
             // Automatic Sleep-Time Neocortical Consolidation: whenever quiet REM sleep fires
             // and a local latent Broca server is online, replay recent lived exchanges into the
-            // local LoRA + BrainToBrocaProjector weights in the background (zero hardcoded prompts!).
-            if rem_pair.is_some()
-                && !self.plasticity_gate.is_locked()
-                && self.settings.effective().small_llm_url.is_some()
-            {
-                let settings_s = self.settings.clone();
-                let msgs = self.db.get_recent_messages(48).unwrap_or_default();
-                tokio::spawn(async move {
-                    let mut examples: Vec<serde_json::Value> = Vec::new();
-                    for i in 1..msgs.len() {
-                        if msgs[i].role != "assistant" {
-                            continue;
-                        }
-                        let reply = msgs[i].content.trim();
-                        if reply.len() < 10
-                            || reply.len() > 550
-                            || reply.contains("[[action_card:")
-                            || reply.contains("[[bsky_post:")
-                        {
-                            continue;
-                        }
-                        let mut turns: Vec<serde_json::Value> = Vec::new();
-                        for m in &msgs[i.saturating_sub(3)..i] {
-                            let c = m.content.trim();
-                            if !c.is_empty() && !c.contains("[[action_card:") && !c.contains("[[bsky_post:") {
-                                turns.push(serde_json::json!({ "role": m.role, "content": c }));
-                            }
-                        }
-                        while turns
-                            .last()
-                            .and_then(|v| v.get("role").and_then(|r| r.as_str()))
-                            != Some("user")
-                            && !turns.is_empty()
-                        {
-                            turns.pop();
-                        }
-                        if !turns.is_empty() {
-                            let next_user = msgs
-                                .get(i + 1)
-                                .filter(|m| m.role == "user")
-                                .map(|m| m.content.trim().to_string())
-                                .unwrap_or_default();
-                            examples.push(serde_json::json!({
-                                "turns": turns,
-                                "reply": reply,
-                                "next_user": next_user,
-                            }));
-                        }
-                    }
-                    if !examples.is_empty() {
-                        if let Ok(res) = crate::cortex::small_model::SmallModel::sleep_consolidate_broca(
-                            &settings_s,
-                            &examples,
-                            6,
-                        )
-                        .await
-                        {
-                            info!("Automatic REM neocortical sleep consolidation: {res}");
-                        }
-                    }
-                });
-            }
+            // Online 12B LoRA backprop disabled (high wattage + drift risk).
+            let _ = &rem_pair;
             for intent in triggered_intents {
                 let note = intent
                     .motor
@@ -7092,6 +7037,34 @@ impl AppState {
                     .map(|g| format!("\nLIVE `/workspace/site` GIT STATE:\n{g}\n"))
                     .unwrap_or_default();
 
+                // Live snapshot of the shared `subcore-organism` lab (git status + real learning telemetry + last bench)
+                let organism_block = {
+                    let org_dir = settings.sandbox_dir.join("organism");
+                    if org_dir.join("engine.js").is_file() {
+                        let tel_line = db
+                            .get_kv("organism_telemetry_v1")
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| "(no live telemetry yet)".to_string());
+                        let bench_line = std::fs::read_to_string(org_dir.join("last_bench.json"))
+                            .ok()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                            .map(|v| {
+                                let ok = v.get("passed").and_then(|p| p.as_bool()).unwrap_or(false);
+                                format!("passed={ok}")
+                            })
+                            .unwrap_or_else(|| "not run".to_string());
+                        format!(
+                            "\nLIVE ORGANISM LAB (`/workspace/organism` · `camggould/subcore-organism`):\n\
+                             - Bench status: {bench_line} (MUST run `node /workspace/organism/bench.mjs` after any engine edit and exit 0 before pushing/finishing!)\n\
+                             - Latest live telemetry: {}\n",
+                            tel_line.chars().take(360).collect::<String>()
+                        )
+                    } else {
+                        String::new()
+                    }
+                };
+
                 let vision_block = if pending_screenshots.is_empty() {
                     String::new()
                 } else {
@@ -7118,7 +7091,7 @@ impl AppState {
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {brain_feedback_block}{git_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
+                     {brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -8480,42 +8453,47 @@ impl AppState {
         // WERNICKE NEURAL ENCODER: Unified 64-D neural geometry for BOTH PatternFabric AND
         // BrainToBrocaProjector! Falls back cleanly to deterministic 64-D hash when offline.
         let mut turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
-        let wernicke_vec64: Option<Vec<f32>> = if let Some(wern) =
-            SmallModel::wernicke_encode(&self.settings, user_text).await
+        let broca_mode_now = self.broca_runtime.lock().await.mode;
+        let wernicke_vec64: Option<Vec<f32>> = if broca_mode_now
+            != crate::core::broca::BrocaMode::Legacy
+            && self.settings.effective().small_llm_url.is_some()
         {
-            // Pure neural 64-D geometry once Wernicke is active (all fabric cells share this space!)
-            turn_sensory_vec = wern.vec64.clone();
-            if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
-                let mut ins = self.insula.lock().await;
-                let end = &mut ins.state.endocrine;
-                if wern.critique_intensity >= 0.42 {
-                    end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
-                        (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
-                            + (wern.critique_intensity as f64) * 0.14)
-                            .clamp(0.0, 1.0);
-                    end.affect[2] = (end.affect[2] + 0.10).clamp(-1.0, 1.0);
+            if let Some(wern) = SmallModel::wernicke_encode(&self.settings, user_text).await {
+                turn_sensory_vec = wern.vec64.clone();
+                if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
+                    let mut ins = self.insula.lock().await;
+                    let end = &mut ins.state.endocrine;
+                    if wern.critique_intensity >= 0.42 {
+                        end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
+                            (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
+                                + (wern.critique_intensity as f64) * 0.14)
+                                .clamp(0.0, 1.0);
+                        end.affect[2] = (end.affect[2] + 0.10).clamp(-1.0, 1.0);
+                    }
+                    if wern.warmth >= 0.55 {
+                        end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING] =
+                            (end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING]
+                                + (wern.warmth as f64) * 0.10)
+                                .clamp(0.0, 1.0);
+                    }
                 }
-                if wern.warmth >= 0.55 {
-                    end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING] =
-                        (end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING]
-                            + (wern.warmth as f64) * 0.10)
-                            .clamp(0.0, 1.0);
-                }
+                self.emit_activation(
+                    "wernicke",
+                    (0.65 + wern.arousal as f64 * 0.30).clamp(0.65, 0.96),
+                    wern.valence as f64,
+                    "Wernicke neural perception",
+                    format!(
+                        "valence {:+.2} | critique {:.0}% | warmth {:.0}%",
+                        wern.valence,
+                        wern.critique_intensity * 100.0,
+                        wern.warmth * 100.0
+                    ),
+                )
+                .await;
+                Some(wern.vec64)
+            } else {
+                None
             }
-            self.emit_activation(
-                "wernicke",
-                (0.65 + wern.arousal as f64 * 0.30).clamp(0.65, 0.96),
-                wern.valence as f64,
-                "Wernicke neural perception",
-                format!(
-                    "valence {:+.2} | critique {:.0}% | warmth {:.0}%",
-                    wern.valence,
-                    wern.critique_intensity * 100.0,
-                    wern.warmth * 100.0
-                ),
-            )
-            .await;
-            Some(wern.vec64)
         } else {
             None
         };
@@ -10690,16 +10668,83 @@ pub fn run() {
 
                 let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
                 let mut elapsed_since_coros: u64 = 0;
+                let mut elapsed_since_organism: u64 = 0;
 
                 loop {
                     let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
                     tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
                     elapsed_since_coros += sleep_secs;
+                    elapsed_since_organism += sleep_secs;
                     let should_poll_coros = elapsed_since_coros >= coros_every_secs;
                     if should_poll_coros {
                         elapsed_since_coros = 0;
                     }
                     bg_state.run_sensor_tick(should_poll_coros).await;
+
+                    // Keep `subcore-organism` living & learning from real ambient signals when UI is closed (~15ms, 0 MB idle)
+                    if elapsed_since_organism >= 180 {
+                        elapsed_since_organism = 0;
+                        let org_dir = bg_state.settings.sandbox_dir.join("organism");
+                        let stepper = org_dir.join("step_headless.mjs");
+                        let state_file = org_dir.join("state.json");
+                        let ui_active = state_file
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age.as_secs() < 45);
+                        if stepper.is_file() && !ui_active {
+                            use chrono::Timelike;
+                            let now_loc = chrono::Local::now();
+                            let hour = now_loc.hour() as f64 + (now_loc.minute() as f64 / 60.0);
+                            let (ambient_light, ambient_motion) = {
+                                let vis = bg_state.vision.lock().await;
+                                let luma = vis.state.last_luma.unwrap_or_else(|| {
+                                    let rad = std::f64::consts::PI * ((hour - 6.0) / 12.0);
+                                    (0.15 + 0.70 * rad.sin().max(0.0)).clamp(0.05, 0.95)
+                                });
+                                (luma.clamp(0.0, 1.0), vis.state.last_motion.unwrap_or(0.0).clamp(0.0, 1.0))
+                            };
+                            let (sound_energy, sound_low, sound_high) = {
+                                let ss = bg_state.soundscape.lock().await;
+                                (
+                                    ss.state.energy_norm.clamp(0.0, 1.0),
+                                    ss.state.band_low.clamp(0.0, 1.0),
+                                    ss.state.band_high.clamp(0.0, 1.0),
+                                )
+                            };
+                            let sig_json = serde_json::json!({
+                                "hour": hour,
+                                "ambientLight": ambient_light,
+                                "ambientMotion": ambient_motion,
+                                "soundEnergy": sound_energy,
+                                "soundLow": sound_low,
+                                "soundHigh": sound_high,
+                                "presence": 0,
+                                "quietSec": 180
+                            })
+                            .to_string();
+                            let mut cmd = tokio::process::Command::new("node");
+                            cmd.arg(&stepper)
+                                .arg(&sig_json)
+                                .arg("4")
+                                .current_dir(&org_dir)
+                                .kill_on_drop(true);
+                            if let Ok(Ok(out)) =
+                                tokio::time::timeout(Duration::from_secs(5), cmd.output()).await
+                            {
+                                if out.status.success() {
+                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                                        if let Some(tel) = v.get("telemetry") {
+                                            if let Ok(s) = serde_json::to_string(tel) {
+                                                let _ = bg_state.db.set_kv("organism_telemetry_v1", &s);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             });
             Ok(())
