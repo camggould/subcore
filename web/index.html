@@ -1180,6 +1180,18 @@
         </div>
       </div>
 
+      <!-- Pending Shared Image Preview Chip (floats cleanly above Studio sleeve & composer) -->
+      <div id="pendingImagePreview" class="hidden max-w-2xl w-full mx-auto mb-2.5 px-3 py-2 rounded-xl bg-[#16161f] border border-white/[0.09] flex items-center justify-between gap-2.5 shrink-0 relative z-10">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img id="pendingImageThumb" src="" alt="Attachment preview" class="w-10 h-10 rounded-lg object-cover border border-white/[0.12] shrink-0" />
+          <div class="min-w-0">
+            <div id="pendingImageName" class="text-[12px] font-medium text-[#f0f0f2] truncate">Image attached</div>
+            <div class="text-[10.5px] text-[#8a8a94]">Mote will see this image</div>
+          </div>
+        </div>
+        <button id="btnClearPendingImage" type="button" class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-[#c4c4cc] flex items-center justify-center text-xs cursor-pointer">✕</button>
+      </div>
+
       <!-- Attached Peeking Studio Strip (compact by default, expands on click) -->
       <div id="liveStudioCard" class="hidden max-w-2xl w-full mx-auto flow-studio-shell is-peeking shrink-0 cursor-pointer">
         <div class="flow-studio-card">
@@ -1215,18 +1227,6 @@
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- Pending Shared Image Preview Chip -->
-      <div id="pendingImagePreview" class="hidden mb-2 px-3 py-2 rounded-xl bg-[#16161f] border border-white/[0.09] flex items-center justify-between gap-2.5 shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <img id="pendingImageThumb" src="" alt="Attachment preview" class="w-10 h-10 rounded-lg object-cover border border-white/[0.12] shrink-0" />
-          <div class="min-w-0">
-            <div id="pendingImageName" class="text-[12px] font-medium text-[#f0f0f2] truncate">Image attached</div>
-            <div class="text-[10.5px] text-[#8a8a94]">Mote will see this image</div>
-          </div>
-        </div>
-        <button id="btnClearPendingImage" type="button" class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-[#c4c4cc] flex items-center justify-center text-xs cursor-pointer">✕</button>
       </div>
 
       <!-- Composer Box with Peeking PFP + Real Image Upload `+` -->
