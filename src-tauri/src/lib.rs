@@ -2550,7 +2550,6 @@ pub struct AppState {
     pub agency_wake: Arc<tokio::sync::Notify>,
     pub agency_loop_active: Arc<AtomicBool>,
     pub followup_generation: Arc<std::sync::atomic::AtomicU64>,
-    pub broca_runtime: Mutex<crate::core::broca::BrocaRuntimeState>,
 }
 
 impl AppState {
@@ -2658,11 +2657,6 @@ impl AppState {
             artifacts: Vec::new(),
         };
 
-        let mut broca_rt = crate::core::broca::BrocaRuntimeState::default();
-        if let Ok(Some(saved_mode)) = db.get_kv(crate::core::broca::BROCA_MODE_KV_KEY) {
-            broca_rt.mode = crate::core::broca::BrocaMode::from_str_lossy(&saved_mode);
-        }
-
         Ok(Self {
             settings,
             db,
@@ -2707,7 +2701,6 @@ impl AppState {
             agency_wake: Arc::new(tokio::sync::Notify::new()),
             agency_loop_active: Arc::new(AtomicBool::new(false)),
             followup_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            broca_runtime: Mutex::new(broca_rt),
         })
     }
 
@@ -8982,10 +8975,6 @@ impl AppState {
                     )
                 }
             };
-            {
-                let mut br = self.broca_runtime.lock().await;
-                br.legacy_turns += 1;
-            }
             reply_out
         };
 

@@ -703,43 +703,6 @@ async fn api_screen_time(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-async fn api_broca_status(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::core::broca::BrocaStatusSnapshot> {
-    let br = state.broca_runtime.lock().await;
-    Json(br.snapshot(&state.settings))
-}
-
-#[derive(Debug, Deserialize)]
-struct BrocaModePayload {
-    mode: String,
-}
-
-async fn api_broca_set_mode(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<BrocaModePayload>,
-) -> Json<crate::core::broca::BrocaStatusSnapshot> {
-    let new_mode = crate::core::broca::BrocaMode::from_str_lossy(&body.mode);
-    let snap = {
-        let mut br = state.broca_runtime.lock().await;
-        br.mode = new_mode;
-        let _ = state
-            .db
-            .set_kv(crate::core::broca::BROCA_MODE_KV_KEY, new_mode.as_str());
-        br.snapshot(&state.settings)
-    };
-    state
-        .emit_activation(
-            "broca",
-            0.80,
-            0.30,
-            format!("Broca mode -> {}", new_mode.as_str()),
-            "Live articulator swap",
-        )
-        .await;
-    Json(snap)
-}
-
 async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
     let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
     Json(snap)
@@ -2459,8 +2422,6 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/vision/glance", post(api_vision_glance))
         .route("/api/vision/cameras", get(api_vision_cameras))
         .route("/api/insula", get(api_insula))
-        .route("/api/broca", get(api_broca_status))
-        .route("/api/broca/mode", post(api_broca_set_mode))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))
         .route("/api/memory/vitality", get(api_memory_vitality))

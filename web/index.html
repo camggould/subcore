@@ -788,23 +788,6 @@
                 <div class="text-[11px] text-[#8a8e9c]">On His Mind</div>
                 <div id="valWorkMem" class="text-[12.5px] font-medium text-[#d8ccff] leading-relaxed mt-1 break-words transition-opacity duration-200">--</div>
               </div>
-              <div class="pointer-events-auto pt-3 border-t border-white/[0.06] space-y-2.5">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <div>
-                    <div class="text-[11px] text-[#8a8e9c]">Broca Articulator</div>
-                    <div id="brocaBackendLabel" class="text-[11.5px] text-emerald-300/90 mt-0.5">Local 3B</div>
-                  </div>
-                  <div id="brocaModeTabs" class="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.05] p-0.5 border border-white/[0.07]">
-                    <button type="button" data-broca-mode="local_broca" class="px-2 py-1 rounded-md text-[10.5px] font-medium bg-emerald-500/25 text-emerald-200 cursor-pointer">Local 3B</button>
-                    <button type="button" data-broca-mode="frontier_broca" class="px-2 py-1 rounded-md text-[10.5px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">Frontier</button>
-                    <button type="button" data-broca-mode="hybrid_auto" class="px-2 py-1 rounded-md text-[10.5px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">Hybrid</button>
-                    <button type="button" data-broca-mode="legacy" class="px-2 py-1 rounded-md text-[10.5px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">Legacy</button>
-                  </div>
-                </div>
-                <div id="brocaDecisionSummary" class="text-[11.5px] text-[#b8bfd4] leading-relaxed break-words">
-                  Waiting for next turn…
-                </div>
-              </div>
             </div>
           </div>
 
@@ -7133,14 +7116,12 @@
       lastWorldFetchAt = now;
       try {
         const stRange = window.__screenTimeRange || "today";
-        const [bsky, auto, st, vis, broca] = await Promise.all([
+        const [bsky, auto, st, vis] = await Promise.all([
           fetch(resolveHubAssetUrl("/api/bluesky")).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/autonomic")).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl(`/api/screen-time?range=${encodeURIComponent(stRange)}`)).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/vision")).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch(resolveHubAssetUrl("/api/broca")).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
-        if (broca) renderBrocaCard(broca);
         if (vis) {
           renderVisionCard(vis);
           ensureVisionCamerasLoaded();
@@ -7210,48 +7191,6 @@
         if (st) renderScreenTimeCard(st);
       } catch (_) {}
     }
-
-    function renderBrocaCard(b) {
-      const labelEl = document.getElementById("brocaBackendLabel");
-      const sumEl = document.getElementById("brocaDecisionSummary");
-      const tabs = document.getElementById("brocaModeTabs");
-      const mode = b.mode || "local_broca";
-      if (tabs) {
-        tabs.querySelectorAll("[data-broca-mode]").forEach((btn) => {
-          const active = btn.dataset.brocaMode === mode;
-          btn.className = active
-            ? "px-2 py-1 rounded-md text-[10.5px] font-medium bg-emerald-500/25 text-emerald-200 cursor-pointer"
-            : "px-2 py-1 rounded-md text-[10.5px] font-medium text-[#8a8a96] hover:text-white cursor-pointer";
-        });
-      }
-      if (labelEl) {
-        labelEl.textContent = `${b.local_broca_turns || 0} local, ${b.frontier_broca_turns || 0} frontier, ${b.tether_revisions_total || 0} tether revisions`;
-      }
-      if (sumEl) {
-        const d = b.last_decision;
-        if (!d) {
-          sumEl.textContent = `Ready (${b.local_backend || "local 3B"}) — send a message to inspect the pre-verbal DecisionPacket.`;
-        } else {
-          const atoms = (d.grounded_atoms || []).slice(0, 3).join("; ");
-          const rev = d.tether_revisions > 0 ? ` | revised by self-audition (${Math.round((d.self_audition_surprise || 0) * 100)}% surprise)` : "";
-          sumEl.innerHTML = `<span class="text-white font-medium">Stance: ${escapeHtml(d.stance)}</span> via <span class="text-emerald-300">${escapeHtml(d.broca_backend || mode)}</span> (${d.latency_ms || 0}ms)${escapeHtml(rev)}${atoms ? `<div class="text-[#8e95a8] mt-1">Grounded atoms: ${escapeHtml(atoms)}</div>` : ""}`;
-        }
-      }
-    }
-
-    document.getElementById("brocaModeTabs")?.querySelectorAll("[data-broca-mode]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const mode = btn.dataset.brocaMode || "local_broca";
-        try {
-          const r = await fetch(resolveHubAssetUrl("/api/broca/mode"), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode }),
-          });
-          if (r.ok) renderBrocaCard(await r.json());
-        } catch {}
-      });
-    });
 
     function renderScreenTimeCard(st) {
       const totalEl = document.getElementById("screenTimeTotal");

@@ -1208,58 +1208,6 @@ struct ScreenTimeSnapshot: Codable {
     }
 }
 
-struct DecisionPacketView: Codable {
-    let stance: String
-    let alignment: Double
-    let conviction: Double
-    let rolloutScore: Double
-    let groundedAtoms: [String]
-    let anchorLabels: [String]
-    let openTension: String?
-    let feltTone: String
-    let tetherRevisions: Int
-    let selfAuditionSurprise: Double
-    let selfAuditionNote: String?
-    let brocaBackend: String
-    let latencyMs: Int
-
-    enum CodingKeys: String, CodingKey {
-        case stance, alignment, conviction
-        case rolloutScore = "rollout_score"
-        case groundedAtoms = "grounded_atoms"
-        case anchorLabels = "anchor_labels"
-        case openTension = "open_tension"
-        case feltTone = "felt_tone"
-        case tetherRevisions = "tether_revisions"
-        case selfAuditionSurprise = "self_audition_surprise"
-        case selfAuditionNote = "self_audition_note"
-        case brocaBackend = "broca_backend"
-        case latencyMs = "latency_ms"
-    }
-}
-
-struct BrocaStatusSnapshot: Codable {
-    let mode: String
-    let localBackend: String
-    let localBrocaTurns: Int
-    let frontierBrocaTurns: Int
-    let legacyTurns: Int
-    let tetherRevisionsTotal: Int
-    let avgSelfAuditionSurprise: Double
-    let lastDecision: DecisionPacketView?
-
-    enum CodingKeys: String, CodingKey {
-        case mode
-        case localBackend = "local_backend"
-        case localBrocaTurns = "local_broca_turns"
-        case frontierBrocaTurns = "frontier_broca_turns"
-        case legacyTurns = "legacy_turns"
-        case tetherRevisionsTotal = "tether_revisions_total"
-        case avgSelfAuditionSurprise = "avg_self_audition_surprise"
-        case lastDecision = "last_decision"
-    }
-}
-
 struct ChatMessagesPage: Codable {
     let messages: [ChatMessage]
     let hasMore: Bool

@@ -55,7 +55,6 @@ final class HubClient: ObservableObject {
     @Published var fabric: FabricSnapshot?
     @Published var screenTime: ScreenTimeSnapshot?
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
-    @Published var brocaStatus: BrocaStatusSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -765,29 +764,6 @@ final class HubClient: ObservableObject {
             self.vision = decoded
         }
         _ = await fetchScreenTime(range: .today)
-        await fetchBrocaStatus()
-    }
-
-    func fetchBrocaStatus() async {
-        if let url = try? endpoint("/api/broca"),
-           let (data, resp) = try? await session.data(from: url),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(BrocaStatusSnapshot.self, from: data) {
-            self.brocaStatus = decoded
-        }
-    }
-
-    func setBrocaMode(_ mode: String) async {
-        guard let url = try? endpoint("/api/broca/mode") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["mode": mode])
-        if let (data, resp) = try? await session.data(for: req),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(BrocaStatusSnapshot.self, from: data) {
-            self.brocaStatus = decoded
-        }
     }
 
     @discardableResult

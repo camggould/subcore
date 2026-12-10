@@ -1129,7 +1129,6 @@ struct InnerLifeDetailView: View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 16) {
                 mindFieldCard
-                brocaArticulatorCard
                 drivesCard
                 dmnAndMemoryCard
                 monologueCard
@@ -1152,14 +1151,12 @@ struct InnerLifeDetailView: View {
         }
         .task {
             await hub.fetchFabric()
-            await hub.fetchBrocaStatus()
             if !thoughtsLoaded { await loadThoughts(reset: true) }
             if !actionsLoaded { await loadActions(reset: true) }
         }
         .refreshable {
             await hub.refreshSnapshot()
             await hub.fetchFabric()
-            await hub.fetchBrocaStatus()
             await loadThoughts(reset: true)
             await loadActions(reset: true)
         }
@@ -1499,89 +1496,6 @@ struct InnerLifeDetailView: View {
             if c.valence <= -0.22 { return Color(hex: 0xFB7185) }
             return Color(hex: 0x818CF8)
         }
-    }
-
-    private var brocaArticulatorCard: some View {
-        let status = hub.brocaStatus
-        let activeMode = status?.mode ?? "local_broca"
-        let modes: [(String, String)] = [
-            ("local_broca", "Local 3B"),
-            ("frontier_broca", "Frontier"),
-            ("hybrid_auto", "Hybrid"),
-            ("legacy", "Legacy"),
-        ]
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Broca Articulator")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                    if let status {
-                        Text("\(status.localBrocaTurns) local, \(status.frontierBrocaTurns) frontier, \(status.tetherRevisionsTotal) tether revisions")
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.secondary)
-                    } else {
-                        Text("Brain decides first, Broca articulates")
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.secondary)
-                    }
-                }
-                Spacer()
-            }
-
-            HStack(spacing: 4) {
-                ForEach(modes, id: \.0) { modeKey, label in
-                    let selected = activeMode == modeKey
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.setBrocaMode(modeKey) }
-                    } label: {
-                        Text(label)
-                            .font(.caption.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color(hex: 0x6EE7B7) : SubcoreTheme.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(selected ? Color(hex: 0x10B981).opacity(0.20) : Color.clear)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            if let decision = status?.lastDecision {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("Stance: \(decision.stance.replacingOccurrences(of: "_", with: " "))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(SubcoreTheme.fg)
-                        Spacer()
-                        Text("\(decision.brocaBackend) \(decision.latencyMs)ms")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(Color(hex: 0x34D399))
-                    }
-                    if decision.tetherRevisions > 0 {
-                        Text("Self-audition revised draft (\(Int((decision.selfAuditionSurprise * 100).rounded()))% surprise)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color(hex: 0xC084FC))
-                    }
-                    if !decision.groundedAtoms.isEmpty {
-                        Text(decision.groundedAtoms.prefix(3).joined(separator: "; "))
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.top, 2)
-            }
-        }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
     private var drivesCard: some View {
