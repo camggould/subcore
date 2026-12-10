@@ -2442,7 +2442,7 @@
 
     function resolveHubAssetUrl(path) {
       if (!path) return "";
-      if (/^https?:\/\//i.test(path)) return path;
+      if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path;
       // In native Tauri desktop webview, served assets live on the local companion HTTP server
       if (window.__TAURI__?.core?.invoke) {
         return `http://127.0.0.1:8080${path.startsWith("/") ? path : "/" + path}`;
@@ -2946,16 +2946,33 @@
       const extLink = document.getElementById("btnMediaOpenExternal");
       const zoomBtn = document.getElementById("btnMediaZoom");
       if (!modal || !img) return;
-      const fullUrl = resolveHubAssetUrl(rawPath);
+      const isDataUrl = typeof rawPath === "string" && /^data:/i.test(rawPath);
+      const isSvg = (typeof rawPath === "string" && (rawPath.startsWith("data:image/svg+xml") || /\.svg(\?|$)/i.test(rawPath)))
+        || /\.svg$/i.test(String(label || ""));
+      const fullUrl = isDataUrl ? rawPath : resolveHubAssetUrl(rawPath);
       lightboxCurrentUrl = fullUrl;
-      lightboxCurrentFilename = (rawPath || "image.png").split("/").pop() || "image.png";
+      lightboxCurrentFilename = isDataUrl
+        ? (label && label !== "Image" ? label : "diagram.svg")
+        : ((rawPath || "image.png").split("/").pop() || "image.png");
       lightboxZoomed = false;
       img.src = fullUrl;
       img.style.transform = "scale(1)";
       img.style.cursor = "zoom-in";
+      if (isSvg) {
+        img.className = "w-[min(86vw,960px)] max-h-[82vh] rounded-xl shadow-2xl border border-white/[0.12] bg-[#11121a] p-4 object-contain transition-transform duration-200 cursor-zoom-in select-none";
+      } else {
+        img.className = "max-w-[92vw] max-h-[82vh] rounded-xl shadow-2xl border border-white/[0.12] object-contain transition-transform duration-200 cursor-zoom-in select-none";
+      }
       if (zoomBtn) zoomBtn.textContent = "Zoom";
       if (title) title.textContent = label || lightboxCurrentFilename;
-      if (extLink) extLink.href = fullUrl;
+      if (extLink) {
+        if (isDataUrl) {
+          extLink.classList.add("hidden");
+        } else {
+          extLink.href = fullUrl;
+          extLink.classList.remove("hidden");
+        }
+      }
       modal.classList.remove("hidden");
     }
 

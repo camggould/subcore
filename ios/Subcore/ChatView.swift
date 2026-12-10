@@ -1767,12 +1767,25 @@ private struct SVGPreviewWebView: UIViewRepresentable {
     let svgMarkup: String?
     let interactive: Bool
 
-    private static func wrapSVGHTML(_ inner: String) -> String {
-        """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes">
+    private static func wrapSVGHTML(_ inner: String, interactive: Bool) -> String {
+        let pad = interactive ? "16px" : "8px"
+        return """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,user-scalable=\(interactive ? "yes" : "no")">
         <style>
-          html,body{margin:0;padding:8px;width:100%;height:100%;box-sizing:border-box;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden;}
-          svg,img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;}
+          * { box-sizing: border-box; }
+          html, body {
+            margin: 0; padding: \(pad);
+            width: 100vw; height: 100vh;
+            background: transparent;
+            display: flex; align-items: center; justify-content: center;
+            overflow: \(interactive ? "auto" : "hidden");
+          }
+          svg, img {
+            width: 100%; height: auto;
+            max-width: 100%; max-height: 100%;
+            object-fit: contain;
+            display: block;
+          }
         </style></head><body>\(inner)</body></html>
         """
     }
@@ -1783,23 +1796,25 @@ private struct SVGPreviewWebView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = interactive
+        webView.scrollView.minimumZoomScale = 1.0
+        webView.scrollView.maximumZoomScale = interactive ? 4.0 : 1.0
         webView.isUserInteractionEnabled = interactive
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        if let markup = svgMarkup {
-            let key = "\(markup.hashValue)"
+        if let markup = svgMarkup, !markup.isEmpty {
+            let key = "markup:\(markup.hashValue):\(interactive)"
             if context.coordinator.lastKey != key {
                 context.coordinator.lastKey = key
-                webView.loadHTMLString(Self.wrapSVGHTML(markup), baseURL: nil)
+                webView.loadHTMLString(Self.wrapSVGHTML(markup, interactive: interactive), baseURL: nil)
             }
         } else if let url {
-            let key = url.absoluteString
+            let key = "url:\(url.absoluteString):\(interactive)"
             if context.coordinator.lastKey != key {
                 context.coordinator.lastKey = key
                 let escaped = url.absoluteString.replacingOccurrences(of: "\"", with: "&quot;")
-                webView.loadHTMLString(Self.wrapSVGHTML("<img src=\"\(escaped)\" />"), baseURL: url.deletingLastPathComponent())
+                webView.loadHTMLString(Self.wrapSVGHTML("<img src=\"\(escaped)\" />", interactive: interactive), baseURL: url.deletingLastPathComponent())
             }
         }
     }
@@ -1813,6 +1828,7 @@ private struct MediaLightboxView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var loadedImage: UIImage?
+    @State private var loadedSVGMarkup: String?
     @State private var rawData: Data?
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
@@ -1827,9 +1843,15 @@ private struct MediaLightboxView: View {
 
             Group {
                 if media.isSVG {
-                    SVGPreviewWebView(url: media.url, svgMarkup: media.svgMarkup, interactive: true)
-                        .ignoresSafeArea(edges: .bottom)
-                        .padding(.top, 56)
+                    SVGPreviewWebView(
+                        url: media.url,
+                        svgMarkup: media.svgMarkup ?? loadedSVGMarkup,
+                        interactive: true
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, 56)
+                    .padding(.bottom, 16)
+                    .padding(.horizontal, 12)
                 } else if let uiImg = loadedImage {
                     Image(uiImage: uiImg)
                         .resizable()
@@ -1951,10 +1973,13 @@ private struct MediaLightboxView: View {
         }
         .task {
             if let markup = media.svgMarkup {
+                loadedSVGMarkup = markup
                 rawData = markup.data(using: .utf8)
             } else if let url = media.url, let (data, _) = try? await URLSession.shared.data(from: url) {
                 rawData = data
-                if !media.isSVG, let img = UIImage(data: data) {
+                if media.isSVG {
+                    loadedSVGMarkup = String(data: data, encoding: .utf8)
+                } else if let img = UIImage(data: data) {
                     loadedImage = img
                 }
             }
