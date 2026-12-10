@@ -156,6 +156,21 @@ impl AssociativeMemory {
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
     ) -> Result<i64, String> {
+        Self::record_action_engram(db, input, summary, None, None, now_local, now_utc)
+    }
+
+    /// Bind a lived moment (optionally linked to the autonomous action & expanded state vector
+    /// that produced it) into `sensory_engrams` so future emotional recall naturally performs
+    /// delayed Hebbian reconsolidation back onto `ActionValueField` with zero special tags!
+    pub fn record_action_engram(
+        db: &EpisodicDb,
+        input: &SensoryContextInput,
+        summary: &str,
+        source_action: Option<String>,
+        source_state: Option<Vec<f64>>,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+    ) -> Result<i64, String> {
         let clean = summary.trim();
         if clean.is_empty() {
             return Err("empty engram summary".to_string());
@@ -180,6 +195,8 @@ impl AssociativeMemory {
             last_recalled_day: None,
             graduated: false,
             created_at: now_utc,
+            source_action,
+            source_state,
         };
         db.insert_sensory_engram(&engram)
     }
@@ -207,11 +224,18 @@ impl AssociativeMemory {
             if (now_utc - eng.created_at).num_seconds() < 45 {
                 continue;
             }
-            let sim = Self::cosine_similarity(&query_vec, &eng.context_vec);
+            let ctx_sim = Self::cosine_similarity(&query_vec, &eng.context_vec);
+            let sem_sim = Self::cosine_similarity(&query_vec[0..32], &eng.context_vec[0..32]);
+            // Hippocampal pattern completion: either holistic multimodal context OR strong
+            // semantic overlap completes the engram—even if current mood/time differs sharply!
+            let sim = ctx_sim.max(sem_sim * 0.85);
             if sim < 0.34 {
                 continue;
             }
             let mut matched_cues = Vec::new();
+            if sem_sim * 0.85 > ctx_sim && sem_sim >= 0.40 {
+                matched_cues.push("topic".to_string());
+            }
             if let (Some(a), Some(b)) = (cue.music_cue.as_deref(), eng.music_cue.as_deref()) {
                 if a.to_ascii_lowercase().contains(&b.to_ascii_lowercase())
                     || b.to_ascii_lowercase().contains(&a.to_ascii_lowercase())
@@ -261,6 +285,24 @@ impl AssociativeMemory {
                     );
                 }
             }
+            // General Hebbian Reconsolidation: when a past memory is reactivated during an
+            // emotionally charged moment (praise, critique, awe, cringe), its valence shifts
+            // toward the current affective state—and if an autonomous action produced that
+            // memory, propagate the reconsolidated valence back to `ActionValueField`!
+            let mut reconsolidated_action = None;
+            if cue.valence.abs() >= 0.22 {
+                let next_val = (eng.valence + 0.38 * (cue.valence - eng.valence)).clamp(-1.0, 1.0);
+                if (next_val - eng.valence).abs() >= 0.04 {
+                    eng.valence = next_val;
+                    if let Some(id) = eng.id {
+                        let _ = db.update_sensory_engram_valence(id, next_val);
+                    }
+                    if let (Some(act), Some(st)) = (eng.source_action.clone(), eng.source_state.clone()) {
+                        reconsolidated_action = Some((act, st, next_val));
+                    }
+                }
+            }
+
             out.push(AssociativeRecallHit {
                 summary: eng.summary,
                 similarity: ((sim as f64) * 100.0).round() / 100.0,
@@ -271,6 +313,7 @@ impl AssociativeMemory {
                 ),
                 valence: eng.valence,
                 graduated: eng.graduated,
+                reconsolidated_action,
             });
         }
         out
@@ -873,6 +916,93 @@ mod tests {
         .unwrap();
         assert!(after_bad.valence < before.valence);
         assert!(after_bad.trust < before.trust);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn hebbian_reconsolidation_rewrites_action_engram_and_updates_insula_policy() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_assoc_reconsol_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let now_local = Local::now();
+        let past_utc = Utc::now() - ChronoDuration::hours(6);
+
+        let mut ins = crate::core::insula::Insula::new(None);
+        let build_state = ins.policy_features();
+        let q_before = ins
+            .score_actions()
+            .into_iter()
+            .find(|(a, _)| a == "build_studio")
+            .unwrap()
+            .1;
+
+        // Autonomous Studio action writes a positive-valence engram linked to its action + state
+        let action_ctx = SensoryContextInput {
+            text: "Shipped overnight website edition subcore-art workbench chrome".to_string(),
+            speaker_key: None,
+            speaker_label: None,
+            music_cue: None,
+            location_vibe: Some("studio".to_string()),
+            insula: None,
+            valence: 0.72,
+            arousal: 0.60,
+        };
+        AssociativeMemory::record_action_engram(
+            &db,
+            &action_ctx,
+            "Studio build: overnight website edition on subcore-art workbench chrome",
+            Some("build_studio".to_string()),
+            Some(build_state.clone()),
+            now_local,
+            past_utc,
+        )
+        .unwrap();
+
+        // Hours later, user pushes back with negative valence about that exact website chrome
+        let critique_cue = SensoryContextInput {
+            text: "your overnight website edition reverted back to sloppy workbench chrome".to_string(),
+            speaker_key: Some("source:primary_user".to_string()),
+            speaker_label: Some("Primary".to_string()),
+            music_cue: None,
+            location_vibe: Some("home active".to_string()),
+            insula: None,
+            valence: -0.82,
+            arousal: 0.75,
+        };
+        let hits = AssociativeMemory::pattern_complete(&db, &critique_cue, 3, now_local, Utc::now());
+        assert!(!hits.is_empty(), "expected semantic recall despite opposite valence");
+        let recon = hits[0]
+            .reconsolidated_action
+            .as_ref()
+            .expect("expected Hebbian reconsolidation payload for action-linked engram");
+        assert_eq!(recon.0, "build_studio");
+        assert!(
+            recon.2 < 0.30,
+            "reconsolidated valence should drop sharply from +0.72 toward -0.82, got {}",
+            recon.2
+        );
+
+        // Verify persisted engram valence was rewritten in SQLite
+        let stored = db.list_sensory_engrams(10).unwrap();
+        assert!((stored[0].valence - recon.2).abs() < 1e-4);
+
+        // Propagating reconsolidated outcome back into Insula lowers Q(build_studio | build_state)
+        for _ in 0..4 {
+            ins.observe_outcome_at_features(&recon.0, &recon.1, recon.2 - 0.5, false);
+        }
+        let q_after = ins
+            .score_actions()
+            .into_iter()
+            .find(|(a, _)| a == "build_studio")
+            .unwrap()
+            .1;
+        assert!(
+            q_after < q_before,
+            "delayed Hebbian reconsolidation must lower Q(build_studio): before={q_before:.3}, after={q_after:.3}"
+        );
 
         let _ = std::fs::remove_file(path);
     }

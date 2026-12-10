@@ -233,7 +233,9 @@ impl EpisodicDb {
                 distinct_days_recalled INTEGER NOT NULL DEFAULT 0,
                 last_recalled_day TEXT,
                 graduated INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                source_action TEXT,
+                source_state_json TEXT
             );
             CREATE TABLE IF NOT EXISTS associative_prototypes (
                 key TEXT PRIMARY KEY,
@@ -2455,12 +2457,19 @@ impl EpisodicDb {
 
     pub fn insert_sensory_engram(&self, eng: &SensoryEngram) -> Result<i64, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_action TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_state_json TEXT", []);
         let vec_json = serde_json::to_string(&eng.context_vec).unwrap_or_else(|_| "[]".to_string());
+        let state_json = eng
+            .source_state
+            .as_ref()
+            .and_then(|v| serde_json::to_string(v).ok());
         conn.execute(
             "INSERT INTO sensory_engrams (
                 context_vec_json, summary, speaker_key, music_cue, time_cue, location_cue,
-                valence, arousal, distinct_days_recalled, last_recalled_day, graduated, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                valence, arousal, distinct_days_recalled, last_recalled_day, graduated, created_at,
+                source_action, source_state_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 vec_json,
                 eng.summary,
@@ -2474,6 +2483,8 @@ impl EpisodicDb {
                 eng.last_recalled_day,
                 if eng.graduated { 1i64 } else { 0i64 },
                 eng.created_at.to_rfc3339(),
+                eng.source_action,
+                state_json,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -2482,11 +2493,13 @@ impl EpisodicDb {
 
     pub fn list_sensory_engrams(&self, limit: usize) -> Result<Vec<SensoryEngram>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_action TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_state_json TEXT", []);
         let mut stmt = conn
             .prepare(
                 "SELECT id, context_vec_json, summary, speaker_key, music_cue, time_cue,
                         location_cue, valence, arousal, distinct_days_recalled,
-                        last_recalled_day, graduated, created_at
+                        last_recalled_day, graduated, created_at, source_action, source_state_json
                  FROM sensory_engrams
                  ORDER BY id DESC
                  LIMIT ?1",
@@ -2500,6 +2513,10 @@ impl EpisodicDb {
                 let created_at = DateTime::parse_from_rfc3339(&ts_raw)
                     .map(|dt| dt.with_timezone(&Utc))
                     .unwrap_or_else(|_| Utc::now());
+                let state_raw: Option<String> = r.get(14)?;
+                let source_state = state_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Vec<f64>>(s).ok());
                 Ok(SensoryEngram {
                     id: Some(r.get(0)?),
                     context_vec,
@@ -2514,6 +2531,8 @@ impl EpisodicDb {
                     last_recalled_day: r.get(10)?,
                     graduated: r.get::<_, i64>(11)? != 0,
                     created_at,
+                    source_action: r.get(13)?,
+                    source_state,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2522,6 +2541,16 @@ impl EpisodicDb {
             out.push(item.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    pub fn update_sensory_engram_valence(&self, id: i64, valence: f64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE sensory_engrams SET valence = ?2 WHERE id = ?1",
+            params![id, valence.clamp(-1.0, 1.0)],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn update_sensory_engram_recall(

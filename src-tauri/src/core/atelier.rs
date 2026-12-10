@@ -24,7 +24,7 @@ pub struct CreativeArc {
     pub status: String,
     #[serde(default)]
     pub sessions: u32,
-    /// Consecutive fatigue-aborted or stalled sessions without explicit progress (auto-pauses at >= 3)
+    /// Consecutive fatigue-aborted or stalled sessions (observational telemetry; no hardcoded pause wall)
     #[serde(default)]
     pub stalled_sessions: u32,
     pub current_frontier: String,
@@ -342,15 +342,10 @@ impl Atelier {
             a.sessions = a.sessions.saturating_add(1);
             if is_stall_or_fatigue {
                 a.stalled_sessions = a.stalled_sessions.saturating_add(1);
-                if a.stalled_sessions >= 3 {
-                    a.status = "paused".to_string();
-                } else {
-                    a.status = "active".to_string();
-                }
             } else {
                 a.stalled_sessions = 0;
-                a.status = "active".to_string();
             }
+            a.status = "active".to_string();
             if !next_frontier.trim().is_empty() {
                 a.current_frontier = next_frontier.trim().chars().take(220).collect();
             }
@@ -612,13 +607,122 @@ impl Atelier {
         items.into_iter().take(14).map(|(_, it)| it).collect()
     }
 
-    /// Build the rich cross-pollination Atelier block injected into Studio steps.
-    pub fn build_studio_context(db: &EpisodicDb, settings: &Settings) -> String {
+    /// Strip inline UI action-card markers (`[[...]]`) so unified memory snippets read cleanly.
+    fn strip_card_markers(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find("[[") {
+            out.push_str(&rest[..start]);
+            if let Some(end) = rest[start..].find("]]") {
+                rest = &rest[start + end + 2..];
+            } else {
+                break;
+            }
+        }
+        out.push_str(rest);
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Build the unified memory & cross-pollination Atelier block injected into Studio steps.
+    /// Bridges Chat & Studio into ONE shared mind: recent conversations, core beliefs/convictions,
+    /// associative recall (including emotionally reconsolidated lessons), workspace inventory,
+    /// craft lessons, and active multi-session arcs.
+    pub fn build_studio_context(
+        db: &EpisodicDb,
+        settings: &Settings,
+        goal_hint: Option<&str>,
+    ) -> String {
         let snap = Self::snapshot(db);
         let inventory = Self::scan_workspace_inventory(&settings.sandbox_dir);
 
         let mut lines = Vec::<String>::new();
-        lines.push("=== LIVING ATELIER (YOUR ONGOING AMBITIONS, PRIOR WORK & CROSS-DOMAIN FUEL) ===".to_string());
+        lines.push("=== LIVING ATELIER (SHARED MIND, ONGOING AMBITIONS & PRIOR WORK) ===".to_string());
+
+        // 0A. Recent Conversation Continuity (so Studio never has amnesia of what you & Cameron just discussed!)
+        if let Ok(msgs) = db.get_recent_messages(8) {
+            let mut recent_turns: Vec<String> = Vec::new();
+            for m in msgs.into_iter().rev().take(6).rev() {
+                let clean = Self::strip_card_markers(&m.content);
+                if clean.is_empty() {
+                    continue;
+                }
+                let who = if m.role == "user" { "Cameron" } else { "You" };
+                let excerpt: String = clean.chars().take(210).collect();
+                recent_turns.push(format!("  - {who}: {excerpt}"));
+            }
+            if !recent_turns.is_empty() {
+                lines.push("Recent conversation continuity (carry forward any design tastes, agreements, or critiques from here):".to_string());
+                lines.extend(recent_turns);
+            }
+        }
+
+        // 0B. Core Beliefs & Personal Convictions (shared identity between Chat and Studio)
+        let mut convictions: Vec<String> = Vec::new();
+        if let Ok(beliefs) = db.list_active_beliefs(0.65) {
+            for b in beliefs.into_iter().take(6) {
+                let clean = b.text.trim();
+                if !clean.is_empty() {
+                    convictions.push(format!("  - {}", clean.chars().take(180).collect::<String>()));
+                }
+            }
+        }
+        let persona_md = crate::core::memory::read_persona_memory(&settings.persona_memory_path);
+        let persona_excerpt: Vec<String> = persona_md
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("- ") || l.starts_with("* "))
+            .take(5)
+            .map(|l| format!("  {l}"))
+            .collect();
+        if !convictions.is_empty() || !persona_excerpt.is_empty() {
+            lines.push("Your enduring convictions & aesthetic principles:".to_string());
+            lines.extend(convictions);
+            lines.extend(persona_excerpt);
+        }
+
+        // 0C. Associative Pattern-Completion Recall (surfaces emotionally reconsolidated memories!)
+        let cue_text = format!(
+            "{} {}",
+            goal_hint.unwrap_or_default(),
+            snap.active_arcs
+                .iter()
+                .take(2)
+                .map(|a| format!("{} {}", a.title, a.vision))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        if !cue_text.trim().is_empty() {
+            let cue = crate::core::associative::SensoryContextInput {
+                text: cue_text,
+                speaker_key: None,
+                speaker_label: None,
+                music_cue: None,
+                location_vibe: Some("studio".to_string()),
+                insula: None,
+                valence: 0.0,
+                arousal: 0.35,
+            };
+            let recalled = crate::core::associative::AssociativeMemory::pattern_complete(
+                db,
+                &cue,
+                3,
+                chrono::Local::now(),
+                Utc::now(),
+            );
+            if !recalled.is_empty() {
+                lines.push("Associative memories surfacing around this work:".to_string());
+                for hit in recalled {
+                    let tone = if hit.valence <= -0.25 {
+                        "stings / lesson learned"
+                    } else if hit.valence >= 0.35 {
+                        "warm / proud"
+                    } else {
+                        "remembered"
+                    };
+                    lines.push(format!("  - [{} · {}] {}", hit.age_label, tone, hit.summary));
+                }
+            }
+        }
 
         // 1. Active Multi-Session Arcs
         if snap.active_arcs.is_empty() {
@@ -810,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn stalled_fatigue_checkpoints_never_snowball_vision_and_auto_pause_after_three_retries() {
+    fn stalled_fatigue_checkpoints_never_snowball_vision_and_stay_low_novelty() {
         let dir = std::env::temp_dir().join(format!("subcore_atelier_test_{}", Utc::now().timestamp_nanos_opt().unwrap_or(0)));
         std::fs::create_dir_all(&dir).unwrap();
         let db = EpisodicDb::open(&dir.join("test.db")).unwrap();
@@ -846,20 +950,7 @@ mod tests {
         );
         assert_eq!(a2.vision, "Clean single-column mobile layout");
         assert!(nov2 <= 0.25, "stalled fatigue retry must have low novelty");
-
-        let (a3, _) = Atelier::checkpoint_arc_with_stall(
-            &db,
-            "fix-css",
-            "Fix CSS",
-            None,
-            None,
-            "Attempt 3",
-            "Still stuck",
-            Vec::new(),
-            true,
-            now,
-        );
-        assert_eq!(a3.status, "paused", "3 consecutive stalled/fatigue loops must auto-pause the arc");
+        assert_eq!(a2.stalled_sessions, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -113,6 +113,61 @@ impl LinUcbArm {
 ///    surprise in state $\mathbf{s}$, rival arms receive a gentle inhibitory nudge in that same
 ///    context—so identical blank-slate brains naturally diverge into distinct, opinionated
 ///    behavioral attractors instead of averaging out to lukewarm uniformity.
+/// Deterministic sparse nonlinear expansion layer (cerebellar granule-cell / dentate-gyrus
+/// random feature conjunctions): projects any raw state vector `x` into `x.len() + hidden_dim`
+/// dimensions by appending `hidden_dim` sparse thresholded conjunction detectors
+/// `0.65 * tanh(max(0, R * (x - 0.5) - theta))`.
+///
+/// Each granule cell only fires when its specific random combination of high/low input signals
+/// co-occurs above threshold `theta`, allowing `ActionValueField` to learn arbitrary nonlinear
+/// signal combinations (conjunctions / XORs across energy, drives, hormones, and circadian state)
+/// without hand-coding interaction rules.
+pub fn expand_conjunctive_features(raw: &[f64], hidden_dim: usize, seed: u64) -> Vec<f64> {
+    let mut out = Vec::with_capacity(raw.len() + hidden_dim);
+    out.extend_from_slice(raw);
+    if raw.is_empty() || hidden_dim == 0 {
+        return out;
+    }
+
+    let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
+    let mut next_u64 = || -> u64 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+
+    // Index 0 is the constant bias term `1.0` when `raw.len() > 1`; sample dynamic signals from `1..raw.len()`
+    let start_idx = if raw.len() > 1 { 1 } else { 0 };
+    let dynamic_len = raw.len() - start_idx;
+
+    for k in 0..hidden_dim {
+        let fan_in = (2 + (k % 2)).min(dynamic_len);
+        let thresh = 0.12 + (next_u64() as f64 / u64::MAX as f64) * 0.45;
+        let mut acc = 0.0_f64;
+        let mut used = [usize::MAX; 3];
+        for slot in 0..fan_in {
+            let mut idx = start_idx + ((next_u64() as usize) % dynamic_len);
+            if dynamic_len >= fan_in {
+                for _ in 0..4 {
+                    if !used[..slot].contains(&idx) {
+                        break;
+                    }
+                    idx = start_idx + ((idx - start_idx + 1) % dynamic_len);
+                }
+            }
+            used[slot] = idx;
+            let sign = if (next_u64() & 1) == 0 { 1.0 } else { -1.0 };
+            let mag = 1.0 + (next_u64() as f64 / u64::MAX as f64) * 0.8;
+            acc += sign * mag * (raw[idx] - 0.5);
+        }
+        let firing = (acc - thresh).max(0.0);
+        out.push(0.65 * firing.tanh());
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionValueField {
     pub feature_dim: usize,
@@ -275,5 +330,37 @@ mod tests {
         // Lateral inhibition should also suppress the unchosen rival below zero
         assert!(maker_mind.score_arm("wander", &s) < 0.0);
         assert!(wanderer_mind.score_arm("make", &s) < 0.0);
+    }
+
+    #[test]
+    fn conjunctive_expansion_learns_nonlinear_signal_combinations() {
+        let hidden = 16;
+        let dim = 3 + hidden;
+        let mut field = ActionValueField::new(dim, 0.18);
+        field.ensure_arm("act", None);
+        field.ensure_arm("rest", None);
+
+        let samples = [
+            ([1.0, 0.9, 0.9], "act"),
+            ([1.0, 0.1, 0.1], "act"),
+            ([1.0, 0.9, 0.1], "rest"),
+            ([1.0, 0.1, 0.9], "rest"),
+        ];
+        for _ in 0..35 {
+            for (raw, target) in &samples {
+                let feat = expand_conjunctive_features(raw, hidden, 0x51B_C0DE);
+                let other = if *target == "act" { "rest" } else { "act" };
+                field.observe_outcome(target, &feat, 0.90, false);
+                field.observe_outcome(other, &feat, -0.75, false);
+            }
+        }
+        for (raw, target) in &samples {
+            let feat = expand_conjunctive_features(raw, hidden, 0x51B_C0DE);
+            let ranked = field.score_all(&feat, &BTreeMap::new());
+            assert_eq!(
+                ranked[0].0, *target,
+                "conjunctive expansion must solve nonlinear pattern for {raw:?}"
+            );
+        }
     }
 }

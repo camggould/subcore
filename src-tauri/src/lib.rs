@@ -2682,23 +2682,11 @@ impl AppState {
             }
         }
 
-        // Autonomous Creative Studio launch driven by Mote's learned value surface Q(build_studio | s),
-        // bounded by real metabolic viability (energy >= 36%, studio domain not wrung out, and not in
-        // deep nocturnal melatonin quiet so Mote actually rests overnight instead of grinding slop!).
-        let studio_dom_fatigue = self
-            .insula
-            .lock()
-            .await
-            .state
-            .domain_fatigue
-            .get("studio")
-            .copied()
-            .unwrap_or(0.0);
+        // Autonomous Creative Studio launch driven purely by Mote's learned conjunctive value
+        // surface Q(build_studio | s) and continuous inverse-reserve metabolic effort physics
+        // (zero hardcoded energy/melatonin/fatigue walls!).
         if learned_action == "build_studio"
             && learned_q >= 0.45
-            && insula_snap.energy >= 0.36
-            && insula_snap.endocrine.quiet < 0.52
-            && studio_dom_fatigue < 0.65
             && !studio_active_now
             && !self.settings.mock_hardware
         {
@@ -4541,8 +4529,9 @@ impl AppState {
         };
 
         // Closed-loop affective & learned value update!
-        let reward = {
+        let (reward, bsky_features, bsky_insula_snap) = {
             let mut ins = self.insula.lock().await;
+            let feats = ins.policy_features();
             let r = ins.on_feed_browse_outcome(feed_posts.len(), eff_engagement, novelty_ratio, now_utc);
             if let Some(ref sp) = spark_topic {
                 ins.state.curiosity_debt = (ins.state.curiosity_debt + 0.14).clamp(0.0, 1.0);
@@ -4551,8 +4540,40 @@ impl AppState {
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-            r
+            (r, feats, ins.snapshot(now_utc))
         };
+
+        // Bind significant Bluesky scroll sessions into associative memory for delayed Hebbian reconsolidation
+        if !actions.is_empty() || spark_topic.is_some() {
+            let summary = format!(
+                "Bluesky scroll{}: {}",
+                topic.map(|t| format!(" ({t})")).unwrap_or_default(),
+                if actions.is_empty() {
+                    spark_topic.clone().unwrap_or_else(|| "browsed feed".to_string())
+                } else {
+                    actions.join(", ")
+                }
+            );
+            let ctx = SensoryContextInput {
+                text: summary.clone(),
+                speaker_key: None,
+                speaker_label: None,
+                music_cue: None,
+                location_vibe: Some("bluesky".to_string()),
+                insula: Some(bsky_insula_snap),
+                valence: reward,
+                arousal: (0.35 + eff_engagement * 0.45).clamp(0.2, 0.9),
+            };
+            let _ = AssociativeMemory::record_action_engram(
+                &self.db,
+                &ctx,
+                &summary,
+                Some("browse_feed".to_string()),
+                Some(bsky_features),
+                Local::now(),
+                now_utc,
+            );
+        }
 
         self.emit_activation(
             "bluesky",
@@ -4754,8 +4775,9 @@ impl AppState {
                                     (emo_w * 0.55 + emo_v * 0.35 + exp.shareability * 0.15)
                                         .clamp(-0.4, 0.92)
                                 };
-                                {
+                                let cur_features = {
                                     let mut ins = self.insula.lock().await;
+                                    let feats = ins.policy_features();
                                     if best_action == "revisit_comfort" {
                                         ins.on_comfort_ritual(0.82, Utc::now());
                                     }
@@ -4768,7 +4790,33 @@ impl AppState {
                                     if let Ok(json) = serde_json::to_string(&ins.state) {
                                         let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
                                     }
-                                }
+                                    feats
+                                };
+                                let cur_summary = format!(
+                                    "Explored {} ({}): {}",
+                                    exp.title,
+                                    exp.source,
+                                    exp.reflection.chars().take(120).collect::<String>()
+                                );
+                                let cur_ctx = SensoryContextInput {
+                                    text: cur_summary.clone(),
+                                    speaker_key: None,
+                                    speaker_label: None,
+                                    music_cue: None,
+                                    location_vibe: Some("curiosity".to_string()),
+                                    insula: Some(ins_snap),
+                                    valence: emo_v,
+                                    arousal: emo_w,
+                                };
+                                let _ = AssociativeMemory::record_action_engram(
+                                    &self.db,
+                                    &cur_ctx,
+                                    &cur_summary,
+                                    Some(best_action.clone()),
+                                    Some(cur_features),
+                                    Local::now(),
+                                    Utc::now(),
+                                );
                                 self.emit_activation(
                                     "curiosity",
                                     emo_w.max(0.60),
@@ -4797,12 +4845,7 @@ impl AppState {
                     }
                     "build_studio" => {
                         let studio_busy = self.studio_status.lock().await.active;
-                        let (can_build, studio_fat) = {
-                            let ins = self.insula.lock().await;
-                            let fat = ins.state.domain_fatigue.get("studio").copied().unwrap_or(0.0);
-                            (ins.state.energy >= 0.36 && ins.state.endocrine.quiet() < 0.52 && fat < 0.65, fat)
-                        };
-                        if !studio_busy && can_build {
+                        if !studio_busy {
                             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
                             let (title, goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
                                 (
@@ -4855,7 +4898,7 @@ impl AppState {
                             handoff_to_studio = true;
                         } else {
                             let mut ins = self.insula.lock().await;
-                            ins.apply_closed_loop_feedback("build_studio", if studio_fat >= 0.65 { -0.35 } else { -0.20 });
+                            ins.apply_closed_loop_feedback("build_studio", -0.20);
                         }
                     }
                     "reach_out" => {
@@ -5523,6 +5566,7 @@ impl AppState {
                 return;
             };
 
+            let launch_policy_features = insula_arc.lock().await.policy_features();
             let max_steps = settings.creative_max_steps;
             let effort = settings.creative_effort.clone();
             let timeout_sec = settings.creative_timeout_sec;
@@ -5612,7 +5656,8 @@ impl AppState {
                     None,
                 );
                 let studio_self_block = studio_self_model.to_studio_prompt_block();
-                let atelier_block = crate::core::atelier::Atelier::build_studio_context(&db, &settings);
+                let atelier_block =
+                    crate::core::atelier::Atelier::build_studio_context(&db, &settings, Some(&goal));
 
                 let recent_trace = history_log
                     .iter()
@@ -6048,7 +6093,7 @@ impl AppState {
                 (0.20, false)
             };
 
-            {
+            let (studio_outcome_reward, studio_insula_snap) = {
                 let mut ins = insula_arc.lock().await;
                 let productive_finish = wrote_any_files && !fatigue_aborted && !halted_by_user;
                 ins.on_studio_finished_with_novelty(
@@ -6074,9 +6119,48 @@ impl AppState {
                 };
                 ins.observe_action_outcome("build_studio", outcome_reward, false);
                 ins.apply_closed_loop_feedback("build_studio", outcome_reward);
+                let snap = ins.snapshot(Utc::now());
                 if let Ok(json) = serde_json::to_string(&ins.state) {
                     let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
                 }
+                (outcome_reward, snap)
+            };
+
+            // Bind this Studio session as an action-linked sensory engram so later praise or
+            // critique from Cameron naturally performs delayed Hebbian reconsolidation back onto
+            // Mote's learned `build_studio` conjunctive weights!
+            {
+                let dir_note = last_touched_dir
+                    .as_deref()
+                    .map(|d| format!(" in {d}"))
+                    .unwrap_or_default();
+                let desc = final_summary
+                    .as_deref()
+                    .or(final_message.as_deref())
+                    .unwrap_or(&next_note);
+                let engram_summary = format!(
+                    "Studio build \"{finished_title}\"{dir_note}: {}",
+                    desc.chars().take(150).collect::<String>()
+                );
+                let engram_ctx = SensoryContextInput {
+                    text: format!("{finished_title} {dir_note} {desc}"),
+                    speaker_key: None,
+                    speaker_label: None,
+                    music_cue: None,
+                    location_vibe: Some("studio".to_string()),
+                    insula: Some(studio_insula_snap),
+                    valence: studio_outcome_reward,
+                    arousal: if fatigue_aborted { 0.30 } else { 0.65 },
+                };
+                let _ = AssociativeMemory::record_action_engram(
+                    &db,
+                    &engram_ctx,
+                    &engram_summary,
+                    Some("build_studio".to_string()),
+                    Some(launch_policy_features),
+                    Local::now(),
+                    Utc::now(),
+                );
             }
 
             let studio_card_kind = if halted_by_user { "studio_halt" } else { "studio_complete" };
@@ -6813,6 +6897,38 @@ impl AppState {
         };
         let assoc_hits =
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
+        // General Hebbian Reconsolidation: whenever an emotionally charged turn recalls a memory
+        // that was produced by a past autonomous action, propagate the reconsolidated valence back
+        // into `ActionValueField` at the original conjunctive state vector!
+        {
+            let locked = self.plasticity_gate.is_locked();
+            let recon_events: Vec<(String, f64, String)> = {
+                let mut ins = self.insula.lock().await;
+                let mut evs = Vec::new();
+                for hit in &assoc_hits {
+                    if let Some((act, st, new_val)) = hit.reconsolidated_action.as_ref() {
+                        ins.observe_outcome_at_features(act, st, *new_val, locked);
+                        evs.push((act.clone(), *new_val, hit.summary.clone()));
+                    }
+                }
+                if !evs.is_empty() {
+                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                        let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                    }
+                }
+                evs
+            };
+            for (act, new_val, summary) in recon_events {
+                self.emit_activation(
+                    "associative",
+                    (0.68 + new_val.abs() * 0.28).clamp(0.68, 0.98),
+                    new_val,
+                    format!("Hebbian reconsolidation ({act} {new_val:+.2})"),
+                    summary,
+                )
+                .await;
+            }
+        }
         if let Some(top_hit) = assoc_hits.first() {
             self.emit_activation(
                 "associative",

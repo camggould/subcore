@@ -4,7 +4,7 @@ use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::core::substrate::dynamics::{EndocrineField, EndocrineGains, PlasticCapacity};
-use crate::core::substrate::policy::ActionValueField;
+use crate::core::substrate::policy::{expand_conjunctive_features, ActionValueField};
 use crate::schemas::{EndocrineSnapshot, InsulaSnapshot};
 
 // Base metabolic costs (0.0..1.0 reserve), dynamically divided by each domain's Muscle Strength!
@@ -15,10 +15,13 @@ pub const BASE_COST_DMN_WANDER: f64 = 0.010;
 pub const BASE_COST_CHAT_TURN: f64 = 0.010;
 pub const BASE_COST_PROACTIVE_PING: f64 = 0.018;
 pub const BASE_COST_CURIOSITY_DIVE: f64 = 0.055;
-pub const BASE_COST_STUDIO_LAUNCH: f64 = 0.045;
+pub const BASE_COST_STUDIO_LAUNCH: f64 = 0.065;
 pub const BASE_COST_STUDIO_STEP: f64 = 0.011;
 
-pub const POLICY_FEATURE_DIM: usize = 8;
+pub const POLICY_RAW_DIM: usize = 12;
+pub const POLICY_CONJUNCTIVE_DIM: usize = 16;
+pub const POLICY_FEATURE_DIM: usize = POLICY_RAW_DIM + POLICY_CONJUNCTIVE_DIM;
+const POLICY_EXPANSION_SEED: u64 = 0x50BC_0AE1_C0A7_E211;
 
 /// The 7 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
 pub const POLICY_ACTIONS: &[&str] = &[
@@ -47,21 +50,27 @@ fn default_muscles() -> BTreeMap<String, f64> {
     m
 }
 
-/// Evolutionary priors for the 7x8 linear action-value matrix `Q(a | s)`.
-/// State feature vector `s`:
-/// `[1.0, energy, boredom, creative_itch, curiosity_debt, social_sat, comfort_warmth, fatigue]`
-/// Starts from lightweight biological priors (fatigue -> rest/comfort; high energy+itch -> build),
-/// then continuously mutates via online TD/bandit updates from real lived outcomes!
-fn default_policy_weights() -> HashMap<String, [f64; POLICY_FEATURE_DIM]> {
+/// Evolutionary priors for the expanded action-value matrix `Q(a | phi(s))`.
+/// First 12 dims = raw signals `[1.0, energy, boredom, creative_itch, curiosity_debt, social_sat,
+/// comfort_warmth, fatigue, drive, strain, bonding, quiet]`.
+/// Next 16 dims = brain-invented sparse nonlinear conjunction detectors (initialized to 0.0 so
+/// lived experience and Hebbian reconsolidation shape custom signal combinations organically!).
+fn pad_prior(base8: [f64; 8]) -> Vec<f64> {
+    let mut v = vec![0.0; POLICY_FEATURE_DIM];
+    v[..8].copy_from_slice(&base8);
+    v
+}
+
+fn default_policy_weights() -> HashMap<String, Vec<f64>> {
     let mut w = HashMap::new();
     //                            bias   energ  bored  itch   debt   socSat comfrt fatig
-    w.insert("rest".into(),            [0.24, -0.35, -0.35, -0.25, -0.20,  0.22,  0.10,  0.95]);
-    w.insert("monologue".into(),       [0.18,  0.05,  0.25,  0.12,  0.15,  0.20,  0.15,  0.15]);
-    w.insert("revisit_comfort".into(), [0.16, -0.05,  0.10, -0.05,  0.15,  0.12, -0.38,  0.52]);
-    w.insert("browse_feed".into(),     [0.08,  0.14,  0.46, -0.05,  0.34, -0.18,  0.12, -0.10]);
-    w.insert("explore_novelty".into(), [0.05,  0.34,  0.38,  0.10,  0.72,  0.05,  0.18, -0.58]);
-    w.insert("build_studio".into(),    [-0.14, 0.56,  0.28,  0.84, -0.10,  0.15,  0.10, -0.92]);
-    w.insert("reach_out".into(),       [0.06,  0.25,  0.30,  0.12,  0.10, -0.78,  0.22, -0.35]);
+    w.insert("rest".into(),            pad_prior([0.24, -0.35, -0.35, -0.25, -0.20,  0.22,  0.10,  0.95]));
+    w.insert("monologue".into(),       pad_prior([0.18,  0.05,  0.25,  0.12,  0.15,  0.20,  0.15,  0.15]));
+    w.insert("revisit_comfort".into(), pad_prior([0.16, -0.05,  0.10, -0.05,  0.15,  0.12, -0.38,  0.52]));
+    w.insert("browse_feed".into(),     pad_prior([0.08,  0.14,  0.46, -0.05,  0.34, -0.18,  0.12, -0.10]));
+    w.insert("explore_novelty".into(), pad_prior([0.05,  0.34,  0.38,  0.10,  0.72,  0.05,  0.18, -0.58]));
+    w.insert("build_studio".into(),    pad_prior([-0.14, 0.56,  0.28,  0.84, -0.10,  0.15,  0.10, -0.92]));
+    w.insert("reach_out".into(),       pad_prior([0.06,  0.25,  0.30,  0.12,  0.10, -0.78,  0.22, -0.35]));
     w
 }
 
@@ -95,15 +104,15 @@ pub struct InsulaState {
     pub muscle_strengths: BTreeMap<String, f64>,
     #[serde(default)]
     pub muscle_last_used: HashMap<String, DateTime<Utc>>,
-    /// Online learned linear action-value weights `Q(a | s)` replacing hand-picked thresholds.
+    /// Online learned action-value weights `Q(a | phi(s))` over raw + invented conjunctive signals.
     #[serde(default = "default_policy_weights")]
-    pub policy_weights: HashMap<String, [f64; POLICY_FEATURE_DIM]>,
+    pub policy_weights: HashMap<String, Vec<f64>>,
     #[serde(default)]
     pub policy_updates: u64,
     #[serde(default)]
     pub last_policy_action: Option<String>,
     #[serde(default)]
-    pub last_policy_features: Option<[f64; POLICY_FEATURE_DIM]>,
+    pub last_policy_features: Option<Vec<f64>>,
     /// Per-domain local cognitive fatigue (0.0 = fresh, 1.0 = locally wrung out).
     /// Switching from a fatigued domain to a fresh complementary domain actively rejuvenates!
     #[serde(default)]
@@ -185,7 +194,18 @@ impl Insula {
             state.muscle_strengths.entry(k).or_insert(v);
         }
         for (k, v) in default_policy_weights() {
-            state.policy_weights.entry(k).or_insert(v);
+            let entry = state.policy_weights.entry(k).or_insert_with(|| v.clone());
+            // Seamlessly upgrade persisted 8-D weights to expanded 28-D conjunctive basis
+            if entry.len() < POLICY_FEATURE_DIM {
+                entry.resize(POLICY_FEATURE_DIM, 0.0);
+            } else if entry.len() > POLICY_FEATURE_DIM {
+                entry.truncate(POLICY_FEATURE_DIM);
+            }
+        }
+        if let Some(ref mut f) = state.last_policy_features {
+            if f.len() != POLICY_FEATURE_DIM {
+                f.resize(POLICY_FEATURE_DIM, 0.0);
+            }
         }
         Self { state }
     }
@@ -329,10 +349,11 @@ impl Insula {
         }
     }
 
-    /// Continuous 8-D feature vector used by the online learned value surface `Q(a | s)`.
-    pub fn policy_features(&self) -> [f64; POLICY_FEATURE_DIM] {
+    /// Continuous 28-D feature vector `phi(s)` = 12 raw homeostatic+endocrine signals + 16 brain-invented
+    /// sparse nonlinear conjunction detectors, enabling emergent multi-signal pattern learning!
+    pub fn policy_features(&self) -> Vec<f64> {
         let fatigue = (1.0 - self.state.energy).powf(1.35).clamp(0.0, 1.0);
-        [
+        let raw = [
             1.0,
             self.state.energy,
             self.state.boredom,
@@ -341,7 +362,24 @@ impl Insula {
             self.state.social_saturation,
             self.state.comfort_warmth,
             fatigue,
-        ]
+            self.state.endocrine.drive(),
+            self.state.endocrine.strain(),
+            self.state.endocrine.bonding(),
+            self.state.endocrine.quiet(),
+        ];
+        expand_conjunctive_features(&raw, POLICY_CONJUNCTIVE_DIM, POLICY_EXPANSION_SEED)
+    }
+
+    fn action_metabolic_profile(action: &str) -> (&'static str, f64) {
+        match action {
+            "build_studio" => ("studio", BASE_COST_STUDIO_LAUNCH),
+            "explore_novelty" => ("curiosity", BASE_COST_CURIOSITY_DIVE),
+            "browse_feed" => ("public_social", 0.010),
+            "reach_out" => ("social", BASE_COST_PROACTIVE_PING),
+            "revisit_comfort" => ("comfort", 0.004),
+            "monologue" => ("reflection", BASE_COST_MONOLOGUE),
+            _ => ("rest", 0.0),
+        }
     }
 
     pub fn endocrine_gains(&self) -> EndocrineGains {
@@ -436,80 +474,43 @@ impl Insula {
         field
     }
 
-    /// Score every autonomous action via the unified `substrate::policy::ActionValueField` `Q(a | s)`
-    /// plus practiced-capacity flow, soft decaying cortical pulls, global endocrine gain bias,
-    /// minus acute satiation, local domain fatigue, and physical metabolic viability constraints.
+    /// Score every autonomous action via `Q(a | phi(s))` + practiced-capacity flow + soft cortical
+    /// pulls + global endocrine bias - acute satiation - ONE universal continuous metabolic effort law:
+    /// `effort_drag(a) = (effective_cost(a) / max(energy, 0.035)) * (1 + 1.6 * local_fatigue) + 0.55 * local_fatigue`.
+    /// Zero hardcoded per-action energy walls or arbitrary cooldown rules!
     pub fn score_actions(&self) -> Vec<(String, f64)> {
         let x = self.policy_features();
         let field = self.as_action_value_field();
         let gains = self.endocrine_gains();
-        let e = self.state.energy;
-        let dom_fat = |d: &str| self.state.domain_fatigue.get(d).copied().unwrap_or(0.0);
-        let energy_penalty = |min_reserve: f64| -> f64 {
-            if e < min_reserve {
-                -2.6 * ((min_reserve - e) / min_reserve).clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        };
+        let e = self.state.energy.max(0.035);
 
         let mut adjustments = BTreeMap::new();
-        adjustments.insert(
-            "build_studio".to_string(),
-            (self.muscle_strength("studio") - 1.0) * 0.14
-                + gains.outward_action_bias
-                - dom_fat("studio") * 0.90
-                + energy_penalty(0.36),
-        );
-        adjustments.insert(
-            "explore_novelty".to_string(),
-            (self.muscle_strength("curiosity") - 1.0) * 0.12
-                + gains.outward_action_bias * 0.85
-                - dom_fat("curiosity") * 0.75
-                + energy_penalty(0.22),
-        );
-        adjustments.insert(
-            "browse_feed".to_string(),
-            (self.muscle_strength("public_social") - 1.0) * 0.12
-                + gains.outward_action_bias * 0.65
-                - dom_fat("public_social") * 0.70
-                + energy_penalty(0.14),
-        );
-        adjustments.insert(
-            "reach_out".to_string(),
-            (self.muscle_strength("social") - 1.0) * 0.10
-                - gains.interruption_guard * 0.60
-                - dom_fat("social") * 0.60
-                + energy_penalty(0.15),
-        );
-        adjustments.insert(
-            "revisit_comfort".to_string(),
-            (self.muscle_strength("comfort") - 1.0) * 0.14
-                - gains.outward_action_bias * 0.55
-                - dom_fat("comfort") * 0.50,
-        );
-        adjustments.insert(
-            "monologue".to_string(),
-            (self.muscle_strength("reflection") - 1.0) * 0.08
-                + (gains.inward_dmn_gain - 1.0) * 0.25
-                - dom_fat("reflection") * 0.55,
-        );
-        let low_energy_rest_pull = if e < 0.30 {
-            1.40 * ((0.30 - e) / 0.30).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        adjustments.insert(
-            "rest".to_string(),
-            -gains.outward_action_bias * 0.80
-                + (self.state.endocrine.quiet() - 0.35).max(0.0) * 0.28
-                + low_energy_rest_pull,
-        );
         for &act in POLICY_ACTIONS {
+            let (dom, base_cost) = Self::action_metabolic_profile(act);
+            let local_fat = self.state.domain_fatigue.get(dom).copied().unwrap_or(0.0);
+            let eff_cost = if base_cost > 0.0 {
+                self.effective_cost(dom, base_cost)
+            } else {
+                0.0
+            };
+            // Universal continuous inverse-reserve metabolic effort law (identical for every action!)
+            let effort_drag = if base_cost > 0.0 {
+                (eff_cost / e) * (1.0 + 1.6 * local_fat) + local_fat * 0.55
+            } else {
+                0.0
+            };
+            let flow_bonus = match act {
+                "build_studio" => (self.muscle_strength("studio") - 1.0) * 0.14 + gains.outward_action_bias,
+                "explore_novelty" => (self.muscle_strength("curiosity") - 1.0) * 0.12 + gains.outward_action_bias * 0.85,
+                "browse_feed" => (self.muscle_strength("public_social") - 1.0) * 0.12 + gains.outward_action_bias * 0.65,
+                "reach_out" => (self.muscle_strength("social") - 1.0) * 0.10 - gains.interruption_guard * 0.60,
+                "revisit_comfort" => (self.muscle_strength("comfort") - 1.0) * 0.14 - gains.outward_action_bias * 0.55,
+                "monologue" => (self.muscle_strength("reflection") - 1.0) * 0.08 + (gains.inward_dmn_gain - 1.0) * 0.25,
+                _ => -gains.outward_action_bias * 0.80 + (self.state.endocrine.quiet() - 0.35).max(0.0) * 0.28,
+            };
             let pull = self.state.cortical_pull.get(act).copied().unwrap_or(0.0);
             let sat = self.state.acute_satiation.get(act).copied().unwrap_or(0.0);
-            let entry = adjustments.entry(act.to_string()).or_insert(0.0);
-            *entry += pull - sat * 0.72;
+            adjustments.insert(act.to_string(), flow_bonus + pull - sat * 0.72 - effort_drag);
         }
         field
             .score_all(&x, &adjustments)
@@ -666,35 +667,43 @@ impl Insula {
 
     /// Online Bitter-Lesson value update via `substrate::policy::ActionValueField` (`reward` in `-1..+1`).
     pub fn observe_action_outcome(&mut self, action: &str, reward: f64, plasticity_locked: bool) {
-        if plasticity_locked {
-            return;
-        }
         let x = self
             .state
             .last_policy_features
+            .clone()
             .unwrap_or_else(|| self.policy_features());
+        self.observe_outcome_at_features(action, &x, reward, plasticity_locked);
+    }
+
+    /// Update `ActionValueField` at an arbitrary historical state vector `features` — used both
+    /// for immediate outcomes AND for general delayed **Hebbian reconsolidation** when a past
+    /// action's engram is recalled during an emotionally charged moment hours later!
+    pub fn observe_outcome_at_features(
+        &mut self,
+        action: &str,
+        features: &[f64],
+        reward: f64,
+        plasticity_locked: bool,
+    ) {
+        if plasticity_locked {
+            return;
+        }
+        let mut x = features.to_vec();
+        x.resize(POLICY_FEATURE_DIM, 0.0);
         let mut field = self.as_action_value_field();
         field.observe_outcome(action, &x, reward, plasticity_locked);
         // Sync ALL arms (including lateral-inhibition nudges on rival arms!) back to state
         for (arm_name, updated) in field.weights {
-            let mut arr = [0.0; POLICY_FEATURE_DIM];
-            for (dst, src) in arr.iter_mut().zip(updated.iter()) {
+            let mut clamped = vec![0.0; POLICY_FEATURE_DIM];
+            for (dst, src) in clamped.iter_mut().zip(updated.iter()) {
                 *dst = src.clamp(-1.5, 1.5);
             }
-            self.state.policy_weights.insert(arm_name, arr);
+            self.state.policy_weights.insert(arm_name, clamped);
         }
         // Also update learned domain rejuvenation via Rescorla-Wagner:
         // domains whose lived outcomes feel genuinely good learn to recharge Mote!
-        let domain_for_action = match action {
-            "build_studio" => Some("studio"),
-            "explore_novelty" => Some("curiosity"),
-            "browse_feed" => Some("public_social"),
-            "revisit_comfort" => Some("comfort"),
-            "reach_out" => Some("social"),
-            "monologue" => Some("reflection"),
-            _ => None,
-        };
-        if let Some(dom) = domain_for_action {
+        let (dom, _) = Self::action_metabolic_profile(action);
+        if dom != "rest" {
             let cur_r = self
                 .state
                 .domain_rejuvenation
@@ -1465,7 +1474,7 @@ mod tests {
         ins.state.domain_fatigue.insert("studio".to_string(), 0.99);
         ins.state
             .policy_weights
-            .insert("build_studio".to_string(), [0.55, 0.75, 0.28, 0.74, -0.05, 0.35, 0.73, -0.51]);
+            .insert("build_studio".to_string(), pad_prior([0.55, 0.75, 0.28, 0.74, -0.05, 0.35, 0.73, -0.51]));
         ins.state.endocrine.secrete_drive(0.65);
 
         let (chosen, _) = ins.choose_autonomous_action();

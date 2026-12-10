@@ -748,6 +748,10 @@ pub struct SensoryEngram {
     pub last_recalled_day: Option<String>,
     pub graduated: bool,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub source_action: Option<String>,
+    #[serde(default)]
+    pub source_state: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -758,6 +762,8 @@ pub struct AssociativeRecallHit {
     pub age_label: String,
     pub valence: f64,
     pub graduated: bool,
+    #[serde(default)]
+    pub reconsolidated_action: Option<(String, Vec<f64>, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
