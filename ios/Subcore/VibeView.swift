@@ -647,6 +647,7 @@ struct InnerLifeDetailView: View {
     @State private var pagedActions: [ActuatorActionLog] = []
     @State private var actionsHasMore = false
     @State private var actionsLoaded = false
+    @State private var inspectedCell: FabricCellView?
 
     private var insula: InsulaSnapshot? { hub.snapshot?.insula }
     private var dmn: DmnSnapshot? { hub.snapshot?.dmn }
@@ -658,6 +659,7 @@ struct InnerLifeDetailView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 16) {
+                mindFieldCard
                 drivesCard
                 dmnAndMemoryCard
                 monologueCard
@@ -670,12 +672,22 @@ struct InnerLifeDetailView: View {
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Inner Life")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $inspectedCell) { cell in
+            FabricCellInspectorSheet(cell: cell) { id in
+                inspectedCell = nil
+                Task { await hub.forgetFabricCell(id) }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .task {
+            await hub.fetchFabric()
             if !thoughtsLoaded { await loadThoughts(reset: true) }
             if !actionsLoaded { await loadActions(reset: true) }
         }
         .refreshable {
             await hub.refreshSnapshot()
+            await hub.fetchFabric()
             await loadThoughts(reset: true)
             await loadActions(reset: true)
         }
@@ -729,6 +741,191 @@ struct InnerLifeDetailView: View {
         case "warm": return Color(hex: 0xFBBF24)
         case "hushed": return Color(hex: 0x6366F1)
         default: return Color(hex: 0x34D399)
+        }
+    }
+
+    private var mindFieldCard: some View {
+        let fab = hub.fabric
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mind Field")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.textPrimary)
+                    Text(fab?.feltLine ?? "Quiet synaptic baseline")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SubcoreTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if let fab {
+                    Text("\(fab.cellCount) cells")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(SubcoreTheme.textMuted)
+                }
+            }
+
+            if let fab, !fab.cells.isEmpty {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    GeometryReader { geo in
+                        let w = max(geo.size.width, 120)
+                        let h = max(geo.size.height, 140)
+                        ZStack {
+                            Canvas { ctx, size in
+                                let endo = fab.endocrine
+                                let bonding = endo?.bonding ?? 0.45
+                                let drive = endo?.drive ?? 0.35
+                                let strain = endo?.strain ?? 0.05
+                                let quiet = endo?.quiet ?? 0.15
+
+                                let g1 = Gradient(colors: [Color(hex: 0xF59E0B).opacity(0.08 + bonding * 0.16), .clear])
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: size.width * 0.05, y: size.height * 0.08, width: size.width * 0.65, height: size.height * 0.78)),
+                                    with: .radialGradient(g1, center: CGPoint(x: size.width * 0.32, y: size.height * 0.45), startRadius: 4, endRadius: size.width * 0.42)
+                                )
+                                let g2 = Gradient(colors: [Color(hex: 0x38BDF8).opacity(0.06 + drive * 0.16), .clear])
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: size.width * 0.30, y: size.height * 0.12, width: size.width * 0.65, height: size.height * 0.78)),
+                                    with: .radialGradient(g2, center: CGPoint(x: size.width * 0.68, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.42)
+                                )
+                                if strain > 0.20 {
+                                    let g3 = Gradient(colors: [Color(hex: 0xFB7185).opacity(strain * 0.22), .clear])
+                                    ctx.fill(
+                                        Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
+                                        with: .radialGradient(g3, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
+                                    )
+                                } else if quiet > 0.25 {
+                                    let g4 = Gradient(colors: [Color(hex: 0x6366F1).opacity(quiet * 0.20), .clear])
+                                    ctx.fill(
+                                        Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
+                                        with: .radialGradient(g4, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
+                                    )
+                                }
+
+                                var posMap: [Int: CGPoint] = [:]
+                                let padX = size.width * 0.08
+                                let padY: CGFloat = 16
+                                let uw = max(60, size.width - padX * 2)
+                                let uh = max(60, size.height - padY * 2)
+                                for c in fab.cells {
+                                    let dx = sin(t * 0.6 + Double(c.id) * 1.7) * (2.0 + c.activation * 3.0)
+                                    let dy = cos(t * 0.5 + Double(c.id) * 2.1) * (1.8 + c.activation * 2.5)
+                                    posMap[c.id] = CGPoint(x: padX + c.x * uw + dx, y: padY + c.y * uh + dy)
+                                }
+
+                                for e in fab.edges {
+                                    guard let pa = posMap[e.source], let pb = posMap[e.target] else { continue }
+                                    var path = Path()
+                                    path.move(to: pa)
+                                    path.addLine(to: pb)
+                                    ctx.stroke(path, with: .color(Color(hex: 0x94A3D6).opacity(0.08 + e.weight * 0.26)), lineWidth: 0.7 + e.weight * 1.0)
+                                }
+
+                                for c in fab.cells {
+                                    guard let pt = posMap[c.id] else { continue }
+                                    let color = Self.fabricCellColor(c)
+                                    let dim = max(0.32, 1.0 - c.adaptation * 0.6)
+                                    let r = 2.4 + c.vitality * 2.0 + c.myelination * 2.0 + c.activation * 2.2
+                                    if c.activation > 0.15 || c.myelination > 0.45 {
+                                        let ar = r * 3.0
+                                        let ag = Gradient(colors: [color.opacity((0.12 + c.activation * 0.32) * dim), .clear])
+                                        ctx.fill(
+                                            Path(ellipseIn: CGRect(x: pt.x - ar, y: pt.y - ar, width: ar * 2, height: ar * 2)),
+                                            with: .radialGradient(ag, center: pt, startRadius: 1, endRadius: ar)
+                                        )
+                                    }
+                                    if c.motor?.armed == true {
+                                        ctx.stroke(
+                                            Path(ellipseIn: CGRect(x: pt.x - r - 3, y: pt.y - r - 3, width: (r + 3) * 2, height: (r + 3) * 2)),
+                                            with: .color(color.opacity(0.7)),
+                                            lineWidth: 1.0
+                                        )
+                                    }
+                                    ctx.fill(
+                                        Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
+                                        with: .color(color.opacity(min(1.0, (0.45 + c.vitality * 0.45 + c.activation * 0.4) * dim)))
+                                    )
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .gesture(
+                                SpatialTapGesture().onEnded { value in
+                                    let padX = w * 0.08
+                                    let padY: CGFloat = 16
+                                    let uw = max(60, w - padX * 2)
+                                    let uh = max(60, h - padY * 2)
+                                    var best: FabricCellView?
+                                    var bestD2: CGFloat = 28 * 28
+                                    for c in fab.cells {
+                                        let px = padX + c.x * uw
+                                        let py = padY + c.y * uh
+                                        let d2 = pow(px - value.location.x, 2) + pow(py - value.location.y, 2)
+                                        if d2 < bestD2 {
+                                            bestD2 = d2
+                                            best = c
+                                        }
+                                    }
+                                    if let best { inspectedCell = best }
+                                }
+                            )
+                        }
+                    }
+                    .frame(height: 190)
+                }
+
+                if !fab.armedIntentions.isEmpty || !fab.remBridges.isEmpty {
+                    Divider().overlay(Color.white.opacity(0.08))
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(fab.armedIntentions.prefix(3)) { intent in
+                            Button {
+                                inspectedCell = intent
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "sparkle")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color(hex: 0xFBBF24))
+                                    Text(intent.label)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(SubcoreTheme.textPrimary)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if let rem = fab.remBridges.first {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "moon.stars")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(hex: 0xC084FC))
+                                    .padding(.top, 2)
+                                Text(rem.insight)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(SubcoreTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
+    }
+
+    private static func fabricCellColor(_ c: FabricCellView) -> Color {
+        switch c.kind {
+        case "person": return Color(hex: 0x38BDF8)
+        case "bridge": return Color(hex: 0xC084FC)
+        case "skill": return Color(hex: 0x34D399)
+        case "intention": return Color(hex: 0xFBBF24)
+        default:
+            if c.valence >= 0.22 { return Color(hex: 0xF59E0B) }
+            if c.valence <= -0.22 { return Color(hex: 0xFB7185) }
+            return Color(hex: 0x818CF8)
         }
     }
 
@@ -1319,6 +1516,103 @@ private struct EndocrineWaveCanvas: View {
                     ctx.stroke(path, with: .color(rb.color.opacity(0.88)), lineWidth: rb.lw)
                 }
             }
+        }
+    }
+}
+
+private struct FabricCellInspectorSheet: View {
+    let cell: FabricCellView
+    let onForget: (Int) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(cell.kind.capitalized) pattern, \(cell.ageLabel)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                    Text(cell.label)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    metricBar("Vitality", cell.vitality, Color(hex: 0x38BDF8))
+                    metricBar("Myelination", cell.myelination, Color(hex: 0x34D399))
+                    metricBar("Charge", (cell.valence + 1.0) * 0.5, cell.valence >= 0 ? Color(hex: 0xF59E0B) : Color(hex: 0xFB7185))
+                    metricBar("Satiation", cell.adaptation, Color(hex: 0xA78BFA))
+                }
+
+                if let motor = cell.motor, !motor.payload.isEmpty {
+                    Text("\(motor.kind.capitalized): \(motor.payload)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: 0x34D399))
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Color(hex: 0x34D399).opacity(0.6)).frame(width: 2)
+                        }
+                }
+
+                if !cell.neighbors.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Connected memories")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(SubcoreTheme.textMuted)
+                        ForEach(cell.neighbors) { nb in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(nb.label)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(SubcoreTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Text("\(Int(nb.weight * 100))%")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(SubcoreTheme.textMuted)
+                            }
+                            Divider().overlay(Color.white.opacity(0.06))
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("Fired \(cell.fireCount) times across \(cell.distinctDays) days")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SubcoreTheme.textMuted)
+                    Spacer()
+                    Button(role: .destructive) {
+                        onForget(cell.id)
+                    } label: {
+                        Text("Let go")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .padding(20)
+        }
+        .background(SubcoreTheme.canvas.ignoresSafeArea())
+    }
+
+    private func metricBar(_ title: String, _ value: Double, _ color: Color) -> some View {
+        let clamped = max(0, min(1, value))
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SubcoreTheme.textMuted)
+                Spacer()
+                Text("\(Int(clamped * 100))%")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(SubcoreTheme.textPrimary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill(color).frame(width: max(6, geo.size.width * clamped))
+                }
+            }
+            .frame(height: 5)
         }
     }
 }

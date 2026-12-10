@@ -9,6 +9,7 @@ pub mod consolidator;
 pub mod curiosity;
 pub mod dmn;
 pub mod energy;
+pub mod fabric;
 pub mod insula;
 pub mod locus_coeruleus;
 pub mod memory;

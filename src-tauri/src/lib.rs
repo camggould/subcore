@@ -37,6 +37,7 @@ use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
 use crate::core::dmn::{DefaultModeNetwork, DmnState};
 use crate::core::energy::EnergyMeter;
+use crate::core::fabric::PatternFabric;
 use crate::core::insula::{Insula, InsulaState};
 use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
 use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
@@ -1318,6 +1319,48 @@ struct FollowPullCall {
     intensity: f64,
 }
 
+/// Extract `<intend cue="..." target="optional">what to do when cue arrives</intend>` tags
+/// so Mote can arm cue-triggered Prospective Memory intentions directly inside `PatternFabric`.
+fn extract_intend_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
+    let mut current = reply.to_string();
+    let mut out = Vec::new();
+    for _ in 0..4 {
+        let Some(start) = current.find("<intend") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let open_end = start + rel_gt + 1;
+        let header = current[start..open_end].to_string();
+        let cue = parse_tag_attr(&header, "cue").unwrap_or_default();
+        let target = parse_tag_attr(&header, "target").unwrap_or_else(|| "chat".to_string());
+        let (payload, after_idx) = if header.ends_with("/>") {
+            let p = parse_tag_attr(&header, "do")
+                .or_else(|| parse_tag_attr(&header, "payload"))
+                .unwrap_or_default();
+            (p, open_end)
+        } else if let Some(rel_close) = current[open_end..].find("</intend>") {
+            let body = current[open_end..open_end + rel_close].trim().to_string();
+            (body, open_end + rel_close + "</intend>".len())
+        } else {
+            (String::new(), open_end)
+        };
+        if !cue.trim().is_empty() && !payload.trim().is_empty() {
+            out.push((cue.trim().to_string(), target.trim().to_string(), payload.trim().to_string()));
+        }
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after_idx..].trim_start()
+        )
+        .trim()
+        .to_string();
+    }
+    (current, out)
+}
+
 fn extract_follow_pull_tags(reply: &str) -> (String, Vec<FollowPullCall>) {
     let mut current = reply.to_string();
     let mut pulls = Vec::new();
@@ -2109,6 +2152,7 @@ pub struct AppState {
     pub social_rhythm: Mutex<SocialRhythm>,
     pub curiosity: Mutex<CuriosityEngine>,
     pub insula: Arc<Mutex<Insula>>,
+    pub fabric: Arc<Mutex<PatternFabric>>,
     pub dmn: Mutex<DefaultModeNetwork>,
     pub working_memory: Mutex<WorkingMemory>,
     pub monologue: Mutex<InternalMonologue>,
@@ -2206,6 +2250,7 @@ impl AppState {
         let social_rhythm = SocialRhythm::new(persisted_social);
         let curiosity = CuriosityEngine::new(persisted_curiosity);
         let insula = Insula::new(persisted_insula);
+        let fabric = PatternFabric::load_or_seed(&db);
         let dmn = DefaultModeNetwork::new(persisted_dmn);
         let working_memory = WorkingMemory::new(persisted_wm);
         let monologue = InternalMonologue::new(persisted_mono);
@@ -2262,6 +2307,7 @@ impl AppState {
             social_rhythm: Mutex::new(social_rhythm),
             curiosity: Mutex::new(curiosity),
             insula: Arc::new(Mutex::new(insula)),
+            fabric: Arc::new(Mutex::new(fabric)),
             dmn: Mutex::new(dmn),
             working_memory: Mutex::new(working_memory),
             monologue: Mutex::new(monologue),
@@ -2670,6 +2716,125 @@ impl AppState {
                         .await;
                 }
                 Err(err) => warn!("DMN wander skipped: {err}"),
+            }
+        }
+
+        // Living Pattern Fabric tick: smooth working-memory decay, aesthetic adaptation recovery,
+        // autonomous Prospective Memory cue check, and quiet-state REM counterfactual bridging!
+        if !self.settings.mock_hardware {
+            let tick_cue_text = format!(
+                "{} {} {} {}",
+                thalamus_snap.solar_phase,
+                thalamus_snap
+                    .ios_state
+                    .as_ref()
+                    .and_then(|s| s.location_context.as_deref())
+                    .unwrap_or(""),
+                thalamus_snap
+                    .ios_state
+                    .as_ref()
+                    .and_then(|s| s.focus_mode.as_deref())
+                    .unwrap_or(""),
+                policy.mode
+            );
+            let tick_ctx = SensoryContextInput {
+                text: tick_cue_text,
+                location_vibe: Some(format!("{} {}", thalamus_snap.solar_phase, policy.mode)),
+                insula: Some(insula_snap.clone()),
+                valence: insula_snap.endocrine.valence,
+                arousal: insula_snap.endocrine.arousal,
+                ..Default::default()
+            };
+            let tick_vec = AssociativeMemory::encode_sensory_context(&tick_ctx, Local::now());
+            let (triggered_intents, rem_pair) = {
+                let mut fab = self.fabric.lock().await;
+                let res = fab.resonate_and_spread(
+                    &tick_vec,
+                    None,
+                    insula_snap.endocrine.valence as f32,
+                    insula_snap.endocrine.arousal as f32,
+                    Local::now(),
+                    now_utc,
+                    self.plasticity_gate.is_locked(),
+                );
+                let rem = fab.quiet_rem_replay(insula_snap.endocrine.quiet, now_utc);
+                fab.save(&self.db);
+                (res.triggered_intentions, rem)
+            };
+            for intent in triggered_intents {
+                let note = intent
+                    .motor
+                    .as_ref()
+                    .map(|m| m.payload.clone())
+                    .unwrap_or_else(|| intent.label.clone());
+                let _ = InternalMonologue::log_impulse(
+                    &self.db,
+                    "prospective_fire",
+                    "Prospective cue triggered",
+                    &intent.label,
+                    Some("intention".to_string()),
+                    true,
+                    now_utc,
+                );
+                self.emit_activation(
+                    "fabric",
+                    0.88,
+                    0.45,
+                    "Prospective intention woke",
+                    note,
+                )
+                .await;
+            }
+            if let Some((parent_a, parent_b, bridge)) = rem_pair {
+                let agent_name = load_agent_identity(&self.db).name;
+                let rem_prompt = format!(
+                    "You are {agent_name} drifting in quiet overnight REM sleep.\n\
+                     Two distant memories just fired together in your head:\n\
+                     1. \"{}\"\n\
+                     2. \"{}\"\n\n\
+                     Write ONE short, genuine, non-cheesy insight or unexpected connection (max 24 words) \
+                     that bridges these two thoughts. Plain prose only, no quotes or hashtags.",
+                    parent_a.label, parent_b.label
+                );
+                let insight = match SmallModel::generate(
+                    &self.settings,
+                    &rem_prompt,
+                    "Synthesize one crisp counterfactual bridge thought between the two memories.",
+                    12,
+                )
+                .await
+                {
+                    Ok((txt, _)) if !txt.trim().is_empty() => txt.trim().to_string(),
+                    _ => format!("{} ↔ {}", parent_a.label, parent_b.label),
+                };
+                {
+                    let mut fab = self.fabric.lock().await;
+                    fab.record_rem_insight(
+                        bridge.id,
+                        &parent_a.label,
+                        &parent_b.label,
+                        &insight,
+                        now_utc,
+                    );
+                    fab.save(&self.db);
+                }
+                let _ = InternalMonologue::log_impulse(
+                    &self.db,
+                    "rem_bridge",
+                    "Overnight REM bridge",
+                    &insight,
+                    None,
+                    false,
+                    now_utc,
+                );
+                self.emit_activation(
+                    "fabric",
+                    0.82,
+                    bridge.valence as f64,
+                    "REM bridge formed",
+                    insight,
+                )
+                .await;
             }
         }
 
@@ -4569,10 +4734,28 @@ impl AppState {
                 &ctx,
                 &summary,
                 Some("browse_feed".to_string()),
-                Some(bsky_features),
+                Some(bsky_features.clone()),
                 Local::now(),
                 now_utc,
             );
+            let bsky_vec = AssociativeMemory::encode_sensory_context(&ctx, Local::now());
+            {
+                let mut fab = self.fabric.lock().await;
+                fab.mitosis_or_fold(
+                    &bsky_vec,
+                    &summary,
+                    "taste",
+                    None,
+                    reward as f32,
+                    (0.35 + eff_engagement * 0.45).clamp(0.2, 0.9) as f32,
+                    Some("browse_feed".to_string()),
+                    Some(bsky_features),
+                    None,
+                    now_utc,
+                    self.plasticity_gate.is_locked(),
+                );
+                fab.save(&self.db);
+            }
         }
 
         self.emit_activation(
@@ -5550,6 +5733,7 @@ impl AppState {
         let studio_cancel = Arc::clone(&self.studio_cancel);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let insula_arc = Arc::clone(&self.insula);
+        let fabric_arc = Arc::clone(&self.fabric);
         let brain_tx = self.brain_tx.clone();
 
         let mut halted_by_user = false;
@@ -5658,6 +5842,15 @@ impl AppState {
                 let studio_self_block = studio_self_model.to_studio_prompt_block();
                 let atelier_block =
                     crate::core::atelier::Atelier::build_studio_context(&db, &settings, Some(&goal));
+                let fabric_mind_block = {
+                    let fab = fabric_arc.lock().await;
+                    let txt = fab.build_unified_mind_context(None, false);
+                    if txt.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n=== SHARED MIND STATE (ACTIVE ACROSS CHAT & STUDIO) ===\n{txt}\n")
+                    }
+                };
 
                 let recent_trace = history_log
                     .iter()
@@ -5709,7 +5902,7 @@ impl AppState {
 
                 let step_prompt = format!(
                     "{studio_self_block}\n\n\
-                     {atelier_block}\n\n\
+                     {atelier_block}{fabric_mind_block}\n\n\
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
@@ -6157,10 +6350,28 @@ impl AppState {
                     &engram_ctx,
                     &engram_summary,
                     Some("build_studio".to_string()),
-                    Some(launch_policy_features),
+                    Some(launch_policy_features.clone()),
                     Local::now(),
                     Utc::now(),
                 );
+                let studio_vec = AssociativeMemory::encode_sensory_context(&engram_ctx, Local::now());
+                {
+                    let mut fab = fabric_arc.lock().await;
+                    fab.mitosis_or_fold(
+                        &studio_vec,
+                        &engram_summary,
+                        "sensory",
+                        None,
+                        studio_outcome_reward as f32,
+                        if fatigue_aborted { 0.30 } else { 0.65 },
+                        Some("build_studio".to_string()),
+                        Some(launch_policy_features),
+                        None,
+                        Utc::now(),
+                        false,
+                    );
+                    fab.save(&db);
+                }
             }
 
             let studio_card_kind = if halted_by_user { "studio_halt" } else { "studio_complete" };
@@ -6285,11 +6496,35 @@ impl AppState {
             .to_string(),
         );
 
-        // Seed artist into Curiosity Engine's Interest Graph for organic music rabbit holes
+        // Seed artist into Curiosity Engine's Interest Graph & Living Pattern Fabric (drifting music taste!)
         {
             let locked = self.plasticity_gate.is_locked();
             let mut cur = self.curiosity.lock().await;
             let _ = cur.absorb_music_seed(&self.db, artist, title, locked);
+            let m_ctx = SensoryContextInput {
+                text: format!("{artist} {title}"),
+                music_cue: Some(format!("{artist} {title}")),
+                valence: 0.45,
+                arousal: 0.45,
+                ..Default::default()
+            };
+            let m_vec = AssociativeMemory::encode_sensory_context(&m_ctx, Local::now());
+            let mut fab = self.fabric.lock().await;
+            let _ = fab.resonate_and_spread(&m_vec, None, 0.35, 0.40, Local::now(), Utc::now(), locked);
+            fab.mitosis_or_fold(
+                &m_vec,
+                &format!("Music: {artist} — {title}"),
+                "taste",
+                Some(&format!("music:{}", CuriosityEngine::slugify(artist))),
+                0.45,
+                0.45,
+                None,
+                None,
+                None,
+                Utc::now(),
+                locked,
+            );
+            fab.save(&self.db);
         }
 
         // Prevent overlapping reactions if tracks are rapidly skipped
@@ -6897,9 +7132,33 @@ impl AppState {
         };
         let assoc_hits =
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
+        // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
+        // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
+        let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
+        let fabric_res = {
+            let locked = self.plasticity_gate.is_locked();
+            let mut fab = self.fabric.lock().await;
+            let res = fab.resonate_and_spread(
+                &turn_sensory_vec,
+                Some(eff_speaker_key),
+                turn_valence as f32,
+                turn_emo_weight as f32,
+                now_local_turn,
+                now_utc_turn,
+                locked,
+            );
+            fab.save(&self.db);
+            res
+        };
+        let fabric_mind_context = self
+            .fabric
+            .lock()
+            .await
+            .build_unified_mind_context(Some(eff_speaker_key), true);
+
         // General Hebbian Reconsolidation: whenever an emotionally charged turn recalls a memory
-        // that was produced by a past autonomous action, propagate the reconsolidated valence back
-        // into `ActionValueField` at the original conjunctive state vector!
+        // (via AssociativeMemory OR PatternFabric) produced by a past autonomous action, propagate
+        // the reconsolidated valence back into `ActionValueField` at the original conjunctive state!
         {
             let locked = self.plasticity_gate.is_locked();
             let recon_events: Vec<(String, f64, String)> = {
@@ -6911,6 +7170,10 @@ impl AppState {
                         evs.push((act.clone(), *new_val, hit.summary.clone()));
                     }
                 }
+                for (act, st, new_val, lbl) in &fabric_res.reconsolidated_actions {
+                    ins.observe_outcome_at_features(act, st, *new_val, locked);
+                    evs.push((act.clone(), *new_val, lbl.clone()));
+                }
                 if !evs.is_empty() {
                     if let Ok(json) = serde_json::to_string(&ins.state) {
                         let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
@@ -6920,14 +7183,29 @@ impl AppState {
             };
             for (act, new_val, summary) in recon_events {
                 self.emit_activation(
-                    "associative",
-                    (0.68 + new_val.abs() * 0.28).clamp(0.68, 0.98),
+                    "fabric",
+                    (0.70 + new_val.abs() * 0.28).clamp(0.70, 0.98),
                     new_val,
                     format!("Hebbian reconsolidation ({act} {new_val:+.2})"),
                     summary,
                 )
                 .await;
             }
+        }
+        if !fabric_res.active_cell_ids.is_empty() {
+            let top_label = fabric_res
+                .top_labels
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Pattern resonance".to_string());
+            self.emit_activation(
+                "fabric",
+                (0.62 + (1.0 - fabric_res.prediction_error as f64) * 0.34).clamp(0.60, 0.96),
+                turn_valence,
+                format!("Fabric resonance ({} cells)", fabric_res.active_cell_ids.len()),
+                top_label,
+            )
+            .await;
         }
         if let Some(top_hit) = assoc_hits.first() {
             self.emit_activation(
@@ -7010,10 +7288,26 @@ impl AppState {
         )
         .await;
 
-        // Inject Perceptual Reframing Lens + Broca's Area Living Voice Plasticity + Associative Trust
+        // Inject Perceptual Reframing Lens + Living Pattern Fabric (Shared Whole-Brain Context)
         let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
         prompt.push_str("\n\n");
         prompt.push_str(&PerceptualReframer::format_prompt_block(&reframe));
+        if !fabric_mind_context.is_empty() {
+            prompt.push_str("\n\n=== LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & WORLD) ===\n");
+            prompt.push_str(&fabric_mind_context);
+            prompt.push_str("\n(You can hold a cue-triggered future intention in the back of your mind with `<intend cue=\"short sensory cue\">what to do when that happens</intend>`.)");
+        }
+        if !fabric_res.triggered_intentions.is_empty() {
+            prompt.push_str("\n\n=== PROSPECTIVE INTENTION JUST WOKE UP ===\n");
+            for intent in &fabric_res.triggered_intentions {
+                let p = intent
+                    .motor
+                    .as_ref()
+                    .map(|m| m.payload.as_str())
+                    .unwrap_or(&intent.label);
+                prompt.push_str(&format!("- You were waiting for this cue: {p}\n"));
+            }
+        }
         prompt.push_str("\n\n");
         prompt.push_str(&Broca::format_malleable_style_block(
             &recent_assistant_msgs,
@@ -7364,7 +7658,29 @@ impl AppState {
             }
         }
         let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
-        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_totem);
+        let (reply_after_intend, armed_intentions) = extract_intend_tags(&reply_after_totem);
+        if !armed_intentions.is_empty() {
+            let now_int = Utc::now();
+            let now_loc = Local::now();
+            {
+                let mut fab = self.fabric.lock().await;
+                for (cue, target, payload) in &armed_intentions {
+                    fab.arm_intention(cue, target, payload, now_loc, now_int);
+                }
+                fab.save(&self.db);
+            }
+            for (cue, _, payload) in armed_intentions {
+                self.emit_activation(
+                    "fabric",
+                    0.78,
+                    0.35,
+                    "Prospective intention armed",
+                    format!("When {cue} → {payload}"),
+                )
+                .await;
+            }
+        }
+        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_intend);
         let reply_after_bsky = extract_and_apply_bluesky_tags(
             &reply_after_pull,
             &self.bluesky,
@@ -7725,6 +8041,56 @@ impl AppState {
                     Local::now(),
                     now_done,
                 );
+                // Whole-Brain Sticking Imprint: fold or birth this interaction directly in PatternFabric
+                // and wire it to the speaker's relational cell so Studio, Bluesky, and REM all inherit it!
+                {
+                    let mut fab = self.fabric.lock().await;
+                    let (person_id, _) = fab.mitosis_or_fold(
+                        &turn_sensory_vec,
+                        eff_speaker_label,
+                        "person",
+                        Some(eff_speaker_key),
+                        (turn_valence * 0.6 + 0.25).clamp(-1.0, 1.0) as f32,
+                        turn_emo_weight as f32,
+                        None,
+                        None,
+                        None,
+                        now_done,
+                        state.plasticity_locked,
+                    );
+                    let (mem_id, born) = fab.mitosis_or_fold(
+                        &turn_sensory_vec,
+                        &engram_summary,
+                        "sensory",
+                        None,
+                        turn_valence as f32,
+                        turn_emo_weight as f32,
+                        None,
+                        None,
+                        None,
+                        now_done,
+                        state.plasticity_locked,
+                    );
+                    fab.strengthen_edge(person_id, mem_id, 0.34);
+                    // On emotionally salient critique/praise, wire directly to the highest-activated prior cell
+                    // so the lesson physically bridges onto the work being discussed!
+                    if turn_valence.abs() >= 0.28 {
+                        if let Some(&prior_id) = fabric_res.active_cell_ids.iter().find(|&&id| id != person_id && id != mem_id) {
+                            fab.strengthen_edge(mem_id, prior_id, 0.48);
+                        }
+                    }
+                    fab.save(&self.db);
+                    if born {
+                        let _ = self.brain_tx.send(BrainActivationEvent {
+                            timestamp: now_done,
+                            organ: "fabric".to_string(),
+                            intensity: 0.80,
+                            valence: turn_valence,
+                            label: "Cell mitosis".to_string(),
+                            detail: engram_summary.chars().take(90).collect(),
+                        });
+                    }
+                }
                 let rw_reward = (turn_valence * 0.6 + 0.25).clamp(-1.0, 1.0);
                 let proto_kind = if eff_speaker_key.starts_with("speaker:") {
                     "speaker"

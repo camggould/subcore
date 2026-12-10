@@ -701,30 +701,33 @@
             <div id="hubEndocrineStrip" class="relative z-10 grid grid-cols-4 gap-3 pt-2.5 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Card 3: High-DPI Volumetric Neural Activity Field (Zero Squish, Zero Truncation) -->
-          <div id="brainMapSection" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[300px]">
-            <canvas id="brainConstellationCanvas" class="pointer-events-none absolute inset-0 w-full h-full block"></canvas>
-            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0c0d14]/78 via-transparent to-[#0b0c12]/92"></div>
+          <!-- Card 3: The Mind Field (Endocrine Atmosphere + Real Evolving Pattern Fabric) -->
+          <div id="brainMapSection" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[320px]">
+            <canvas id="brainConstellationCanvas" class="absolute inset-0 w-full h-full block cursor-pointer"></canvas>
+            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0c0d14]/76 via-transparent to-[#0b0c12]/90"></div>
 
-            <div class="relative z-10 min-w-0">
-              <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Neural Activity</h2>
-              <p id="brainTicker" class="text-[12px] text-[#9aa0b4] leading-snug mt-0.5">Quiet synaptic baseline</p>
+            <div class="relative z-10 pointer-events-none min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Mind Field</h2>
+                <span id="fabricFootprintLabel" class="text-[11px] text-[#8a8e9c] tabular"></span>
+              </div>
+              <p id="brainTicker" class="text-[12px] text-[#a7aec4] leading-snug mt-0.5">Quiet synaptic baseline</p>
             </div>
 
-            <div class="relative z-10 h-[155px] pointer-events-none"></div>
+            <div class="relative z-10 h-[170px] pointer-events-none"></div>
 
-            <div class="relative z-10 grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]">
+            <div class="relative z-10 pointer-events-none grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]">
               <div>
-                <div class="text-[11px] text-[#8a8e9c]">Engrams</div>
+                <div class="text-[11px] text-[#8a8e9c]">Cells</div>
                 <div id="valEngramsCount" class="text-[15px] font-semibold text-[#f0f2f8] tabular mt-0.5">--</div>
               </div>
               <div>
-                <div class="text-[11px] text-[#8a8e9c]">Voices</div>
+                <div class="text-[11px] text-[#8a8e9c]">Synapses</div>
                 <div id="valVoicesCount" class="text-[15px] font-semibold text-sky-300 tabular mt-0.5">--</div>
               </div>
               <div class="min-w-0">
-                <div class="text-[11px] text-[#8a8e9c]">Active Thread</div>
-                <div id="valWorkMem" class="text-[12.5px] font-medium text-violet-300 leading-snug mt-1">--</div>
+                <div class="text-[11px] text-[#8a8e9c]">On His Mind</div>
+                <div id="valWorkMem" class="text-[12px] font-medium text-violet-300 leading-snug mt-0.5">--</div>
               </div>
             </div>
           </div>
@@ -777,11 +780,13 @@
           <div class="sticky top-0 z-20 -mx-6 px-6 pt-4 pb-3.5 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
               <button type="button" data-mind-subtab="overview" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Overview</button>
+              <button type="button" data-mind-subtab="fabric" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Fabric</button>
               <button type="button" data-mind-subtab="thoughts" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Thoughts</button>
               <button type="button" data-mind-subtab="actions" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Actions</button>
             </div>
 
             <div class="flex items-center gap-2">
+              <button id="btnFabricRem" type="button" class="ui-btn">Dream</button>
               <button id="btnMonologueThink" type="button" class="ui-btn">Think</button>
               <button id="btnDmnDrift" type="button" class="ui-btn ui-btn-accent">Drift</button>
             </div>
@@ -845,6 +850,37 @@
                   <div id="valInsula" class="text-[14px] font-semibold text-amber-300 mt-0.5 tabular">--</div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Mind Sub-Tab 1B: Unified Fabric Lenses (Intentions & Skills, People & Taste, REM Bridges) -->
+          <div data-mind-panel="fabric" class="hidden space-y-4">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+                <div>
+                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Intentions &amp; Myelinated Skills</h2>
+                  <p class="text-[12px] text-[#7a7a85] mt-0.5">Cue-triggered promises and graduated Studio reflexes</p>
+                </div>
+                <div id="fabricIntentionsList" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+                <div id="fabricSkillsList" class="divide-y divide-white/[0.06] text-[12.5px] pt-2 border-t border-white/[0.06]"></div>
+              </div>
+
+              <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+                <div>
+                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">People &amp; Taste Gravity</h2>
+                  <p class="text-[12px] text-[#7a7a85] mt-0.5">Relational clusters and drifting aesthetic eras</p>
+                </div>
+                <div id="fabricPeopleList" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+                <div id="fabricTasteList" class="divide-y divide-white/[0.06] text-[12.5px] pt-2 border-t border-white/[0.06]"></div>
+              </div>
+            </div>
+
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+              <div>
+                <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Overnight REM Bridges</h2>
+                <p class="text-[12px] text-[#7a7a85] mt-0.5">Spontaneous cross-memory connections formed during quiet sleep</p>
+              </div>
+              <div id="fabricRemList" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
             </div>
           </div>
 
@@ -2800,6 +2836,8 @@
       powerWatts: 18,
       powerHistory: Array.from({ length: 48 }, () => 0.35),
       brainPulses: [],
+      fabric: null,
+      fabricProjected: [],
       brainNodeHeat: {
         cortex: 0.4,
         thalamus: 0.35,
@@ -4228,10 +4266,252 @@
       try {
         const snap = await invoke("get_snapshot");
         renderSnapshot(snap);
+        fetchFabricSnapshot();
       } catch (err) {
         console.error("refreshSnapshot failed:", err);
       }
     }
+
+    async function fetchFabricSnapshot() {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/fabric"));
+        if (!r.ok) return;
+        const fab = await r.json();
+        liveVisualState.fabric = fab;
+        renderFabricViews(fab);
+      } catch {}
+    }
+
+    function renderFabricViews(fab) {
+      if (!fab) return;
+      const ticker = document.getElementById("brainTicker");
+      if (ticker && fab.felt_line) ticker.textContent = fab.felt_line;
+      const fp = document.getElementById("fabricFootprintLabel");
+      if (fp) fp.textContent = `${fab.memory_kb || 0} KB`;
+      const cellsEl = document.getElementById("valEngramsCount");
+      if (cellsEl) cellsEl.textContent = `${fab.cell_count} / ${fab.capacity}`;
+      const synEl = document.getElementById("valVoicesCount");
+      if (synEl) synEl.textContent = String(fab.edge_count ?? 0);
+      const focusEl = document.getElementById("valWorkMem");
+      if (focusEl && Array.isArray(fab.cells) && fab.cells.length > 0) {
+        const top = fab.cells.find((c) => c.kind !== "person") || fab.cells[0];
+        focusEl.textContent = top ? top.label : "Settled";
+      }
+
+      // Mind → Fabric sub-tab lenses
+      const intEl = document.getElementById("fabricIntentionsList");
+      if (intEl) {
+        const intents = fab.armed_intentions || [];
+        intEl.innerHTML = intents.length === 0
+          ? `<div class="py-2 text-[#7a7a85]">No armed cue intentions right now.</div>`
+          : intents.map((c) => `
+              <div class="py-2.5 flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-[#eef0f6] leading-snug">${escapeHtml(c.label)}</div>
+                  <div class="text-[11px] text-[#8a8e9c] mt-0.5">Armed ${escapeHtml(c.age_label)}</div>
+                </div>
+                <button type="button" class="ui-btn shrink-0" onclick="forgetFabricCell(${c.id})">Let go</button>
+              </div>
+            `).join("");
+      }
+
+      const skEl = document.getElementById("fabricSkillsList");
+      if (skEl) {
+        const skills = fab.myelinated_skills || [];
+        skEl.innerHTML = skills.length === 0
+          ? `<div class="py-2 text-[#7a7a85]">No myelinated Studio tools graduated yet.</div>`
+          : skills.map((c) => `
+              <div class="py-2.5 flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-emerald-300 font-medium">${escapeHtml(c.motor?.target || c.label)}</div>
+                  <div class="text-[12px] text-[#b4b9c8] leading-snug mt-0.5">${escapeHtml(c.label)}</div>
+                </div>
+                <button type="button" class="ui-btn shrink-0" onclick="openFabricCellModal(${c.id})">Inspect</button>
+              </div>
+            `).join("");
+      }
+
+      const pplEl = document.getElementById("fabricPeopleList");
+      if (pplEl) {
+        const people = fab.people_clusters || [];
+        pplEl.innerHTML = people.length === 0
+          ? `<div class="py-2 text-[#7a7a85]">No relational clusters formed yet.</div>`
+          : people.map((p) => {
+              const warmth = p.valence >= 0.25 ? "warm" : p.valence <= -0.2 ? "guarded" : "neutral";
+              const nbCount = (p.neighbors || []).length;
+              return `
+                <div class="py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] rounded-lg px-1" onclick="openFabricCellModal(${p.id})">
+                  <div class="min-w-0">
+                    <div class="text-[#eef0f6] font-medium">${escapeHtml(p.label)}</div>
+                    <div class="text-[11px] text-[#8a8e9c] mt-0.5">${nbCount} linked memories, ${warmth} posture</div>
+                  </div>
+                  <span class="text-[11.5px] text-sky-300 tabular">${Math.round((p.myelination || 0) * 100)}%</span>
+                </div>
+              `;
+            }).join("");
+      }
+
+      const tasteEl = document.getElementById("fabricTasteList");
+      if (tasteEl) {
+        const pull = fab.taste_pull || [];
+        const stale = fab.taste_satiated || [];
+        const rows = [];
+        for (const t of pull.slice(0, 4)) {
+          rows.push(`
+            <div class="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] rounded-lg px-1" onclick="openFabricCellModal(${t.id})">
+              <div class="text-[#dfe3ee] leading-snug">${escapeHtml(t.label)}</div>
+              <span class="text-[11px] text-amber-300 shrink-0">Pulling in</span>
+            </div>
+          `);
+        }
+        for (const s of stale.slice(0, 3)) {
+          rows.push(`
+            <div class="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] rounded-lg px-1" onclick="openFabricCellModal(${s.id})">
+              <div class="text-[#8a8e9c] leading-snug">${escapeHtml(s.label)}</div>
+              <span class="text-[11px] text-[#7a7a85] shrink-0">Satiated</span>
+            </div>
+          `);
+        }
+        tasteEl.innerHTML = rows.length ? rows.join("") : `<div class="py-2 text-[#7a7a85]">Taste gravity still forming.</div>`;
+      }
+
+      const remEl = document.getElementById("fabricRemList");
+      if (remEl) {
+        const bridges = fab.rem_bridges || [];
+        remEl.innerHTML = bridges.length === 0
+          ? `<div class="py-2 text-[#7a7a85]">No overnight REM bridges yet. Press Dream or let quiet sleep run overnight.</div>`
+          : bridges.map((b) => `
+              <div class="py-3 space-y-1">
+                <div class="text-[13px] text-[#eef0f6] leading-snug">${escapeHtml(b.insight)}</div>
+                <div class="text-[11.5px] text-violet-300/80 leading-snug">Bridged "${escapeHtml(b.parent_a_label)}" with "${escapeHtml(b.parent_b_label)}"</div>
+              </div>
+            `).join("");
+      }
+    }
+
+    function ensureFabricCellModal() {
+      let modal = document.getElementById("fabricCellModal");
+      if (modal) return modal;
+      modal = document.createElement("div");
+      modal.id = "fabricCellModal";
+      modal.className = "hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4";
+      modal.innerHTML = `
+        <div class="w-full max-w-md rounded-2xl bg-[#111218]/95 border border-white/[0.10] shadow-2xl p-5 space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div id="fcModalKind" class="text-[11.5px] text-sky-300 capitalize"></div>
+              <h3 id="fcModalTitle" class="text-[15px] font-semibold text-[#f4f4f8] leading-snug mt-0.5"></h3>
+            </div>
+            <button type="button" id="fcModalClose" class="ui-btn shrink-0">Close</button>
+          </div>
+          <div id="fcModalBars" class="grid grid-cols-2 gap-3 text-[11.5px]"></div>
+          <div id="fcModalMotor" class="hidden text-[12.5px] text-emerald-300 border-l-2 border-emerald-400/50 pl-3 py-0.5"></div>
+          <div id="fcModalNeighbors" class="space-y-1.5 pt-2 border-t border-white/[0.07]"></div>
+          <div class="flex items-center justify-between pt-2 border-t border-white/[0.07]">
+            <span id="fcModalMeta" class="text-[11.5px] text-[#8a8e9c]"></span>
+            <button type="button" id="fcModalForget" class="ui-btn text-rose-300">Let go</button>
+          </div>
+        </div>
+      `;
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.classList.add("hidden");
+      });
+      document.body.appendChild(modal);
+      modal.querySelector("#fcModalClose")?.addEventListener("click", () => modal.classList.add("hidden"));
+      return modal;
+    }
+
+    window.forgetFabricCell = async function(cellId) {
+      try {
+        await fetch(resolveHubAssetUrl("/api/fabric/forget"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cell_id: cellId }),
+        });
+        document.getElementById("fabricCellModal")?.classList.add("hidden");
+        await fetchFabricSnapshot();
+      } catch {}
+    };
+
+    window.openFabricCellModal = function(cellId) {
+      const fab = liveVisualState.fabric;
+      if (!fab || !Array.isArray(fab.cells)) return;
+      const cell = fab.cells.find((c) => c.id === cellId)
+        || (fab.armed_intentions || []).find((c) => c.id === cellId)
+        || (fab.myelinated_skills || []).find((c) => c.id === cellId)
+        || (fab.people_clusters || []).find((c) => c.id === cellId);
+      if (!cell) return;
+      const modal = ensureFabricCellModal();
+      modal.querySelector("#fcModalKind").textContent = `${cell.kind} pattern (${cell.age_label})`;
+      modal.querySelector("#fcModalTitle").textContent = cell.label;
+      const bar = (label, pct, color) => `
+        <div>
+          <div class="flex justify-between text-[#9aa0b4]"><span>${label}</span><span class="tabular text-[#eef0f6]">${Math.round(pct)}%</span></div>
+          <div class="h-1.5 rounded-full bg-white/[0.07] mt-1 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${Math.max(4, Math.min(100, Math.round(pct)))}%"></div></div>
+        </div>
+      `;
+      const valPct = ((cell.valence + 1) * 0.5) * 100;
+      const valColor = cell.valence >= 0.15 ? "bg-amber-400" : cell.valence <= -0.15 ? "bg-rose-400" : "bg-sky-400";
+      modal.querySelector("#fcModalBars").innerHTML =
+        bar("Vitality", (cell.vitality || 0) * 100, "bg-sky-400") +
+        bar("Myelination", (cell.myelination || 0) * 100, "bg-emerald-400") +
+        bar("Emotional Charge", valPct, valColor) +
+        bar("Satiation", (cell.adaptation || 0) * 100, "bg-violet-400");
+
+      const motorEl = modal.querySelector("#fcModalMotor");
+      if (cell.motor && cell.motor.payload) {
+        motorEl.classList.remove("hidden");
+        motorEl.textContent = `${cell.motor.kind}: ${cell.motor.payload}`;
+      } else {
+        motorEl.classList.add("hidden");
+      }
+
+      const nbEl = modal.querySelector("#fcModalNeighbors");
+      const nbs = cell.neighbors || [];
+      nbEl.innerHTML = nbs.length === 0
+        ? `<div class="text-[12px] text-[#7a7a85]">No strong synaptic neighbors yet.</div>`
+        : `<div class="text-[11px] text-[#8a8e9c]">Connected memories</div>` + nbs.map((n) => `
+            <button type="button" onclick="openFabricCellModal(${n.id})" class="w-full text-left py-1.5 px-2 rounded-lg hover:bg-white/[0.05] flex items-center justify-between gap-2 text-[12px] text-[#d8dce8] cursor-pointer">
+              <span class="leading-snug">${escapeHtml(n.label)}</span>
+              <span class="text-[11px] text-[#8a8e9c] tabular shrink-0">${Math.round(n.weight * 100)}%</span>
+            </button>
+          `).join("");
+
+      modal.querySelector("#fcModalMeta").textContent = `Fired ${cell.fire_count} times across ${cell.distinct_days} days`;
+      modal.querySelector("#fcModalForget").onclick = () => window.forgetFabricCell(cell.id);
+      modal.classList.remove("hidden");
+    };
+
+    document.getElementById("btnFabricRem")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        await fetch(resolveHubAssetUrl("/api/fabric/rem"), { method: "POST" });
+        await fetchFabricSnapshot();
+      } catch {}
+      btn.disabled = false;
+      btn.textContent = "Dream";
+    });
+
+    document.getElementById("brainConstellationCanvas")?.addEventListener("click", (e) => {
+      const pts = liveVisualState.fabricProjected || [];
+      if (!pts.length) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      let best = null;
+      let bestD2 = 22 * 22;
+      for (const p of pts) {
+        const dx = p.x - mx, dy = p.y - my;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = p.cell;
+        }
+      }
+      if (best) window.openFabricCellModal(best.id);
+    });
 
     const settingsBtn = document.getElementById("settingsBtn");
     const settingsModal = document.getElementById("settingsModal");
@@ -5204,6 +5484,9 @@
               refreshSnapshot();
               return;
             }
+            if (ev && ev.organ === "fabric") {
+              fetchFabricSnapshot();
+            }
             pulseBrainNode(ev);
           } catch {}
         });
@@ -6030,13 +6313,13 @@
           ctx.restore();
         }
 
-        // 2. High-DPI Volumetric Neural Field (Zero Squish, Isotropic 3D Synaptic Lattice)
+        // 2. The Mind Field: Endocrine Weather Atmosphere + Real Evolving Pattern Fabric
         const bc = document.getElementById("brainConstellationCanvas");
         if (bc) {
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
           const rect = bc.getBoundingClientRect();
           const cssW = Math.max(100, Math.round(rect.width || 420));
-          const cssH = Math.max(100, Math.round(rect.height || 300));
+          const cssH = Math.max(100, Math.round(rect.height || 320));
           if (bc.width !== Math.round(cssW * dpr) || bc.height !== Math.round(cssH * dpr)) {
             bc.width = Math.round(cssW * dpr);
             bc.height = Math.round(cssH * dpr);
@@ -6045,174 +6328,161 @@
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, cssW, cssH);
 
-          // Spontaneous neural ripple
-          if (Math.random() < 0.055 && liveVisualState.brainPulses.length < 14) {
-            const edge = BRAIN_EDGES[Math.floor(Math.random() * BRAIN_EDGES.length)];
-            const rev = Math.random() > 0.5;
-            const from = rev ? edge[1] : edge[0];
-            const to = rev ? edge[0] : edge[1];
-            liveVisualState.brainPulses.push({
-              from, to, t: 0, speed: 0.014 + Math.random() * 0.010,
-              color: BRAIN_NODES[from].color,
-            });
-          }
+          const fab = liveVisualState.fabric;
+          const endo = fab?.endocrine || {};
+          const energyFactor = Math.max(0.25, Math.min(1.2, (fab?.energy ?? liveVisualState.energy ?? 0.7) * 1.15));
+          const drive = endo.drive ?? 0.35;
+          const strain = endo.strain ?? 0.05;
+          const bonding = endo.bonding ?? 0.45;
+          const quiet = endo.quiet ?? 0.15;
 
-          // Center isotropic square field inside the card so nothing EVER stretches or squishes
-          const cx = cssW * 0.5;
-          const cy = cssH * 0.49;
-          const R = Math.min(cssW * 0.36, cssH * 0.33);
-          const rotY = t * 0.24;
-          const rotX = Math.sin(t * 0.16) * 0.18;
-
-          // Project the 7 semantic organ centers into 3D harmonic orbit positions
-          const organKeys = Object.keys(BRAIN_NODES);
-          const projectedOrgans = {};
-          organKeys.forEach((key, idx) => {
-            const phi = (idx / organKeys.length) * Math.PI * 2 + rotY * 0.65;
-            const theta = ((idx % 3) - 1) * 0.58 + Math.sin(t * 0.4 + idx) * 0.12;
-            const ox = Math.cos(phi) * Math.cos(theta) * R * 0.78;
-            const oy = Math.sin(theta) * R * 0.56;
-            const oz = Math.sin(phi) * Math.cos(theta);
-            const depth = 0.78 + 0.26 * oz;
-            projectedOrgans[key] = {
-              x: cx + ox * depth,
-              y: cy + oy * depth,
-              z: oz,
-              depth,
-              color: BRAIN_NODES[key].color,
-            };
-          });
-
+          // Layer A: Endocrine Atmosphere Weather (full-bleed soft fluid radial tides)
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
-
-          // Subtle harmonic containment rings (matching Flow Studio aesthetic)
-          for (let ring = 0; ring < 3; ring++) {
-            const rr = R * (0.58 + ring * 0.22);
+          const weatherOrbs = [
+            { x: cssW * (0.28 + 0.08 * Math.sin(t * 0.25 * energyFactor)), y: cssH * (0.44 + 0.07 * Math.cos(t * 0.21)), r: cssW * 0.46, color: `rgba(245, 168, 66, ${(0.06 + bonding * 0.16).toFixed(3)})` },
+            { x: cssW * (0.72 + 0.09 * Math.cos(t * 0.31 * energyFactor)), y: cssH * (0.50 + 0.08 * Math.sin(t * 0.27)), r: cssW * 0.44, color: `rgba(56, 189, 248, ${(0.05 + drive * 0.16).toFixed(3)})` },
+            { x: cssW * (0.52 + 0.06 * Math.sin(t * 0.45)), y: cssH * (0.60 + 0.06 * Math.cos(t * 0.38)), r: cssW * 0.38, color: strain > 0.22 ? `rgba(251, 113, 133, ${(strain * 0.22).toFixed(3)})` : `rgba(99, 102, 241, ${(0.04 + quiet * 0.16).toFixed(3)})` },
+          ];
+          for (const orb of weatherOrbs) {
+            const g = ctx.createRadialGradient(orb.x, orb.y, 4, orb.x, orb.y, orb.r);
+            g.addColorStop(0, orb.color);
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.ellipse(
-              cx,
-              cy,
-              rr,
-              rr * (0.52 + 0.12 * Math.sin(t * 0.45 + ring * 1.4)),
-              rotX + ring * 0.55 + Math.sin(t * 0.22) * 0.15,
-              0,
-              Math.PI * 2
-            );
-            ctx.strokeStyle = `rgba(148, 175, 255, ${0.065 - ring * 0.015})`;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
-
-          // Volumetric regional glows for active brain organs
-          for (const key of organKeys) {
-            const p = projectedOrgans[key];
-            const heat = liveVisualState.brainNodeHeat[key] || 0.24;
-            liveVisualState.brainNodeHeat[key] = Math.max(0.20, heat * 0.985);
-            const breathe = 0.9 + 0.1 * Math.sin(t * 2.1 + p.x * 0.03);
-            const glowR = (R * 0.34 + heat * R * 0.42) * breathe * p.depth;
-            const alphaHex = Math.round(Math.min(0.46, 0.10 + heat * 0.34) * 255).toString(16).padStart(2, "0");
-            const gr = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, glowR);
-            gr.addColorStop(0, `${p.color}${alphaHex}`);
-            gr.addColorStop(0.55, `${p.color}18`);
-            gr.addColorStop(1, "rgba(0,0,0,0)");
-            ctx.fillStyle = gr;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+            ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
             ctx.fill();
           }
 
-          // Secondary 3D Fibonacci synaptic cloud (28 fine drifting nodes + delicate filaments)
-          const cloudPts = [];
-          const cloudCount = 26;
-          for (let i = 0; i < cloudCount; i++) {
-            const y0 = 1 - (i / (cloudCount - 1)) * 2;
-            const rAtY = Math.sqrt(Math.max(0, 1 - y0 * y0));
-            const a = i * 2.399963 + rotY;
-            const x3 = Math.cos(a) * rAtY;
-            const z3 = Math.sin(a) * rAtY;
-            const y3 = y0 * 0.72;
-            const sx = cx + x3 * R * 1.02;
-            const sy = cy + (y3 * Math.cos(rotX) - z3 * Math.sin(rotX)) * R * 0.88;
-            const sz = y3 * Math.sin(rotX) + z3 * Math.cos(rotX);
-            cloudPts.push({ x: sx, y: sy, z: sz });
-          }
-          ctx.lineWidth = 0.75;
-          for (let i = 0; i < cloudPts.length; i++) {
-            const a = cloudPts[i];
-            for (let j = i + 1; j < cloudPts.length; j++) {
-              const b = cloudPts[j];
-              const dx = a.x - b.x, dy = a.y - b.y;
-              const d2 = dx * dx + dy * dy;
-              const maxD = R * 0.62;
-              if (d2 < maxD * maxD) {
-                const alpha = (1 - Math.sqrt(d2) / maxD) * 0.14 * (0.6 + 0.4 * ((a.z + b.z) * 0.5 + 1) * 0.5);
-                ctx.strokeStyle = `rgba(180, 205, 255, ${alpha.toFixed(3)})`;
+          // Layer B: Real Evolving PatternCell Topology & Hebbian Filaments
+          const fabCells = Array.isArray(fab?.cells) && fab.cells.length > 0 ? fab.cells : null;
+          if (fabCells) {
+            const padX = cssW * 0.08;
+            const padTop = 58;
+            const padBot = 68;
+            const usableW = Math.max(80, cssW - padX * 2);
+            const usableH = Math.max(80, cssH - padTop - padBot);
+            const posById = new Map();
+            const projected = [];
+
+            for (const c of fabCells) {
+              const driftX = Math.sin(t * (0.45 + (c.activation || 0) * 0.8) * energyFactor + c.id * 1.7) * (2.5 + (c.activation || 0) * 3.5);
+              const driftY = Math.cos(t * (0.38 + (c.activation || 0) * 0.7) * energyFactor + c.id * 2.3) * (2.0 + (c.activation || 0) * 3.0);
+              const px = padX + (c.x ?? 0.5) * usableW + driftX;
+              const py = padTop + (c.y ?? 0.5) * usableH + driftY;
+              posById.set(c.id, { x: px, y: py, cell: c });
+              projected.push({ x: px, y: py, cell: c });
+            }
+            liveVisualState.fabricProjected = projected;
+
+            // Real Hebbian Edges
+            const fabEdges = Array.isArray(fab.edges) ? fab.edges : [];
+            for (const e of fabEdges) {
+              const a = posById.get(e.source);
+              const b = posById.get(e.target);
+              if (!a || !b) continue;
+              const liveBoost = Math.max(a.cell.activation || 0, b.cell.activation || 0);
+              const alpha = Math.min(0.55, 0.07 + (e.weight || 0.2) * 0.24 + liveBoost * 0.28);
+              ctx.strokeStyle = liveBoost > 0.35
+                ? `rgba(186, 214, 255, ${alpha.toFixed(3)})`
+                : `rgba(148, 163, 214, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = 0.65 + (e.weight || 0.2) * 1.15;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+            }
+
+            // Spontaneous traveling synaptic spark along real Hebbian edges
+            if (fabEdges.length > 0 && Math.random() < 0.08 * energyFactor && liveVisualState.brainPulses.length < 14) {
+              const edge = fabEdges[Math.floor(Math.random() * fabEdges.length)];
+              const rev = Math.random() > 0.5;
+              liveVisualState.brainPulses.push({
+                fromId: rev ? edge.target : edge.source,
+                toId: rev ? edge.source : edge.target,
+                t: 0,
+                speed: (0.014 + Math.random() * 0.012) * energyFactor,
+                color: "#93c5fd",
+              });
+            }
+
+            // PatternCell Nodes (color = valence/kind, radius = vitality+myelination, halo = armed/myelinated)
+            for (const p of projected) {
+              const c = p.cell;
+              const act = c.activation || 0;
+              const vit = c.vitality || 0.5;
+              const mye = c.myelination || 0.1;
+              const adapt = c.adaptation || 0;
+              const val = c.valence || 0;
+
+              let baseColor = "#94a3b8";
+              if (c.kind === "person") baseColor = "#38bdf8";
+              else if (c.kind === "bridge") baseColor = "#c084fc";
+              else if (c.kind === "skill") baseColor = "#34d399";
+              else if (c.kind === "intention") baseColor = "#fbbf24";
+              else if (val >= 0.22) baseColor = "#f59e0b";
+              else if (val <= -0.22) baseColor = "#fb7185";
+              else baseColor = "#818cf8";
+
+              const dimFactor = Math.max(0.28, 1 - adapt * 0.65);
+              const coreR = (2.1 + vit * 1.9 + mye * 2.1 + act * 2.4);
+
+              // Soft volumetric aura when active or high vitality
+              if (act > 0.12 || mye > 0.45) {
+                const auraR = coreR * (3.2 + act * 3.8);
+                const auraAlpha = Math.min(0.45, (0.08 + act * 0.34) * dimFactor);
+                const aHex = Math.round(auraAlpha * 255).toString(16).padStart(2, "0");
+                const gr = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, auraR);
+                gr.addColorStop(0, `${baseColor}${aHex}`);
+                gr.addColorStop(1, "rgba(0,0,0,0)");
+                ctx.fillStyle = gr;
                 ctx.beginPath();
-                ctx.moveTo(a.x, a.y);
-                ctx.lineTo(b.x, b.y);
+                ctx.arc(p.x, p.y, auraR, 0, Math.PI * 2);
+                ctx.fill();
+              }
+
+              // Orbital ring for armed prospective intentions or myelinated skills
+              if (c.motor && c.motor.armed) {
+                ctx.strokeStyle = `${baseColor}99`;
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, coreR + 3.2 + Math.sin(t * 3 + c.id) * 0.9, 0, Math.PI * 2);
                 ctx.stroke();
               }
+
+              ctx.globalAlpha = Math.min(1, (0.35 + vit * 0.45 + act * 0.45) * dimFactor);
+              ctx.fillStyle = baseColor;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, coreR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 1;
             }
-          }
-          for (const pt of cloudPts) {
-            const alpha = 0.18 + 0.34 * ((pt.z + 1) * 0.5);
-            const pr = 1.2 + 1.1 * ((pt.z + 1) * 0.5);
-            ctx.fillStyle = `rgba(210, 226, 255, ${alpha.toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, pr, 0, Math.PI * 2);
-            ctx.fill();
-          }
 
-          // Curved synaptic pathways between semantic organs
-          for (const [a, b] of BRAIN_EDGES) {
-            const na = projectedOrgans[a], nb = projectedOrgans[b];
-            if (!na || !nb) continue;
-            const mx = (na.x + nb.x) * 0.5 + (cy - (na.y + nb.y) * 0.5) * 0.12;
-            const my = (na.y + nb.y) * 0.5 - 6;
-            ctx.beginPath();
-            ctx.moveTo(na.x, na.y);
-            ctx.quadraticCurveTo(mx, my, nb.x, nb.y);
-            ctx.strokeStyle = "rgba(196, 214, 255, 0.13)";
-            ctx.lineWidth = 1.05;
-            ctx.stroke();
-          }
-
-          // Luminous core dots for each organ
-          for (const key of organKeys) {
-            const p = projectedOrgans[key];
-            const heat = liveVisualState.brainNodeHeat[key] || 0.24;
-            const dotR = (2.4 + heat * 2.6) * p.depth;
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // Traveling bioluminescent sparks along pathways
-          for (let i = liveVisualState.brainPulses.length - 1; i >= 0; i--) {
-            const pulse = liveVisualState.brainPulses[i];
-            pulse.t += pulse.speed;
-            if (pulse.t >= 1) {
-              liveVisualState.brainNodeHeat[pulse.to] = Math.min(1, (liveVisualState.brainNodeHeat[pulse.to] || 0.24) + 0.45);
-              liveVisualState.brainPulses.splice(i, 1);
-              continue;
+            // Traveling pulses along real Hebbian edges
+            for (let i = liveVisualState.brainPulses.length - 1; i >= 0; i--) {
+              const pulse = liveVisualState.brainPulses[i];
+              pulse.t += pulse.speed;
+              if (pulse.t >= 1) {
+                liveVisualState.brainPulses.splice(i, 1);
+                continue;
+              }
+              const na = posById.get(pulse.fromId);
+              const nb = posById.get(pulse.toId);
+              if (!na || !nb) {
+                liveVisualState.brainPulses.splice(i, 1);
+                continue;
+              }
+              const px = na.x + (nb.x - na.x) * pulse.t;
+              const py = na.y + (nb.y - na.y) * pulse.t;
+              const gr = ctx.createRadialGradient(px, py, 0.5, px, py, 8);
+              gr.addColorStop(0, "#ffffff");
+              gr.addColorStop(0.4, pulse.color || "#93c5fd");
+              gr.addColorStop(1, "rgba(0,0,0,0)");
+              ctx.fillStyle = gr;
+              ctx.beginPath();
+              ctx.arc(px, py, 8, 0, Math.PI * 2);
+              ctx.fill();
             }
-            const na = projectedOrgans[pulse.from], nb = projectedOrgans[pulse.to];
-            if (!na || !nb) continue;
-            const mx = (na.x + nb.x) * 0.5 + (cy - (na.y + nb.y) * 0.5) * 0.12;
-            const my = (na.y + nb.y) * 0.5 - 6;
-            const u = pulse.t, inv = 1 - u;
-            const px = inv * inv * na.x + 2 * inv * u * mx + u * u * nb.x;
-            const py = inv * inv * na.y + 2 * inv * u * my + u * u * nb.y;
-            const gr = ctx.createRadialGradient(px, py, 0.5, px, py, 9);
-            gr.addColorStop(0, "#ffffff");
-            gr.addColorStop(0.35, pulse.color);
-            gr.addColorStop(1, "rgba(0,0,0,0)");
-            ctx.fillStyle = gr;
-            ctx.beginPath();
-            ctx.arc(px, py, 9, 0, Math.PI * 2);
-            ctx.fill();
           }
           ctx.restore();
         }

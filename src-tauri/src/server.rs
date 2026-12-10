@@ -1352,6 +1352,93 @@ async fn api_associative(State(state): State<Arc<AppState>>) -> Json<Associative
     Json(AssociativeMemory::snapshot(&state.db))
 }
 
+async fn api_fabric(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::fabric::FabricSnapshot> {
+    let now = chrono::Utc::now();
+    let ins_snap = state.insula.lock().await.snapshot(now);
+    let fab = state.fabric.lock().await;
+    Json(fab.snapshot(
+        Some(ins_snap.endocrine.clone()),
+        ins_snap.energy,
+        &ins_snap.felt_texture,
+        now,
+    ))
+}
+
+#[derive(Deserialize)]
+struct FabricForgetBody {
+    cell_id: u64,
+}
+
+async fn api_fabric_forget(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FabricForgetBody>,
+) -> Json<serde_json::Value> {
+    let removed = {
+        let mut fab = state.fabric.lock().await;
+        let ok = fab.forget_cell(body.cell_id);
+        if ok {
+            fab.save(&state.db);
+        }
+        ok
+    };
+    Json(serde_json::json!({ "ok": removed, "cell_id": body.cell_id }))
+}
+
+async fn api_fabric_rem(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    let now = chrono::Utc::now();
+    let rem_pair = {
+        let mut fab = state.fabric.lock().await;
+        // Allow manual REM trigger regardless of cooldown by clearing last_rem_at temporarily
+        fab.state.last_rem_at = None;
+        let pair = fab.quiet_rem_replay(0.85, now);
+        fab.save(&state.db);
+        pair
+    };
+    if let Some((parent_a, parent_b, bridge)) = rem_pair {
+        let agent_name = crate::load_agent_identity(&state.db).name;
+        let rem_prompt = format!(
+            "You are {agent_name} drifting in quiet REM reflection.\n\
+             Two distant memories just fired together:\n\
+             1. \"{}\"\n\
+             2. \"{}\"\n\n\
+             Write ONE short, genuine insight or unexpected connection (max 24 words) bridging them. Plain prose only.",
+            parent_a.label, parent_b.label
+        );
+        let insight = match crate::cortex::small_model::SmallModel::generate(
+            &state.settings,
+            &rem_prompt,
+            "Synthesize one crisp bridge thought between these two memories.",
+            12,
+        )
+        .await
+        {
+            Ok((txt, _)) if !txt.trim().is_empty() => txt.trim().to_string(),
+            _ => format!("{} ↔ {}", parent_a.label, parent_b.label),
+        };
+        {
+            let mut fab = state.fabric.lock().await;
+            fab.record_rem_insight(bridge.id, &parent_a.label, &parent_b.label, &insight, now);
+            fab.save(&state.db);
+        }
+        state
+            .emit_activation("fabric", 0.85, bridge.valence as f64, "REM bridge formed", insight.clone())
+            .await;
+        Json(serde_json::json!({
+            "ok": true,
+            "cell_id": bridge.id,
+            "parent_a": parent_a.label,
+            "parent_b": parent_b.label,
+            "insight": insight
+        }))
+    } else {
+        Json(serde_json::json!({ "ok": false, "reason": "not enough distant cells yet" }))
+    }
+}
+
 async fn api_reframe_last(
     State(state): State<Arc<AppState>>,
 ) -> Json<Option<PerceptualReframe>> {
@@ -1534,6 +1621,9 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/working-memory", get(api_working_memory))
         .route("/api/atelier", get(api_atelier))
         .route("/api/associative", get(api_associative))
+        .route("/api/fabric", get(api_fabric))
+        .route("/api/fabric/forget", post(api_fabric_forget))
+        .route("/api/fabric/rem", post(api_fabric_rem))
         .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
         .route("/api/voice/turn", post(api_voice_turn))

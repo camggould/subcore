@@ -1129,6 +1129,109 @@ struct ChatImageUploadResponse: Codable {
     }
 }
 
+struct FabricMotorBinding: Codable {
+    let kind: String
+    let target: String
+    let payload: String
+    let armed: Bool
+    let firesCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case kind, target, payload, armed
+        case firesCount = "fires_count"
+    }
+}
+
+struct FabricNeighborView: Codable, Identifiable {
+    let id: Int
+    let label: String
+    let kind: String
+    let weight: Double
+}
+
+struct FabricCellView: Codable, Identifiable {
+    let id: Int
+    let kind: String
+    let label: String
+    let key: String?
+    let layer: Int
+    let x: Double
+    let y: Double
+    let activation: Double
+    let vitality: Double
+    let adaptation: Double
+    let myelination: Double
+    let valence: Double
+    let fireCount: Int
+    let distinctDays: Int
+    let ageLabel: String
+    let motor: FabricMotorBinding?
+    let neighbors: [FabricNeighborView]
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, label, key, layer, x, y, activation, vitality, adaptation, myelination, valence, motor, neighbors
+        case fireCount = "fire_count"
+        case distinctDays = "distinct_days"
+        case ageLabel = "age_label"
+    }
+}
+
+struct FabricEdgeView: Codable {
+    let source: Int
+    let target: Int
+    let weight: Double
+}
+
+struct RemBridgeRecord: Codable, Identifiable {
+    let cellId: Int
+    let parentALabel: String
+    let parentBLabel: String
+    let insight: String
+    let createdAt: String
+
+    var id: Int { cellId }
+
+    enum CodingKeys: String, CodingKey {
+        case insight
+        case cellId = "cell_id"
+        case parentALabel = "parent_a_label"
+        case parentBLabel = "parent_b_label"
+        case createdAt = "created_at"
+    }
+}
+
+struct FabricSnapshot: Codable {
+    let cellCount: Int
+    let capacity: Int
+    let edgeCount: Int
+    let memoryKb: Double
+    let feltLine: String
+    let energy: Double
+    let endocrine: EndocrineSnapshot?
+    let cells: [FabricCellView]
+    let edges: [FabricEdgeView]
+    let armedIntentions: [FabricCellView]
+    let myelinatedSkills: [FabricCellView]
+    let peopleClusters: [FabricCellView]
+    let tastePull: [FabricCellView]
+    let tasteSatiated: [FabricCellView]
+    let remBridges: [RemBridgeRecord]
+
+    enum CodingKeys: String, CodingKey {
+        case capacity, energy, endocrine, cells, edges
+        case cellCount = "cell_count"
+        case edgeCount = "edge_count"
+        case memoryKb = "memory_kb"
+        case feltLine = "felt_line"
+        case armedIntentions = "armed_intentions"
+        case myelinatedSkills = "myelinated_skills"
+        case peopleClusters = "people_clusters"
+        case tastePull = "taste_pull"
+        case tasteSatiated = "taste_satiated"
+        case remBridges = "rem_bridges"
+    }
+}
+
 enum RelativeTimeFormatter {
     private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()

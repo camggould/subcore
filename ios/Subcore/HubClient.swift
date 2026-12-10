@@ -52,6 +52,7 @@ final class HubClient: ObservableObject {
     @Published var bluesky: BskySnapshot?
     @Published var autonomic: AutonomicSnapshot?
     @Published var vision: VisionStateSnapshot?
+    @Published var fabric: FabricSnapshot?
     @Published var screenTime: ScreenTimeSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
@@ -943,6 +944,33 @@ final class HubClient: ObservableObject {
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
         else { return nil }
         return try? JSONDecoder().decode(ExperiencesPage.self, from: data)
+    }
+
+    func fetchFabric() async {
+        guard let url = try? endpoint("/api/fabric"),
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(FabricSnapshot.self, from: data)
+        else { return }
+        self.fabric = decoded
+    }
+
+    func forgetFabricCell(_ cellId: Int) async {
+        guard let url = try? endpoint("/api/fabric/forget") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["cell_id": cellId])
+        _ = try? await session.data(for: req)
+        await fetchFabric()
+    }
+
+    func triggerFabricRem() async {
+        guard let url = try? endpoint("/api/fabric/rem") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
+        await fetchFabric()
     }
 
     func flashStatus(_ message: String) {
