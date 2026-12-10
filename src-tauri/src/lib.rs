@@ -4772,17 +4772,36 @@ impl AppState {
             topic.unwrap_or("timeline + What's Hot")
         );
 
-        let raw = match generate_with_agy(&scroll_prompt, &self.settings, false, Some("low")).await {
-            Ok(s) if !s.trim().is_empty() => s,
-            _ => SmallModel::generate(
+        // Prefer local 3B–9B model when SMALL_LLM_URL is configured or energy is low (0 cloud tokens),
+        // escalating seamlessly to `agy` when unavailable.
+        let low_energy_scroll = self.insula.lock().await.state.energy < 0.35;
+        let raw = if self.settings.small_llm_url.is_some() || low_energy_scroll {
+            match SmallModel::generate(
                 &self.settings,
                 &scroll_prompt,
                 "Scroll Bluesky selectively like a real person, or output LURK.",
                 18,
             )
             .await
-            .map(|(s, _)| s)
-            .unwrap_or_else(|_| "LURK".to_string()),
+            {
+                Ok((s, _)) if !s.trim().is_empty() => s,
+                _ => generate_with_agy(&scroll_prompt, &self.settings, false, Some("low"))
+                    .await
+                    .unwrap_or_else(|_| "LURK".to_string()),
+            }
+        } else {
+            match generate_with_agy(&scroll_prompt, &self.settings, false, Some("low")).await {
+                Ok(s) if !s.trim().is_empty() => s,
+                _ => SmallModel::generate(
+                    &self.settings,
+                    &scroll_prompt,
+                    "Scroll Bluesky selectively like a real person, or output LURK.",
+                    18,
+                )
+                .await
+                .map(|(s, _)| s)
+                .unwrap_or_else(|_| "LURK".to_string()),
+            }
         };
 
         let mut actions: Vec<String> = Vec::new();
@@ -7801,39 +7820,126 @@ impl AppState {
         }
 
         let llm_start = Instant::now();
-        let raw_reply = match generate_with_agy_streaming_custom(
-            &prompt,
-            &self.settings,
-            allow_tools,
-            Some(eff),
-            turn_timeout,
-            |ev| {
-                if let Some(handle) = &app {
-                    let _ = handle.emit("agent-progress", &ev);
+        // Phase 4: Dynamic Fabric-Gated Local Cortical Offloading (0 cloud tokens for familiar casual/voice turns!)
+        let try_local_offload = !self.settings.mock_hardware
+            && SmallModel::should_offload_to_local_cortex(
+                user_text,
+                fabric_res.prediction_error,
+                matches!(routed_tier, ComputeTier::Tier3FullCortex),
+                allow_tools,
+                creative_turn,
+                mentions_smart_home(user_text),
+                mentions_camera_look(user_text),
+                voice_mode,
+                self.settings.small_llm_url.is_some(),
+            );
+
+        let mut local_offload_reply: Option<(String, String)> = None;
+        if try_local_offload {
+            let recent_chat_lines: String = recent_messages
+                .iter()
+                .rev()
+                .take(4)
+                .rev()
+                .map(|m| {
+                    let who = if m.role == "user" { "Cameron" } else { &agent_name_for_reframe };
+                    format!("{who}: {}", m.content.chars().take(140).collect::<String>())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let local_prompt = format!(
+                "You are {agent_name_for_reframe}, Cameron's sharp, warm, opinionated companion (NOT a generic AI assistant).\n\
+                 Active vibe: {} | Inner feel: {} ({})\n\
+                 {}\n\
+                 Recent chat:\n{}\n\n\
+                 Cameron ({eff_speaker_label}) just said: \"{}\"\n\n\
+                 Reply naturally in 1–3 concise, human, lowercase-casual sentences matching your real voice. \
+                 If this actually requires deep reasoning, coding, web research, or tools, reply with the exact single word ESCALATE.",
+                policy.mode,
+                insula_for_ctx.felt_texture,
+                insula_for_ctx.endocrine.emotion_label,
+                if fabric_mind_context.is_empty() {
+                    String::new()
+                } else {
+                    format!("Shared active mind:\n{}\n", fabric_mind_context.chars().take(600).collect::<String>())
+                },
+                recent_chat_lines,
+                user_text
+            );
+            if let Ok((txt, backend)) = SmallModel::generate(
+                &self.settings,
+                &local_prompt,
+                "Reply concisely in-character, or output ESCALATE if full reasoning or tools are needed.",
+                9,
+            )
+            .await
+            {
+                let trimmed = txt.trim();
+                let upper = trimmed.to_ascii_uppercase();
+                let wants_escalate = upper == "ESCALATE"
+                    || upper.starts_with("ESCALATE")
+                    || trimmed.len() < 2
+                    || trimmed.contains("I cannot ")
+                    || trimmed.contains("As an AI");
+                if !wants_escalate {
+                    local_offload_reply = Some((trimmed.to_string(), backend));
                 }
-            },
-        )
-        .await
-        {
-            Ok(text) => {
-                EnergyMeter::record_cortical_call(
-                    &self.db,
-                    &self.settings,
-                    if creative_turn { "creative_chat" } else { "user_chat" },
-                    routed_tier.as_str(),
-                    llm_start.elapsed().as_micros() as u64,
-                    prompt.len(),
-                    text.len(),
-                    eff,
-                );
-                text
             }
-            Err(err) => {
-                warn!("agy reply failed: {err}");
-                format!(
-                    "Antigravity CLI is temporarily unavailable ({err}). Active vibe: {}.",
-                    policy.mode
-                )
+        }
+
+        let raw_reply = if let Some((local_text, backend)) = local_offload_reply {
+            EnergyMeter::record_apple_fm_call(
+                &self.db,
+                &self.settings,
+                "local_chat_offload",
+                llm_start.elapsed().as_micros() as u64,
+                user_text.len(),
+                local_text.len(),
+            );
+            self.emit_activation(
+                "cortex",
+                0.72,
+                turn_valence,
+                format!("Local cortical offload ({backend})"),
+                format!("Familiar pattern (PE={:.2}) — 0 cloud tokens", fabric_res.prediction_error),
+            )
+            .await;
+            local_text
+        } else {
+            match generate_with_agy_streaming_custom(
+                &prompt,
+                &self.settings,
+                allow_tools,
+                Some(eff),
+                turn_timeout,
+                |ev| {
+                    if let Some(handle) = &app {
+                        let _ = handle.emit("agent-progress", &ev);
+                    }
+                },
+            )
+            .await
+            {
+                Ok(text) => {
+                    EnergyMeter::record_cortical_call(
+                        &self.db,
+                        &self.settings,
+                        if creative_turn { "creative_chat" } else { "user_chat" },
+                        routed_tier.as_str(),
+                        llm_start.elapsed().as_micros() as u64,
+                        prompt.len(),
+                        text.len(),
+                        eff,
+                    );
+                    text
+                }
+                Err(err) => {
+                    warn!("agy reply failed: {err}");
+                    format!(
+                        "Antigravity CLI is temporarily unavailable ({err}). Active vibe: {}.",
+                        policy.mode
+                    )
+                }
             }
         };
 

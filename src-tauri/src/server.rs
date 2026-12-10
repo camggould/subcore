@@ -1486,15 +1486,152 @@ async fn api_export_lora_jsonl(
     State(state): State<Arc<AppState>>,
 ) -> Result<Response, (StatusCode, String)> {
     let name = crate::load_agent_identity(&state.db).name;
-    let body = state
+    let mut body = state
         .db
         .export_lora_jsonl(&name, 250)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    // Append high-myelination PatternFabric taste & grudges as synthetic anchor turns so LoRA preserves character!
+    let taste_lines: Vec<String> = {
+        let fab = state.fabric.lock().await;
+        fab.state
+            .cells
+            .iter()
+            .filter(|c| (c.kind == "taste" || c.kind == "bridge") && (c.myelination >= 0.45 || c.valence.abs() >= 0.50))
+            .take(40)
+            .map(|c| {
+                let stance = if c.valence <= -0.35 {
+                    "something that genuinely rubs you the wrong way"
+                } else {
+                    "something that deeply resonates with your taste"
+                };
+                serde_json::json!({
+                    "messages": [
+                        { "role": "system", "content": format!("You are {name}, an autonomous companion with distinct lived taste and opinions.") },
+                        { "role": "user", "content": format!("What's {stance} lately?") },
+                        { "role": "assistant", "content": c.label }
+                    ]
+                })
+                .to_string()
+            })
+            .collect()
+    };
+    if !taste_lines.is_empty() {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(&taste_lines.join("\n"));
+        body.push('\n');
+    }
     Response::builder()
         .status(StatusCode::OK)
         .header("content-type", "application/x-ndjson; charset=utf-8")
         .body(axum::body::Body::from(body))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn api_lora_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let name = crate::load_agent_identity(&state.db).name;
+    let chat_rows = state
+        .db
+        .export_lora_jsonl(&name, 500)
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0);
+    let myelinated_cells = {
+        let fab = state.fabric.lock().await;
+        fab.state
+            .cells
+            .iter()
+            .filter(|c| c.myelination >= 0.45 || c.valence.abs() >= 0.50)
+            .count()
+    };
+    let dataset_dir = state
+        .settings
+        .db_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("data"))
+        .join("lora_dataset");
+    let train_ready = dataset_dir.join("train.jsonl").is_file();
+    Json(serde_json::json!({
+        "local_backend": crate::cortex::small_model::SmallModel::backend_label(&state.settings),
+        "small_llm_url_configured": state.settings.small_llm_url.is_some(),
+        "eligible_chat_examples": chat_rows,
+        "myelinated_fabric_anchors": myelinated_cells,
+        "dataset_dir": dataset_dir.to_string_lossy(),
+        "dataset_exported": train_ready,
+        "distill_script": "scripts/distill_lora.py"
+    }))
+}
+
+async fn api_lora_export_dataset(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let name = crate::load_agent_identity(&state.db).name;
+    let raw_chat = state
+        .db
+        .export_lora_jsonl(&name, 400)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut all_lines: Vec<String> = raw_chat
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    {
+        let fab = state.fabric.lock().await;
+        for c in fab
+            .state
+            .cells
+            .iter()
+            .filter(|c| (c.kind == "taste" || c.kind == "bridge") && (c.myelination >= 0.45 || c.valence.abs() >= 0.50))
+            .take(40)
+        {
+            let stance = if c.valence <= -0.35 {
+                "something that genuinely rubs you the wrong way"
+            } else {
+                "something that deeply resonates with your taste"
+            };
+            all_lines.push(
+                serde_json::json!({
+                    "messages": [
+                        { "role": "system", "content": format!("You are {name}, an autonomous companion with distinct lived taste and opinions.") },
+                        { "role": "user", "content": format!("What's {stance} lately?") },
+                        { "role": "assistant", "content": c.label }
+                    ]
+                })
+                .to_string(),
+            );
+        }
+    }
+    let dataset_dir = state
+        .settings
+        .db_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("data"))
+        .join("lora_dataset");
+    std::fs::create_dir_all(&dataset_dir)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let split_idx = ((all_lines.len() as f64) * 0.90).round() as usize;
+    let split_idx = split_idx.clamp(1.min(all_lines.len()), all_lines.len());
+    let train_str = all_lines[..split_idx].join("\n") + "\n";
+    let valid_str = if split_idx < all_lines.len() {
+        all_lines[split_idx..].join("\n") + "\n"
+    } else {
+        all_lines.last().cloned().unwrap_or_default() + "\n"
+    };
+    let train_path = dataset_dir.join("train.jsonl");
+    let valid_path = dataset_dir.join("valid.jsonl");
+    std::fs::write(&train_path, train_str)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    std::fs::write(&valid_path, valid_str)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "total_examples": all_lines.len(),
+        "train_examples": split_idx,
+        "valid_examples": all_lines.len().saturating_sub(split_idx).max(1),
+        "train_path": train_path.to_string_lossy(),
+        "valid_path": valid_path.to_string_lossy(),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1666,6 +1803,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/soundscape/sample", post(api_soundscape_sample))
         .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
+        .route("/api/lora/status", get(api_lora_status))
+        .route("/api/lora/export-dataset", post(api_lora_export_dataset))
         .route("/api/voice/turn", post(api_voice_turn))
         .route("/api/voice/speaker/rename", post(api_voice_speaker_rename))
         .route("/api/actuators", get(api_list_actuators))

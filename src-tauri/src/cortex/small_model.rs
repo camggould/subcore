@@ -92,6 +92,54 @@ impl SmallModel {
         let text = apple_fm::generate_with_apple_fm(prompt, instructions, timeout_sec).await?;
         Ok((text, "apple-fm-3b".to_string()))
     }
+
+    /// Dynamic Cortical Offloading gate: decides when a turn can be handled cleanly by the
+    /// fast local 3B–9B model (0 cloud tokens) before escalating to full cortex (`agy`).
+    ///
+    /// Driven by `PatternFabric` prediction error (familiarity), `LocusCoeruleus` tier, and
+    /// whether tools/media/smart-home/studio actions are required.
+    #[allow(clippy::too_many_arguments)]
+    pub fn should_offload_to_local_cortex(
+        user_text: &str,
+        fabric_prediction_error: f32,
+        is_full_cortex_tier: bool,
+        allow_tools: bool,
+        creative_turn: bool,
+        mentions_smart_home: bool,
+        mentions_camera: bool,
+        voice_mode: bool,
+        has_custom_local_url: bool,
+    ) -> bool {
+        if allow_tools || creative_turn || mentions_smart_home || mentions_camera || is_full_cortex_tier {
+            return false;
+        }
+        let lower = user_text.to_ascii_lowercase();
+        // Never offload explicit action/web/bluesky/music/build requests that need tool tags
+        if lower.contains("bluesky")
+            || lower.contains("bsky")
+            || lower.contains("playlist")
+            || lower.contains("queue ")
+            || lower.contains("play ")
+            || lower.contains("build ")
+            || lower.contains("code ")
+            || lower.contains("website")
+            || lower.contains("http://")
+            || lower.contains("https://")
+            || lower.contains("remind me")
+        {
+            return false;
+        }
+        let words = user_text.split_whitespace().count();
+        let max_words = if has_custom_local_url {
+            42
+        } else if voice_mode {
+            28
+        } else {
+            22
+        };
+        let max_pe = if has_custom_local_url { 0.62 } else { 0.48 };
+        words > 0 && words <= max_words && fabric_prediction_error <= max_pe
+    }
 }
 
 #[cfg(test)]
@@ -106,5 +154,56 @@ mod tests {
         let label = SmallModel::backend_label(&s);
         assert!(label.contains("gemma3:4b"));
         assert!(label.contains("ollama:11434"));
+    }
+
+    #[test]
+    fn cortical_offload_routes_familiar_banter_locally_and_escalates_novel_or_tool_turns() {
+        // Familiar short casual banter -> offload locally (0 cloud tokens!)
+        assert!(SmallModel::should_offload_to_local_cortex(
+            "morning man how are you feeling today",
+            0.30,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ));
+        // High prediction error (genuinely novel topic) -> escalate to full cortex
+        assert!(!SmallModel::should_offload_to_local_cortex(
+            "what do you think about non-euclidean acoustic geometry",
+            0.82,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ));
+        // Smart home / Bluesky / Full cortex tier -> always escalate
+        assert!(!SmallModel::should_offload_to_local_cortex(
+            "dim the bedroom lights",
+            0.20,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            true,
+        ));
+        assert!(!SmallModel::should_offload_to_local_cortex(
+            "go scroll bluesky for a bit",
+            0.20,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+        ));
     }
 }
