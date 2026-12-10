@@ -16,6 +16,7 @@ private struct MediaTarget: Identifiable {
 
 struct ChatView: View {
     @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
     let onOpenSettings: () -> Void
 
     @State private var draft = ""
@@ -37,66 +38,65 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                headerBar
+        VStack(spacing: 0) {
+            headerBar
 
-                if !hub.isConfigured {
-                    unconfiguredEmptyState
-                } else {
-                    chatStream
-                    if let err = hub.lastError, hub.isConnected {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(SubcoreTheme.fg)
-                                .lineLimit(2)
-                            Spacer()
-                            Button {
-                                hub.lastError = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(SubcoreTheme.secondary)
-                            }
+            if !hub.isConfigured {
+                unconfiguredEmptyState
+            } else {
+                chatStream
+                if let err = hub.lastError, hub.isConnected {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.fg)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            hub.lastError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(SubcoreTheme.secondary)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
                     }
-                    if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
-                        pendingImagePreviewBar(uiImg)
-                    }
-                    ZStack(alignment: .bottom) {
-                        VStack(spacing: 0) {
-                            if let studio = hub.snapshot?.studio, studio.active {
-                                FlowStudioCard(
-                                    studio: studio,
-                                    avatarURL: agentAvatarURL,
-                                    onPause: {
-                                        Task { await hub.stopStudioLoop() }
-                                    }
-                                )
-                                .padding(.horizontal, 14)
-                                .padding(.bottom, -18)
-                                .zIndex(0)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                            composerBar
-                                .zIndex(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                }
+                if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
+                    pendingImagePreviewBar(uiImg)
+                }
+                ZStack(alignment: .bottom) {
+                    VStack(spacing: 0) {
+                        if let studio = hub.snapshot?.studio, studio.active {
+                            FlowStudioCard(
+                                studio: studio,
+                                avatarURL: agentAvatarURL,
+                                onPause: {
+                                    Task { await hub.stopStudioLoop() }
+                                }
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, -18)
+                            .zIndex(0)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
+                        composerBar
+                            .zIndex(1)
                     }
                 }
             }
-            .background(SubcoreTheme.canvas.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .sheet(item: $activeSandbox) { target in
+        }
+        .background(SubcoreTheme.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $activeSandbox) { target in
                 SandboxSheetView(title: target.title, url: target.url)
             }
             .fullScreenCover(item: $activeMedia) { media in
@@ -137,7 +137,6 @@ struct ChatView: View {
                     }
                 }
             }
-        }
     }
 
     private static func downscaleImage(_ image: UIImage, maxDim: CGFloat) -> UIImage {
@@ -218,7 +217,21 @@ struct ChatView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                composerFocused = false
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                    .frame(width: 32, height: 32)
+                    .background(SubcoreTheme.elevated, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to \(agentName)")
+
             HStack(spacing: 9) {
                 AgentAvatarView(
                     url: agentAvatarURL,
@@ -232,7 +245,7 @@ struct ChatView: View {
 
             Spacer()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(SubcoreTheme.surface)
         .overlay(alignment: .bottom) {

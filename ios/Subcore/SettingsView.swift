@@ -6,9 +6,8 @@ struct SettingsView: View {
     @ObservedObject private var music = MusicController.shared
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
+        List {
+            Section {
                     NavigationLink {
                         HubConnectionSettingsView()
                     } label: {
@@ -104,17 +103,16 @@ struct SettingsView: View {
                     }
                 }
 
-                Section {
-                    LabeledContent("Version", value: "0.2.0 (3)")
-                    LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.subcore.companion")
-                }
+            Section {
+                LabeledContent("Version", value: "0.2.0 (3)")
+                LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.subcore.companion")
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(SubcoreTheme.canvas)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.large)
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(SubcoreTheme.canvas)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
     }
 
     private func settingsIcon(_ systemName: String, tint: Color) -> some View {

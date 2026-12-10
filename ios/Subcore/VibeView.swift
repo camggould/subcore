@@ -3,6 +3,8 @@ import SwiftUI
 struct VibeView: View {
     @EnvironmentObject var hub: HubClient
     @ObservedObject private var music = MusicController.shared
+    var onOpenChat: () -> Void = {}
+    var onOpenSettings: () -> Void = {}
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -24,7 +26,7 @@ struct VibeView: View {
     private var tick: TelemetryTick? { hub.snapshot?.latestTick }
 
     var body: some View {
-        NavigationStack {
+        ZStack(alignment: .bottomTrailing) {
             ScrollView {
                 VStack(spacing: 16) {
                     identityHeroCard
@@ -73,21 +75,80 @@ struct VibeView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 92)
             }
             .background(SubcoreTheme.canvas.ignoresSafeArea())
-            .navigationTitle(agentName)
-            .navigationBarTitleDisplayMode(.large)
-            .task {
-                await hub.refreshWorldSenses()
-                await hub.refreshTotem()
-            }
-            .refreshable {
-                await hub.refreshSnapshot()
-                await hub.refreshWorldSenses()
-                await hub.refreshTotem()
+
+            floatingChatButton
+                .padding(.trailing, 20)
+                .padding(.bottom, 16)
+        }
+        .navigationTitle(agentName)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onOpenSettings()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                }
+                .accessibilityLabel("Settings")
             }
         }
+        .task {
+            await hub.refreshWorldSenses()
+            await hub.refreshTotem()
+        }
+        .refreshable {
+            await hub.refreshSnapshot()
+            await hub.refreshWorldSenses()
+            await hub.refreshTotem()
+        }
+    }
+
+    private var floatingChatButton: some View {
+        let accent = hub.agentBubbleColor
+        let activePulse = (hub.snapshot?.chatInFlight == true) || (hub.snapshot?.studio?.active == true)
+        return Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onOpenChat()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(
+                        LinearGradient(
+                            colors: [accent, accent.opacity(0.82)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                    )
+                    .shadow(color: accent.opacity(0.42), radius: 14, y: 6)
+                    .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+
+                if activePulse {
+                    Circle()
+                        .fill(Color(hex: 0x34D399))
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 2))
+                        .offset(x: -2, y: 2)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Chat with \(agentName)")
     }
 
     // MARK: - Top Identity & State Banner

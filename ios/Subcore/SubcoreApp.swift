@@ -20,36 +20,43 @@ struct SubcoreApp: App {
     }
 }
 
+private enum SubcoreRoute: Hashable {
+    case chat
+    case settings
+}
+
 struct RootTabView: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab = 0
-
-    private var agentTabLabel: String {
-        let name = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "Subcore" : name
-    }
+    @State private var navPath: [SubcoreRoute] = []
 
     var body: some View {
         ZStack(alignment: .top) {
-            TabView(selection: $selectedTab) {
-                ChatView(onOpenSettings: { selectedTab = 2 })
-                    .tabItem {
-                        Label("Chat", systemImage: "bubble.left.and.bubble.right.fill")
+            NavigationStack(path: $navPath) {
+                VibeView(
+                    onOpenChat: {
+                        if navPath.last != .chat {
+                            navPath.append(.chat)
+                        }
+                    },
+                    onOpenSettings: {
+                        if navPath.last != .settings {
+                            navPath.append(.settings)
+                        }
                     }
-                    .tag(0)
-
-                VibeView()
-                    .tabItem {
-                        Label(agentTabLabel, systemImage: "circle.grid.2x2.fill")
+                )
+                .navigationDestination(for: SubcoreRoute.self) { route in
+                    switch route {
+                    case .chat:
+                        ChatView(onOpenSettings: {
+                            if navPath.last != .settings {
+                                navPath.append(.settings)
+                            }
+                        })
+                    case .settings:
+                        SettingsView()
                     }
-                    .tag(1)
-
-                SettingsView()
-                    .tabItem {
-                        Label("Settings", systemImage: "gearshape.fill")
-                    }
-                    .tag(2)
+                }
             }
 
             if let banner = hub.statusBanner {
@@ -67,7 +74,7 @@ struct RootTabView: View {
         }
         .animation(.spring(duration: 0.25), value: hub.statusBanner)
         .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { _ in
-            selectedTab = 0
+            navPath = [.chat]
             Task { await hub.refreshSnapshot() }
         }
         .onChange(of: scenePhase) { _, newPhase in
