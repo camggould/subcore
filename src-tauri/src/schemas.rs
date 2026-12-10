@@ -582,6 +582,25 @@ pub struct DmnSnapshot {
     pub evolved_threads: Vec<DmnThread>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EndocrineSnapshot {
+    pub drive: f64,
+    pub strain: f64,
+    pub bonding: f64,
+    pub quiet: f64,
+    pub agitation: f64,
+    pub valence: f64,
+    pub arousal: f64,
+    pub dominance: f64,
+    pub emotion_label: String,
+    pub drive_sensitivity: f64,
+    pub strain_sensitivity: f64,
+    pub tide_label: String,
+    pub plasticity_gain: f64,
+    pub inward_dmn_gain: f64,
+    pub outward_action_bias: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InsulaSnapshot {
     #[serde(default = "default_insula_energy")]
@@ -609,6 +628,8 @@ pub struct InsulaSnapshot {
     pub impulse_pace_multiplier: f64,
     pub dominant_drive: String,
     pub felt_texture: String,
+    #[serde(default)]
+    pub endocrine: EndocrineSnapshot,
 }
 
 fn default_insula_energy() -> f64 {
@@ -647,6 +668,7 @@ impl Default for InsulaSnapshot {
             impulse_pace_multiplier: 1.0,
             dominant_drive: "equilibrium".to_string(),
             felt_texture: "settled and alert — energy and drives in sync".to_string(),
+            endocrine: EndocrineSnapshot::default(),
         }
     }
 }

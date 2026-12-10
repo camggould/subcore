@@ -68,7 +68,7 @@ impl DefaultModeNetwork {
                 return false;
             }
         }
-        // Base cadence ~110m; high boredom or creative itch pulls DMN drifting sooner (~55m)
+        // Base cadence ~110m; high boredom/itch OR nocturnal quiet (melatonin) pulls DMN drifting sooner!
         let base_mins = if insula
             .map(|i| i.boredom >= 0.70 || i.creative_itch >= 0.72)
             .unwrap_or(false)
@@ -77,8 +77,13 @@ impl DefaultModeNetwork {
         } else {
             110
         };
+        let dmn_gain = insula
+            .map(|i| i.endocrine.inward_dmn_gain)
+            .filter(|&g| g > 0.1)
+            .unwrap_or(1.0);
+        let eff_mins = ((base_mins as f64) / dmn_gain).round().clamp(35.0, 150.0) as i64;
         if let Some(prev) = self.state.last_wander_at {
-            if (now_utc - prev).num_minutes() < base_mins {
+            if (now_utc - prev).num_minutes() < eff_mins {
                 return false;
             }
         }

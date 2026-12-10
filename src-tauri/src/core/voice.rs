@@ -286,21 +286,32 @@ pub fn clean_for_speech(text: &str) -> String {
     s
 }
 
-/// Compute local speech cadence (WPM) modulated by the agent's live Insula state:
-/// excited/curious = brisker; calm/saturated = gentler.
+/// Compute local speech cadence (WPM) modulated by Insula + full Endocrine/PAD tide:
+/// frustration/excitement/drive = brisker & sharper; melancholy/nocturnal quiet = gentler & slower.
 pub fn insula_speech_rate_wpm(insula: &InsulaSnapshot) -> u32 {
     let base = 184.0_f64;
     let excitement = (insula.creative_itch * 0.5 + insula.curiosity_debt * 0.5 - insula.social_saturation * 0.35)
         .clamp(-0.5, 0.8);
-    (base + excitement * 24.0).round().clamp(162.0, 212.0) as u32
+    let endo_shift = (insula.endocrine.drive - 0.34) * 14.0
+        + insula.endocrine.agitation * 16.0
+        + (insula.endocrine.arousal - 0.36) * 12.0
+        - (insula.endocrine.quiet - 0.14) * 18.0;
+    (base + excitement * 22.0 + endo_shift)
+        .round()
+        .clamp(154.0, 218.0) as u32
 }
 
-/// Compute Kokoro-82M neural speech speed multiplier (`0.94..1.12`) modulated by Insula.
+/// Compute Kokoro-82M neural speech speed multiplier (`0.88..1.16`) modulated by Insula + Endocrine/PAD tide.
 pub fn insula_kokoro_speed(insula: &InsulaSnapshot) -> f64 {
     let excitement = (insula.creative_itch * 0.5 + insula.curiosity_debt * 0.5
         - insula.social_saturation * 0.35)
         .clamp(-0.5, 0.8);
-    ((1.02 + excitement * 0.12) * 100.0).round() / 100.0
+    let endo_delta = ((insula.endocrine.drive - 0.34) * 0.08
+        + insula.endocrine.agitation * 0.06
+        + (insula.endocrine.arousal - 0.36) * 0.05
+        - (insula.endocrine.quiet - 0.14) * 0.09)
+        .clamp(-0.08, 0.08);
+    (((1.02 + excitement * 0.10 + endo_delta).clamp(0.88, 1.16)) * 100.0).round() / 100.0
 }
 
 /// Try local **Kokoro-82M** neural TTS first (warm daemon on `127.0.0.1:8089`, or one-shot

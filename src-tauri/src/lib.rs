@@ -2567,12 +2567,26 @@ impl AppState {
         let today_local = now_local.format("%Y-%m-%d").to_string();
         let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Step Mote's own Insula (0-token homeostatic drift, muscle strength/atrophy,
-        // energy-desire coupling, and online learned action-value policy Q(a | s))
+        // Step Mote's own Insula + 4-D coupled EndocrineField (solar angle, Ambient Vision room luma,
+        // and user physiological friction -> melatonin, strain, bonding, drive & full PAD affect!)
         let studio_active_now = self.studio_status.lock().await.active;
+        let room_luma_for_endo = {
+            let vis = self.vision.lock().await;
+            if vis.state.enabled {
+                vis.state.last_luma
+            } else {
+                None
+            }
+        };
         let (insula_snap, learned_action, learned_q) = {
             let mut ins = self.insula.lock().await;
-            ins.step(now_utc, studio_active_now);
+            ins.step_with_environment(
+                now_utc,
+                studio_active_now,
+                thalamus_snap.solar_elevation_deg,
+                room_luma_for_endo,
+                Some(next_state.friction),
+            );
             let (act, q) = ins.choose_autonomous_action();
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
@@ -4167,15 +4181,22 @@ impl AppState {
         latest_st.engagement_received_total += new_engagement;
         latest_st.hijack_attempts_blocked += hijacks_blocked;
 
-        if new_engagement > 0 {
+        if new_engagement > 0 || hijacks_blocked > 0 {
             let mut ins = self.insula.lock().await;
-            ins.train_muscle("public_social", 0.03 * (new_engagement.min(4) as f64), now_utc);
-            ins.on_comfort_ritual((0.25 * (new_engagement.min(3) as f64)).min(0.65), now_utc);
-            ins.observe_action_outcome(
-                "reach_out",
-                (0.35 + 0.12 * (new_engagement.min(4) as f64)).clamp(0.0, 0.9),
-                locked,
-            );
+            if new_engagement > 0 {
+                ins.train_muscle("public_social", 0.03 * (new_engagement.min(4) as f64), now_utc);
+                ins.on_comfort_ritual((0.25 * (new_engagement.min(3) as f64)).min(0.65), now_utc);
+                ins.on_emotional_stimulus("warmth", 0.55, (0.35 * (new_engagement.min(3) as f64)).min(0.85));
+                ins.observe_action_outcome(
+                    "reach_out",
+                    (0.35 + 0.12 * (new_engagement.min(4) as f64)).clamp(0.0, 0.9),
+                    locked,
+                );
+            }
+            if hijacks_blocked > 0 {
+                // Prompt-injection / bot-troll attempts provoke genuine irritation & strain!
+                ins.on_friction_event((0.45 * (hijacks_blocked.min(3) as f64)).min(0.90));
+            }
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
@@ -5724,6 +5745,16 @@ impl AppState {
                 } else if sb_res.had_actions {
                     consecutive_readonly_steps += 1;
                 }
+                if sb_res.execution_log.contains("FAILED")
+                    || sb_res.execution_log.contains("timed_out=true")
+                    || sb_res.execution_log.contains("exit Some(1)")
+                {
+                    let mut ins = insula_arc.lock().await;
+                    ins.on_friction_event(0.32);
+                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                        let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
+                    }
+                }
                 if !sb_res.captured_screenshots.is_empty() {
                     pending_screenshots.extend(sb_res.captured_screenshots.clone());
                 }
@@ -6357,6 +6388,13 @@ impl AppState {
                     }) {
                     Ok(matched) => {
                         let ev = if matched.is_novel {
+                            {
+                                let mut ins = self.insula.lock().await;
+                                ins.on_emotional_stimulus("awe", 0.55, 0.55);
+                                if let Ok(json) = serde_json::to_string(&ins.state) {
+                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                }
+                            }
                             self.emit_activation(
                                 "voiceprint",
                                 0.94,
@@ -6369,6 +6407,7 @@ impl AppState {
                             {
                                 let mut ins = self.insula.lock().await;
                                 ins.on_comfort_ritual(0.65, now_utc);
+                                ins.on_emotional_stimulus("warmth", 0.65, 0.55);
                                 if let Ok(json) = serde_json::to_string(&ins.state) {
                                     let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
                                 }
@@ -6545,11 +6584,13 @@ impl AppState {
             (sl.compute_turn_policy(user_text, &policy.mode, &state), recent_asst)
         };
 
-        // Update Mote's own Insula on incoming chat turn (substantive turns relieve boredom;
-        // quick small talk nudges social saturation without curing boredom)
+        // Update Mote's own Insula + Endocrine/PAD affect on incoming chat turn!
         {
             let mut ins = self.insula.lock().await;
+            let pre_snap = ins.snapshot(Utc::now());
             ins.on_chat_turn(user_text, Utc::now());
+            let (emo_w, emo_val, emo_tag) = Amygdala::score_emotion(user_text, Some(&pre_snap));
+            ins.on_emotional_stimulus(emo_tag, emo_val, emo_w);
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
@@ -7162,6 +7203,13 @@ impl AppState {
         .await;
         let reply_after_totem =
             extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
+        if reply_after_totem.contains("Smart Home — Failed") {
+            let mut ins = self.insula.lock().await;
+            ins.on_friction_event(0.55);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
         let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
         let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_totem);
         let reply_after_bsky = extract_and_apply_bluesky_tags(

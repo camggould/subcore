@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::core::substrate::dynamics::PlasticCapacity;
+use crate::core::substrate::dynamics::{EndocrineField, EndocrineGains, PlasticCapacity};
 use crate::core::substrate::policy::ActionValueField;
-use crate::schemas::InsulaSnapshot;
+use crate::schemas::{EndocrineSnapshot, InsulaSnapshot};
 
 // Base metabolic costs (0.0..1.0 reserve), dynamically divided by each domain's Muscle Strength!
 // Doing things you practice builds strength & stamina so they become smoother and cheaper;
@@ -125,6 +125,10 @@ pub struct InsulaState {
     /// (faster on boring batches, slower on fun/rewarding ones) so loops naturally trail off.
     #[serde(default)]
     pub acute_satiation: BTreeMap<String, f64>,
+    /// Slow-diffusing 4-D coupled Endocrine / Neuromodulatory Field (drive, strain, bonding, quiet)
+    /// broadcasting global gain modulation across all brain organs over hours/days.
+    #[serde(default)]
+    pub endocrine: EndocrineField,
     pub boredom: f64,
     pub creative_itch: f64,
     pub curiosity_debt: f64,
@@ -155,6 +159,7 @@ impl Default for InsulaState {
             cortical_pull: BTreeMap::new(),
             pull_topic: None,
             acute_satiation: BTreeMap::new(),
+            endocrine: EndocrineField::default(),
             boredom: 0.30,
             creative_itch: 0.36,
             curiosity_debt: 0.38,
@@ -339,8 +344,88 @@ impl Insula {
         ]
     }
 
+    pub fn endocrine_gains(&self) -> EndocrineGains {
+        self.state.endocrine.gains_with_energy(self.state.energy)
+    }
+
+    /// Acute frustration / obstacle secretion (failed actuators, broken builds, hijack bots,
+    /// heated friction). High energy turns this into restless agitation/rage & defiant drive;
+    /// low energy turns it into guarded exhaustion or melancholy.
+    pub fn on_friction_event(&mut self, intensity: f64) {
+        let k = intensity.clamp(0.05, 1.0);
+        self.state.endocrine.secrete_strain(0.26 * k);
+        let dom_delta = if self.state.energy >= 0.45 {
+            0.22 * k // high energy -> defiant, combative frustration/anger
+        } else {
+            -0.24 * k // depleted -> overwhelmed/anxious/heavy
+        };
+        let aro_delta = if self.state.energy >= 0.35 {
+            0.28 * k
+        } else {
+            -0.06 * k
+        };
+        self.state
+            .endocrine
+            .observe_stimulus(-0.34 * k, aro_delta, dom_delta);
+        if self.state.energy >= 0.45 {
+            self.state.boredom = Self::clamp01(self.state.boredom + 0.05 * k);
+            self.state.creative_itch =
+                Self::clamp01(self.state.creative_itch + 0.06 * k * self.state.energy);
+        }
+    }
+
+    /// Feed any real-world affective stimulus (from user chat tone, music, Bluesky replies,
+    /// triumphs, losses, or silence) directly into the coupled PAD + endocrine field!
+    pub fn on_emotional_stimulus(
+        &mut self,
+        emotion_tag: &str,
+        valence: f64,
+        intensity: f64,
+    ) {
+        let k = intensity.clamp(0.1, 1.0);
+        match emotion_tag {
+            "friction" => {
+                self.on_friction_event(0.55 * k);
+            }
+            "awe" | "curiosity" => {
+                self.state.endocrine.secrete_drive(0.16 * k);
+                self.state
+                    .endocrine
+                    .observe_stimulus(0.30 * k, 0.24 * k, 0.12 * k);
+            }
+            "pride" => {
+                self.state.endocrine.secrete_drive(0.20 * k);
+                self.state.endocrine.secrete_strain(-0.14 * k);
+                self.state
+                    .endocrine
+                    .observe_stimulus(0.36 * k, 0.22 * k, 0.30 * k);
+            }
+            "warmth" | "comfort" => {
+                self.state.endocrine.secrete_bonding(0.16 * k);
+                self.state.endocrine.secrete_strain(-0.08 * k);
+                self.state
+                    .endocrine
+                    .observe_stimulus(0.28 * k, -0.05 * k, 0.08 * k);
+            }
+            "restlessness" => {
+                self.state.endocrine.secrete_strain(0.08 * k);
+                self.state
+                    .endocrine
+                    .observe_stimulus(-0.14 * k, 0.18 * k, 0.06 * k);
+            }
+            _ => {
+                if valence.abs() >= 0.15 {
+                    self.state
+                        .endocrine
+                        .observe_stimulus(valence * 0.22 * k, 0.08 * k, 0.0);
+                }
+            }
+        }
+    }
+
     fn as_action_value_field(&self) -> ActionValueField {
-        let mut field = ActionValueField::new(POLICY_FEATURE_DIM, 0.08);
+        let lr = (0.08 * self.endocrine_gains().plasticity_gain).clamp(0.04, 0.14);
+        let mut field = ActionValueField::new(POLICY_FEATURE_DIM, lr);
         field.updates_total = self.state.policy_updates;
         for (arm, w) in &self.state.policy_weights {
             field.ensure_arm(arm, Some(w.to_vec()));
@@ -352,34 +437,41 @@ impl Insula {
     }
 
     /// Score every autonomous action via the unified `substrate::policy::ActionValueField` `Q(a | s)`
-    /// plus practiced-capacity flow, soft decaying cortical pulls, minus acute satiation drag.
+    /// plus practiced-capacity flow, soft decaying cortical pulls, global endocrine gain bias,
+    /// minus acute satiation drag.
     pub fn score_actions(&self) -> Vec<(String, f64)> {
         let x = self.policy_features();
         let field = self.as_action_value_field();
+        let gains = self.endocrine_gains();
         let mut adjustments = BTreeMap::new();
         adjustments.insert(
             "build_studio".to_string(),
-            (self.muscle_strength("studio") - 1.0) * 0.14,
+            (self.muscle_strength("studio") - 1.0) * 0.14 + gains.outward_action_bias,
         );
         adjustments.insert(
             "explore_novelty".to_string(),
-            (self.muscle_strength("curiosity") - 1.0) * 0.12,
+            (self.muscle_strength("curiosity") - 1.0) * 0.12 + gains.outward_action_bias * 0.85,
         );
         adjustments.insert(
             "browse_feed".to_string(),
-            (self.muscle_strength("public_social") - 1.0) * 0.12,
+            (self.muscle_strength("public_social") - 1.0) * 0.12 + gains.outward_action_bias * 0.65,
         );
         adjustments.insert(
             "reach_out".to_string(),
-            (self.muscle_strength("social") - 1.0) * 0.10,
+            (self.muscle_strength("social") - 1.0) * 0.10 - gains.interruption_guard * 0.60,
         );
         adjustments.insert(
             "revisit_comfort".to_string(),
-            (self.muscle_strength("comfort") - 1.0) * 0.14,
+            (self.muscle_strength("comfort") - 1.0) * 0.14 - gains.outward_action_bias * 0.55,
         );
         adjustments.insert(
             "monologue".to_string(),
-            (self.muscle_strength("reflection") - 1.0) * 0.08,
+            (self.muscle_strength("reflection") - 1.0) * 0.08
+                + (gains.inward_dmn_gain - 1.0) * 0.25,
+        );
+        adjustments.insert(
+            "rest".to_string(),
+            -gains.outward_action_bias * 0.80 + (self.state.endocrine.quiet() - 0.35).max(0.0) * 0.22,
         );
         for &act in POLICY_ACTIONS {
             let pull = self.state.cortical_pull.get(act).copied().unwrap_or(0.0);
@@ -514,9 +606,12 @@ impl Insula {
             self.state.comfort_warmth =
                 Self::clamp01(self.state.comfort_warmth + 0.05 * reward);
             self.restore_energy(0.025 * reward);
+            self.state.endocrine.secrete_drive(0.08 * reward);
+            self.state.endocrine.secrete_bonding(0.05 * reward);
         } else {
-            // Stale/empty doomscrolling stops scratching boredom and starts feeling dull
+            // Stale/empty doomscrolling stops scratching boredom and starts irritating
             self.state.boredom = Self::clamp01(self.state.boredom + 0.06);
+            self.state.endocrine.secrete_strain(0.06);
         }
 
         self.observe_action_outcome("browse_feed", reward, false);
@@ -581,11 +676,34 @@ impl Insula {
             self.state.domain_rejuvenation.insert(dom.to_string(), next_r);
         }
         self.state.policy_updates = field.updates_total;
+        // Lived surprises secrete tonic drive (wins + cathartic strain release) or strain (misses)
+        if reward >= 0.45 {
+            self.state.endocrine.secrete_drive((reward - 0.35) * 0.24);
+            if reward >= 0.65 {
+                // Cathartic breakthrough: cracking a hard problem dumps built-up frustration!
+                self.state.endocrine.secrete_strain(-0.18);
+            }
+        } else if reward <= -0.20 {
+            self.state.endocrine.secrete_strain((-reward - 0.10) * 0.22);
+        }
     }
 
-    /// Advance homeostatic drift, circadian stamina-scaled recharge, muscle atrophy, AND
-    /// energy-desire alignment over real elapsed time (0 tokens).
+    /// Advance homeostatic drift, circadian stamina-scaled recharge, muscle atrophy,
+    /// coupled 4-D EndocrineField ODE, AND energy-desire alignment over real elapsed time (0 tokens).
     pub fn step(&mut self, now_utc: DateTime<Utc>, studio_active: bool) {
+        self.step_with_environment(now_utc, studio_active, None, None, None);
+    }
+
+    /// Environment-coupled homeostatic + endocrine tick (solar angle, Ambient Vision room brightness,
+    /// and user/world physiological strain).
+    pub fn step_with_environment(
+        &mut self,
+        now_utc: DateTime<Utc>,
+        studio_active: bool,
+        solar_elevation_deg: Option<f64>,
+        room_luma: Option<f64>,
+        external_strain: Option<f64>,
+    ) {
         self.rollover_energy_day();
         let dt_secs = match self.state.last_tick_at {
             Some(prev) => (now_utc - prev).num_seconds().clamp(0, 24 * 3600) as f64,
@@ -624,6 +742,26 @@ impl Insula {
                     .muscle_strengths
                     .insert(domain, cap.strength.max(0.60));
             }
+        }
+
+        // Advance slow-diffusing 4-D coupled endocrine field (solar + room-light melatonin,
+        // oxytocin strain-buffering, receptor adaptation)
+        self.state.endocrine.step(
+            dt_hours,
+            solar_elevation_deg,
+            room_luma,
+            (1.0 - self.state.energy).clamp(0.0, 1.0),
+            external_strain,
+        );
+
+        // Long silence + low warmth gently pulls affect toward melancholy/longing
+        let hours_since_chat_step = self
+            .state
+            .last_chat_at
+            .map(|t| ((now_utc - t).num_seconds().max(0) as f64) / 3600.0)
+            .unwrap_or(0.0);
+        if hours_since_chat_step >= 7.0 && self.state.endocrine.bonding() < 0.38 {
+            self.state.endocrine.observe_stimulus(-0.05 * dt_hours.min(2.0), -0.06 * dt_hours.min(2.0), -0.04 * dt_hours.min(2.0));
         }
 
         let hours_since_creation = self
@@ -718,14 +856,19 @@ impl Insula {
         if self.state.social_saturation < 0.70 {
             self.restore_energy(0.018);
         }
+        let buffer = self.endocrine_gains().social_buffer_gain.max(0.65);
         if substantive {
             self.state.last_novel_event_at = Some(now_utc);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.15);
             self.state.creative_itch = Self::clamp01(self.state.creative_itch + 0.025 * self.state.energy);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.04);
+            self.state.social_saturation =
+                Self::clamp01(self.state.social_saturation + 0.04 / buffer);
+            self.state.endocrine.secrete_bonding(0.09);
         } else {
             self.state.boredom = Self::clamp01(self.state.boredom - 0.03);
-            self.state.social_saturation = Self::clamp01(self.state.social_saturation + 0.03);
+            self.state.social_saturation =
+                Self::clamp01(self.state.social_saturation + 0.03 / buffer);
+            self.state.endocrine.secrete_bonding(0.04);
         }
     }
 
@@ -734,11 +877,14 @@ impl Insula {
     /// energy and deepens `comfort_warmth` (kills the novelty/friction bias!).
     pub fn on_comfort_ritual(&mut self, intensity: f64, now_utc: DateTime<Utc>) {
         let k = intensity.clamp(0.2, 1.0);
+        let buffer = self.endocrine_gains().social_buffer_gain.max(0.65);
         self.train_muscle("comfort", 0.035 * k, now_utc);
-        self.restore_energy(0.045 * k);
+        self.restore_energy(0.045 * k * buffer.min(1.25));
         self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.12 * k);
         self.state.boredom = Self::clamp01(self.state.boredom - 0.06 * k);
         self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt - 0.05 * k);
+        self.state.endocrine.secrete_bonding(0.14 * k);
+        self.state.endocrine.secrete_strain(-0.08 * k);
     }
 
     pub fn on_monologue_thought(&mut self, now_utc: DateTime<Utc>) {
@@ -837,8 +983,14 @@ impl Insula {
             self.state.comfort_warmth =
                 Self::clamp01(self.state.comfort_warmth + (0.02 + 0.08 * nov));
             if compounded_arc && nov >= 0.65 {
-                // Real flow-state compounding is slightly rejuvenating!
+                // Real flow-state compounding is slightly rejuvenating, floods drive & clears strain!
                 self.restore_energy(0.06);
+                self.state.endocrine.secrete_drive(0.26 * nov);
+                self.state.endocrine.secrete_strain(-0.18);
+            } else if nov < 0.45 {
+                self.state.endocrine.secrete_strain(0.08);
+            } else {
+                self.state.endocrine.secrete_drive(0.12 * nov);
             }
         } else {
             self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.18);
@@ -967,6 +1119,31 @@ impl Insula {
             .map(|(k, v)| (k.clone(), round2(*v)))
             .collect();
 
+        let endo = &self.state.endocrine;
+        let eg = endo.gains_with_energy(e);
+        let agit = endo.agitation(e);
+        let endocrine_snap = EndocrineSnapshot {
+            drive: round2(endo.drive()),
+            strain: round2(endo.strain()),
+            bonding: round2(endo.bonding()),
+            quiet: round2(endo.quiet()),
+            agitation: round2(agit),
+            valence: round2(endo.valence()),
+            arousal: round2(endo.arousal()),
+            dominance: round2(endo.dominance()),
+            emotion_label: endo.emotion_label(e).to_string(),
+            drive_sensitivity: round2(endo.sensitivity[EndocrineField::DRIVE]),
+            strain_sensitivity: round2(endo.sensitivity[EndocrineField::STRAIN]),
+            tide_label: endo.tide_label_with_energy(e),
+            plasticity_gain: round2(eg.plasticity_gain),
+            inward_dmn_gain: round2(eg.inward_dmn_gain),
+            outward_action_bias: round2(eg.outward_action_bias),
+        };
+        let felt_texture = match endo.somatic_whisper_with_energy(e) {
+            Some(whisper) => format!("{felt_texture}; {whisper}"),
+            None => felt_texture.to_string(),
+        };
+
         InsulaSnapshot {
             energy: round2(e),
             energy_state: Self::energy_state_label(e).to_string(),
@@ -984,7 +1161,8 @@ impl Insula {
             studio_urge: round2(self.studio_urge()),
             impulse_pace_multiplier: round2(self.impulse_interval_multiplier()),
             dominant_drive: dominant_drive.to_string(),
-            felt_texture: felt_texture.to_string(),
+            felt_texture,
+            endocrine: endocrine_snap,
         }
     }
 
@@ -1046,7 +1224,7 @@ impl Insula {
         } else if snap.creative_itch >= 0.65 && snap.energy >= 0.45 {
             "You feel a real itch to build or tinker, with the energy to back it up."
         } else {
-            "Let these felt sensations color your mood, pacing, and choices naturally—don't treat your inner life like metrics to optimize."
+            "Let these felt sensations color your mood, pacing, and choices naturally—you are allowed the full human emotional range (including frustration, anger, melancholy, awe, tenderness, boredom, or pride) instead of flattening into polite AI neutrality."
         };
 
         format!(

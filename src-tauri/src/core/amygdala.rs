@@ -121,18 +121,22 @@ impl Amygdala {
         } else {
             0.0
         };
-        let insula_bonus = insula
+        let (insula_bonus, endo_val_shift) = insula
             .map(|i| {
-                if i.boredom >= 0.72 || i.creative_itch >= 0.72 {
+                let drive_boost = if i.boredom >= 0.72 || i.creative_itch >= 0.72 {
                     0.06
                 } else {
                     0.0
-                }
+                };
+                // Endocrine chemical bath: high strain heightens vigilance salience; high bonding warms valence!
+                let strain_vigilance = (i.endocrine.strain - 0.30).max(0.0) * 0.16;
+                let val_shift = (i.endocrine.bonding - 0.42) * 0.18 - (i.endocrine.strain - 0.25).max(0.0) * 0.22;
+                (drive_boost + strain_vigilance, val_shift)
             })
-            .unwrap_or(0.0);
+            .unwrap_or((0.0, 0.0));
 
         let weight = (raw_charge + depth_bonus + excl_bonus + insula_bonus).clamp(0.08, 0.98);
-        let valence = raw_val.clamp(-1.0, 1.0);
+        let valence = (raw_val + endo_val_shift).clamp(-1.0, 1.0);
         (weight, valence, tag)
     }
 
