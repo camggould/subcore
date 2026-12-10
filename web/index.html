@@ -380,15 +380,9 @@
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
   <!-- Native Overlay Matte Top Bar (merges with macOS traffic lights) -->
-  <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-3 max-sm:pr-3 pr-5 border-b border-white/[0.06] bg-[#0c0c0f] grid grid-cols-3 max-sm:flex max-sm:justify-between items-center shrink-0 z-20 gap-2">
-    <!-- Left: Sidebar Toggle + Bespoke Geometric Subcortical Brain Logo + Wordmark -->
+  <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-3 max-sm:pr-3 pr-4 border-b border-white/[0.06] bg-[#0c0c0f] grid grid-cols-3 max-sm:flex max-sm:justify-between items-center shrink-0 z-20 gap-2">
+    <!-- Left: Bespoke Geometric Subcortical Brain Logo + Wordmark -->
     <div data-tauri-drag-region class="flex items-center gap-2.5 max-sm:gap-2 shrink-0">
-      <button id="sidebarToggleBtn" type="button" title="Toggle sidebar (⌘B)" aria-label="Toggle sidebar" class="w-7 h-7 rounded-md hover:bg-white/[0.07] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center transition-colors cursor-pointer">
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="2" />
-          <path d="M6 2.5v11" />
-        </svg>
-      </button>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
         <path d="M11 4.5C8.6 4.5 6.8 6.1 6.4 8.2C4.9 8.7 3.8 10.1 3.8 11.8C3.8 13.2 4.6 14.5 5.8 15.1C5.7 15.5 5.6 15.9 5.6 16.3C5.6 18.4 7.3 20 9.4 20H11V4.5Z" stroke="#e4e4e7" stroke-width="1.5" stroke-linejoin="round" />
         <path d="M13 4.5C15.4 4.5 17.2 6.1 17.6 8.2C19.1 8.7 20.2 10.1 20.2 11.8C20.2 13.2 19.4 14.5 18.2 15.1C18.3 15.5 18.4 15.9 18.4 16.3C18.4 18.4 16.7 20 14.6 20H13V4.5Z" stroke="#e4e4e7" stroke-width="1.5" stroke-linejoin="round" />
@@ -399,7 +393,7 @@
       <span data-tauri-drag-region class="font-semibold tracking-tight text-[13.5px] text-[#f0f0f2]">Subcore</span>
     </div>
 
-    <!-- Center: Verbatim designs.here Status Island (click to sync COROS) -->
+    <!-- Center: Status Island (click to sync COROS) -->
     <div data-tauri-drag-region class="flex justify-center max-sm:justify-end">
       <button id="statusIsland" class="dh-island dh-island-header" type="button" data-state="rest" aria-live="polite" title="Click to sync COROS">
         <span data-for="rest">
@@ -425,145 +419,109 @@
       </button>
     </div>
 
-    <!-- Right: Clean empty drag region for visual balance -->
-    <div data-tauri-drag-region class="h-full max-sm:hidden"></div>
+    <!-- Right: Settings + Chat Panel Toggle -->
+    <div data-tauri-drag-region class="flex items-center justify-end gap-2">
+      <button id="settingsBtn" type="button" title="Hub settings" class="h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+        </svg>
+        <span class="max-sm:hidden">Settings</span>
+        <span id="checkinCountBadge" class="text-[10.5px] text-[#7a7a85] tabular max-md:hidden">--</span>
+      </button>
+      <button id="sidebarToggleBtn" type="button" title="Toggle chat panel (⌘B)" aria-label="Toggle chat panel" class="h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <path d="M10.2 2.5v11" />
+        </svg>
+        <span id="chatToggleLabel">Chat</span>
+      </button>
+    </div>
   </header>
 
-  <!-- Main 2-Column Workspace -->
+  <!-- Main 2-Pane Desktop Workspace: Hub Canvas (Main) + Docked Chat (Side) -->
   <div class="flex-1 min-h-0 w-full flex overflow-hidden">
 
-    <!-- Collapsible Left Sidebar (shrink-0 on all blocks so expanding Signals never resizes siblings) -->
-    <aside id="leftSidebar" class="w-[272px] shrink-0 h-full overflow-y-auto bg-[#0d0d10] border-r border-white/[0.06] px-4 py-5 flex flex-col gap-6 transition-all duration-150">
+    <!-- MAIN STAGE: Mote's Organized Hub Dashboard -->
+    <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 py-5 max-sm:px-4">
+      <div class="max-w-[1040px] mx-auto space-y-5">
 
-      <!-- Hero Vibe Card with Custom Sculptural Art -->
-      <div class="space-y-2 shrink-0">
-        <span class="block text-[11.5px] font-medium text-[#7a7a85]">Current vibe</span>
-
-        <div class="rounded-2xl bg-[#131318] border border-white/[0.07] overflow-hidden">
-          <div class="relative w-full aspect-[4/3] bg-[#131318] overflow-hidden flex items-center justify-center">
-            <img
-              id="heroArt"
-              src="./assets/vibes/clear.jpg"
-              alt="Current vibe emblem"
-              class="w-full h-full object-cover transition-opacity duration-300"
-            />
-            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#131318] to-transparent"></div>
+        <!-- Compact Identity & Navigation Header -->
+        <div class="flex flex-wrap items-center justify-between gap-4 pb-1">
+          <div class="flex items-center gap-3.5 min-w-0">
+            <img id="agentAvatarImg" src="" alt="" class="hidden w-12 h-12 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
+            <div class="min-w-0">
+              <div class="flex items-center gap-2.5">
+                <h1 id="agentNameTitle" class="text-[22px] font-semibold tracking-tight text-[#f4f4f6] truncate">Subcore</h1>
+                <span id="hubEnergyPill" class="text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/25 text-emerald-300 tabular">--</span>
+              </div>
+              <p id="agentTagline" class="text-[13px] text-[#9a9aa3] truncate mt-0.5">
+                Tuned to your live rhythm and independent curiosity.
+              </p>
+            </div>
           </div>
 
-          <div class="px-4 pb-4 pt-1 space-y-1.5">
+          <!-- Hub Section Switcher (4 clean focused hubs, zero clutter) -->
+          <nav id="hubNav" class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
+            <button type="button" data-hub-tab="overview" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Overview</button>
+            <button type="button" data-hub-tab="inner" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Inner Life</button>
+            <button type="button" data-hub-tab="world" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">World &amp; Media</button>
+            <button type="button" data-hub-tab="home" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Home &amp; Vibe</button>
+          </nav>
+        </div>
+
+        <!-- HUB TAB 1: OVERVIEW (Spacious 2-Column Bento Grid) -->
+        <section data-hub-panel="overview" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+          <!-- Card 1: Screen Time (24h) -->
+          <div id="screenTimeSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
             <div class="flex items-baseline justify-between gap-2">
-              <h2 id="heroVibe" class="text-[18px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
-              <span id="heroTone" class="text-[11px] font-medium text-[#5c94ff]">low effort</span>
+              <div>
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Screen Time</h2>
+                <p class="text-[11.5px] text-[#7a7a85]">Last 24 hours</p>
+              </div>
+              <span id="screenTimeTotal" class="text-[18px] font-semibold tabular text-[#f4f4f6]">--</span>
             </div>
-            <p id="heroWhisper" class="text-[12px] text-[#9a9aa3] leading-relaxed">
-              Syncing your COROS baseline and Mac rhythm…
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- 5-Vibe Mix -->
-      <div class="space-y-3 shrink-0">
-        <span class="block text-[11.5px] font-medium text-[#7a7a85]">Vibe mix</span>
-        <div id="vibeList" class="space-y-2.5">
-          <!-- Populated dynamically -->
-        </div>
-      </div>
-
-      <!-- Collapsible Raw Signals & Patterns -->
-      <details class="pt-3 border-t border-white/[0.06] group shrink-0">
-        <summary class="flex items-center justify-between text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer py-0.5">
-          <span>Signals</span>
-          <svg class="chev w-3.5 h-3.5 transition-transform duration-150" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 4l4 4-4 4" />
-          </svg>
-        </summary>
-
-        <div class="pt-3 space-y-4">
-          <div class="space-y-1.5 text-[12px]">
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Heart rate</span>
-              <span id="valHr" class="tabular text-[#e4e4e7]">--</span>
+            <div id="screenTimeStackedBar" class="w-full h-2.5 rounded-full bg-white/[0.06] overflow-hidden flex gap-[2px]"></div>
+            <div class="space-y-1.5">
+              <div id="screenTimeHourlyBars" class="h-24 flex items-end gap-[3px] pt-2"></div>
+              <div class="flex justify-between text-[10px] font-mono text-[#62626b]">
+                <span>12a</span>
+                <span>6a</span>
+                <span>12p</span>
+                <span>6p</span>
+                <span>11p</span>
+              </div>
             </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">HRV</span>
-              <span id="valHrv" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Recovery</span>
-              <span id="valRecovery" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Stress</span>
-              <span id="valStress" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Sleep</span>
-              <span id="valSleep" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Focus</span>
-              <span id="valFocus" class="tabular text-[#e4e4e7] capitalize">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">iPhone</span>
-              <span id="valIos" class="tabular text-[#e4e4e7] capitalize">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Solar</span>
-              <span id="valSolar" class="tabular text-[#e4e4e7] capitalize">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Avg power</span>
-              <span id="valEnergy" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Offload</span>
-              <span id="valOffload" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Arousal (LIF)</span>
-              <span id="valArousal" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Style policy</span>
-              <span id="valStyle" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Social rhythm</span>
-              <span id="valSocialRhythm" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Curiosity</span>
-              <span id="valCuriosity" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Insula</span>
-              <span id="valInsula" class="tabular text-[#e4e4e7]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Policy Q(a|s)</span>
-              <span id="valSubstratePolicy" class="tabular text-[#a78bfa]">--</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-[#7a7a85]">Memory</span>
-              <span id="valMemoryVitality" class="tabular text-[#e4e4e7]">--</span>
-            </div>
+            <div id="screenTimeCategories" class="space-y-2 pt-2 border-t border-white/[0.06]"></div>
           </div>
 
-          <div id="dmnSection" class="hidden space-y-1.5 pt-1">
-            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">DMN obsessions &amp; shifts</div>
-            <div id="dmnList" class="space-y-1 text-[11px]"></div>
+          <!-- Card 2: Energy & Inner Drives -->
+          <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div class="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Energy &amp; Drives</h2>
+                  <p id="hubFeltTexture" class="text-[12px] text-[#8a8a94] mt-0.5 leading-snug">Loading felt state…</p>
+                </div>
+                <span id="valSubstratePolicy" class="text-[11.5px] tabular text-[#a78bfa] shrink-0">--</span>
+              </div>
+              <div id="hubDrivesList" class="space-y-2.5"></div>
+            </div>
+            <div id="hubMusclesRow" class="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Live Neural Activation Map (SSE /api/brain/stream) -->
-          <div id="brainMapSection" class="space-y-1.5 pt-1">
+          <!-- Card 3: Live Brain Map -->
+          <div id="brainMapSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Live neural map</span>
-              <span id="brainStreamBadge" class="text-[9.5px] font-mono text-emerald-400">live</span>
+              <div>
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Brain Activity</h2>
+                <p id="brainTicker" class="text-[11.5px] text-[#8a8a94] truncate max-w-[340px]">Listening to live organ pulses…</p>
+              </div>
+              <span id="brainStreamBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-300">Live</span>
             </div>
-            <div class="rounded-xl bg-[#0d0d13] border border-white/[0.06] p-2">
-              <svg id="brainSvg" viewBox="0 0 230 124" class="w-full h-[116px] block">
+            <div class="rounded-xl bg-[#0c0c11] border border-white/[0.05] p-3">
+              <svg id="brainSvg" viewBox="0 0 230 124" class="w-full h-[148px] block">
                 <g stroke="rgba(255,255,255,0.09)" stroke-width="1">
                   <line x1="28" y1="24" x2="88" y2="22" />
                   <line x1="28" y1="64" x2="88" y2="62" />
@@ -613,161 +571,219 @@
                   <text y="21" text-anchor="middle" fill="#a8b4d0" font-size="7.5">Cortex</text>
                 </g>
               </svg>
-              <div id="brainTicker" class="text-[10.5px] text-[#9a9aa6] truncate pt-1 border-t border-white/[0.05]">Listening to live organ pulses…</div>
             </div>
-            <div id="assocMeta" class="text-[10.5px] text-[#7a7a85] flex justify-between">
+            <div id="assocMeta" class="text-[11.5px] text-[#7a7a85] flex items-center justify-between gap-2">
               <span id="valAssoc">0 engrams · 0 voices</span>
-              <span id="valWorkMem" class="truncate max-w-[120px] text-right">--</span>
+              <span id="valWorkMem" class="truncate max-w-[190px] text-right text-[#a1a1aa]">--</span>
             </div>
           </div>
 
-          <!-- Private Internal Monologue & Impulses Peek (Zero Social Pressure) -->
-          <!-- World & Senses: Bluesky, Autonomic Room Habits, Local Ambient Eyes -->
-          <div id="worldSensesSection" class="space-y-1.5 pt-1">
-            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">World &amp; embodied senses</div>
-            <div class="rounded-xl bg-[#11131a] border border-white/[0.07] p-2.5 space-y-2 text-[11px]">
+          <!-- Card 4: Bluesky & Music Snapshot -->
+          <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
+            <div class="space-y-2.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 text-[#e4e4e7] font-medium">
-                    <span class="text-[#0085ff]">🦋</span>
-                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="hover:underline truncate">Bluesky</a>
+                  <div class="flex items-center gap-1.5 text-[14px] font-semibold text-[#f0f0f2]">
+                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-sky-400 hover:underline truncate">Bluesky</a>
                   </div>
-                  <div id="bskyMeta" class="text-[10px] text-[#7a7a85] truncate">checking…</div>
+                  <div id="bskyMeta" class="text-[11.5px] text-[#8a8a94] truncate">checking…</div>
                 </div>
-                <button id="btnBskyPulse" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#0c1d36] hover:bg-[#112a4f] border border-[#0085ff]/40 text-sky-300 cursor-pointer shrink-0">
+                <button id="btnBskyPulse" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-[#0085ff]/18 hover:bg-[#0085ff]/28 border border-sky-400/30 text-sky-300 font-medium cursor-pointer shrink-0">
                   Pulse
                 </button>
               </div>
-              <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                <div class="min-w-0">
-                  <div class="text-[#d4d4d8]">Autonomic room habits</div>
-                  <div id="autonomicMeta" class="text-[10px] text-[#7a7a85] truncate">0-token light &amp; vibe reflexes</div>
-                </div>
-                <button id="btnToggleAutonomic" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0">
-                  Off
-                </button>
+              <div id="hubBskyPreview" class="text-[12px] text-[#c4c4cc] rounded-xl bg-[#0e0f15] border border-white/[0.05] px-3 py-2.5 leading-snug">
+                Listening on Bluesky…
               </div>
-              <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                <div class="min-w-0">
-                  <div class="text-[#d4d4d8]">Local ambient eyes</div>
-                  <div id="visionMeta" class="text-[10px] text-[#7a7a85] truncate">100% local in-RAM webcam</div>
-                </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button id="btnVisionGlance" type="button" class="text-[10.5px] px-1.5 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-amber-300 cursor-pointer" title="Take one 100% local room glance">
-                    Glance
-                  </button>
-                  <button id="btnToggleVision" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer">
-                    Off
-                  </button>
-                </div>
+            </div>
+
+            <div class="pt-3 border-t border-white/[0.06] space-y-2">
+              <div class="flex items-center justify-between">
+                <span id="hubPlaylistTitle" class="text-[13px] font-semibold text-[#f0f0f2]">Mote's Rotation</span>
+                <span id="hubPlaylistCount" class="text-[11.5px] text-rose-300/90 tabular">0 tracks</span>
               </div>
+              <div id="hubPlaylistPreview" class="space-y-1.5 text-[12px]"></div>
             </div>
           </div>
+        </section>
 
-          <!-- Mote's Screen Time (24h) -->
-          <div id="screenTimeSection" class="space-y-1.5 pt-1">
+        <!-- HUB TAB 2: INNER LIFE (Private Monologue, DMN Obsessions & System Telemetry) -->
+        <section data-hub-panel="inner" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div id="monologueSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Screen Time · 24h</span>
-              <span id="screenTimeTotal" class="text-[10.5px] font-mono text-[#e4e4e7]">--</span>
-            </div>
-            <div class="rounded-xl bg-[#11131a] border border-white/[0.07] p-2.5 space-y-2 text-[11px]">
-              <div id="screenTimeStackedBar" class="w-full h-2 rounded-full bg-white/[0.06] overflow-hidden flex gap-[1px]"></div>
-              <div class="space-y-1">
-                <div id="screenTimeHourlyBars" class="h-11 flex items-end gap-[2px] pt-1"></div>
-                <div class="flex justify-between text-[9px] font-mono text-[#62626b]">
-                  <span>12a</span>
-                  <span>12p</span>
-                  <span>11p</span>
-                </div>
+              <div>
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Private Thoughts</h2>
+                <p class="text-[11.5px] text-[#7a7a85]">Internal monologue with zero social pressure</p>
               </div>
-              <div id="screenTimeCategories" class="space-y-1 pt-1 border-t border-white/[0.06]"></div>
-            </div>
-          </div>
-
-          <div id="monologueSection" class="space-y-1.5 pt-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Internal monologue</span>
-              <button id="btnMonologueThink" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-teal-300 cursor-pointer" title="Let the local 3B chip think privately (0 cloud tokens, no social cost)">
+              <button id="btnMonologueThink" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-300 font-medium cursor-pointer">
                 Think
               </button>
             </div>
-            <div id="monologueList" class="space-y-1.5 text-[11px]"></div>
+            <div id="monologueList" class="space-y-2 text-[12px]"></div>
           </div>
 
-          <div id="curiositySection" class="space-y-1.5 pt-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Curiosity &amp; sandbox</span>
-              <div class="flex items-center gap-1">
-                <button id="btnTinkerNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-emerald-300 cursor-pointer" title="Build an interactive toy in ./data/sandbox/">
+          <div class="space-y-4">
+            <div id="dmnSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Obsessions &amp; Mind Shifts</h2>
+                  <p id="valMemoryVitality" class="text-[11.5px] text-[#8a8a94] mt-0.5">--</p>
+                </div>
+                <button id="btnDmnDrift" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-violet-300 font-medium cursor-pointer">
+                  Drift
+                </button>
+              </div>
+              <div id="dmnList" class="space-y-2 text-[12px]"></div>
+            </div>
+
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-2.5 text-[12.5px]">
+              <h2 class="text-[14px] font-semibold text-[#f0f0f2] pb-1">System Telemetry</h2>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Avg power</span><span id="valEnergy" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Local offload</span><span id="valOffload" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Arousal (LIF)</span><span id="valArousal" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Style policy</span><span id="valStyle" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Social rhythm</span><span id="valSocialRhythm" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Curiosity</span><span id="valCuriosity" class="tabular text-[#e4e4e7]">--</span></div>
+              <div class="flex justify-between"><span class="text-[#7a7a85]">Insula summary</span><span id="valInsula" class="tabular text-[#e4e4e7]">--</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- HUB TAB 3: WORLD & MEDIA (Bluesky Feed, Curiosity & Sandbox, Playlist) -->
+        <section data-hub-panel="world" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="space-y-4">
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Bluesky Activity</h2>
+                <button type="button" onclick="document.getElementById('btnBskyPulse')?.click()" class="text-[11.5px] px-3 py-1 rounded-full bg-[#0085ff]/18 hover:bg-[#0085ff]/28 border border-sky-400/30 text-sky-300 font-medium cursor-pointer">
+                  Pulse
+                </button>
+              </div>
+              <div id="hubBskyRecentList" class="space-y-2 text-[12.5px]"></div>
+            </div>
+
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+              <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Curated Rotation</h2>
+              <div id="hubPlaylistFullList" class="space-y-2 text-[12.5px]"></div>
+            </div>
+          </div>
+
+          <div id="curiositySection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Curiosity &amp; Sandbox</h2>
+              <div class="flex items-center gap-1.5">
+                <button id="btnTinkerNow" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 font-medium cursor-pointer" title="Build an interactive toy in ./data/sandbox/">
                   Tinker
                 </button>
-                <button id="btnExploreNow" type="button" class="text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] hover:bg-[#1f1f2b] border border-white/[0.08] text-[#9ebcff] cursor-pointer" title="Explore art, real essays, revisit, or tinker">
+                <button id="btnExploreNow" type="button" class="text-[11.5px] px-3 py-1 rounded-full bg-[#3b76ff]/15 hover:bg-[#3b76ff]/25 border border-[#3b76ff]/30 text-[#9ebcff] font-medium cursor-pointer" title="Explore art, real essays, revisit, or tinker">
                   Explore
                 </button>
               </div>
             </div>
-            <div id="interestsChips" class="flex flex-wrap gap-1"></div>
-            <div id="experiencesList" class="space-y-1.5 text-[11px]"></div>
+            <div id="interestsChips" class="flex flex-wrap gap-1.5"></div>
+            <div id="experiencesList" class="space-y-2.5 text-[12px]"></div>
           </div>
+        </section>
 
-          <div id="salienceSection" class="hidden space-y-1.5">
-            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Thalamus salience</div>
-            <div id="salienceList" class="space-y-1 text-[11px]"></div>
-          </div>
+        <!-- HUB TAB 4: HOME & VIBE (Totem Smart Home, Vibe Mix, Live Physiology) -->
+        <section data-hub-panel="home" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="space-y-4">
+            <!-- Current Vibe Hero -->
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
+              <div class="relative w-full h-[180px] bg-[#131318] overflow-hidden">
+                <img id="heroArt" src="./assets/vibes/clear.jpg" alt="Current vibe emblem" class="w-full h-full object-cover transition-opacity duration-300" />
+                <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#121217] to-transparent"></div>
+              </div>
+              <div class="px-5 pb-5 pt-1 space-y-1.5">
+                <div class="flex items-baseline justify-between gap-2">
+                  <h2 id="heroVibe" class="text-[19px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
+                  <span id="heroTone" class="text-[11.5px] font-medium text-[#5c94ff]">low effort</span>
+                </div>
+                <p id="heroWhisper" class="text-[12.5px] text-[#9a9aa3] leading-relaxed">
+                  Syncing your COROS baseline and Mac rhythm…
+                </p>
+              </div>
+            </div>
 
-          <p id="workoutSummary" class="text-[11px] text-[#6e6e77] leading-relaxed">
-            Syncing latest workout…
-          </p>
-
-          <div id="eventsList" class="space-y-1.5 text-[11px] text-[#7a7a85]"></div>
-
-          <div id="actionsSection" class="hidden space-y-1.5 pt-1">
-            <div class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Motor cortex</div>
-            <div id="actionsList" class="space-y-1 text-[11px]"></div>
-          </div>
-        </div>
-      </details>
-
-      <!-- Adaptive Learning Toggle + Check-in Settings Button -->
-      <div class="pt-4 border-t border-white/[0.06] space-y-3 shrink-0">
-        <div class="flex items-center justify-between">
-          <div>
-            <div class="text-[12.5px] font-medium text-[#e4e4e7]">Adaptive learning</div>
-            <div id="plasticitySub" class="text-[11px] text-[#7a7a85]">0h modeled</div>
-          </div>
-          <button id="plasticityToggle" class="dh-toggle dh-toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
-            <span></span>
-          </button>
-        </div>
-
-        <button id="settingsBtn" type="button" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#131318] hover:bg-[#191921] border border-white/[0.06] text-[12px] text-[#c4c4cc] transition-colors cursor-pointer">
-          <span class="flex items-center gap-2">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.2" />
-              <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
-            </svg>
-            <span>Check-in settings</span>
-          </span>
-          <span id="checkinCountBadge" class="text-[11px] text-[#7a7a85] tabular">--</span>
-        </button>
-      </div>
-    </aside>
-
-    <!-- Right Main Workspace: Persistent Companion Stream + Verbatim designs.here Prompt Box -->
-    <main class="flex-1 h-full flex flex-col min-w-0 px-6 pb-5 pt-4 bg-[#0a0a0c]">
-
-      <div id="chatScroll" class="flex-1 overflow-y-auto px-2 py-4 select-text">
-        <div id="chatList" class="max-w-2xl mx-auto space-y-6">
-          <div class="pt-2 pb-1 flex items-center gap-3.5">
-            <img id="agentAvatarImg" src="" alt="" class="hidden w-11 h-11 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
-            <div>
-              <h1 id="agentNameTitle" class="text-[20px] font-semibold tracking-tight text-[#f0f0f2]">Subcore</h1>
-              <p id="agentTagline" class="text-[14px] text-[#9a9aa3] mt-0.5 leading-relaxed">
-                Tuned to your live vibe from COROS biometrics and Mac rhythms. Ask anything below, or type <code class="text-[12.5px] px-1.5 py-0.5 rounded bg-[#16161b] text-[#d4d4d8]">/note</code> to log context.
-              </p>
+            <!-- Interactive Vibe Mix -->
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Vibe Mix</h2>
+                <span class="text-[11px] text-[#7a7a85]">Click any vibe to train</span>
+              </div>
+              <div id="vibeList" class="space-y-2.5"></div>
             </div>
           </div>
+
+          <div class="space-y-4">
+            <!-- Totem Smart Home & Autonomic Habits -->
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Room Lights</h2>
+                <span id="hubTotemBadge" class="text-[11px] text-[#8a8a94]">checking…</span>
+              </div>
+              <div id="hubTotemDevices" class="grid grid-cols-2 gap-2 text-[12px]"></div>
+              <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[#e4e4e7]">Autonomic room habits</div>
+                  <div id="autonomicMeta" class="text-[11px] text-[#7a7a85] truncate">0-token lighting reflexes</div>
+                </div>
+                <button id="btnToggleAutonomic" type="button" class="text-[11px] px-3 py-1 rounded-full bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0">
+                  Off
+                </button>
+              </div>
+            </div>
+
+            <!-- Live Physiology & Thalamus -->
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3 text-[12.5px]">
+              <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Live Physiology</h2>
+              <div class="grid grid-cols-2 gap-x-5 gap-y-2">
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Heart rate</span><span id="valHr" class="tabular text-[#e4e4e7]">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">HRV</span><span id="valHrv" class="tabular text-[#e4e4e7]">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Recovery</span><span id="valRecovery" class="tabular text-[#e4e4e7]">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Stress</span><span id="valStress" class="tabular text-[#e4e4e7]">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Sleep</span><span id="valSleep" class="tabular text-[#e4e4e7]">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Mac focus</span><span id="valFocus" class="tabular text-[#e4e4e7] capitalize">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">iPhone</span><span id="valIos" class="tabular text-[#e4e4e7] capitalize">--</span></div>
+                <div class="flex justify-between"><span class="text-[#7a7a85]">Solar</span><span id="valSolar" class="tabular text-[#e4e4e7] capitalize">--</span></div>
+              </div>
+              <p id="workoutSummary" class="text-[11.5px] text-[#7a7a85] pt-1">Syncing latest workout…</p>
+
+              <div id="salienceSection" class="hidden space-y-1.5 pt-2 border-t border-white/[0.06]">
+                <div class="text-[11.5px] font-medium text-[#8a8a94]">Thalamus salience</div>
+                <div id="salienceList" class="space-y-1 text-[11.5px]"></div>
+              </div>
+
+              <div class="flex items-center justify-between pt-3 border-t border-white/[0.06]">
+                <div>
+                  <div class="text-[13px] font-medium text-[#e4e4e7]">Adaptive learning</div>
+                  <div id="plasticitySub" class="text-[11px] text-[#7a7a85]">0h modeled</div>
+                </div>
+                <button id="plasticityToggle" class="dh-toggle dh-toggle-sm" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
+                  <span></span>
+                </button>
+              </div>
+            </div>
+
+            <div id="eventsList" class="hidden"></div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+
+    <!-- RIGHT DOCKED PANEL: Companion Chat Rail -->
+    <aside id="leftSidebar" class="w-[410px] xl:w-[450px] max-md:w-full shrink-0 h-full flex flex-col bg-[#0d0d11] border-l border-white/[0.07] px-4 pb-4 pt-3">
+      <div class="flex items-center justify-between pb-2.5 mb-1 border-b border-white/[0.06] shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span class="text-[13px] font-semibold text-[#f0f0f2]">Chat</span>
         </div>
+        <span class="text-[11px] text-[#7a7a85]">Direct thread</span>
+      </div>
+
+      <div id="chatScroll" class="flex-1 overflow-y-auto px-1 py-3 select-text">
+        <div id="chatList" class="space-y-5"></div>
       </div>
 
       <!-- Smoked-Glass Unison Flow Studio Card (only shown when side-channel Studio Worker is active) -->
@@ -867,7 +883,7 @@
         </form>
         </div>
       </div>
-    </main>
+    </aside>
 
     <!-- Slide-Over Linked File Viewer Drawer -->
     <aside id="fileDrawer" class="hidden w-[440px] max-w-[46vw] shrink-0 h-full bg-[#0e0e12] border-l border-white/[0.07] flex flex-col">
@@ -964,25 +980,11 @@
         </div>
 
         <div class="space-y-2">
-          <div class="text-[11.5px] font-medium text-[#8a8a94]">Quick Actuator Tests</div>
-          <div class="grid grid-cols-2 gap-2">
-            <button id="btnSimArrival" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
-              <div class="font-medium">Arriving Home</div>
-              <div class="text-[10.5px] text-[#7a7a85]">Trigger iOS arrival reflex</div>
-            </button>
-            <button id="btnTestPush" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
-              <div class="font-medium">Send Test Push</div>
-              <div class="text-[10.5px] text-[#7a7a85]">Tier 1 · ntfy iPhone alert</div>
-            </button>
-            <button id="btnFocusOn" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
-              <div class="font-medium">iPhone DND On</div>
-              <div class="text-[10.5px] text-[#7a7a85]">Tier 1 · iCloud Focus sync</div>
-            </button>
-            <button id="btnWarmLights" type="button" class="px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
-              <div class="font-medium">Warm Lights (2700K)</div>
-              <div class="text-[10.5px] text-[#7a7a85]">Tier 0 · WiZ arrival scene</div>
-            </button>
-          </div>
+          <div class="text-[11.5px] font-medium text-[#8a8a94]">Notifications</div>
+          <button id="btnTestPush" type="button" class="w-full px-3 py-2 rounded-lg bg-[#16161c] hover:bg-[#1e1e28] border border-white/[0.07] text-[12px] text-[#e4e4e7] text-left cursor-pointer">
+            <div class="font-medium">Send Test Push</div>
+            <div class="text-[10.5px] text-[#7a7a85]">Send a native iOS APNs notification to your paired iPhone</div>
+          </button>
           <div id="actuatorTestStatus" class="text-[11.5px] text-[#6ea2ff] hidden"></div>
         </div>
 
@@ -1156,18 +1158,49 @@
       throw new Error(`Unsupported command in web mode: ${cmd}`);
     }
 
+    const hubWorkspace = document.getElementById("hubWorkspace");
     const leftSidebar = document.getElementById("leftSidebar");
     const sidebarToggleBtn = document.getElementById("sidebarToggleBtn");
+    const chatToggleLabel = document.getElementById("chatToggleLabel");
     const island = document.getElementById("statusIsland");
     const islandRestText = document.getElementById("islandRestText");
     const islandBusyText = document.getElementById("islandBusyText");
     const islandDoneText = document.getElementById("islandDoneText");
 
-    // Default sidebar collapsed on narrow mobile screens (iPhone)
-    if (window.innerWidth < 768) {
-      leftSidebar.classList.add("hidden");
+    // Hub section tab switcher (Overview | Inner Life | World & Media | Home & Vibe)
+    function setHubTab(tabName) {
+      document.querySelectorAll("[data-hub-panel]").forEach((el) => {
+        el.classList.toggle("hidden", el.dataset.hubPanel !== tabName);
+      });
+      document.querySelectorAll(".hub-tab-btn").forEach((btn) => {
+        const active = btn.dataset.hubTab === tabName;
+        btn.className = active
+          ? "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors";
+      });
+      if (tabName === "home") loadHubTotemDevices();
+      if (tabName === "world" || tabName === "overview") refreshWorldSenses(true);
     }
-    const toggleSidebar = () => leftSidebar.classList.toggle("hidden");
+    document.querySelectorAll(".hub-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setHubTab(btn.dataset.hubTab));
+    });
+
+    // Responsive behavior: on mobile (<768px) toggle between Hub and Chat; on desktop toggle Chat rail
+    const isNarrowViewport = () => window.innerWidth < 768;
+    if (isNarrowViewport()) {
+      hubWorkspace?.classList.add("hidden");
+      if (chatToggleLabel) chatToggleLabel.textContent = "Hub";
+    }
+    const toggleSidebar = () => {
+      if (isNarrowViewport()) {
+        const showingChat = !leftSidebar.classList.contains("hidden");
+        leftSidebar.classList.toggle("hidden", showingChat);
+        hubWorkspace?.classList.toggle("hidden", !showingChat);
+        if (chatToggleLabel) chatToggleLabel.textContent = showingChat ? "Chat" : "Hub";
+      } else {
+        leftSidebar.classList.toggle("hidden");
+      }
+    };
     sidebarToggleBtn.addEventListener("click", toggleSidebar);
     window.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
@@ -2003,7 +2036,9 @@
             const parts = [];
             if (ios.location_context) parts.push(ios.location_context);
             if (ios.eta_home_min != null && ios.eta_home_min > 0) parts.push(`${Math.round(ios.eta_home_min)}m`);
-            if (ios.focus_mode && ios.focus_mode !== "none") parts.push(ios.focus_mode.toUpperCase());
+            if (ios.focus_mode && ios.focus_mode !== "none") {
+              parts.push(ios.focus_mode.replaceAll("_", " "));
+            }
             iosEl.textContent = parts.length ? parts.join(" · ") : ios.last_event_type.replaceAll("_", " ");
           } else {
             iosEl.textContent = "--";
@@ -2073,9 +2108,83 @@
         const polEl = document.getElementById("valSubstratePolicy");
         if (polEl) {
           const lean = (ins.preferred_action || "rest").replaceAll("_", " ");
-          const ups = ins.policy_updates || 0;
-          polEl.textContent = `${lean} · ${stam}× · ${ups} upd`;
-          polEl.title = `Learned Q(a|s) top lean: ${lean} (${ups} lived updates, lateral inhibition active) · Stamina ${stam}×${muscles ? ` · ${muscles}` : ""}`;
+          polEl.textContent = `${stam}× stamina · ${lean}`;
+          polEl.title = `Learned Q(a|s) top lean: ${lean} (${ins.policy_updates || 0} lived updates)${muscles ? ` · ${muscles}` : ""}`;
+        }
+        const pillEl = document.getElementById("hubEnergyPill");
+        if (pillEl) {
+          const stLabel = (ins.energy_state || "charged").replace(/^./, (c) => c.toUpperCase());
+          pillEl.textContent = `${ePct}% · ${stLabel}`;
+          pillEl.className = ePct <= 25
+            ? "text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-rose-500/12 border border-rose-400/25 text-rose-300 tabular"
+            : "text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/25 text-emerald-300 tabular";
+        }
+        const texEl = document.getElementById("hubFeltTexture");
+        if (texEl && ins.felt_texture) texEl.textContent = ins.felt_texture;
+        const drivesEl = document.getElementById("hubDrivesList");
+        if (drivesEl) {
+          const rows = [
+            { label: "Energy", pct: ePct, color: ePct <= 25 ? "#fb7185" : "#10b981" },
+            { label: "Comfort warmth", pct: wPct, color: "#f59e0b" },
+            { label: "Boredom", pct: Math.round(ins.boredom * 100), color: ins.boredom >= 0.7 ? "#f97316" : "#fbbf24" },
+            { label: "Creative itch", pct: Math.round(ins.creative_itch * 100), color: "#38bdf8" },
+            { label: "Curiosity debt", pct: Math.round(ins.curiosity_debt * 100), color: "#a78bfa" },
+            { label: "Social saturation", pct: Math.round(ins.social_saturation * 100), color: "#34d399" },
+          ];
+          drivesEl.innerHTML = rows.map((r) => `
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11.5px]">
+                <span class="text-[#d4d4d8]">${r.label}</span>
+                <span class="tabular text-[#8a8a94]">${r.pct}%</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                <div class="h-full rounded-full transition-all duration-300" style="width:${Math.max(2, r.pct)}%;background:${r.color}"></div>
+              </div>
+            </div>
+          `).join("");
+        }
+        const musEl = document.getElementById("hubMusclesRow");
+        if (musEl && ins.muscle_strengths) {
+          const order = ["studio", "curiosity", "social", "reflection", "comfort"];
+          musEl.innerHTML = order
+            .filter((k) => ins.muscle_strengths[k] != null)
+            .map((k) => {
+              const v = Number(ins.muscle_strengths[k]);
+              const col = v >= 1.1 ? "text-emerald-300" : v < 0.9 ? "text-amber-300" : "text-[#9a9aa6]";
+              const lbl = k.replace(/^./, (c) => c.toUpperCase());
+              return `<span class="text-[11px] px-2.5 py-0.5 rounded-full bg-[#191922] border border-white/[0.06] tabular ${col}">${lbl} ${v.toFixed(2)}×</span>`;
+            })
+            .join("");
+        }
+      }
+      const pl = snap.playlist;
+      if (pl) {
+        const tracks = pl.tracks || [];
+        const tEl = document.getElementById("hubPlaylistTitle");
+        const cEl = document.getElementById("hubPlaylistCount");
+        const prevEl = document.getElementById("hubPlaylistPreview");
+        const fullEl = document.getElementById("hubPlaylistFullList");
+        if (tEl) tEl.textContent = pl.name || "Mote's Rotation";
+        if (cEl) cEl.textContent = `${tracks.length} tracks`;
+        const renderTrackRow = (tr, showNote = false) => `
+          <div class="rounded-xl bg-[#0e0f15] border border-white/[0.05] px-3 py-2 flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[#f0f0f2] font-medium truncate">${escapeHtml(tr.title)}</div>
+              <div class="text-[11px] text-[#8a8a94] truncate">${escapeHtml(tr.artist)}</div>
+              ${showNote && tr.note ? `<div class="text-[11px] text-[#6e6e7a] mt-0.5 leading-snug">${escapeHtml(tr.note)}</div>` : ""}
+            </div>
+            <span class="text-[10.5px] shrink-0 ${tr.synced_to_ios ? "text-emerald-400" : "text-[#62626b]"}">${tr.synced_to_ios ? "Synced" : "Queued"}</span>
+          </div>
+        `;
+        if (prevEl) {
+          prevEl.innerHTML = tracks.length
+            ? tracks.slice(0, 3).map((tr) => renderTrackRow(tr, false)).join("")
+            : `<div class="text-[11.5px] text-[#7a7a85]">No curated tracks yet.</div>`;
+        }
+        if (fullEl) {
+          fullEl.innerHTML = tracks.length
+            ? tracks.slice(0, 12).map((tr) => renderTrackRow(tr, true)).join("")
+            : `<div class="text-[12px] text-[#7a7a85]">No curated tracks yet.</div>`;
         }
       }
       const mv = snap.memory_vitality;
@@ -2151,7 +2260,7 @@
             const card = document.createElement("div");
             card.className = "rounded-lg bg-[#131318] border border-white/[0.06] px-2.5 py-2 space-y-1.5";
             const badge = ex.shared_at ? "shared" : "pocketed";
-            const modeTag = (ex.mode || ex.source || "forage").replaceAll("_", " ");
+            const modeTag = (ex.mode || ex.source || "forage").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
             const titleHtml = ex.url
               ? `<a href="${escapeHtml(ex.url)}" target="_blank" rel="noopener noreferrer" class="text-[#d8e3ff] hover:underline font-medium">${escapeHtml(ex.title)}</a>`
               : `<span class="text-[#e4e4e7] font-medium">${escapeHtml(ex.title)}</span>`;
@@ -2162,7 +2271,7 @@
             const playBit = ex.mode === "sandbox_tinker" && ex.url
               ? `<a href="${escapeHtml(ex.url)}" class="inline-block text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/20 hover:bg-emerald-500/25">Open sandbox ↗</a>`
               : "";
-            card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[9.5px] font-mono text-[#7a7a85] uppercase">${escapeHtml(modeTag)}</span><span class="text-[9.5px] font-mono ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div>${imgHtml}<div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>${playBit}`;
+            card.innerHTML = `<div class="flex items-center justify-between gap-1.5"><span class="text-[10.5px] font-medium text-[#8a8a94]">${escapeHtml(modeTag)}</span><span class="text-[10.5px] ${ex.shared_at ? "text-[#62626b]" : "text-[#6ea2ff]"}">${badge}</span></div>${imgHtml}<div class="leading-snug">${titleHtml}</div><div class="text-[#8a8a94] leading-snug">${escapeHtml(ex.reflection)}</div>${playBit}`;
             wireFileLinks(card);
             expEl.appendChild(card);
           }
@@ -2839,20 +2948,7 @@
       actuatorTestStatus.classList.remove("hidden");
     }
 
-    document.getElementById("btnSimArrival").addEventListener("click", async () => {
-      try {
-        const res = await invoke("ingest_ios_signal", {
-          payload: { event_type: "arriving_home", location_context: "commuting", eta_home_min: 8, carplay_connected: true },
-        });
-        showActuatorNote(`Ingested arriving_home — ${res.triggered_actions?.length || 0} reflex action(s) fired.`);
-        loadModalActions();
-        refreshSnapshot();
-      } catch (err) {
-        showActuatorNote(`Arrival test failed: ${err}`);
-      }
-    });
-
-    document.getElementById("btnTestPush").addEventListener("click", async () => {
+    document.getElementById("btnTestPush")?.addEventListener("click", async () => {
       try {
         const res = await invoke("send_test_push", {});
         showActuatorNote(`Push (${res.status}): ${res.summary}`);
@@ -2863,26 +2959,48 @@
       }
     });
 
-    document.getElementById("btnFocusOn").addEventListener("click", async () => {
+    async function loadHubTotemDevices() {
+      const badge = document.getElementById("hubTotemBadge");
+      const grid = document.getElementById("hubTotemDevices");
+      if (!badge || !grid) return;
       try {
-        const res = await invoke("trigger_focus_mode", { enabled: true, reason: "Settings quick test" });
-        showActuatorNote(`Focus (${res.status}): ${res.summary}`);
-        loadModalActions();
-        refreshSnapshot();
-      } catch (err) {
-        showActuatorNote(`Focus test failed: ${err}`);
+        const t = await invoke("get_totem_status");
+        badge.textContent = t.running ? `${t.device_count} online` : "Offline";
+        badge.className = t.running ? "text-[11.5px] text-emerald-300" : "text-[11.5px] text-amber-300";
+        grid.innerHTML = "";
+        for (const d of (t.devices || []).slice(0, 8)) {
+          const targetName = d.room ? `${d.room}/${d.name}` : d.name;
+          const isOn = String(d.state || "").toLowerCase().startsWith("on");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = isOn
+            ? "px-3 py-2.5 rounded-xl bg-[#191922] hover:bg-[#22222f] border border-amber-400/35 text-left cursor-pointer transition-colors"
+            : "px-3 py-2.5 rounded-xl bg-[#14141b] hover:bg-[#1c1c26] border border-white/[0.07] text-left cursor-pointer transition-colors";
+          btn.innerHTML = `<div class="font-medium text-[#f0f0f2] truncate">${escapeHtml(d.name)}</div><div class="text-[11px] ${isOn ? "text-amber-300" : "text-[#7a7a85]"} truncate mt-0.5">${escapeHtml(d.room ? `${d.room} · ${d.state}` : d.state)}</div>`;
+          btn.addEventListener("click", async () => {
+            try {
+              await invoke("trigger_totem_action", { action: isOn ? "off" : "on", target: targetName, reason: "Hub tap" });
+              loadHubTotemDevices();
+            } catch (_) {}
+          });
+          grid.appendChild(btn);
+        }
+        if (!(t.devices || []).length) {
+          grid.innerHTML = `<div class="col-span-2 text-[12px] text-[#7a7a85]">${escapeHtml(t.detail || "No smart home lights found.")}</div>`;
+        }
+      } catch (_) {
+        badge.textContent = "Offline";
       }
-    });
+    }
 
-    document.getElementById("btnWarmLights").addEventListener("click", async () => {
+    document.getElementById("btnDmnDrift")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnDmnDrift");
+      if (btn) btn.textContent = "…";
       try {
-        await invoke("set_ambient_scene", { brightness: 120, colortemp: 2700 });
-        showActuatorNote("Triggered warm arrival WiZ scene (2700K).");
-        loadModalActions();
-        refreshSnapshot();
-      } catch (err) {
-        showActuatorNote(`WiZ test failed: ${err}`);
-      }
+        await fetch("/api/dmn/wander", { method: "POST" });
+        await refreshSnapshot();
+      } catch (_) {}
+      if (btn) btn.textContent = "Drift";
     });
 
     settingsBtn.addEventListener("click", () => {
@@ -3184,7 +3302,6 @@
     });
 
     let lastAutonomicEnabled = false;
-    let lastVisionEnabled = false;
     let lastWorldFetchAt = 0;
 
     async function refreshWorldSenses(force = false) {
@@ -3192,23 +3309,47 @@
       if (!force && now - lastWorldFetchAt < 12000) return;
       lastWorldFetchAt = now;
       try {
-        const [bsky, auto, vis, st] = await Promise.all([
+        const [bsky, auto, st] = await Promise.all([
           fetch("/api/bluesky").then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch("/api/autonomic").then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/vision").then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch("/api/screen-time").then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (bsky) {
           const link = document.getElementById("bskyHandleLink");
           const meta = document.getElementById("bskyMeta");
+          const handle = bsky.handle || "subcortical.org";
           if (link) {
-            link.textContent = bsky.handle ? `@${bsky.handle}` : "Bluesky";
+            link.textContent = `@${handle}`;
             if (bsky.profile_url) link.href = bsky.profile_url;
           }
           if (meta) {
             meta.textContent = bsky.configured
-              ? `${bsky.posts_total} posts · ${bsky.replies_total} replies · ${bsky.engagement_received_total} ❤️ · ${bsky.hijack_attempts_blocked} blocked`
-              : "not configured";
+              ? `${bsky.posts_total} posts · ${bsky.replies_total} replies · ${bsky.likes_given_total || 0} likes · ${bsky.follows_total || 0} following`
+              : "Not configured";
+          }
+          const recent = bsky.recent_posts || [];
+          const prevEl = document.getElementById("hubBskyPreview");
+          if (prevEl) {
+            if (recent.length > 0) {
+              const latest = recent[0];
+              const prefix = latest.reply_to_handle ? `<div class="text-[10.5px] text-sky-300/80 mb-1">Replying to @${escapeHtml(latest.reply_to_handle)}</div>` : "";
+              prevEl.innerHTML = `${prefix}<div>${escapeHtml(latest.text)}</div>`;
+            } else {
+              prevEl.textContent = "Listening on Bluesky…";
+            }
+          }
+          const listEl = document.getElementById("hubBskyRecentList");
+          if (listEl) {
+            if (recent.length === 0) {
+              listEl.innerHTML = `<div class="text-[12px] text-[#7a7a85]">No recent Bluesky posts yet.</div>`;
+            } else {
+              listEl.innerHTML = recent.slice(0, 8).map((p) => {
+                const rkey = (p.uri || "").split("/").pop();
+                const postUrl = rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : `https://bsky.app/profile/${handle}`;
+                const replyBit = p.reply_to_handle ? `<div class="text-[11px] text-sky-300/80 mb-1">Replying to @${escapeHtml(p.reply_to_handle)}</div>` : "";
+                return `<div class="rounded-xl bg-[#0e0f15] border border-white/[0.06] p-3 space-y-1.5">${replyBit}<div class="text-[#e8ecf4] leading-relaxed">${escapeHtml(p.text)}</div><div class="flex justify-end"><a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-sky-400 hover:underline">Open ↗</a></div></div>`;
+              }).join("");
+            }
           }
         }
         if (auto) {
@@ -3218,29 +3359,13 @@
           if (btn) {
             btn.textContent = auto.enabled ? "On" : "Off";
             btn.className = auto.enabled
-              ? "text-[10.5px] px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 cursor-pointer shrink-0"
-              : "text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0";
+              ? "text-[11px] px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 cursor-pointer shrink-0"
+              : "text-[11px] px-3 py-1 rounded-full bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer shrink-0";
           }
           if (meta) {
             meta.textContent = auto.last_reflex_summary
               ? `${auto.reflexes_fired_total} reflexes · ${auto.last_reflex_summary}`
               : `${auto.reflexes_fired_total} reflexes · ${auto.overrides_learned} overrides learned`;
-          }
-        }
-        if (vis) {
-          lastVisionEnabled = !!vis.enabled;
-          const btn = document.getElementById("btnToggleVision");
-          const meta = document.getElementById("visionMeta");
-          if (btn) {
-            btn.textContent = vis.enabled ? "On" : "Off";
-            btn.className = vis.enabled
-              ? "text-[10.5px] px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 cursor-pointer"
-              : "text-[10.5px] px-2 py-0.5 rounded bg-[#16161e] border border-white/[0.08] text-[#9a9aa3] cursor-pointer";
-          }
-          if (meta) {
-            meta.textContent = vis.last_scene_cue
-              ? vis.last_scene_cue
-              : (vis.last_error || "100% local in-RAM webcam");
           }
         }
         if (st) {
@@ -3254,7 +3379,8 @@
             return `${Math.round(m * 60)}s`;
           };
           if (totalEl) {
-            totalEl.textContent = `${fmtMin(st.total_active_minutes || 0)} · ${st.total_actions || 0} acts`;
+            totalEl.textContent = fmtMin(st.total_active_minutes || 0);
+            totalEl.title = `${st.total_actions || 0} actions in the last 24h`;
           }
           const catColorById = {};
           for (const c of st.categories || []) catColorById[c.id] = c.color || "#38bdf8";
@@ -3275,8 +3401,8 @@
             const maxVal = Math.max(0.25, ...buckets.map((b) => b.minutes || 0));
             for (const b of buckets) {
               const col = document.createElement("div");
-              col.className = "flex-1 rounded-t-[2px] transition-all";
-              const pct = b.minutes > 0 ? Math.max(10, Math.round((b.minutes / maxVal) * 100)) : 5;
+              col.className = "flex-1 rounded-t-[3px] transition-all";
+              const pct = b.minutes > 0 ? Math.max(8, Math.round((b.minutes / maxVal) * 100)) : 4;
               col.style.height = `${pct}%`;
               col.style.background = b.minutes > 0 ? (catColorById[b.top_category] || "#38bdf8") : "rgba(255,255,255,0.06)";
               col.title = `${String(b.hour).padStart(2, "0")}:00 — ${fmtMin(b.minutes)} (${b.events} events)`;
@@ -3285,19 +3411,19 @@
           }
           if (catsEl) {
             catsEl.innerHTML = "";
-            const shown = (st.categories || []).slice(0, 5);
+            const shown = (st.categories || []).slice(0, 6);
             if (shown.length === 0) {
-              catsEl.innerHTML = `<div class="text-[10px] text-[#7a7a85]">Quiet last 24h</div>`;
+              catsEl.innerHTML = `<div class="text-[11.5px] text-[#7a7a85]">Quiet last 24h</div>`;
             } else {
               for (const c of shown) {
                 const row = document.createElement("div");
-                row.className = "flex items-center justify-between gap-2 text-[10.5px]";
+                row.className = "flex items-center justify-between gap-2 text-[12px]";
                 row.innerHTML = `
-                  <span class="flex items-center gap-1.5 min-w-0 text-[#d4d4d8]">
-                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+                  <span class="flex items-center gap-2 min-w-0 text-[#e4e4e7]">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
                     <span class="truncate">${c.label}</span>
                   </span>
-                  <span class="font-mono text-[#9a9aa6] shrink-0">${fmtMin(c.minutes)} · ${c.actions}</span>
+                  <span class="tabular text-[#9a9aa6] shrink-0">${fmtMin(c.minutes)} · ${c.actions}</span>
                 `;
                 catsEl.appendChild(row);
               }
@@ -3327,28 +3453,10 @@
       await refreshWorldSenses(true);
     });
 
-    document.getElementById("btnToggleVision")?.addEventListener("click", async () => {
-      await fetch("/api/vision/toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !lastVisionEnabled }),
-      });
-      await refreshWorldSenses(true);
-    });
-
-    document.getElementById("btnVisionGlance")?.addEventListener("click", async () => {
-      const btn = document.getElementById("btnVisionGlance");
-      if (btn) btn.textContent = "…";
-      try {
-        await fetch("/api/vision/glance", { method: "POST" });
-        await refreshWorldSenses(true);
-      } catch (_) {}
-      if (btn) btn.textContent = "Glance";
-    });
-
     requestAnimationFrame(() => showIsland("rest", "Clear"));
     connectBrainStream();
     refreshSnapshot();
+    loadHubTotemDevices();
     loadCheckins();
     setInterval(refreshSnapshot, 5000);
   </script>

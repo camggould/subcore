@@ -835,6 +835,28 @@ struct BskyPostCardPayload: Codable, Identifiable {
     }
 }
 
+struct BskyRecentPost: Codable, Identifiable {
+    let uri: String
+    let cid: String?
+    let text: String
+    let replyToHandle: String?
+    let createdAt: String
+
+    var id: String { uri }
+
+    enum CodingKeys: String, CodingKey {
+        case uri, cid, text
+        case replyToHandle = "reply_to_handle"
+        case createdAt = "created_at"
+    }
+
+    func webURL(handle: String) -> URL? {
+        let parts = uri.split(separator: "/")
+        guard let rkey = parts.last else { return URL(string: "https://bsky.app/profile/\(handle)") }
+        return URL(string: "https://bsky.app/profile/\(handle)/post/\(rkey)")
+    }
+}
+
 struct BskySnapshot: Codable {
     let configured: Bool
     let enabled: Bool
@@ -849,6 +871,7 @@ struct BskySnapshot: Codable {
     let unfollowsTotal: Int?
     let engagementReceivedTotal: Int
     let hijackAttemptsBlocked: Int
+    let recentPosts: [BskyRecentPost]?
 
     enum CodingKeys: String, CodingKey {
         case configured, enabled, handle, did
@@ -861,6 +884,7 @@ struct BskySnapshot: Codable {
         case unfollowsTotal = "unfollows_total"
         case engagementReceivedTotal = "engagement_received_total"
         case hijackAttemptsBlocked = "hijack_attempts_blocked"
+        case recentPosts = "recent_posts"
     }
 }
 

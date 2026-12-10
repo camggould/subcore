@@ -25,10 +25,15 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
 
+    private var agentTabLabel: String {
+        let name = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Mote" : name
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             TabView(selection: $selectedTab) {
-                ChatView(onOpenSettings: { selectedTab = 3 })
+                ChatView(onOpenSettings: { selectedTab = 2 })
                     .tabItem {
                         Label("Chat", systemImage: "bubble.left.and.bubble.right.fill")
                     }
@@ -36,21 +41,15 @@ struct RootTabView: View {
 
                 VibeView()
                     .tabItem {
-                        Label("Vibe", systemImage: "waveform.path.ecg")
+                        Label(agentTabLabel, systemImage: "circle.grid.2x2.fill")
                     }
                     .tag(1)
 
-                ActuatorsView()
-                    .tabItem {
-                        Label("Edge", systemImage: "bolt.circle.fill")
-                    }
-                    .tag(2)
-
                 SettingsView()
                     .tabItem {
-                        Label("Hub", systemImage: "slider.horizontal.3")
+                        Label("Settings", systemImage: "gearshape.fill")
                     }
-                    .tag(3)
+                    .tag(2)
             }
 
             if let banner = hub.statusBanner {

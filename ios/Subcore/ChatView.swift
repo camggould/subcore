@@ -1033,7 +1033,7 @@ final class LocalVoiceSessionController: ObservableObject {
                 let res = try await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64)
                 lastReply = res.replyText
                 if let spk = res.speaker {
-                    let tag = spk.isNovel ? "NEW VOICE" : "\(Int((spk.similarity * 100).rounded()))% match"
+                    let tag = spk.isNovel ? "New voice" : "\(Int((spk.similarity * 100).rounded()))% match"
                     speakerBadge = "\(spk.label) · \(tag) · trust \(Int((spk.trust * 100).rounded()))%"
                 }
                 if let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
