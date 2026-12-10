@@ -69,7 +69,17 @@
       --agent-bubble-fg: #ffffff;
     }
 
-    /* Inverted iMessage-accurate bubbles: Mote = sleek dark grey, User = customizable primary color */
+    /* Companion = sleek dark grey, User = customizable primary color */
+    #chatScroll,
+    #chatList {
+      overflow-x: hidden;
+      min-width: 0;
+      max-width: 100%;
+    }
+    #chatList > * {
+      min-width: 0;
+      max-width: 100%;
+    }
     .agent-bubble {
       background: #1d1d24;
       border: 1px solid rgba(255, 255, 255, 0.07);
@@ -77,21 +87,32 @@
       border-radius: 18px;
       padding: 10px 14px;
       max-width: 84%;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     }
     .agent-bubble .md-prose {
       color: #eeeef2;
       font-size: 14px;
       line-height: 1.55;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .agent-bubble .md-prose pre {
+      max-width: 100%;
+      overflow-x: auto;
     }
     .agent-bubble .md-prose code {
       background: rgba(255, 255, 255, 0.08);
       color: #f4f4f8;
       border-color: rgba(255, 255, 255, 0.12);
+      overflow-wrap: anywhere;
     }
     .agent-bubble .md-prose a {
       color: #7ab3ff;
       text-decoration: underline;
+      overflow-wrap: anywhere;
     }
 
     .user-bubble {
@@ -100,6 +121,9 @@
       border-radius: 18px;
       padding: 10px 14px;
       max-width: 80%;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       font-size: 14px;
       line-height: 1.5;
       box-shadow: 0 2px 12px color-mix(in srgb, var(--agent-bubble-bg) 32%, transparent);
@@ -678,15 +702,15 @@
             <canvas id="energyAuraCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-85" width="560" height="320"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0d13]/75 via-[#0d0d13]/30 to-[#0c0c12]/90"></div>
 
-            <div class="relative z-10 flex items-start justify-between gap-3">
-              <div class="space-y-1">
+            <div class="relative z-10 space-y-2.5">
+              <div class="flex items-start justify-between gap-3">
                 <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Resonance &amp; Drives</h2>
-                <p id="hubFeltTexture" class="text-[12px] text-[#b4b8c8] leading-snug max-w-[300px]">Settling into baseline…</p>
+                <div class="text-right shrink-0 space-y-0.5">
+                  <div id="valSubstratePolicy" class="text-[11.5px] font-medium text-[#e4e4ec]">Steady</div>
+                  <div id="hubStaminaBadge" class="text-[11px] text-emerald-300/90 tabular">--</div>
+                </div>
               </div>
-              <div class="text-right shrink-0 space-y-0.5">
-                <div id="valSubstratePolicy" class="text-[11.5px] font-medium text-[#e4e4ec]">Steady</div>
-                <div id="hubStaminaBadge" class="text-[11px] text-emerald-300/90 tabular">--</div>
-              </div>
+              <p id="hubFeltTexture" class="text-[12.5px] text-[#c2c7d8] leading-relaxed w-full">Settling into baseline…</p>
             </div>
 
             <div class="relative z-10 flex-1 flex items-end justify-between gap-3 pb-1">
@@ -701,33 +725,35 @@
             <div id="hubEndocrineStrip" class="relative z-10 grid grid-cols-4 gap-3 pt-2.5 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Card 3: The Mind Field (Endocrine Atmosphere + Real Evolving Pattern Fabric) -->
-          <div id="brainMapSection" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[320px]">
+          <!-- Card 3: The Mind Field (Refined Obsidian Pattern Fabric Topology) -->
+          <div id="brainMapSection" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[340px]">
             <canvas id="brainConstellationCanvas" class="absolute inset-0 w-full h-full block cursor-pointer"></canvas>
-            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0c0d14]/76 via-transparent to-[#0b0c12]/90"></div>
+            <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0e14]/82 via-transparent to-[#0b0c12]/94"></div>
 
             <div class="relative z-10 pointer-events-none min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <h2 class="text-[14.5px] font-semibold text-[#f4f4f8]">Mind Field</h2>
                 <span id="fabricFootprintLabel" class="text-[11px] text-[#8a8e9c] tabular"></span>
               </div>
-              <p id="brainTicker" class="text-[12px] text-[#a7aec4] leading-snug mt-0.5">Quiet synaptic baseline</p>
+              <p id="brainTicker" class="text-[12px] text-[#9fa7be] leading-snug mt-1">Quiet synaptic baseline</p>
             </div>
 
-            <div class="relative z-10 h-[170px] pointer-events-none"></div>
+            <div class="relative z-10 h-[168px] pointer-events-none"></div>
 
-            <div class="relative z-10 pointer-events-none grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]">
-              <div>
-                <div class="text-[11px] text-[#8a8e9c]">Cells</div>
-                <div id="valEngramsCount" class="text-[15px] font-semibold text-[#f0f2f8] tabular mt-0.5">--</div>
+            <div class="relative z-10 pointer-events-none space-y-3 pt-3 border-t border-white/[0.08]">
+              <div class="grid grid-cols-2 gap-4">
+                <div>
+                  <div class="text-[11px] text-[#8a8e9c]">Cells</div>
+                  <div id="valEngramsCount" class="text-[15px] font-semibold text-[#f0f2f8] tabular mt-0.5">--</div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-[#8a8e9c]">Synapses</div>
+                  <div id="valVoicesCount" class="text-[15px] font-semibold text-sky-300 tabular mt-0.5">--</div>
+                </div>
               </div>
-              <div>
-                <div class="text-[11px] text-[#8a8e9c]">Synapses</div>
-                <div id="valVoicesCount" class="text-[15px] font-semibold text-sky-300 tabular mt-0.5">--</div>
-              </div>
-              <div class="min-w-0">
+              <div class="pt-2.5 border-t border-white/[0.06]">
                 <div class="text-[11px] text-[#8a8e9c]">On His Mind</div>
-                <div id="valWorkMem" class="text-[12px] font-medium text-violet-300 leading-snug mt-0.5">--</div>
+                <div id="valWorkMem" class="text-[12.5px] font-medium text-[#d8ccff] leading-relaxed mt-1 break-words">--</div>
               </div>
             </div>
           </div>
@@ -844,11 +870,13 @@
                 <div class="min-w-0 pt-3 border-t border-white/[0.06]">
                   <div class="text-[11px] text-[#8a8e9c]">Curiosity pressure</div>
                   <div id="valCuriosity" class="text-[14px] font-semibold text-violet-300 mt-0.5 tabular">--</div>
+                  <div id="valCuriositySub" class="text-[11px] text-[#7c8090] mt-0.5 tabular"></div>
                 </div>
 
                 <div class="min-w-0 pt-3 border-t border-white/[0.06]">
                   <div class="text-[11px] text-[#8a8e9c]">Internal warmth</div>
                   <div id="valInsula" class="text-[14px] font-semibold text-amber-300 mt-0.5 tabular">--</div>
+                  <div id="valInsulaSub" class="text-[11px] text-[#7c8090] mt-0.5">Emotional comfort &amp; ease</div>
                 </div>
               </div>
             </div>
@@ -1264,21 +1292,21 @@
     </main>
 
     <!-- RIGHT DOCKED PANEL: Companion Chat Rail -->
-    <aside id="leftSidebar" class="w-[410px] xl:w-[450px] max-md:w-full shrink-0 h-full flex flex-col bg-[#0d0d11] border-l border-white/[0.07] px-4 pb-4 pt-3">
+    <aside id="leftSidebar" class="w-[410px] xl:w-[450px] max-md:w-full min-w-0 overflow-x-hidden shrink-0 h-full flex flex-col bg-[#0d0d11] border-l border-white/[0.07] px-4 pb-4 pt-3">
       <!-- Clean Chat Header: Agent PFP + Name only -->
       <div class="flex items-center gap-2.5 pb-2.5 mb-1 border-b border-white/[0.06] shrink-0">
         <img id="chatHeaderAvatar" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
-        <div id="chatHeaderAvatarFallback" class="w-7 h-7 rounded-full bg-[#1a1a24] border border-white/[0.1] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">M</div>
-        <span id="chatHeaderName" class="text-[14px] font-semibold text-[#f4f4f6] truncate">Mote</span>
+        <div id="chatHeaderAvatarFallback" class="w-7 h-7 rounded-full bg-[#1a1a24] border border-white/[0.1] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
+        <span id="chatHeaderName" class="text-[14px] font-semibold text-[#f4f4f6] truncate">Subcore</span>
       </div>
 
-      <div id="chatScroll" class="flex-1 overflow-y-auto px-1 py-3 select-text">
+      <div id="chatScroll" class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-1 py-3 select-text">
         <div id="chatLoadMoreBanner" class="hidden pb-3 text-center">
           <button id="btnChatLoadOlder" type="button" class="text-[11px] px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#9a9aa6] cursor-pointer">
             Load older messages
           </button>
         </div>
-        <div id="chatList" class="space-y-4"></div>
+        <div id="chatList" class="space-y-4 min-w-0 overflow-x-hidden"></div>
       </div>
 
       <!-- Continuous Hands-Free Local Voice Card with Reactive Plasma Orb -->
@@ -3504,7 +3532,10 @@
         </div>`;
     }
 
+    let macMusicPlayBusy = false;
     async function playOnMacAppleMusic(payload, triggerBtn = null) {
+      if (macMusicPlayBusy) return;
+      macMusicPlayBusy = true;
       const toast = document.getElementById("macMusicStatusToast");
       const origHtml = triggerBtn ? triggerBtn.innerHTML : null;
       if (triggerBtn) {
@@ -3543,6 +3574,8 @@
           triggerBtn.disabled = false;
           triggerBtn.classList.remove("opacity-70");
         }
+      } finally {
+        setTimeout(() => { macMusicPlayBusy = false; }, 1200);
       }
     }
 
@@ -3674,13 +3707,16 @@
       const en = snap.energy;
       const enEl = document.getElementById("valEnergy");
       if (en && enEl) {
-        const powerStr = en.avg_total_mw >= 1000
-          ? `${(en.avg_total_mw / 1000).toFixed(1)} W`
-          : `${en.avg_total_mw.toFixed(0)} mW`;
-        enEl.textContent = en.battery_system_watts != null ? `${en.battery_system_watts.toFixed(1)} W` : powerStr;
-        enEl.title = `Subcore: ${powerStr} | Local: ${en.local_joules_24h} J | Saved: ${en.est_joules_saved_24h} J`;
-        const wNorm = Math.max(0.08, Math.min(1, (en.battery_system_watts ?? (en.avg_total_mw / 1000)) / 45));
-        liveVisualState.powerWatts = en.battery_system_watts ?? (en.avg_total_mw / 1000);
+        const localMw = Number(en.avg_local_mw || 0);
+        const localStr = localMw >= 1000
+          ? `${(localMw / 1000).toFixed(2)} W`
+          : `${localMw.toFixed(0)} mW`;
+        const macWatts = en.battery_system_watts != null ? Number(en.battery_system_watts) : null;
+        enEl.textContent = macWatts != null ? `${macWatts.toFixed(1)} W` : localStr;
+        enEl.title = `Mac system: ${macWatts != null ? `${macWatts.toFixed(1)} W` : "--"} | Subcore hub: ${localStr} | Saved: ${Math.round(en.est_joules_saved_24h || 0)} J`;
+        const displayWatts = macWatts ?? (localMw / 1000);
+        const wNorm = Math.max(0.08, Math.min(1, displayWatts / 45));
+        liveVisualState.powerWatts = displayWatts;
         liveVisualState.powerHistory.push(wNorm);
         if (liveVisualState.powerHistory.length > 48) liveVisualState.powerHistory.shift();
       }
@@ -3719,8 +3755,13 @@
       }
       const cur = snap.curiosity;
       const curEl = document.getElementById("valCuriosity");
+      const curSubEl = document.getElementById("valCuriositySub");
       if (cur && curEl) {
-        curEl.textContent = `${Math.round(cur.curiosity_pressure * 100)}% (${cur.forages_today} of ${cur.daily_cap})`;
+        curEl.textContent = `${Math.round((cur.curiosity_pressure || 0) * 100)}%`;
+        if (curSubEl) {
+          const n = cur.forages_today || 0;
+          curSubEl.textContent = n === 1 ? "1 exploration today" : `${n} explorations today`;
+        }
       }
 
       const ins = snap.insula;
@@ -3738,7 +3779,15 @@
         liveVisualState.socialSat = Number(ins.social_saturation ?? 0);
 
         const insEl = document.getElementById("valInsula");
+        const insSubEl = document.getElementById("valInsulaSub");
         if (insEl) insEl.textContent = `${wPct}%`;
+        if (insSubEl) {
+          insSubEl.textContent = wPct >= 72
+            ? "Warm & grounded"
+            : wPct >= 45
+              ? "Settled baseline"
+              : "Cool / distant";
+        }
 
         // Abstract Charge Aura in sticky header
         const auraEl = document.getElementById("hubEnergyAura");
@@ -6770,13 +6819,13 @@
           const bonding = endo.bonding ?? 0.45;
           const quiet = endo.quiet ?? 0.15;
 
-          // Layer A: Endocrine Atmosphere Weather (full-bleed soft fluid radial tides)
+          // Layer A: Subtle Editorial Obsidian Atmosphere (restrained source-over washes, never harsh additive clipping)
           ctx.save();
-          ctx.globalCompositeOperation = "lighter";
+          ctx.globalCompositeOperation = "source-over";
           const weatherOrbs = [
-            { x: cssW * (0.28 + 0.08 * Math.sin(t * 0.25 * energyFactor)), y: cssH * (0.44 + 0.07 * Math.cos(t * 0.21)), r: cssW * 0.46, color: `rgba(245, 168, 66, ${(0.06 + bonding * 0.16).toFixed(3)})` },
-            { x: cssW * (0.72 + 0.09 * Math.cos(t * 0.31 * energyFactor)), y: cssH * (0.50 + 0.08 * Math.sin(t * 0.27)), r: cssW * 0.44, color: `rgba(56, 189, 248, ${(0.05 + drive * 0.16).toFixed(3)})` },
-            { x: cssW * (0.52 + 0.06 * Math.sin(t * 0.45)), y: cssH * (0.60 + 0.06 * Math.cos(t * 0.38)), r: cssW * 0.38, color: strain > 0.22 ? `rgba(251, 113, 133, ${(strain * 0.22).toFixed(3)})` : `rgba(99, 102, 241, ${(0.04 + quiet * 0.16).toFixed(3)})` },
+            { x: cssW * (0.30 + 0.05 * Math.sin(t * 0.18 * energyFactor)), y: cssH * (0.44 + 0.04 * Math.cos(t * 0.15)), r: cssW * 0.44, color: `rgba(217, 152, 74, ${(0.03 + bonding * 0.065).toFixed(3)})` },
+            { x: cssW * (0.70 + 0.05 * Math.cos(t * 0.22 * energyFactor)), y: cssH * (0.48 + 0.05 * Math.sin(t * 0.19)), r: cssW * 0.42, color: `rgba(74, 168, 224, ${(0.03 + drive * 0.065).toFixed(3)})` },
+            { x: cssW * (0.50 + 0.04 * Math.sin(t * 0.28)), y: cssH * (0.58 + 0.04 * Math.cos(t * 0.24)), r: cssW * 0.36, color: strain > 0.25 ? `rgba(224, 108, 132, ${(strain * 0.09).toFixed(3)})` : `rgba(118, 122, 206, ${(0.025 + quiet * 0.055).toFixed(3)})` },
           ];
           for (const orb of weatherOrbs) {
             const g = ctx.createRadialGradient(orb.x, orb.y, 4, orb.x, orb.y, orb.r);
@@ -6788,20 +6837,20 @@
             ctx.fill();
           }
 
-          // Layer B: Real Evolving PatternCell Topology & Hebbian Filaments
+          // Layer B: Real Evolving PatternCell Topology & Hairline Hebbian Filaments
           const fabCells = Array.isArray(fab?.cells) && fab.cells.length > 0 ? fab.cells : null;
           if (fabCells) {
-            const padX = cssW * 0.08;
+            const padX = cssW * 0.09;
             const padTop = 58;
-            const padBot = 68;
+            const padBot = 104;
             const usableW = Math.max(80, cssW - padX * 2);
-            const usableH = Math.max(80, cssH - padTop - padBot);
+            const usableH = Math.max(76, cssH - padTop - padBot);
             const posById = new Map();
             const projected = [];
 
             for (const c of fabCells) {
-              const driftX = Math.sin(t * (0.45 + (c.activation || 0) * 0.8) * energyFactor + c.id * 1.7) * (2.5 + (c.activation || 0) * 3.5);
-              const driftY = Math.cos(t * (0.38 + (c.activation || 0) * 0.7) * energyFactor + c.id * 2.3) * (2.0 + (c.activation || 0) * 3.0);
+              const driftX = Math.sin(t * (0.28 + (c.activation || 0) * 0.35) * energyFactor + c.id * 1.7) * (1.4 + (c.activation || 0) * 1.8);
+              const driftY = Math.cos(t * (0.24 + (c.activation || 0) * 0.30) * energyFactor + c.id * 2.3) * (1.2 + (c.activation || 0) * 1.6);
               const px = padX + (c.x ?? 0.5) * usableW + driftX;
               const py = padTop + (c.y ?? 0.5) * usableH + driftY;
               posById.set(c.id, { x: px, y: py, cell: c });
@@ -6809,38 +6858,38 @@
             }
             liveVisualState.fabricProjected = projected;
 
-            // Real Hebbian Edges
+            // Delicate Hairline Hebbian Edges
             const fabEdges = Array.isArray(fab.edges) ? fab.edges : [];
             for (const e of fabEdges) {
               const a = posById.get(e.source);
               const b = posById.get(e.target);
               if (!a || !b) continue;
               const liveBoost = Math.max(a.cell.activation || 0, b.cell.activation || 0);
-              const alpha = Math.min(0.55, 0.07 + (e.weight || 0.2) * 0.24 + liveBoost * 0.28);
+              const alpha = Math.min(0.28, 0.045 + (e.weight || 0.2) * 0.12 + liveBoost * 0.15);
               ctx.strokeStyle = liveBoost > 0.35
-                ? `rgba(186, 214, 255, ${alpha.toFixed(3)})`
-                : `rgba(148, 163, 214, ${alpha.toFixed(3)})`;
-              ctx.lineWidth = 0.65 + (e.weight || 0.2) * 1.15;
+                ? `rgba(176, 206, 245, ${alpha.toFixed(3)})`
+                : `rgba(148, 163, 198, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = 0.6 + (e.weight || 0.2) * 0.7;
               ctx.beginPath();
               ctx.moveTo(a.x, a.y);
               ctx.lineTo(b.x, b.y);
               ctx.stroke();
             }
 
-            // Spontaneous traveling synaptic spark along real Hebbian edges
-            if (fabEdges.length > 0 && Math.random() < 0.08 * energyFactor && liveVisualState.brainPulses.length < 14) {
+            // Subtle traveling synaptic spark
+            if (fabEdges.length > 0 && Math.random() < 0.045 * energyFactor && liveVisualState.brainPulses.length < 8) {
               const edge = fabEdges[Math.floor(Math.random() * fabEdges.length)];
               const rev = Math.random() > 0.5;
               liveVisualState.brainPulses.push({
                 fromId: rev ? edge.target : edge.source,
                 toId: rev ? edge.source : edge.target,
                 t: 0,
-                speed: (0.014 + Math.random() * 0.012) * energyFactor,
-                color: "#93c5fd",
+                speed: (0.011 + Math.random() * 0.008) * energyFactor,
+                color: "#7dd3fc",
               });
             }
 
-            // PatternCell Nodes (color = valence/kind, radius = vitality+myelination, halo = armed/myelinated)
+            // PatternCell Nodes (harmonious muted Subcore palette — zero blown-out neon!)
             for (const p of projected) {
               const c = p.cell;
               const act = c.activation || 0;
@@ -6849,22 +6898,22 @@
               const adapt = c.adaptation || 0;
               const val = c.valence || 0;
 
-              let baseColor = "#94a3b8";
-              if (c.kind === "person") baseColor = "#38bdf8";
-              else if (c.kind === "bridge") baseColor = "#c084fc";
-              else if (c.kind === "skill") baseColor = "#34d399";
-              else if (c.kind === "intention") baseColor = "#fbbf24";
-              else if (val >= 0.22) baseColor = "#f59e0b";
-              else if (val <= -0.22) baseColor = "#fb7185";
-              else baseColor = "#818cf8";
+              let baseColor = "#8b98b2";
+              if (c.kind === "person") baseColor = "#60b8e8";
+              else if (c.kind === "bridge") baseColor = "#b593e8";
+              else if (c.kind === "skill") baseColor = "#52c49c";
+              else if (c.kind === "intention") baseColor = "#e6b45c";
+              else if (val >= 0.22) baseColor = "#dfa154";
+              else if (val <= -0.22) baseColor = "#df7a8e";
+              else baseColor = "#8d96d6";
 
-              const dimFactor = Math.max(0.28, 1 - adapt * 0.65);
-              const coreR = (2.1 + vit * 1.9 + mye * 2.1 + act * 2.4);
+              const dimFactor = Math.max(0.32, 1 - adapt * 0.58);
+              const coreR = (1.7 + vit * 1.4 + mye * 1.5 + act * 1.6);
 
-              // Soft volumetric aura when active or high vitality
-              if (act > 0.12 || mye > 0.45) {
-                const auraR = coreR * (3.2 + act * 3.8);
-                const auraAlpha = Math.min(0.45, (0.08 + act * 0.34) * dimFactor);
+              // Restrained soft glow only on actively firing or strongly myelinated nodes
+              if (act > 0.18 || mye > 0.55) {
+                const auraR = coreR * (2.6 + act * 2.2);
+                const auraAlpha = Math.min(0.22, (0.04 + act * 0.16) * dimFactor);
                 const aHex = Math.round(auraAlpha * 255).toString(16).padStart(2, "0");
                 const gr = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, auraR);
                 gr.addColorStop(0, `${baseColor}${aHex}`);
@@ -6875,17 +6924,17 @@
                 ctx.fill();
               }
 
-              // Orbital ring for armed prospective intentions, myelinated skills, or high open tension
-              if ((c.motor && c.motor.armed) || (c.tension || 0) >= 0.35) {
-                const ringCol = (c.tension || 0) >= 0.35 ? "#f59e0b" : baseColor;
-                ctx.strokeStyle = `${ringCol}99`;
-                ctx.lineWidth = (c.tension || 0) >= 0.35 ? 1.35 : 1.1;
+              // Subtle thin halo for armed intentions or open multi-day tension
+              if ((c.motor && c.motor.armed) || (c.tension || 0) >= 0.40) {
+                const ringCol = (c.tension || 0) >= 0.40 ? "#e6b45c" : baseColor;
+                ctx.strokeStyle = `${ringCol}66`;
+                ctx.lineWidth = 1.0;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, coreR + 3.4 + Math.sin(t * 2.6 + c.id) * 1.1, 0, Math.PI * 2);
+                ctx.arc(p.x, p.y, coreR + 3.2, 0, Math.PI * 2);
                 ctx.stroke();
               }
 
-              ctx.globalAlpha = Math.min(1, (0.35 + vit * 0.45 + act * 0.45) * dimFactor);
+              ctx.globalAlpha = Math.min(0.92, (0.32 + vit * 0.34 + act * 0.32) * dimFactor);
               ctx.fillStyle = baseColor;
               ctx.beginPath();
               ctx.arc(p.x, p.y, coreR, 0, Math.PI * 2);
@@ -6893,7 +6942,7 @@
               ctx.globalAlpha = 1;
             }
 
-            // Forward Horizon Arc: luminous curved pull from center core toward top unresolved tension attractor
+            // Forward Horizon Arc: delicate dashed pull toward top unresolved tension attractor
             if (fab.day_horizon && fab.day_horizon.anchor_cell_id != null) {
               const anc = posById.get(fab.day_horizon.anchor_cell_id);
               if (anc) {
@@ -6902,10 +6951,10 @@
                 const mx = (sx + anc.x) * 0.5 + (anc.y - sy) * 0.22;
                 const my = (sy + anc.y) * 0.5 - (anc.x - sx) * 0.22;
                 ctx.save();
-                ctx.setLineDash([4, 5]);
-                ctx.lineDashOffset = -t * 14;
-                ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
-                ctx.lineWidth = 1.4;
+                ctx.setLineDash([4, 6]);
+                ctx.lineDashOffset = -t * 10;
+                ctx.strokeStyle = "rgba(230, 180, 92, 0.42)";
+                ctx.lineWidth = 1.15;
                 ctx.beginPath();
                 ctx.moveTo(sx, sy);
                 ctx.quadraticCurveTo(mx, my, anc.x, anc.y);
@@ -6914,7 +6963,7 @@
               }
             }
 
-            // Traveling pulses along real Hebbian edges
+            // Soft traveling pulses along real Hebbian edges
             for (let i = liveVisualState.brainPulses.length - 1; i >= 0; i--) {
               const pulse = liveVisualState.brainPulses[i];
               pulse.t += pulse.speed;
@@ -6930,13 +6979,13 @@
               }
               const px = na.x + (nb.x - na.x) * pulse.t;
               const py = na.y + (nb.y - na.y) * pulse.t;
-              const gr = ctx.createRadialGradient(px, py, 0.5, px, py, 8);
-              gr.addColorStop(0, "#ffffff");
-              gr.addColorStop(0.4, pulse.color || "#93c5fd");
+              const gr = ctx.createRadialGradient(px, py, 0.3, px, py, 5.5);
+              gr.addColorStop(0, "rgba(224, 242, 254, 0.85)");
+              gr.addColorStop(0.5, "rgba(125, 211, 252, 0.35)");
               gr.addColorStop(1, "rgba(0,0,0,0)");
               ctx.fillStyle = gr;
               ctx.beginPath();
-              ctx.arc(px, py, 8, 0, Math.PI * 2);
+              ctx.arc(px, py, 5.5, 0, Math.PI * 2);
               ctx.fill();
             }
           }

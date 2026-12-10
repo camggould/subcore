@@ -211,60 +211,41 @@ pub async fn play_on_mac_apple_music(
         }
     };
 
-    let (native_url, web_url) = if let Some(id) = resolved_id {
-        (
-            format!("music://music.apple.com/us/song/{id}"),
-            format!("https://music.apple.com/us/song/{id}"),
-        )
+    let native_url = if let Some(id) = resolved_id {
+        format!("music://music.apple.com/us/song/{id}")
     } else if let Some(t) = clean_title {
         let q = match clean_artist {
             Some(a) => format!("{a} {t}"),
             None => t.to_string(),
         };
         let enc = percent_encode_query(&q);
-        (
-            format!("music://music.apple.com/us/search?term={enc}"),
-            format!("https://music.apple.com/us/search?term={enc}"),
-        )
+        format!("music://music.apple.com/us/search?term={enc}")
     } else {
         return Err("No track specified to play".to_string());
     };
 
+    // Always target Apple Music explicitly by bundle ID (`com.apple.Music`) so macOS NEVER
+    // routes links into Chrome or spawns browser tabs!
     let mut native_cmd = Command::new("open");
-    native_cmd.arg(&native_url).kill_on_drop(true);
-    let native_ok = matches!(
-        timeout(Duration::from_secs(5), native_cmd.output()).await,
-        Ok(Ok(out)) if out.status.success()
-    );
-
-    if native_ok {
-        return Ok(match (clean_title, clean_artist) {
-            (Some(t), Some(a)) => format!("Opened \"{t}\" — {a} in Apple Music"),
-            (Some(t), None) => format!("Opened \"{t}\" in Apple Music"),
-            _ => "Opened in Apple Music".to_string(),
-        });
-    }
-
-    // Fallback when Music.app rejects music:// AppleEvents (e.g. LaunchServices -1712 timeout):
-    // open Apple Music web URL which hands off cleanly without blocking on AppleEvents!
-    let mut web_cmd = Command::new("open");
-    web_cmd.arg(&web_url).kill_on_drop(true);
-    let web_res = timeout(Duration::from_secs(5), web_cmd.output())
+    native_cmd
+        .args(["-b", "com.apple.Music", &native_url])
+        .kill_on_drop(true);
+    let native_res = timeout(Duration::from_secs(6), native_cmd.output())
         .await
-        .map_err(|_| "Timed out opening Apple Music".to_string())?
-        .map_err(|e| format!("Failed to open Apple Music: {e}"))?;
+        .map_err(|_| "Timed out opening Apple Music app".to_string())?
+        .map_err(|e| format!("Failed to launch Apple Music app: {e}"))?;
 
-    if !web_res.status.success() {
+    if !native_res.status.success() {
         return Err(format!(
-            "Could not open Apple Music: {}",
-            String::from_utf8_lossy(&web_res.stderr).trim()
+            "Apple Music app could not open track: {}",
+            String::from_utf8_lossy(&native_res.stderr).trim()
         ));
     }
 
     Ok(match (clean_title, clean_artist) {
-        (Some(t), Some(a)) => format!("Opened \"{t}\" — {a} on Apple Music"),
-        (Some(t), None) => format!("Opened \"{t}\" on Apple Music"),
-        _ => "Opened on Apple Music".to_string(),
+        (Some(t), Some(a)) => format!("Opened \"{t}\" — {a} in Apple Music"),
+        (Some(t), None) => format!("Opened \"{t}\" in Apple Music"),
+        _ => "Opened in Apple Music".to_string(),
     })
 }
 

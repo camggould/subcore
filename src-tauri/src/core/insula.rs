@@ -392,6 +392,7 @@ impl Insula {
     pub fn on_friction_event(&mut self, intensity: f64) {
         let k = intensity.clamp(0.05, 1.0);
         self.state.endocrine.secrete_strain(0.26 * k);
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth - 0.14 * k);
         let dom_delta = if self.state.energy >= 0.45 {
             0.22 * k // high energy -> defiant, combative frustration/anger
         } else {
@@ -879,9 +880,13 @@ impl Insula {
             }
         }
 
-        // Comfort warmth gently drifts toward a cozy baseline (0.45) over idle hours
+        // Comfort warmth naturally ebbs toward a neutral resting baseline (~0.40) across idle hours,
+        // and cools faster when internal strain/tension is elevated so warmth actually breathes!
+        let strain_cool = self.state.endocrine.effective(EndocrineField::STRAIN) * 0.22;
+        let warmth_target = (0.42 - strain_cool).clamp(0.18, 0.45);
         self.state.comfort_warmth = Self::clamp01(
-            self.state.comfort_warmth + (0.45 - self.state.comfort_warmth) * (dt_hours * 0.14).min(1.0),
+            self.state.comfort_warmth
+                + (warmth_target - self.state.comfort_warmth) * (dt_hours * 0.34).min(1.0),
         );
 
         // Social saturation cools smoothly (~2h half-life toward 0.16)
@@ -903,8 +908,9 @@ impl Insula {
             "social",
             if substantive { BASE_COST_CHAT_TURN } else { BASE_COST_CHAT_TURN * 0.4 },
         );
-        // Familiar conversation nourishes comfort warmth & gives a tiny energizing spark when not saturated
-        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.06);
+        // Familiar conversation nourishes comfort warmth (diminishing as social saturation rises so it never pegs at 100%)
+        let warmth_gain = 0.045 * (1.0 - self.state.social_saturation * 0.85).max(0.05);
+        self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + warmth_gain);
         if self.state.social_saturation < 0.70 {
             self.restore_energy(0.018);
         }

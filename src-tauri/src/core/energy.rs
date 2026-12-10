@@ -10,14 +10,17 @@ use crate::db::EpisodicDb;
 /// (~2.5 W ANE burst at ~60 tok/s ≈ 0.04 J/tok — roughly 10-25x lower than cloud frontier calls).
 pub const APPLE_FM_JOULES_PER_TOKEN: f64 = 0.04;
 
-/// Estimated inference Joules per token by cloud/frontier cortical effort tier.
-fn joules_per_token_for_effort(effort: &str) -> f64 {
+/// Estimated cloud output-token inference Joules per token by cortical effort tier.
+/// (Prefill/cached input tokens cost ~15-30x less energy per token than autoregressive decode.)
+fn output_joules_per_token_for_effort(effort: &str) -> f64 {
     match effort.trim().to_ascii_lowercase().as_str() {
-        "high" => 2.2,
-        "medium" => 1.1,
-        _ => 0.35, // "low"
+        "high" => 0.85,
+        "medium" => 0.45,
+        _ => 0.18, // "low"
     }
 }
+
+const PREFILL_JOULES_PER_TOKEN: f64 = 0.015;
 
 /// Typical estimated energy cost (Joules) of a speculative proactive LLM wakeup (~650 tokens @ low effort).
 pub const SPECULATIVE_WAKEUP_SAVED_JOULES: f64 = 230.0;
@@ -90,8 +93,11 @@ impl EnergyMeter {
     ) {
         let sec = (duration_us as f64) / 1_000_000.0;
         let local_j = sec * settings.local_cpu_watts;
-        let est_tokens = (((prompt_chars + reply_chars) as f64) / 4.0).ceil() as u64;
-        let cortical_j = (est_tokens as f64) * joules_per_token_for_effort(effort);
+        let input_tokens = ((prompt_chars as f64) / 4.0).ceil() as u64;
+        let output_tokens = ((reply_chars as f64) / 4.0).ceil() as u64;
+        let est_tokens = input_tokens + output_tokens;
+        let cortical_j = (input_tokens as f64) * PREFILL_JOULES_PER_TOKEN
+            + (output_tokens as f64) * output_joules_per_token_for_effort(effort);
         let _ = db.insert_energy_sample(
             component,
             tier,
@@ -145,12 +151,20 @@ impl EnergyMeter {
 }
 
 pub fn parse_apple_smart_battery_watts(ioreg_output: &str) -> Option<f64> {
+    let mut system_load_mw: Option<f64> = None;
     let mut voltage_mv: Option<f64> = None;
     let mut amp_ma: Option<f64> = None;
 
     for line in ioreg_output.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("\"Voltage\"") && !trimmed.contains("Cell") {
+        // `ioreg -rn AppleSmartBattery` prefixes lines with tree glyphs like `  |   "Voltage" = ...`
+        let trimmed = line.trim().trim_start_matches('|').trim();
+        if trimmed.starts_with("\"PowerTelemetryData\"") {
+            if let Some(load) = extract_inline_dict_i64(trimmed, "\"SystemLoad\"=") {
+                if load > 100 && load < 200_000 {
+                    system_load_mw = Some(load as f64);
+                }
+            }
+        } else if trimmed.starts_with("\"Voltage\"") && !trimmed.contains("Cell") {
             if let Some(val) = extract_trailing_i64(trimmed) {
                 voltage_mv = Some(val as f64);
             }
@@ -158,8 +172,17 @@ pub fn parse_apple_smart_battery_watts(ioreg_output: &str) -> Option<f64> {
             if let Some(val) = extract_trailing_i64(trimmed) {
                 // On Apple Silicon macOS, InstantAmperage is signed 64-bit two's complement
                 // (negative when discharging, positive when charging).
-                amp_ma = Some((val as i64).unsigned_abs() as f64);
+                amp_ma = Some(val.unsigned_abs() as f64);
             }
+        }
+    }
+
+    // Prefer Apple Silicon's direct `PowerTelemetryData.SystemLoad` (mW -> W) since it reports
+    // true real-time Mac system load on BOTH AC charger and battery!
+    if let Some(mw) = system_load_mw {
+        let watts = mw / 1000.0;
+        if watts > 0.2 && watts < 200.0 {
+            return Some((watts * 100.0).round() / 100.0);
         }
     }
 
@@ -174,6 +197,19 @@ pub fn parse_apple_smart_battery_watts(ioreg_output: &str) -> Option<f64> {
     } else {
         None
     }
+}
+
+fn extract_inline_dict_i64(line: &str, needle: &str) -> Option<i64> {
+    let start = line.find(needle)? + needle.len();
+    let rest = &line[start..];
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    if let Ok(u) = num.parse::<u64>() {
+        return Some(u as i64);
+    }
+    num.parse::<i64>().ok()
 }
 
 fn extract_trailing_i64(line: &str) -> Option<i64> {
@@ -198,5 +234,10 @@ mod tests {
         );
         let w = parse_apple_smart_battery_watts(&sample).unwrap();
         assert!((w - 6.66).abs() < 0.02, "expected ~6.66W, got {w}");
+
+        // Real `ioreg -rn AppleSmartBattery` lines include `  |   ` prefixes + PowerTelemetryData.SystemLoad
+        let real_sample = "  |   \"Voltage\" = 13279\n  |   \"PowerTelemetryData\" = {\"SystemLoad\"=8348,\"SystemPowerIn\"=33257}\n  |   \"InstantAmperage\" = 1879\n";
+        let w2 = parse_apple_smart_battery_watts(real_sample).unwrap();
+        assert!((w2 - 8.35).abs() < 0.02, "expected ~8.35W from SystemLoad, got {w2}");
     }
 }
