@@ -741,6 +741,125 @@ async fn api_broca_set_mode(
     Json(snap)
 }
 
+async fn api_broca_align_fabric(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let labels = state.fabric.lock().await.cell_labels_for_reindex();
+    if labels.is_empty() {
+        return Ok(Json(serde_json::json!({ "aligned": 0 })));
+    }
+    let vecs = crate::cortex::small_model::SmallModel::wernicke_encode_batch(
+        &state.settings,
+        &labels,
+    )
+    .await
+    .ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, "Wernicke latent server unavailable".to_string()))?;
+    let count = {
+        let mut fab = state.fabric.lock().await;
+        let n = fab.apply_wernicke_centroids(&vecs);
+        fab.save(&state.db);
+        n
+    };
+    state
+        .emit_activation(
+            "wernicke",
+            0.88,
+            0.40,
+            format!("Unified {count} cells into neural 64-D space"),
+            "Zero hash/neural mismatch",
+        )
+        .await;
+    Ok(Json(serde_json::json!({ "aligned": count })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SleepConsolidatePayload {
+    steps: Option<u32>,
+}
+
+async fn api_broca_sleep_consolidate(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SleepConsolidatePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    // Gather recent high-salience lived exchanges (no hardcoded identity prompts — learns purely
+    // from lived chat history!).
+    let msgs = state.db.get_recent_messages(60).unwrap_or_default();
+    let mut examples: Vec<serde_json::Value> = Vec::new();
+    for i in 1..msgs.len() {
+        if msgs[i].role != "assistant" {
+            continue;
+        }
+        let reply = msgs[i].content.trim();
+        if reply.len() < 18
+            || reply.len() > 600
+            || reply.contains("[[action_card:")
+            || reply.contains("[[bsky_post:")
+            || reply.contains("Bedroom light")
+            || reply.contains("Holy chaos—")
+            || reply.contains("in the fray")
+            || reply.contains("flexing the same wild energy")
+            || reply.contains("glitching, but I’m not erasing")
+            || reply.contains("Call me... **Echo**")
+            || reply.contains("A beat of silence")
+        {
+            continue;
+        }
+        // Collect preceding 1-3 turns ending on a user message
+        let mut turns: Vec<serde_json::Value> = Vec::new();
+        let start = i.saturating_sub(3);
+        for m in &msgs[start..i] {
+            let c = m.content.trim();
+            if c.is_empty() || c.contains("[[action_card:") || c.contains("[[bsky_post:") {
+                continue;
+            }
+            turns.push(serde_json::json!({ "role": m.role, "content": c }));
+        }
+        while turns
+            .last()
+            .and_then(|v| v.get("role").and_then(|r| r.as_str()))
+            != Some("user")
+            && !turns.is_empty()
+        {
+            turns.pop();
+        }
+        if turns.is_empty() {
+            continue;
+        }
+        let next_user = msgs
+            .get(i + 1)
+            .filter(|m| m.role == "user")
+            .map(|m| m.content.trim().to_string())
+            .unwrap_or_default();
+        examples.push(serde_json::json!({
+            "turns": turns,
+            "reply": reply,
+            "next_user": next_user,
+        }));
+    }
+    let steps = body.steps.unwrap_or(8).clamp(2, 16);
+    let res = crate::cortex::small_model::SmallModel::sleep_consolidate_broca(
+        &state.settings,
+        &examples,
+        steps,
+    )
+    .await
+    .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    state
+        .emit_activation(
+            "sleep",
+            0.90,
+            0.50,
+            "Neocortical sleep consolidation complete",
+            format!(
+                "{} lived turns replayed in {} steps",
+                examples.len(),
+                steps
+            ),
+        )
+        .await;
+    Ok(Json(res))
+}
+
 async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
     let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
     Json(snap)
@@ -2320,6 +2439,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/insula", get(api_insula))
         .route("/api/broca", get(api_broca_status))
         .route("/api/broca/mode", post(api_broca_set_mode))
+        .route("/api/broca/align-fabric", post(api_broca_align_fabric))
+        .route("/api/broca/sleep-consolidate", post(api_broca_sleep_consolidate))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))
         .route("/api/memory/vitality", get(api_memory_vitality))

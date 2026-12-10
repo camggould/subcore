@@ -146,7 +146,7 @@ def generate_with_latent_prefix(
     tok_ids = mx.array([prompt_ids], dtype=mx.int32)
     tok_emb = lm.model.embed_tokens(tok_ids)
     prefix = projector(mx.array(brain_vec[None, :]), target_dtype=tok_emb.dtype)
-    combined = mx.concatenate([prefix, tok_emb], axis=1)
+    combined = mx.concatenate([tok_emb[:, :1, :], prefix, tok_emb[:, 1:, :]], axis=1)
 
     cache = lm.make_cache()
     logits = lm(None, cache=cache, input_embeddings=combined)
@@ -275,7 +275,7 @@ def main() -> None:
         tok_emb = lm.model.embed_tokens(ids[:, :-1])
         prefix = proj(b_vec, target_dtype=tok_emb.dtype)  # [1, K, D]
         k = prefix.shape[1]
-        combined = mx.concatenate([prefix, tok_emb], axis=1)
+        combined = mx.concatenate([tok_emb[:, :1, :], prefix, tok_emb[:, 1:, :]], axis=1)
         logits = lm(None, input_embeddings=combined)  # [1, K + T - 1, V]
         # Align logits predicting reply tokens [reply_start .. T-1]
         # Position (k + reply_start - 1) predicts token `ids[reply_start]`

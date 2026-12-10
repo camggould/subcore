@@ -570,16 +570,14 @@ impl Broca {
         motor_tag_hint: Option<&str>,
     ) -> Result<(String, String), String> {
         let (raw, backend) = if settings.effective().small_llm_url.is_some() {
-            // Crisp factual identity & memory anchor ONLY — zero roleplay adjectives, zero mood
-            // stage directions (hormones, energy, and stance flow purely via `brain_state_78`!).
-            let mut sys_parts: Vec<String> = vec![format!(
-                "Self: {agent_name}. Talking to: {user_name}."
-            )];
+            // ZERO hardcoded identity, personality, or mood prompts!
+            // Identity, mood, hormones, and stance emerge purely from:
+            // (1) the 78-D continuous latent vector (`brain_state_78`),
+            // (2) sleep-consolidated LoRA weights, and
+            // (3) organic high-resonance PatternFabric cells surfaced by the Thalamus.
+            let mut sys_parts: Vec<String> = Vec::new();
             if !packet.grounded_atoms.is_empty() {
-                sys_parts.push(format!(
-                    "Recalled memory: {}",
-                    packet.grounded_atoms.join("; ")
-                ));
+                sys_parts.push(packet.grounded_atoms.join(" | "));
             }
             if let Some(h) = motor_tag_hint {
                 sys_parts.push(format!(

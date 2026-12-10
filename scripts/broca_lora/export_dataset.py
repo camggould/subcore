@@ -21,12 +21,9 @@ import re
 import sqlite3
 from pathlib import Path
 
-SYSTEM_PROMPT = (
-    "You are Mote, Cameron's sharp, warm, opinionated companion living inside Subcore. "
-    "Your brain has already weighed your memory, hormones, principles, and mood. "
-    "Articulate your genuine reaction naturally in your own casual, grounded voice — "
-    "never corporate, never sycophantic, no em-dash cliché slogans."
-)
+# ZERO hardcoded system/persona prompt — the LoRA learns Mote's voice, identity, and
+# rhythm organically from his real lived conversational history (just like neocortical
+# consolidation during sleep), matching zero-prompt Latent Broca inference 1:1.
 
 CORP_MARKERS = (
     "worth noting",
@@ -57,8 +54,16 @@ def clean_text(text: str) -> str:
     return s.strip()
 
 
-def is_good_mote_reply(msg_id: int, mode: str | None, raw: str, max_id: int | None) -> bool:
+def is_good_mote_reply(
+    msg_id: int,
+    mode: str | None,
+    raw: str,
+    max_id: int | None = None,
+    skip_range: tuple[int, int] | None = None,
+) -> bool:
     if max_id is not None and msg_id > max_id:
+        return False
+    if skip_range is not None and skip_range[0] <= msg_id <= skip_range[1]:
         return False
     if (mode or "").lower() == "bluesky":
         return False
@@ -99,7 +104,12 @@ def parse_iso(ts: str) -> datetime | None:
         return None
 
 
-def export_dataset(db_path: Path, out_dir: Path, max_id: int | None) -> None:
+def export_dataset(
+    db_path: Path,
+    out_dir: Path,
+    max_id: int | None = None,
+    skip_range: tuple[int, int] | None = None,
+) -> None:
     conn = sqlite3.connect(str(db_path))
     rows = conn.execute(
         "SELECT id, timestamp, role, mode, content FROM chat_messages ORDER BY id ASC"
@@ -110,7 +120,7 @@ def export_dataset(db_path: Path, out_dir: Path, max_id: int | None) -> None:
     for i, (msg_id, ts_str, role, mode, content) in enumerate(rows):
         if role != "assistant":
             continue
-        if not is_good_mote_reply(msg_id, mode, content, max_id):
+        if not is_good_mote_reply(msg_id, mode, content, max_id, skip_range):
             continue
         a_dt = parse_iso(ts_str or "")
 
@@ -158,9 +168,7 @@ def export_dataset(db_path: Path, out_dir: Path, max_id: int | None) -> None:
         if not merged:
             continue
 
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + merged + [
-            {"role": "assistant", "content": reply}
-        ]
+        messages = merged + [{"role": "assistant", "content": reply}]
         examples.append({"messages": messages})
 
     random.Random(42).shuffle(examples)
@@ -188,8 +196,17 @@ if __name__ == "__main__":
     ap.add_argument(
         "--max-id",
         type=int,
-        default=1252,
-        help="Exclude experimental Apple 3B glitch turns after this chat_messages.id",
+        default=None,
+        help="Optional upper bound on chat_messages.id",
+    )
+    ap.add_argument(
+        "--skip-range",
+        default="1253:1309",
+        help="Optional inclusive id range start:end to exclude broken test turns",
     )
     args = ap.parse_args()
-    export_dataset(Path(args.db), Path(args.out), args.max_id)
+    sr = None
+    if args.skip_range and ":" in args.skip_range:
+        a, b = args.skip_range.split(":", 1)
+        sr = (int(a), int(b))
+    export_dataset(Path(args.db), Path(args.out), args.max_id, sr)

@@ -154,6 +154,90 @@ impl SmallModel {
         })
     }
 
+    /// Batch Wernicke neural encoding (`POST /v1/wernicke/encode_batch`) used to migrate all
+    /// existing `PatternFabric` cells into the single unified 64-D neural Wernicke space.
+    pub async fn wernicke_encode_batch(
+        settings: &Settings,
+        texts: &[String],
+    ) -> Option<Vec<Vec<f32>>> {
+        let eff = settings.effective();
+        let base_url = eff.small_llm_url?;
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let root = trimmed
+            .strip_suffix("/chat/completions")
+            .unwrap_or(trimmed)
+            .strip_suffix("/v1")
+            .unwrap_or(trimmed);
+        let endpoint = format!("{root}/v1/wernicke/encode_batch");
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .ok()?;
+        let resp = client
+            .post(&endpoint)
+            .json(&serde_json::json!({ "texts": texts }))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let json: Value = resp.json().await.ok()?;
+        let arr = json.get("vecs")?.as_array()?;
+        let mut out = Vec::with_capacity(arr.len());
+        for row in arr {
+            let v: Vec<f32> = row
+                .as_array()?
+                .iter()
+                .filter_map(|x| x.as_f64().map(|f| f as f32))
+                .collect();
+            if v.len() != 64 {
+                return None;
+            }
+            out.push(v);
+        }
+        Some(out)
+    }
+
+    /// Trigger online Sleep-Time Neocortical Consolidation (`POST /v1/sleep/consolidate`) so
+    /// high-vitality lived exchanges migrate organically from episodic memory into the local
+    /// LoRA + BrainToBrocaProjector weights with zero hardcoded prompts.
+    pub async fn sleep_consolidate_broca(
+        settings: &Settings,
+        examples: &[Value],
+        steps: u32,
+    ) -> Result<Value, String> {
+        let eff = settings.effective();
+        let base_url = eff
+            .small_llm_url
+            .ok_or_else(|| "no local latent broca server configured".to_string())?;
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let root = trimmed
+            .strip_suffix("/chat/completions")
+            .unwrap_or(trimmed)
+            .strip_suffix("/v1")
+            .unwrap_or(trimmed);
+        let endpoint = format!("{root}/v1/sleep/consolidate");
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| format!("sleep consolidate client: {e}"))?;
+        let resp = client
+            .post(&endpoint)
+            .json(&serde_json::json!({ "examples": examples, "steps": steps }))
+            .send()
+            .await
+            .map_err(|e| format!("sleep consolidate request: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("sleep consolidate HTTP {code}: {body}"));
+        }
+        resp.json::<Value>()
+            .await
+            .map_err(|e| format!("sleep consolidate parse: {e}"))
+    }
+
     /// Multi-turn OpenAI-compatible chat generation matching Mote's MLX LoRA training format
     /// (`[{"role": "system"|"user"|"assistant", "content": "..."}]`), WITH optional direct
     /// 78-D `brain_state` continuous latent conditioning (zero English stage directions!).

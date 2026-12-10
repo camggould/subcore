@@ -118,18 +118,49 @@ class WernickeProjector:
         mat = rng.standard_normal((FABRIC_DIM, hidden_size)).astype(np.float32)
         q, _ = np.linalg.qr(mat.T)
         self.basis = mx.array(q.T[:FABRIC_DIM].astype(np.float32))  # [64, hidden_size]
+        self.mean_hidden: Optional[mx.array] = None
         self.prototypes: Dict[str, np.ndarray] = {}
 
     def project_64(self, pooled_hidden: mx.array) -> List[float]:
         h = pooled_hidden.astype(mx.float32).reshape(-1)
         h_norm = h / (mx.linalg.norm(h) + 1e-6)
+        if self.mean_hidden is not None:
+            # Isotropic centering ("all-but-the-top" mean subtraction): removes decoder hidden
+            # state cone anisotropy so unrelated sentences sit near cos=0 instead of cos=0.80!
+            h_norm = h_norm - self.mean_hidden
+            h_norm = h_norm / (mx.linalg.norm(h_norm) + 1e-6)
         v64 = self.basis @ h_norm
         v64 = v64 / (mx.linalg.norm(v64) + 1e-6)
         mx.eval(v64)
         return [round(float(x), 5) for x in v64.tolist()]
 
     def init_affect_prototypes(self, embed_fn) -> None:
-        """Compute hidden-space direction anchors once at startup (~150ms total)."""
+        """Compute hidden-space direction anchors + isotropic centering mean once at startup."""
+        neutral_bg = [
+            "what time is it right now",
+            "can you dim the bedroom lights a little",
+            "put on some ambient electronic music",
+            "how is the website layout looking today",
+            "did you finish fixing that css bug",
+            "what is your name and who are you",
+            "just got home from work and cooking dinner",
+            "that painting looks wild, love the colors",
+            "honestly that idea feels a bit weak",
+            "weather is cold and rainy outside tonight",
+            "we should train a better neural model",
+            "heading to sleep soon, catch you tomorrow",
+        ]
+        bg_vecs = []
+        for s in neutral_bg:
+            h = embed_fn(s)
+            arr = np.asarray(h.astype(mx.float32).tolist(), dtype=np.float32).reshape(-1)
+            n = float(np.linalg.norm(arr))
+            if n > 1e-6:
+                bg_vecs.append(arr / n)
+        if bg_vecs:
+            mean_v = np.mean(np.stack(bg_vecs, axis=0), axis=0).astype(np.float32)
+            self.mean_hidden = mx.array(mean_v)
+
         anchors = {
             "critique_roast": (
                 "you suck, your writing is terrible and sycophantic, stop being fake and boring, loser"

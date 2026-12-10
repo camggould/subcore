@@ -324,6 +324,9 @@ pub struct FabricState {
     pub last_agent_gist: Option<String>,
     #[serde(default)]
     pub turn_count: u64,
+    /// True once all existing cells have been migrated into Wernicke's unified 64-D neural space.
+    #[serde(default)]
+    pub wernicke_space_aligned: bool,
 }
 
 fn default_next_id() -> u64 {
@@ -346,6 +349,7 @@ impl Default for FabricState {
             last_user_gist: None,
             last_agent_gist: None,
             turn_count: 0,
+            wernicke_space_aligned: false,
         }
     }
 }
@@ -2251,17 +2255,16 @@ impl PatternFabric {
             .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(_, c)| c.label.clone());
 
-        // THALAMUS ATTENTION GATE: Only surface memories/cues that ACTUALLY resonate with this
-        // specific turn (`sim >= 0.36`) and aren't fatigued from being repeated last turn!
-        // Never dump globally sticky or stale commands into Broca's tight working-memory slot.
+        // THALAMUS ATTENTION GATE: Only surface memories/cues/people that ACTUALLY resonate with
+        // this specific turn (`eff_sim >= 0.34`) and aren't fatigued from being repeated last turn.
+        // Person cells participate organically just like every other cell (no hardcoded identity rules).
         let mut grounded_atoms: Vec<String> = Vec::new();
         let mut ranked_relevant: Vec<(f32, &PatternCell)> = self
             .state
             .cells
             .iter()
             .filter(|c| {
-                c.kind != "person"
-                    && c.vitality >= 0.25
+                c.vitality >= 0.25
                     && speaker_key.is_none_or(|sk| c.key.as_deref() != Some(sk))
             })
             .filter_map(|c| {
@@ -2269,7 +2272,7 @@ impl PatternFabric {
                 // Refractory gating: recently-spoken cells (`adaptation` high) need much higher
                 // direct similarity to resurface instead of repeating every turn.
                 let eff_sim = sim * (1.0 - 0.55 * c.adaptation);
-                if eff_sim >= 0.36 {
+                if eff_sim >= 0.34 {
                     Some((eff_sim + c.myelination * 0.12, c))
                 } else {
                     None
@@ -2282,7 +2285,6 @@ impl PatternFabric {
                 .label
                 .trim()
                 .trim_start_matches("Primary User:")
-                .trim_start_matches("Cameron:")
                 .trim()
                 .chars()
                 .take(120)
@@ -2291,28 +2293,31 @@ impl PatternFabric {
                 grounded_atoms.push(cleaned);
             }
         }
-        // Only pass live sensory cues (vision/music) if they match the current input vector
-        for cue in sensory_cues.iter().take(2) {
-            let trimmed = cue.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let cue_vec = AssociativeMemory::encode_sensory_context(
-                &SensoryContextInput {
-                    text: trimmed.to_string(),
-                    speaker_key: None,
-                    speaker_label: None,
-                    music_cue: None,
-                    location_vibe: None,
-                    insula: None,
-                    valence: 0.0,
-                    arousal: 0.3,
-                },
-                Local::now(),
-            );
-            let cue_sim: f32 = cue_vec.iter().zip(input_vec.iter()).map(|(a, b)| a * b).sum();
-            if cue_sim >= 0.24 {
-                grounded_atoms.push(trimmed.to_string());
+        // Only compare hash-encoded live sensory cues against `input_vec` when both share the
+        // hash coordinate space (avoid orthogonal cross-space noise once Wernicke-aligned).
+        if !self.state.wernicke_space_aligned {
+            for cue in sensory_cues.iter().take(2) {
+                let trimmed = cue.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let cue_vec = AssociativeMemory::encode_sensory_context(
+                    &SensoryContextInput {
+                        text: trimmed.to_string(),
+                        speaker_key: None,
+                        speaker_label: None,
+                        music_cue: None,
+                        location_vibe: None,
+                        insula: None,
+                        valence: 0.0,
+                        arousal: 0.3,
+                    },
+                    Local::now(),
+                );
+                let cue_sim: f32 = cue_vec.iter().zip(input_vec.iter()).map(|(a, b)| a * b).sum();
+                if cue_sim >= 0.24 {
+                    grounded_atoms.push(trimmed.to_string());
+                }
             }
         }
         grounded_atoms.truncate(3);
@@ -2367,6 +2372,26 @@ impl PatternFabric {
             broca_backend: String::new(),
             latency_ms: 0,
         }
+    }
+
+    /// Re-index every cell's quantized 64-D centroid into Wernicke's unified neural space.
+    pub fn apply_wernicke_centroids(&mut self, vecs: &[Vec<f32>]) -> usize {
+        let mut updated = 0usize;
+        for (cell, v) in self.state.cells.iter_mut().zip(vecs.iter()) {
+            if v.len() == CONTEXT_DIM {
+                cell.centroid_q = Self::quantize_vec(v);
+                updated += 1;
+            }
+        }
+        if updated > 0 {
+            self.state.wernicke_space_aligned = true;
+        }
+        updated
+    }
+
+    /// Collect all cell labels in order for batch Wernicke neural re-indexing.
+    pub fn cell_labels_for_reindex(&self) -> Vec<String> {
+        self.state.cells.iter().map(|c| c.label.clone()).collect()
     }
 
     /// Compute the live activation-weighted 64-D centroid of currently firing `PatternFabric`
@@ -2489,26 +2514,29 @@ impl PatternFabric {
             .map(|s| s.to_ascii_lowercase())
             .collect();
 
-        for cell in &self.state.cells {
-            if cell.kind == "person" {
-                continue;
-            }
-            let sim = Self::cosine_f32_i8(&draft_vec, &cell.centroid_q);
-            // Did the draft unexpectedly rub hard against an earned negative-valence principle?
-            if sim >= 0.30 && cell.myelination >= 0.25 && cell.valence <= -0.25 {
-                let clash = sim * cell.myelination * cell.valence.abs();
-                if clash > max_clash {
-                    max_clash = clash;
-                    principle_clash = Some(cell.label.clone());
+        // Only dot hash-encoded `draft_vec` against cell centroids when they share hash space
+        if !self.state.wernicke_space_aligned {
+            for cell in &self.state.cells {
+                if cell.kind == "person" {
+                    continue;
                 }
-            }
-            // Did phrasing the thought unexpectedly spark a dormant high-vitality memory/tension?
-            if sim >= 0.36
-                && cell.activation < 0.14
-                && (cell.myelination >= 0.28 || cell.tension >= 0.38)
-                && !existing_lower.contains(&cell.label.to_ascii_lowercase())
-            {
-                newly_sparked.push((sim * (0.5 + cell.myelination + cell.tension), cell.label.clone()));
+                let sim = Self::cosine_f32_i8(&draft_vec, &cell.centroid_q);
+                // Did the draft unexpectedly rub hard against an earned negative-valence principle?
+                if sim >= 0.30 && cell.myelination >= 0.25 && cell.valence <= -0.25 {
+                    let clash = sim * cell.myelination * cell.valence.abs();
+                    if clash > max_clash {
+                        max_clash = clash;
+                        principle_clash = Some(cell.label.clone());
+                    }
+                }
+                // Did phrasing the thought unexpectedly spark a dormant high-vitality memory/tension?
+                if sim >= 0.36
+                    && cell.activation < 0.14
+                    && (cell.myelination >= 0.28 || cell.tension >= 0.38)
+                    && !existing_lower.contains(&cell.label.to_ascii_lowercase())
+                {
+                    newly_sparked.push((sim * (0.5 + cell.myelination + cell.tension), cell.label.clone()));
+                }
             }
         }
         newly_sparked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));

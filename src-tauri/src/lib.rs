@@ -3190,6 +3190,70 @@ impl AppState {
                 )
                 .await;
             }
+            // Automatic Sleep-Time Neocortical Consolidation: whenever quiet REM sleep fires
+            // and a local latent Broca server is online, replay recent lived exchanges into the
+            // local LoRA + BrainToBrocaProjector weights in the background (zero hardcoded prompts!).
+            if rem_pair.is_some()
+                && !self.plasticity_gate.is_locked()
+                && self.settings.effective().small_llm_url.is_some()
+            {
+                let settings_s = self.settings.clone();
+                let msgs = self.db.get_recent_messages(48).unwrap_or_default();
+                tokio::spawn(async move {
+                    let mut examples: Vec<serde_json::Value> = Vec::new();
+                    for i in 1..msgs.len() {
+                        if msgs[i].role != "assistant" {
+                            continue;
+                        }
+                        let reply = msgs[i].content.trim();
+                        if reply.len() < 10
+                            || reply.len() > 550
+                            || reply.contains("[[action_card:")
+                            || reply.contains("[[bsky_post:")
+                        {
+                            continue;
+                        }
+                        let mut turns: Vec<serde_json::Value> = Vec::new();
+                        for m in &msgs[i.saturating_sub(3)..i] {
+                            let c = m.content.trim();
+                            if !c.is_empty() && !c.contains("[[action_card:") && !c.contains("[[bsky_post:") {
+                                turns.push(serde_json::json!({ "role": m.role, "content": c }));
+                            }
+                        }
+                        while turns
+                            .last()
+                            .and_then(|v| v.get("role").and_then(|r| r.as_str()))
+                            != Some("user")
+                            && !turns.is_empty()
+                        {
+                            turns.pop();
+                        }
+                        if !turns.is_empty() {
+                            let next_user = msgs
+                                .get(i + 1)
+                                .filter(|m| m.role == "user")
+                                .map(|m| m.content.trim().to_string())
+                                .unwrap_or_default();
+                            examples.push(serde_json::json!({
+                                "turns": turns,
+                                "reply": reply,
+                                "next_user": next_user,
+                            }));
+                        }
+                    }
+                    if !examples.is_empty() {
+                        if let Ok(res) = crate::cortex::small_model::SmallModel::sleep_consolidate_broca(
+                            &settings_s,
+                            &examples,
+                            6,
+                        )
+                        .await
+                        {
+                            info!("Automatic REM neocortical sleep consolidation: {res}");
+                        }
+                    }
+                });
+            }
             for intent in triggered_intents {
                 let note = intent
                     .motor
@@ -8413,13 +8477,14 @@ impl AppState {
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
         // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
         // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
-        let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
-        // WERNICKE NEURAL ENCODER: When local latent bridge is running, extract real neural
-        // hidden-state 64-D vector (fed directly into `BrainToBrocaProjector`) + social-subtext
-        // affect scores so roasts/critique/warmth genuinely move Endocrine hormones BEFORE appraisal!
+        // WERNICKE NEURAL ENCODER: Unified 64-D neural geometry for BOTH PatternFabric AND
+        // BrainToBrocaProjector! Falls back cleanly to deterministic 64-D hash when offline.
+        let mut turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
         let wernicke_vec64: Option<Vec<f32>> = if let Some(wern) =
             SmallModel::wernicke_encode(&self.settings, user_text).await
         {
+            // Pure neural 64-D geometry once Wernicke is active (all fabric cells share this space!)
+            turn_sensory_vec = wern.vec64.clone();
             if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
                 let mut ins = self.insula.lock().await;
                 let end = &mut ins.state.endocrine;
@@ -9137,32 +9202,21 @@ impl AppState {
                 crate::core::broca::BrocaMode::Legacy => false,
             };
 
-            let latent_context_vec64 = wernicke_vec64
-                .clone()
-                .unwrap_or_else(|| vec![0.0_f32; 64]);
-            let active_fabric_vec64 = if wernicke_vec64.is_some() {
-                latent_context_vec64
-            } else {
-                self.fabric.lock().await.active_state_centroid()
+            // Pure general state: blend live firing fabric centroid with current Wernicke percept
+            let active_fabric_vec64 = {
+                let fab_c = self.fabric.lock().await.active_state_centroid();
+                if let Some(ref wv) = wernicke_vec64 {
+                    let mut blended: Vec<f32> = fab_c
+                        .iter()
+                        .zip(wv.iter())
+                        .map(|(f, w)| f * 0.50 + w * 0.50)
+                        .collect();
+                    AssociativeMemory::normalize(&mut blended);
+                    blended
+                } else {
+                    fab_c
+                }
             };
-            // Also include high-confidence associative recall hits or speaker relational facts
-            // when the user asks about identity/past context!
-            if decision_packet.grounded_atoms.len() < 2 {
-                for hit in assoc_hits.iter().filter(|h| h.similarity >= 0.45).take(2) {
-                    let s = hit.summary.trim().chars().take(120).collect::<String>();
-                    if !s.is_empty() && !decision_packet.grounded_atoms.contains(&s) {
-                        decision_packet.grounded_atoms.push(s);
-                    }
-                }
-                if u_low.contains("who am i") || u_low.contains("know who i am") || u_low.contains("remember me") {
-                    for rel in fabric_res.relational_hits.iter().take(2) {
-                        let s = rel.trim().chars().take(120).collect::<String>();
-                        if !s.is_empty() && !decision_packet.grounded_atoms.contains(&s) {
-                            decision_packet.grounded_atoms.push(s);
-                        }
-                    }
-                }
-            }
             let insula_for_latent = insula_for_ctx.clone();
 
             let run_broca_pass = |pkt: &crate::core::fabric::DecisionPacket,
