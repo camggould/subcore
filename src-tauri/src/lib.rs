@@ -2682,10 +2682,23 @@ impl AppState {
             }
         }
 
-        // Autonomous Creative Studio launch driven purely by Mote's online learned action-value
-        // policy Q(build_studio | s) — zero hardcoded cooldowns or arbitrary static thresholds!
+        // Autonomous Creative Studio launch driven by Mote's learned value surface Q(build_studio | s),
+        // bounded by real metabolic viability (energy >= 36%, studio domain not wrung out, and not in
+        // deep nocturnal melatonin quiet so Mote actually rests overnight instead of grinding slop!).
+        let studio_dom_fatigue = self
+            .insula
+            .lock()
+            .await
+            .state
+            .domain_fatigue
+            .get("studio")
+            .copied()
+            .unwrap_or(0.0);
         if learned_action == "build_studio"
             && learned_q >= 0.45
+            && insula_snap.energy >= 0.36
+            && insula_snap.endocrine.quiet < 0.52
+            && studio_dom_fatigue < 0.65
             && !studio_active_now
             && !self.settings.mock_hardware
         {
@@ -4784,7 +4797,12 @@ impl AppState {
                     }
                     "build_studio" => {
                         let studio_busy = self.studio_status.lock().await.active;
-                        if !studio_busy {
+                        let (can_build, studio_fat) = {
+                            let ins = self.insula.lock().await;
+                            let fat = ins.state.domain_fatigue.get("studio").copied().unwrap_or(0.0);
+                            (ins.state.energy >= 0.36 && ins.state.endocrine.quiet() < 0.52 && fat < 0.65, fat)
+                        };
+                        if !studio_busy && can_build {
                             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
                             let (title, goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
                                 (
@@ -4837,7 +4855,7 @@ impl AppState {
                             handoff_to_studio = true;
                         } else {
                             let mut ins = self.insula.lock().await;
-                            ins.apply_closed_loop_feedback("build_studio", -0.20);
+                            ins.apply_closed_loop_feedback("build_studio", if studio_fat >= 0.65 { -0.35 } else { -0.20 });
                         }
                     }
                     "reach_out" => {
@@ -5492,6 +5510,7 @@ impl AppState {
         let brain_tx = self.brain_tx.clone();
 
         let mut halted_by_user = false;
+        let mut fatigue_aborted = false;
         let mut completed_cleanly = false;
         let mut checkpointed_cleanly = false;
         let mut checkpoint_novelty: Option<(f64, bool)> = None;
@@ -5565,6 +5584,7 @@ impl AppState {
                 };
                 // Natural metabolic fatigue: if energy is completely depleted mid-run, wrap up cleanly!
                 if energy_after_step <= 0.04 && step >= 6 {
+                    fatigue_aborted = true;
                     final_message = Some(format!(
                         "Running on empty at step {step} ({:.0}% energy left) — saved everything in `/workspace` and stepping back to recharge.",
                         energy_after_step * 100.0
@@ -5980,25 +6000,27 @@ impl AppState {
                 (t, s, art)
             };
 
-            // If fatigue or max_steps ended a productive run before `<studio_finish>`, automatically
-            // checkpoint the arc so momentum carries cleanly into the next Studio session!
+            // If fatigue or max_steps ended a run before `<studio_finish>`, record a stall-aware
+            // checkpoint (NEVER overwriting `vision` with recursive goal wrappers, and auto-pausing
+            // after 3 consecutive stalled/exhausted retries!).
             let (build_novelty, compounded_arc) = if let Some(pair) = checkpoint_novelty {
                 pair
             } else if wrote_any_files && !completed_cleanly && !halted_by_user {
-                let (saved_arc, nov) = crate::core::atelier::Atelier::checkpoint_arc(
+                let (saved_arc, nov) = crate::core::atelier::Atelier::checkpoint_arc_with_stall(
                     &db,
                     &finished_title,
                     &finished_title,
-                    Some(&goal),
+                    None,
                     last_touched_dir.as_deref(),
                     &format!("Progressed through step {finished_steps} ({next_note})"),
                     &format!("Resume from: {next_note}"),
                     Vec::new(),
+                    fatigue_aborted,
                     Utc::now(),
                 );
                 checkpointed_cleanly = true;
-                (nov, saved_arc.sessions > 1)
-            } else if wrote_any_files {
+                (nov, !fatigue_aborted && saved_arc.sessions > 1)
+            } else if wrote_any_files && !fatigue_aborted {
                 let summary_str = final_summary
                     .as_deref()
                     .or(final_message.as_deref())
@@ -6023,21 +6045,27 @@ impl AppState {
                 );
                 pair
             } else {
-                (0.35, false)
+                (0.20, false)
             };
 
             {
                 let mut ins = insula_arc.lock().await;
+                let productive_finish = wrote_any_files && !fatigue_aborted && !halted_by_user;
                 ins.on_studio_finished_with_novelty(
-                    wrote_any_files,
+                    productive_finish,
                     build_novelty,
-                    compounded_arc,
+                    compounded_arc && productive_finish,
                     Utc::now(),
                 );
-                // Generalized habituation reward: novel/compounded work strongly reinforces Studio;
-                // repetitive shallow sketches yield much flatter reinforcement so Mote naturally
-                // shifts toward exploration, synthesis, or deeper multi-session arcs.
-                let outcome_reward = if !wrote_any_files {
+                // Honest metabolic & habituation feedback:
+                // - Fatigue crashes or zero-write spins yield NEGATIVE reward + mild frustration
+                //   so Mote never learns to launch builds on an empty tank!
+                // - Always apply closed-loop satiation after Studio so Mote naturally switches
+                //   activities or rests instead of grinding back-to-back all night!
+                let outcome_reward = if fatigue_aborted {
+                    ins.on_friction_event(0.32);
+                    -0.42
+                } else if !wrote_any_files || halted_by_user {
                     -0.25
                 } else if compounded_arc {
                     (0.65 + 0.30 * build_novelty).clamp(0.55, 0.95)
@@ -6045,6 +6073,7 @@ impl AppState {
                     (0.15 + 0.72 * build_novelty).clamp(0.15, 0.87)
                 };
                 ins.observe_action_outcome("build_studio", outcome_reward, false);
+                ins.apply_closed_loop_feedback("build_studio", outcome_reward);
                 if let Ok(json) = serde_json::to_string(&ins.state) {
                     let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
                 }

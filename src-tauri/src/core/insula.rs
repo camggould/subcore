@@ -438,40 +438,72 @@ impl Insula {
 
     /// Score every autonomous action via the unified `substrate::policy::ActionValueField` `Q(a | s)`
     /// plus practiced-capacity flow, soft decaying cortical pulls, global endocrine gain bias,
-    /// minus acute satiation drag.
+    /// minus acute satiation, local domain fatigue, and physical metabolic viability constraints.
     pub fn score_actions(&self) -> Vec<(String, f64)> {
         let x = self.policy_features();
         let field = self.as_action_value_field();
         let gains = self.endocrine_gains();
+        let e = self.state.energy;
+        let dom_fat = |d: &str| self.state.domain_fatigue.get(d).copied().unwrap_or(0.0);
+        let energy_penalty = |min_reserve: f64| -> f64 {
+            if e < min_reserve {
+                -2.6 * ((min_reserve - e) / min_reserve).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+
         let mut adjustments = BTreeMap::new();
         adjustments.insert(
             "build_studio".to_string(),
-            (self.muscle_strength("studio") - 1.0) * 0.14 + gains.outward_action_bias,
+            (self.muscle_strength("studio") - 1.0) * 0.14
+                + gains.outward_action_bias
+                - dom_fat("studio") * 0.90
+                + energy_penalty(0.36),
         );
         adjustments.insert(
             "explore_novelty".to_string(),
-            (self.muscle_strength("curiosity") - 1.0) * 0.12 + gains.outward_action_bias * 0.85,
+            (self.muscle_strength("curiosity") - 1.0) * 0.12
+                + gains.outward_action_bias * 0.85
+                - dom_fat("curiosity") * 0.75
+                + energy_penalty(0.22),
         );
         adjustments.insert(
             "browse_feed".to_string(),
-            (self.muscle_strength("public_social") - 1.0) * 0.12 + gains.outward_action_bias * 0.65,
+            (self.muscle_strength("public_social") - 1.0) * 0.12
+                + gains.outward_action_bias * 0.65
+                - dom_fat("public_social") * 0.70
+                + energy_penalty(0.14),
         );
         adjustments.insert(
             "reach_out".to_string(),
-            (self.muscle_strength("social") - 1.0) * 0.10 - gains.interruption_guard * 0.60,
+            (self.muscle_strength("social") - 1.0) * 0.10
+                - gains.interruption_guard * 0.60
+                - dom_fat("social") * 0.60
+                + energy_penalty(0.15),
         );
         adjustments.insert(
             "revisit_comfort".to_string(),
-            (self.muscle_strength("comfort") - 1.0) * 0.14 - gains.outward_action_bias * 0.55,
+            (self.muscle_strength("comfort") - 1.0) * 0.14
+                - gains.outward_action_bias * 0.55
+                - dom_fat("comfort") * 0.50,
         );
         adjustments.insert(
             "monologue".to_string(),
             (self.muscle_strength("reflection") - 1.0) * 0.08
-                + (gains.inward_dmn_gain - 1.0) * 0.25,
+                + (gains.inward_dmn_gain - 1.0) * 0.25
+                - dom_fat("reflection") * 0.55,
         );
+        let low_energy_rest_pull = if e < 0.30 {
+            1.40 * ((0.30 - e) / 0.30).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         adjustments.insert(
             "rest".to_string(),
-            -gains.outward_action_bias * 0.80 + (self.state.endocrine.quiet() - 0.35).max(0.0) * 0.22,
+            -gains.outward_action_bias * 0.80
+                + (self.state.endocrine.quiet() - 0.35).max(0.0) * 0.28
+                + low_energy_rest_pull,
         );
         for &act in POLICY_ACTIONS {
             let pull = self.state.cortical_pull.get(act).copied().unwrap_or(0.0);
@@ -745,10 +777,21 @@ impl Insula {
         }
 
         // Advance slow-diffusing 4-D coupled endocrine field (solar + room-light melatonin,
-        // oxytocin strain-buffering, receptor adaptation)
+        // oxytocin strain-buffering, receptor adaptation). If solar angle isn't provided, derive
+        // a smooth nocturnal angle from local clock so overnight melatonin still works reliably.
+        let eff_solar = solar_elevation_deg.or_else(|| {
+            let h = Local::now().hour();
+            if h >= 22 || h < 6 {
+                Some(-18.0)
+            } else if h >= 20 || h < 7 {
+                Some(-2.0)
+            } else {
+                Some(25.0)
+            }
+        });
         self.state.endocrine.step(
             dt_hours,
-            solar_elevation_deg,
+            eff_solar,
             room_luma,
             (1.0 - self.state.energy).clamp(0.0, 1.0),
             external_strain,
@@ -1408,5 +1451,27 @@ mod tests {
         tired.nudge_cortical_pull("browse_feed", 0.40, None);
         let (tired_act, _) = tired.choose_autonomous_action();
         assert_eq!(tired_act, "rest", "exhausted agent should still rest over a soft suggestion");
+    }
+
+    #[test]
+    fn starved_and_fatigued_mind_must_rest_even_with_high_studio_bias() {
+        // Reproduces the exact overnight 6%-energy zombie Studio loop bug!
+        let mut ins = Insula::new(None);
+        ins.state.energy = 0.06;
+        ins.state.comfort_warmth = 1.0;
+        ins.state.boredom = 0.0;
+        ins.state.creative_itch = 0.0;
+        ins.state.muscle_strengths.insert("studio".to_string(), 2.0);
+        ins.state.domain_fatigue.insert("studio".to_string(), 0.99);
+        ins.state
+            .policy_weights
+            .insert("build_studio".to_string(), [0.55, 0.75, 0.28, 0.74, -0.05, 0.35, 0.73, -0.51]);
+        ins.state.endocrine.secrete_drive(0.65);
+
+        let (chosen, _) = ins.choose_autonomous_action();
+        assert_eq!(
+            chosen, "rest",
+            "at 6% energy and 99% studio fatigue, rest MUST beat build_studio (got {chosen})"
+        );
     }
 }

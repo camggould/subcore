@@ -452,10 +452,11 @@ impl EndocrineField {
             let photic_suppression = room_luma
                 .map(|l| ((l - 0.35).max(0.0) / 0.65 * 0.62).clamp(0.0, 0.62))
                 .unwrap_or(0.0);
-            // High acute arousal (drive or strain) also delays melatonin onset slightly
+            // High acute arousal (drive or strain) delays melatonin onset modestly, but can never
+            // completely abolish nighttime sleep pressure!
             let arousal_suppression =
-                (((self.levels[Self::DRIVE] - 0.60).max(0.0) + (self.levels[Self::STRAIN] - 0.55).max(0.0)) * 0.45)
-                    .clamp(0.0, 0.45);
+                (((self.levels[Self::DRIVE] - 0.62).max(0.0) + (self.levels[Self::STRAIN] - 0.58).max(0.0)) * 0.32)
+                    .clamp(0.0, 0.28);
             let target_quiet = (0.10
                 + darkness * 0.72 * (1.0 - photic_suppression) * (1.0 - arousal_suppression))
                 .clamp(0.08, 0.90);

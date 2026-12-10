@@ -20,10 +20,13 @@ pub struct CreativeArc {
     pub vision: String,
     #[serde(default)]
     pub workspace_dir: Option<String>,
-    /// `"active"` | `"shipped"` | `"retired"`
+    /// `"active"` | `"paused"` | `"shipped"` | `"retired"`
     pub status: String,
     #[serde(default)]
     pub sessions: u32,
+    /// Consecutive fatigue-aborted or stalled sessions without explicit progress (auto-pauses at >= 3)
+    #[serde(default)]
+    pub stalled_sessions: u32,
     pub current_frontier: String,
     #[serde(default)]
     pub milestones: Vec<String>,
@@ -247,6 +250,7 @@ impl Atelier {
     }
 
     /// Create or advance a multi-session creative arc (called on `<studio_checkpoint>` or auto-pause).
+    #[allow(clippy::too_many_arguments)]
     pub fn checkpoint_arc(
         db: &EpisodicDb,
         slug_raw: &str,
@@ -256,6 +260,48 @@ impl Atelier {
         milestone: &str,
         next_frontier: &str,
         draws_from: Vec<String>,
+        now: DateTime<Utc>,
+    ) -> (CreativeArc, f64) {
+        Self::checkpoint_arc_with_stall(
+            db,
+            slug_raw,
+            title,
+            vision,
+            workspace_dir,
+            milestone,
+            next_frontier,
+            draws_from,
+            false,
+            now,
+        )
+    }
+
+    /// Sanitize arc vision so recursive `"Resume and deepen..."` goal wrappers can NEVER
+    /// snowball inside `arc.vision`.
+    fn sanitize_vision(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Resume and deepen your ongoing")
+            || trimmed.starts_with("You have creative energy and a workbench")
+        {
+            return None;
+        }
+        Some(trimmed.chars().take(280).collect())
+    }
+
+    /// Create or advance a multi-session arc, tracking consecutive fatigue/stall aborts so stuck
+    /// arcs automatically pause after 3 fruitless retries instead of looping forever.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checkpoint_arc_with_stall(
+        db: &EpisodicDb,
+        slug_raw: &str,
+        title: &str,
+        vision: Option<&str>,
+        workspace_dir: Option<&str>,
+        milestone: &str,
+        next_frontier: &str,
+        draws_from: Vec<String>,
+        is_stall_or_fatigue: bool,
         now: DateTime<Utc>,
     ) -> (CreativeArc, f64) {
         let mut state = Self::load(db);
@@ -281,19 +327,35 @@ impl Atelier {
             if !title.trim().is_empty() {
                 a.title = title.trim().to_string();
             }
-            if let Some(v) = vision.map(str::trim).filter(|s| !s.is_empty()) {
-                a.vision = v.to_string();
+            // Only set vision if missing/stale AND the incoming string is a clean human vision (never a recursive goal wrapper!)
+            if let Some(clean_v) = vision.and_then(Self::sanitize_vision) {
+                if a.vision.trim().is_empty()
+                    || a.vision.starts_with("Resume and deepen")
+                    || !is_stall_or_fatigue
+                {
+                    a.vision = clean_v;
+                }
             }
             if let Some(d) = workspace_dir.map(str::trim).filter(|s| !s.is_empty()) {
                 a.workspace_dir = Some(d.to_string());
             }
-            a.status = "active".to_string();
             a.sessions = a.sessions.saturating_add(1);
+            if is_stall_or_fatigue {
+                a.stalled_sessions = a.stalled_sessions.saturating_add(1);
+                if a.stalled_sessions >= 3 {
+                    a.status = "paused".to_string();
+                } else {
+                    a.status = "active".to_string();
+                }
+            } else {
+                a.stalled_sessions = 0;
+                a.status = "active".to_string();
+            }
             if !next_frontier.trim().is_empty() {
-                a.current_frontier = next_frontier.trim().to_string();
+                a.current_frontier = next_frontier.trim().chars().take(220).collect();
             }
             if !milestone.trim().is_empty() {
-                a.milestones.push(milestone.trim().to_string());
+                a.milestones.push(milestone.trim().chars().take(220).collect());
                 if a.milestones.len() > 10 {
                     let drop_n = a.milestones.len() - 10;
                     a.milestones.drain(0..drop_n);
@@ -314,13 +376,11 @@ impl Atelier {
                 title.trim().to_string()
             };
             let clean_vision = vision
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&clean_title)
-                .to_string();
+                .and_then(Self::sanitize_vision)
+                .unwrap_or_else(|| clean_title.clone());
             let mut milestones = Vec::new();
             if !milestone.trim().is_empty() {
-                milestones.push(milestone.trim().to_string());
+                milestones.push(milestone.trim().chars().take(220).collect());
             }
             let created = CreativeArc {
                 slug: slug.clone(),
@@ -332,10 +392,11 @@ impl Atelier {
                     .map(|s| s.to_string()),
                 status: "active".to_string(),
                 sessions: 1,
+                stalled_sessions: if is_stall_or_fatigue { 1 } else { 0 },
                 current_frontier: if next_frontier.trim().is_empty() {
                     "Push the next structural milestone forward.".to_string()
                 } else {
-                    next_frontier.trim().to_string()
+                    next_frontier.trim().chars().take(220).collect()
                 },
                 milestones,
                 draws_from,
@@ -350,15 +411,19 @@ impl Atelier {
             created
         };
 
-        let novelty = Self::compute_build_novelty(
-            &state,
-            &arc.title,
-            milestone,
-            arc.workspace_dir.as_deref(),
-            Some(&arc.slug),
-            is_continuation || arc.sessions > 1,
-            arc.draws_from.len(),
-        );
+        let novelty = if is_stall_or_fatigue {
+            0.20
+        } else {
+            Self::compute_build_novelty(
+                &state,
+                &arc.title,
+                milestone,
+                arc.workspace_dir.as_deref(),
+                Some(&arc.slug),
+                is_continuation || arc.sessions > 1,
+                arc.draws_from.len(),
+            )
+        };
 
         state.recent_builds.push(BuildRecord {
             title: arc.title.clone(),
@@ -742,5 +807,59 @@ mod tests {
             n_arc > 0.80,
             "compounding multi-session arc should stay highly rewarding, got {n_arc}"
         );
+    }
+
+    #[test]
+    fn stalled_fatigue_checkpoints_never_snowball_vision_and_auto_pause_after_three_retries() {
+        let dir = std::env::temp_dir().join(format!("subcore_atelier_test_{}", Utc::now().timestamp_nanos_opt().unwrap_or(0)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = EpisodicDb::open(&dir.join("test.db")).unwrap();
+        let now = Utc::now();
+
+        let (a1, _) = Atelier::checkpoint_arc_with_stall(
+            &db,
+            "fix-css",
+            "Fix CSS",
+            Some("Clean single-column mobile layout"),
+            None,
+            "Attempt 1",
+            "Inspect width",
+            Vec::new(),
+            true,
+            now,
+        );
+        assert_eq!(a1.status, "active");
+        assert_eq!(a1.vision, "Clean single-column mobile layout");
+
+        // Passing a recursive "Resume and deepen..." string must NEVER overwrite clean vision
+        let (a2, nov2) = Atelier::checkpoint_arc_with_stall(
+            &db,
+            "fix-css",
+            "Fix CSS",
+            Some("Resume and deepen your ongoing multi-session arc \"Fix CSS\"..."),
+            None,
+            "Attempt 2",
+            "Inspect width again",
+            Vec::new(),
+            true,
+            now,
+        );
+        assert_eq!(a2.vision, "Clean single-column mobile layout");
+        assert!(nov2 <= 0.25, "stalled fatigue retry must have low novelty");
+
+        let (a3, _) = Atelier::checkpoint_arc_with_stall(
+            &db,
+            "fix-css",
+            "Fix CSS",
+            None,
+            None,
+            "Attempt 3",
+            "Still stuck",
+            Vec::new(),
+            true,
+            now,
+        );
+        assert_eq!(a3.status, "paused", "3 consecutive stalled/fatigue loops must auto-pause the arc");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
