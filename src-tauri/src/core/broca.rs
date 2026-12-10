@@ -1,6 +1,104 @@
+use serde::{Deserialize, Serialize};
+
 use crate::config::Settings;
+use crate::core::fabric::DecisionPacket;
 use crate::cortex::small_model::SmallModel;
 use crate::schemas::{DmnSnapshot, InsulaSnapshot, StylePolicySnapshot, VoiceAnchor};
+
+pub const BROCA_MODE_KV_KEY: &str = "broca_mode_v1";
+
+/// Runtime switch for the **Broca Swap Test** — lets you keep the exact same Subcore brain
+/// (`DecisionPacket` + `PatternFabric` + `Insula` + Re-entrant Tether) while swapping the
+/// language articulator between local 3B (`LocalBroca`), frontier Broca-only (`FrontierBroca`),
+/// surprise-gated hybrid (`HybridAuto`), or the original frontier-decides baseline (`Legacy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrocaMode {
+    LocalBroca,
+    FrontierBroca,
+    HybridAuto,
+    Legacy,
+}
+
+impl BrocaMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::LocalBroca => "local_broca",
+            Self::FrontierBroca => "frontier_broca",
+            Self::HybridAuto => "hybrid_auto",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "local" | "local_broca" | "local_3b" | "3b" => Self::LocalBroca,
+            "frontier" | "frontier_broca" => Self::FrontierBroca,
+            "hybrid" | "hybrid_auto" | "auto" => Self::HybridAuto,
+            "legacy" | "baseline" => Self::Legacy,
+            _ => Self::LocalBroca,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrocaStatusSnapshot {
+    pub mode: String,
+    pub local_backend: String,
+    pub local_broca_turns: u64,
+    pub frontier_broca_turns: u64,
+    pub legacy_turns: u64,
+    pub tether_revisions_total: u64,
+    pub avg_self_audition_surprise: f32,
+    pub last_decision: Option<DecisionPacket>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BrocaRuntimeState {
+    pub mode: BrocaMode,
+    pub local_broca_turns: u64,
+    pub frontier_broca_turns: u64,
+    pub legacy_turns: u64,
+    pub tether_revisions_total: u64,
+    pub surprise_sum: f64,
+    pub surprise_count: u64,
+    pub last_decision: Option<DecisionPacket>,
+}
+
+impl Default for BrocaRuntimeState {
+    fn default() -> Self {
+        Self {
+            // Experimental branch default: Brain decides, Local 3B articulates!
+            mode: BrocaMode::LocalBroca,
+            local_broca_turns: 0,
+            frontier_broca_turns: 0,
+            legacy_turns: 0,
+            tether_revisions_total: 0,
+            surprise_sum: 0.0,
+            surprise_count: 0,
+            last_decision: None,
+        }
+    }
+}
+
+impl BrocaRuntimeState {
+    pub fn snapshot(&self, settings: &Settings) -> BrocaStatusSnapshot {
+        BrocaStatusSnapshot {
+            mode: self.mode.as_str().to_string(),
+            local_backend: SmallModel::backend_label(settings),
+            local_broca_turns: self.local_broca_turns,
+            frontier_broca_turns: self.frontier_broca_turns,
+            legacy_turns: self.legacy_turns,
+            tether_revisions_total: self.tether_revisions_total,
+            avg_self_audition_surprise: if self.surprise_count > 0 {
+                (self.surprise_sum / self.surprise_count as f64) as f32
+            } else {
+                0.0
+            },
+            last_decision: self.last_decision.clone(),
+        }
+    }
+}
 
 /// **Broca's Area — Malleable Voice, Anti-Crutch Plasticity & Corporate-Drift Filter**.
 ///
@@ -331,6 +429,145 @@ impl Broca {
             drift_score,
             triggers: trigger_strings,
         }
+    }
+
+    /// Build the pure **Broca Articulation Prompt** from an already-committed `DecisionPacket`.
+    /// Zero tool schemas, zero decision authority — the LM's ONLY job is to translate the
+    /// committed brain state, grounded atoms, and any re-entrant self-audition friction into
+    /// natural human speech in the agent's voice.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_articulation_prompt(
+        agent_name: &str,
+        user_name: &str,
+        user_text: &str,
+        recent_chat_lines: &str,
+        packet: &DecisionPacket,
+        style: &StylePolicySnapshot,
+        voice_anchors: &[VoiceAnchor],
+        overused_tics: &[String],
+        tether_feedback: Option<&str>,
+    ) -> (String, String) {
+        let anchors_str = voice_anchors
+            .iter()
+            .take(2)
+            .map(|a| format!("- \"{}\"", a.assistant_text.trim().chars().take(160).collect::<String>()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let atoms_str = if packet.grounded_atoms.is_empty() {
+            "  (stay direct and grounded in the immediate exchange)".to_string()
+        } else {
+            packet
+                .grounded_atoms
+                .iter()
+                .map(|a| format!("  - {a}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let actions_str = if packet.committed_actions.is_empty() {
+            "none (do NOT promise or invent background actions)".to_string()
+        } else {
+            packet.committed_actions.join("; ")
+        };
+        let stance_guide = match packet.stance.as_str() {
+            "stonewall" => "STONEWALL — firm refusal / curt boundary. Do NOT agree or soften into polite helper-speak.",
+            "push_back" => "PUSH BACK — genuine friction. Disagree, question the premise, or counter-propose directly.",
+            "hesitate" => "HESITATE — mixed pull or low capacity. Be honest about reluctance; do not over-promise.",
+            "embrace" => "EMBRACE — real resonance. Lean in naturally with concrete energy.",
+            _ => "NEUTRAL — direct, grounded peer response.",
+        };
+        let directive_line = packet
+            .directive
+            .as_deref()
+            .map(|d| format!("Brain directive: {d}\n"))
+            .unwrap_or_default();
+        let tension_line = packet
+            .open_tension
+            .as_deref()
+            .map(|t| format!("Background multi-day pull: {t}\n"))
+            .unwrap_or_default();
+        let skill_line = packet
+            .matched_skill
+            .as_deref()
+            .map(|s| format!("Matched myelinated skill: {s}\n"))
+            .unwrap_or_default();
+        let tether_line = tether_feedback
+            .map(|fb| {
+                format!(
+                    "\nRE-ENTRANT SELF-AUDITION REVISION (your brain heard your first draft and caught friction):\n{fb}\nRevise your wording so it stays 100% true to your actual committed stance and sparked memory.\n"
+                )
+            })
+            .unwrap_or_default();
+        let casing_hint = if style.lowercase_ratio >= 0.55 {
+            "relaxed lowercase texting cadence"
+        } else {
+            "natural everyday capitalization"
+        };
+        let tics_line = if overused_tics.is_empty() {
+            "none".to_string()
+        } else {
+            overused_tics.join(", ")
+        };
+
+        let prompt = format!(
+            "You are {agent_name}'s Broca's Area — pure voice articulation for a decision {agent_name}'s brain ALREADY made.\n\
+             === COMMITTED DECISION PACKET (FINAL — DO NOT OVERRIDE) ===\n\
+             Stance: {stance_guide}\n\
+             Felt tone: {}\n\
+             Actions already taken by brain: {actions_str}\n\
+             {directive_line}{tension_line}{skill_line}\
+             Grounded memory & sensory atoms you may reference:\n{atoms_str}\n\
+             {tether_line}\n\
+             === VOICE & RECENT EXCHANGE ===\n\
+             Cadence: {casing_hint} | Avoid crutches: {tics_line}\n\
+             Real voice samples:\n{}\n\
+             Recent chat:\n{}\n\n\
+             {user_name} just said: \"{}\"\n\n\
+             Articulate {agent_name}'s committed stance in 1–3 concise, human sentences (no XML tags, no assistant boilerplate, no made-up promises).",
+            packet.felt_tone,
+            if anchors_str.is_empty() { "  (sharp, dry, unscripted human peer)" } else { &anchors_str },
+            if recent_chat_lines.is_empty() { "(fresh exchange)" } else { recent_chat_lines },
+            user_text,
+        );
+
+        let instructions = "You are Broca's area: articulate ONLY the already-committed brain stance and grounded facts into brief, natural, non-corporate human speech. Never emit XML tags, never act like a generic AI assistant, and never contradict the committed stance.";
+        (prompt, instructions.to_string())
+    }
+
+    /// Articulate a committed `DecisionPacket` via the local small model (Apple FM 3B / local server,
+    /// zero cloud tokens). Returns `(utterance, backend_name)`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn articulate_local(
+        settings: &Settings,
+        agent_name: &str,
+        user_name: &str,
+        user_text: &str,
+        recent_chat_lines: &str,
+        packet: &DecisionPacket,
+        style: &StylePolicySnapshot,
+        voice_anchors: &[VoiceAnchor],
+        overused_tics: &[String],
+        tether_feedback: Option<&str>,
+    ) -> Result<(String, String), String> {
+        let (prompt, instructions) = Self::build_articulation_prompt(
+            agent_name,
+            user_name,
+            user_text,
+            recent_chat_lines,
+            packet,
+            style,
+            voice_anchors,
+            overused_tics,
+            tether_feedback,
+        );
+        let (raw, backend) = SmallModel::generate(settings, &prompt, &instructions, 12).await?;
+        let cleaned = raw.trim().trim_matches('"').trim().to_string();
+        if cleaned.len() < 2
+            || cleaned.contains("As an AI")
+            || cleaned.contains("I cannot fulfill")
+        {
+            return Err("local broca returned generic refusal or empty output".to_string());
+        }
+        Ok((cleaned, backend))
     }
 }
 

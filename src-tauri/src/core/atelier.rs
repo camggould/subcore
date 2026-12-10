@@ -32,6 +32,15 @@ pub struct CreativeArc {
     pub milestones: Vec<String>,
     #[serde(default)]
     pub draws_from: Vec<String>,
+    /// Concrete files modified in the last session (auto-captured by sandbox so resumed runs don't re-scan).
+    #[serde(default)]
+    pub handoff_files: Vec<String>,
+    /// Rolling last concrete step notes from the previous session (eliminates 40-step wall amnesia).
+    #[serde(default)]
+    pub handoff_steps: Vec<String>,
+    /// Rich concrete handoff prose (cleared bugs, verified checks, exact next move) surviving across sessions.
+    #[serde(default)]
+    pub handoff_note: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -395,6 +404,9 @@ impl Atelier {
                 },
                 milestones,
                 draws_from,
+                handoff_files: Vec::new(),
+                handoff_steps: Vec::new(),
+                handoff_note: None,
                 created_at: now,
                 updated_at: now,
             };
@@ -440,6 +452,54 @@ impl Atelier {
 
         Self::save(db, &state);
         (arc, novelty)
+    }
+
+    /// Persist concrete machine-captured handoff state (touched files, recent step trail, and
+    /// rich handoff notes) on an arc so resumed sessions inherit exact ground truth across the
+    /// 40-step wall instead of starting cold with amnesia.
+    pub fn record_handoff_state(
+        db: &EpisodicDb,
+        slug: &str,
+        touched_files: Vec<String>,
+        step_trail: Vec<String>,
+        handoff_note: Option<String>,
+    ) {
+        let mut state = Self::load(db);
+        if let Some(a) = state.arcs.iter_mut().find(|a| a.slug == slug) {
+            if !touched_files.is_empty() {
+                let mut dedup: Vec<String> = Vec::new();
+                for f in touched_files {
+                    let clean = f.trim().to_string();
+                    if !clean.is_empty() && !dedup.contains(&clean) {
+                        dedup.push(clean);
+                    }
+                }
+                if dedup.len() > 16 {
+                    let drop_n = dedup.len() - 16;
+                    dedup.drain(0..drop_n);
+                }
+                a.handoff_files = dedup;
+            }
+            if !step_trail.is_empty() {
+                let mut trail: Vec<String> = step_trail
+                    .into_iter()
+                    .map(|s| s.trim().chars().take(180).collect::<String>())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if trail.len() > 8 {
+                    let drop_n = trail.len() - 8;
+                    trail.drain(0..drop_n);
+                }
+                a.handoff_steps = trail;
+            }
+            if let Some(note) = handoff_note {
+                let clean: String = note.trim().chars().take(700).collect();
+                if !clean.is_empty() {
+                    a.handoff_note = Some(clean);
+                }
+            }
+            Self::save(db, &state);
+        }
     }
 
     /// Record a finished Studio build, optionally shipping an active arc, and return
@@ -753,14 +813,36 @@ impl Atelier {
                     .last()
                     .map(|m| format!(" | last milestone: {m}"))
                     .unwrap_or_default();
-                lines.push(format!(
+                let mut block = format!(
                     "  - [{slug}] \"{title}\" (session #{s}{dir_str}): {vision}\n    Next frontier: {next}{last_ms}",
                     slug = arc.slug,
                     title = arc.title,
                     s = arc.sessions,
                     vision = arc.vision,
                     next = arc.current_frontier,
-                ));
+                );
+                if !arc.handoff_files.is_empty() {
+                    block.push_str(&format!(
+                        "\n    Files already edited last session: {}",
+                        arc.handoff_files.join(", ")
+                    ));
+                }
+                if !arc.handoff_steps.is_empty() {
+                    let recent_trail = arc
+                        .handoff_steps
+                        .iter()
+                        .rev()
+                        .take(5)
+                        .rev()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    block.push_str(&format!("\n    Cleared steps last session: {recent_trail}"));
+                }
+                if let Some(ref note) = arc.handoff_note {
+                    block.push_str(&format!("\n    Handoff state: {note}"));
+                }
+                lines.push(block);
             }
         }
 

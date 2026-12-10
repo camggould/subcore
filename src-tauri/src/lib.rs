@@ -1757,12 +1757,80 @@ struct StudioTagParse {
     finish: Option<StudioFinishCall>,
 }
 
+/// Quote-aware XML opening tag end finder: ignores `>` inside `"..."` or `'...'` attribute values
+/// (with `\"` / `\'` escape support) so CSS selectors like `.nav > a` or nested `<header>` tags
+/// inside `<studio_checkpoint next="...">` never choke the parser or spill raw attributes to chat.
+fn find_xml_tag_end(s: &str, open_idx: usize) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (rel_i, ch) in s[open_idx..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '>' {
+            return Some(open_idx + rel_i + 1);
+        }
+    }
+    None
+}
+
 fn parse_tag_attr(header: &str, attr: &str) -> Option<String> {
-    let needle = format!("{attr}=\"");
-    let start = header.find(&needle)? + needle.len();
-    let end = header[start..].find('"')?;
-    let val = header[start..start + end].trim().to_string();
-    if val.is_empty() { None } else { Some(val) }
+    let bytes = header.as_bytes();
+    let needle_eq = format!("{attr}=");
+    let mut search_from = 0usize;
+    while let Some(rel) = header[search_from..].find(&needle_eq) {
+        let pos = search_from + rel;
+        let boundary_ok = pos == 0
+            || matches!(
+                bytes[pos - 1] as char,
+                ' ' | '\t' | '\n' | '\r' | '<'
+            );
+        if !boundary_ok {
+            search_from = pos + needle_eq.len();
+            continue;
+        }
+        let val_start = pos + needle_eq.len();
+        let rest = &header[val_start..];
+        let mut chars = rest.char_indices();
+        let Some((_, q)) = chars.next() else {
+            return None;
+        };
+        if q != '"' && q != '\'' {
+            search_from = val_start;
+            continue;
+        }
+        let mut out = String::new();
+        let mut escaped = false;
+        for (_, ch) in chars {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == q {
+                let clean = out.trim().to_string();
+                return if clean.is_empty() { None } else { Some(clean) };
+            }
+            out.push(ch);
+        }
+        // Unterminated quote: still return whatever clean prefix was captured before end of tag
+        let clean = out.trim().trim_end_matches("/>").trim_end_matches('>').trim().to_string();
+        return if clean.is_empty() { None } else { Some(clean) };
+    }
+    None
 }
 
 fn extract_studio_tags(reply: &str) -> StudioTagParse {
@@ -1774,11 +1842,10 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
         let Some(start) = current.find("<studio_status") else {
             break;
         };
-        let Some(rel_gt) = current[start..].find('>') else {
+        let Some(tag_end) = find_xml_tag_end(&current, start) else {
             current = current[..start].trim_end().to_string();
             break;
         };
-        let tag_end = start + rel_gt + 1;
         let header = current[start..tag_end].to_string();
         let is_self_closing = header.ends_with("/>");
 
@@ -1824,8 +1891,7 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
 
     // 2. Explicit side-channel delegation: <studio_delegate title="..." goal="...">instructions</studio_delegate>
     if let Some(start) = current.find("<studio_delegate") {
-        if let Some(rel_gt) = current[start..].find('>') {
-            let tag_end = start + rel_gt + 1;
+        if let Some(tag_end) = find_xml_tag_end(&current, start) {
             let header = current[start..tag_end].to_string();
             let title = parse_tag_attr(&header, "title");
             let goal = parse_tag_attr(&header, "goal");
@@ -1919,78 +1985,78 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
         }
     }
 
-    // 5. Multi-session checkpoint: <studio_checkpoint arc="..." title="..." vision="..." dir="..." next="..." summary="..." draws_from="...">optional note</studio_checkpoint>
+    // 5. Multi-session checkpoint: <studio_checkpoint arc="..." title="..." vision="..." dir="..." next="..." summary="..." draws_from="...">optional handoff / note</studio_checkpoint>
     if let Some(start) = current.find("<studio_checkpoint") {
-        if let Some(rel_gt) = current[start..].find('>') {
-            let tag_end = start + rel_gt + 1;
-            let header = current[start..tag_end].to_string();
-            let arc = parse_tag_attr(&header, "arc");
-            let title = parse_tag_attr(&header, "title");
-            let vision = parse_tag_attr(&header, "vision");
-            let dir = parse_tag_attr(&header, "dir");
-            let next = parse_tag_attr(&header, "next");
-            let summary = parse_tag_attr(&header, "summary");
-            let draws_from = parse_tag_attr(&header, "draws_from")
-                .map(|raw| {
-                    raw.split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            if header.ends_with("/>") {
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[tag_end..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.checkpoint = Some(StudioCheckpointCall {
-                    arc,
-                    title,
-                    vision,
-                    dir,
-                    next,
-                    summary,
-                    draws_from,
-                    message: String::new(),
-                });
+        // Quote-aware tag end: survives `>` and nested `<tags>` inside attributes!
+        let tag_end_opt = find_xml_tag_end(&current, start);
+        let close_tag_opt = current[start..].find("</studio_checkpoint>");
+        let (header, body, after_idx) = if let Some(tag_end) = tag_end_opt {
+            let hdr = current[start..tag_end].to_string();
+            if hdr.trim_end().ends_with("/>") {
+                (hdr, String::new(), tag_end)
             } else if let Some(rel_close) = current[tag_end..].find("</studio_checkpoint>") {
-                let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                let after = tag_end + rel_close + "</studio_checkpoint>".len();
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[after..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.checkpoint = Some(StudioCheckpointCall {
-                    arc,
-                    title,
-                    vision,
-                    dir,
-                    next,
-                    summary,
-                    draws_from,
-                    message: body,
-                });
+                let b = current[tag_end..tag_end + rel_close].trim().to_string();
+                (hdr, b, tag_end + rel_close + "</studio_checkpoint>".len())
             } else {
-                let body = current[tag_end..].trim().to_string();
-                current = current[..start].trim_end().to_string();
-                out.checkpoint = Some(StudioCheckpointCall {
-                    arc,
-                    title,
-                    vision,
-                    dir,
-                    next,
-                    summary,
-                    draws_from,
-                    message: body,
-                });
+                let b = current[tag_end..].trim().to_string();
+                (hdr, b, current.len())
             }
+        } else if let Some(rel_close) = close_tag_opt {
+            // Even if quotes inside attributes were completely unbalanced, strip cleanly up to </studio_checkpoint>
+            let end_all = start + rel_close + "</studio_checkpoint>".len();
+            (current[start..start + rel_close].to_string(), String::new(), end_all)
+        } else {
+            (current[start..].to_string(), String::new(), current.len())
+        };
+
+        let arc = parse_tag_attr(&header, "arc");
+        let title = parse_tag_attr(&header, "title");
+        let vision = parse_tag_attr(&header, "vision");
+        let dir = parse_tag_attr(&header, "dir");
+        let mut next = parse_tag_attr(&header, "next");
+        let summary = parse_tag_attr(&header, "summary");
+        let draws_from = parse_tag_attr(&header, "draws_from")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        // If `next` attribute was omitted or truncated, check body for a `NEXT:` line or use body prose
+        if next.is_none() && !body.is_empty() {
+            let extracted_next = body
+                .lines()
+                .find_map(|l| {
+                    let t = l.trim();
+                    t.strip_prefix("NEXT:")
+                        .or_else(|| t.strip_prefix("Next:"))
+                        .or_else(|| t.strip_prefix("next:"))
+                        .map(|rest| rest.trim().to_string())
+                })
+                .filter(|s| !s.is_empty())
+                .or_else(|| Some(body.chars().take(240).collect()));
+            next = extracted_next;
         }
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after_idx..].trim_start()
+        )
+        .trim()
+        .to_string();
+        out.checkpoint = Some(StudioCheckpointCall {
+            arc,
+            title,
+            vision,
+            dir,
+            next,
+            summary,
+            draws_from,
+            message: body,
+        });
     }
 
     // 6. Terminal tool call: <studio_finish arc="..." summary="...">final message</studio_finish>
@@ -2367,11 +2433,10 @@ async fn extract_and_apply_sandbox_tags_with_log(
         let Some(start) = current.find("<sandbox_screenshot") else {
             break;
         };
-        let Some(rel_gt) = current[start..].find('>') else {
+        let Some(tag_end) = find_xml_tag_end(&current, start) else {
             current = current[..start].trim_end().to_string();
             break;
         };
-        let tag_end = start + rel_gt + 1;
         let header = current[start..tag_end].to_string();
         let url = parse_tag_attr(&header, "url").unwrap_or_default();
         let viewport = parse_tag_attr(&header, "viewport").unwrap_or_else(|| "both".to_string());
@@ -2482,6 +2547,7 @@ pub struct AppState {
     pub agency_wake: Arc<tokio::sync::Notify>,
     pub agency_loop_active: Arc<AtomicBool>,
     pub followup_generation: Arc<std::sync::atomic::AtomicU64>,
+    pub broca_runtime: Mutex<crate::core::broca::BrocaRuntimeState>,
 }
 
 impl AppState {
@@ -2589,6 +2655,11 @@ impl AppState {
             artifacts: Vec::new(),
         };
 
+        let mut broca_rt = crate::core::broca::BrocaRuntimeState::default();
+        if let Ok(Some(saved_mode)) = db.get_kv(crate::core::broca::BROCA_MODE_KV_KEY) {
+            broca_rt.mode = crate::core::broca::BrocaMode::from_str_lossy(&saved_mode);
+        }
+
         Ok(Self {
             settings,
             db,
@@ -2634,6 +2705,7 @@ impl AppState {
             agency_wake: Arc::new(tokio::sync::Notify::new()),
             agency_loop_active: Arc::new(AtomicBool::new(false)),
             followup_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            broca_runtime: Mutex::new(broca_rt),
         })
     }
 
@@ -7303,6 +7375,27 @@ impl AppState {
                         cp.draws_from.clone(),
                         Utc::now(),
                     );
+                    let (handoff_steps, handoff_files) = {
+                        let st = studio_status.lock().await;
+                        let steps = st
+                            .recent_steps
+                            .iter()
+                            .map(|s| format!("step {}: {} — {}", s.step, s.phase, s.summary))
+                            .collect::<Vec<_>>();
+                        (steps, st.artifacts.clone())
+                    };
+                    let handoff_prose = if !cp.message.trim().is_empty() {
+                        Some(cp.message.clone())
+                    } else {
+                        Some(format!("Cleared: {milestone}. Next: {next_frontier}"))
+                    };
+                    crate::core::atelier::Atelier::record_handoff_state(
+                        &db,
+                        &saved_arc.slug,
+                        handoff_files,
+                        handoff_steps,
+                        handoff_prose,
+                    );
                     checkpoint_novelty = Some((nov, saved_arc.sessions > 1 || !saved_arc.draws_from.is_empty()));
                     final_summary = Some(format!(
                         "Checkpointed session #{} — next: {}",
@@ -7430,6 +7523,24 @@ impl AppState {
                     Vec::new(),
                     fatigue_aborted,
                     Utc::now(),
+                );
+                let (handoff_steps, handoff_files) = {
+                    let st = studio_status.lock().await;
+                    let steps = st
+                        .recent_steps
+                        .iter()
+                        .map(|s| format!("step {}: {} — {}", s.step, s.phase, s.summary))
+                        .collect::<Vec<_>>();
+                    (steps, st.artifacts.clone())
+                };
+                crate::core::atelier::Atelier::record_handoff_state(
+                    &db,
+                    &saved_arc.slug,
+                    handoff_files,
+                    handoff_steps,
+                    Some(format!(
+                        "Auto-handoff at step {finished_steps}: {next_note}"
+                    )),
                 );
                 checkpointed_cleanly = true;
                 (nov, !fatigue_aborted && saved_arc.sessions > 1)
@@ -8833,23 +8944,76 @@ impl AppState {
         }
 
         let llm_start = Instant::now();
-        // Phase 4: Dynamic Fabric-Gated Local Cortical Offloading (0 cloud tokens for familiar casual/voice turns!)
-        let try_local_offload = !self.settings.mock_hardware
-            && !need_archive_dig
-            && SmallModel::should_offload_to_local_cortex(
-                user_text,
-                fabric_res.prediction_error,
-                matches!(routed_tier, ComputeTier::Tier3FullCortex),
-                allow_tools,
-                creative_turn,
-                mentions_smart_home(user_text),
-                mentions_camera_look(user_text),
-                voice_mode,
-                self.settings.small_llm_url.is_some(),
-            );
+        // =========================================================================
+        // UNIFIED LIVING CORE -> DECISION PACKET -> SWAPPABLE BROCA + RE-ENTRANT TETHER
+        // =========================================================================
+        let active_broca_mode = self.broca_runtime.lock().await.mode;
+        let mut live_sensory_cues: Vec<String> = Vec::new();
+        {
+            let vis = self.vision.lock().await;
+            if vis.state.enabled {
+                if let Some(ref cue) = vis.state.last_scene_cue {
+                    if !cue.trim().is_empty() {
+                        live_sensory_cues.push(format!("Room vision: {cue}"));
+                    }
+                }
+            }
+        }
+        if let Some(ref np) = resolve_live_now_playing(&self.db).await {
+            if np.is_playing {
+                if let (Some(t), Some(a)) = (np.title.as_deref(), np.artist.as_deref()) {
+                    live_sensory_cues.push(format!("Now playing: {t} by {a}"));
+                }
+            }
+        }
+        let felt_tone_summary = format!(
+            "{} ({}, energy {:.0}%)",
+            insula_for_ctx.endocrine.emotion_label,
+            insula_for_ctx.felt_texture,
+            insula_for_ctx.energy * 100.0
+        );
+        let mut decision_packet = {
+            let fab = self.fabric.lock().await;
+            fab.decide_packet(
+                &turn_sensory_vec,
+                &fabric_res.active_cell_ids,
+                &fabric_appraisal,
+                insula_for_ctx.energy as f32,
+                insula_for_ctx.endocrine.strain as f32,
+                insula_for_ctx.endocrine.drive as f32,
+                &felt_tone_summary,
+                Some(eff_speaker_key),
+                &live_sensory_cues,
+                Vec::new(),
+                now_utc_turn,
+            )
+        };
+        let u_low = user_text.to_ascii_lowercase();
+        let needs_external_motor = creative_turn
+            || mentions_smart_home(user_text)
+            || mentions_camera_look(user_text)
+            || fresh_camera_frame_path.is_some()
+            || user_text.contains("[[image:/gallery/")
+            || need_archive_dig
+            || u_low.contains("bluesky")
+            || u_low.contains("bsky")
+            || u_low.contains("playlist")
+            || u_low.contains("queue ")
+            || u_low.contains("play ")
+            || u_low.contains("story")
+            || u_low.contains("build ")
+            || u_low.contains("code ")
+            || u_low.contains("website")
+            || u_low.contains("http://")
+            || u_low.contains("https://")
+            || u_low.contains("remind me");
 
-        let mut local_offload_reply: Option<(String, String)> = None;
-        if try_local_offload {
+        let use_broca_pipeline = !self.settings.mock_hardware
+            && active_broca_mode != crate::core::broca::BrocaMode::Legacy
+            && !needs_external_motor;
+
+        let mut broca_handled_reply: Option<(String, String, bool)> = None;
+        if use_broca_pipeline {
             let local_user_name = self.settings.effective_user_name();
             let recent_chat_lines: String = recent_messages
                 .iter()
@@ -8862,70 +9026,218 @@ impl AppState {
                     } else {
                         agent_name_for_reframe.as_str()
                     };
-                    format!("{who}: {}", m.content.chars().take(140).collect::<String>())
+                    format!("{who}: {}", m.content.chars().take(160).collect::<String>())
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let local_prompt = format!(
-                "You are {agent_name_for_reframe}, {local_user_name}'s sharp, warm, opinionated companion (NOT a generic AI assistant).\n\
-                 Active vibe: {} | Inner feel: {} ({})\n\
-                 {}\n\
-                 Recent chat:\n{}\n\n\
-                 {local_user_name} ({eff_speaker_label}) just said: \"{}\"\n\n\
-                 Reply naturally in 1–3 concise, human, lowercase-casual sentences matching your real voice. \
-                 If this actually requires deep reasoning, coding, web research, or tools, reply with the exact single word ESCALATE.",
-                policy.mode,
-                insula_for_ctx.felt_texture,
-                insula_for_ctx.endocrine.emotion_label,
-                if fabric_mind_context.is_empty() {
-                    String::new()
-                } else {
-                    format!("Shared active mind:\n{}\n", fabric_mind_context.chars().take(600).collect::<String>())
-                },
-                recent_chat_lines,
-                user_text
-            );
-            if let Ok((txt, backend)) = SmallModel::generate(
-                &self.settings,
-                &local_prompt,
-                "Reply concisely in-character, or output ESCALATE if full reasoning or tools are needed.",
-                9,
-            )
-            .await
-            {
-                let trimmed = txt.trim();
-                let upper = trimmed.to_ascii_uppercase();
-                let wants_escalate = upper == "ESCALATE"
-                    || upper.starts_with("ESCALATE")
-                    || trimmed.len() < 2
-                    || trimmed.contains("I cannot ")
-                    || trimmed.contains("As an AI");
-                if !wants_escalate {
-                    local_offload_reply = Some((trimmed.to_string(), backend));
+            let recent_assistant_for_broca: Vec<String> = recent_messages
+                .iter()
+                .filter(|m| m.role == "assistant")
+                .rev()
+                .take(6)
+                .map(|m| m.content.clone())
+                .collect();
+            let broca_tics = Broca::detect_overused_tics(&recent_assistant_for_broca);
+            let broca_anchors = voice_anchors.clone();
+            let broca_style_snap = style_policy.clone();
+
+            let prefer_local = match active_broca_mode {
+                crate::core::broca::BrocaMode::LocalBroca => true,
+                crate::core::broca::BrocaMode::FrontierBroca => false,
+                crate::core::broca::BrocaMode::HybridAuto => fabric_res.prediction_error <= 0.68,
+                crate::core::broca::BrocaMode::Legacy => false,
+            };
+
+            let run_broca_pass = |pkt: &crate::core::fabric::DecisionPacket,
+                                  tether_fb: Option<String>| {
+                let settings_c = self.settings.clone();
+                let agent_c = agent_name_for_reframe.clone();
+                let user_c = local_user_name.clone();
+                let utext_c = user_text.to_string();
+                let recent_c = recent_chat_lines.clone();
+                let style_c = broca_style_snap.clone();
+                let anchors_c = broca_anchors.clone();
+                let tics_c = broca_tics.clone();
+                let pkt_c = pkt.clone();
+                async move {
+                    if prefer_local {
+                        if let Ok((txt, backend)) = Broca::articulate_local(
+                            &settings_c,
+                            &agent_c,
+                            &user_c,
+                            &utext_c,
+                            &recent_c,
+                            &pkt_c,
+                            &style_c,
+                            &anchors_c,
+                            &tics_c,
+                            tether_fb.as_deref(),
+                        )
+                        .await
+                        {
+                            return Ok((txt, backend, true));
+                        }
+                    }
+                    // Frontier Broca (articulator-only, zero tools) — either selected directly
+                    // for the Broca Swap Test or as resilient fallback if local 3B errors out.
+                    let (b_prompt, _) = Broca::build_articulation_prompt(
+                        &agent_c,
+                        &user_c,
+                        &utext_c,
+                        &recent_c,
+                        &pkt_c,
+                        &style_c,
+                        &anchors_c,
+                        &tics_c,
+                        tether_fb.as_deref(),
+                    );
+                    generate_with_agy_custom(&b_prompt, &settings_c, false, Some("low"), Some(35))
+                        .await
+                        .map(|t| (t.trim().to_string(), "frontier-broca".to_string(), false))
                 }
+            };
+
+            if let Ok((mut draft_text, mut backend, mut was_local)) =
+                run_broca_pass(&decision_packet, None).await
+            {
+                // RE-ENTRANT SELF-AUDITION TETHER (Broca -> Wernicke -> PatternFabric, <0.5ms)
+                let audition = {
+                    let fab = self.fabric.lock().await;
+                    fab.audition_articulation(&draft_text, &decision_packet, now_local_turn)
+                };
+                decision_packet.self_audition_surprise = audition.surprise;
+                if audition.should_revise {
+                    let mut reasons = Vec::new();
+                    if audition.fake_compliance_detected {
+                        reasons.push("Your first draft sounded like polite compliance even though your brain committed to pushing back.".to_string());
+                    }
+                    if let Some(ref clash) = audition.principle_clash {
+                        reasons.push(format!("Hearing your first draft collided with an earned principle: \"{clash}\"."));
+                    }
+                    if !audition.newly_sparked_atoms.is_empty() {
+                        reasons.push(format!(
+                            "Putting it into words unexpectedly surfaced: {}.",
+                            audition.newly_sparked_atoms.join("; ")
+                        ));
+                        for atom in &audition.newly_sparked_atoms {
+                            if !decision_packet.grounded_atoms.contains(atom) {
+                                decision_packet.grounded_atoms.push(atom.clone());
+                            }
+                        }
+                    }
+                    if let Some(ref new_stance) = audition.revised_stance {
+                        decision_packet.stance = new_stance.clone();
+                    }
+                    let fb = reasons.join(" ");
+                    decision_packet.self_audition_note = Some(fb.clone());
+                    self.emit_activation(
+                        "broca_tether",
+                        (0.70 + audition.surprise as f64 * 0.28).clamp(0.70, 0.98),
+                        -0.25,
+                        format!("Re-entrant self-audition (surprise {:.0}%)", audition.surprise * 100.0),
+                        fb.chars().take(120).collect::<String>(),
+                    )
+                    .await;
+                    if let Ok((revised, rev_backend, rev_local)) =
+                        run_broca_pass(&decision_packet, Some(fb)).await
+                    {
+                        draft_text = revised;
+                        backend = rev_backend;
+                        was_local = rev_local;
+                        decision_packet.tether_revisions = 1;
+                    }
+                }
+                broca_handled_reply = Some((draft_text, backend, was_local));
             }
         }
 
-        let raw_reply = if let Some((local_text, backend)) = local_offload_reply {
-            EnergyMeter::record_apple_fm_call(
-                &self.db,
-                &self.settings,
-                "local_chat_offload",
-                llm_start.elapsed().as_micros() as u64,
-                user_text.len(),
-                local_text.len(),
-            );
+        let raw_reply = if let Some((broca_text, backend, was_local)) = broca_handled_reply {
+            let elapsed_us = llm_start.elapsed().as_micros() as u64;
+            decision_packet.broca_backend = backend.clone();
+            decision_packet.latency_ms = elapsed_us / 1000;
+            if was_local {
+                EnergyMeter::record_apple_fm_call(
+                    &self.db,
+                    &self.settings,
+                    "broca_local_articulation",
+                    elapsed_us,
+                    user_text.len(),
+                    broca_text.len(),
+                );
+            } else {
+                EnergyMeter::record_cortical_call(
+                    &self.db,
+                    &self.settings,
+                    "broca_frontier_articulation",
+                    "tier2_light_cortex",
+                    elapsed_us,
+                    user_text.len() + 600,
+                    broca_text.len(),
+                    "low",
+                );
+            }
+            {
+                let mut br = self.broca_runtime.lock().await;
+                if was_local {
+                    br.local_broca_turns += 1;
+                } else {
+                    br.frontier_broca_turns += 1;
+                }
+                br.tether_revisions_total += decision_packet.tether_revisions as u64;
+                br.surprise_sum += decision_packet.self_audition_surprise as f64;
+                br.surprise_count += 1;
+                br.last_decision = Some(decision_packet.clone());
+            }
+            // Online causal transition learning from the Broca echo
+            {
+                let locked = self.plasticity_gate.is_locked();
+                let echo_ctx = SensoryContextInput {
+                    text: broca_text.clone(),
+                    speaker_key: Some("self_echo".to_string()),
+                    speaker_label: Some("self_echo".to_string()),
+                    music_cue: None,
+                    location_vibe: Some(policy.mode.clone()),
+                    insula: None,
+                    valence: turn_valence,
+                    arousal: 0.5,
+                };
+                let echo_vec = AssociativeMemory::encode_sensory_context(&echo_ctx, now_local_turn);
+                let mut fab = self.fabric.lock().await;
+                let echo_res = fab.resonate_and_spread(
+                    &echo_vec,
+                    None,
+                    turn_valence as f32,
+                    0.35,
+                    now_local_turn,
+                    Utc::now(),
+                    true, // read-only resonance to locate post-state cells
+                );
+                fab.observe_causal_transition(
+                    &fabric_res.active_cell_ids,
+                    &echo_res.active_cell_ids,
+                    "articulate",
+                    fabric_appraisal.alignment * 0.45,
+                    if was_local { -0.01 } else { -0.04 },
+                    locked,
+                );
+                fab.save(&self.db);
+            }
             self.emit_activation(
-                "cortex",
-                0.72,
-                turn_valence,
-                format!("Local cortical offload ({backend})"),
-                format!("Familiar pattern (PE={:.2}) — 0 cloud tokens", fabric_res.prediction_error),
+                "broca",
+                0.78,
+                fabric_appraisal.alignment as f64,
+                format!("Broca articulated ({backend})"),
+                format!(
+                    "stance={} | atoms={} | tether_rev={}",
+                    decision_packet.stance,
+                    decision_packet.grounded_atoms.len(),
+                    decision_packet.tether_revisions
+                ),
             )
             .await;
-            local_text
+            broca_text
         } else {
-            match generate_with_agy_streaming_custom(
+            let reply_out = match generate_with_agy_streaming_custom(
                 &prompt,
                 &self.settings,
                 allow_tools,
@@ -8959,7 +9271,19 @@ impl AppState {
                         policy.mode
                     )
                 }
+            };
+            decision_packet.broca_backend = if needs_external_motor {
+                "frontier-motor".to_string()
+            } else {
+                "legacy-frontier".to_string()
+            };
+            decision_packet.latency_ms = llm_start.elapsed().as_millis() as u64;
+            {
+                let mut br = self.broca_runtime.lock().await;
+                br.legacy_turns += 1;
+                br.last_decision = Some(decision_packet.clone());
             }
+            reply_out
         };
 
         // Optional 1-hop conscious last-ditch chat search if Mote emitted `<search_chat query="..." />`
@@ -10223,5 +10547,26 @@ mod studio_tests {
         assert!(is_creative_work_request("build a generative art piece for subcore-art and deploy to vercel"));
         assert!(is_creative_work_request("make a WebGL shader synth in your sandbox"));
         assert!(!is_creative_work_request("lol nice, how's my sleep looking today?"));
+    }
+
+    #[test]
+    fn studio_checkpoint_survives_nested_tags_arrows_and_escaped_quotes() {
+        let raw = r#"Wrapping session 10 cleanly.
+<studio_checkpoint arc="site-revamp" title="Site Revamp" dir="/workspace/site" summary="Cleared 390px overflow in .nav > a and <header>" next="Audit <main> grid on 768px and replace \"placeholder\" SVGs">DONE: Fixed 390px horizontal overflow in styles.css (.nav > a).
+NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#;
+        let parsed = extract_studio_tags(raw);
+        assert_eq!(parsed.cleaned_reply, "Wrapping session 10 cleanly.");
+        let cp = parsed.checkpoint.expect("checkpoint must parse cleanly");
+        assert_eq!(cp.arc.as_deref(), Some("site-revamp"));
+        assert_eq!(
+            cp.summary.as_deref(),
+            Some("Cleared 390px overflow in .nav > a and <header>")
+        );
+        assert_eq!(
+            cp.next.as_deref(),
+            Some("Audit <main> grid on 768px and replace \"placeholder\" SVGs")
+        );
+        assert!(cp.message.contains("Fixed 390px horizontal overflow"));
+        assert!(!parsed.cleaned_reply.contains("studio_checkpoint"));
     }
 }
