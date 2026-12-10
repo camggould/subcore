@@ -2037,6 +2037,31 @@
       return div.innerHTML;
     }
 
+    function openUrlExternally(url) {
+      if (!url) return;
+      if (window.__TAURI__?.core?.invoke) {
+        window.__TAURI__.core.invoke("open_external_url", { url }).catch(() => {
+          window.open(url, "_blank", "noopener,noreferrer");
+        });
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+
+    // Intercept external <a href="http(s)://..."> clicks inside Tauri WKWebView (which blocks target="_blank")
+    document.addEventListener("click", (e) => {
+      const anchor = e.target?.closest?.("a[href]");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href") || "";
+      if (!href || href === "#" || href.startsWith("javascript:")) return;
+      const isExternal = /^https?:\/\//i.test(href) || /^music:\/\//i.test(href) || /^mailto:/i.test(href);
+      if (isExternal && window.__TAURI__?.core?.invoke) {
+        e.preventDefault();
+        e.stopPropagation();
+        openUrlExternally(href);
+      }
+    }, true);
+
     function wireFileLinks(container) {
       container.querySelectorAll("a[href]").forEach((a) => {
         const href = a.getAttribute("href") || "";
@@ -2338,6 +2363,14 @@
       footer.appendChild(liveTag);
       footer.appendChild(link);
       card.appendChild(footer);
+
+      card.classList.add("cursor-pointer", "hover:border-sky-400/50", "transition-colors");
+      card.addEventListener("click", (e) => {
+        if (e.target?.closest?.("a")) return;
+        const sel = window.getSelection?.()?.toString();
+        if (sel && sel.length > 0) return;
+        openUrlExternally(postUrl);
+      });
 
       return card;
     }
