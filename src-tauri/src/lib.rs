@@ -142,12 +142,28 @@ fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
     }
 }
 
+fn format_action_card(
+    kind: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    url: Option<&str>,
+) -> String {
+    let payload = serde_json::json!({
+        "kind": kind,
+        "title": title,
+        "subtitle": subtitle,
+        "url": url,
+    });
+    format!("[[action_card:{}]]", payload)
+}
+
 async fn extract_and_apply_playlist_tags(
     reply: &str,
     settings: &Settings,
     db: &EpisodicDb,
 ) -> String {
     let mut current = reply.to_string();
+    let mut notes: Vec<String> = Vec::new();
 
     // 1. <playlist_rename>New Name</playlist_rename>
     if let Some(start) = current.find("<playlist_rename>") {
@@ -163,7 +179,14 @@ async fn extract_and_apply_playlist_tags(
             .trim()
             .to_string();
             if !new_name.is_empty() {
-                let _ = set_playlist_meta(db, &new_name, None);
+                if set_playlist_meta(db, &new_name, None).is_ok() {
+                    notes.push(format_action_card(
+                        "playlist_rename",
+                        &format!("Renamed playlist to \"{new_name}\""),
+                        Some("Apple Music"),
+                        None,
+                    ));
+                }
             }
         }
     }
@@ -195,7 +218,28 @@ async fn extract_and_apply_playlist_tags(
         .trim()
         .to_string();
         if !query.is_empty() {
-            let _ = add_track_to_agent_playlist(settings, db, &query, note.as_deref()).await;
+            match add_track_to_agent_playlist(settings, db, &query, note.as_deref()).await {
+                Ok(t) => {
+                    let sub = note
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Added to Apple Music playlist");
+                    notes.push(format_action_card(
+                        "playlist_add",
+                        &format!("{} — {}", t.title, t.artist),
+                        Some(sub),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    notes.push(format_action_card(
+                        "playlist_add",
+                        &query,
+                        Some("Queued for Apple Music playlist"),
+                        None,
+                    ));
+                }
+            }
         }
     }
 
@@ -220,10 +264,23 @@ async fn extract_and_apply_playlist_tags(
         .trim()
         .to_string();
         if !query.is_empty() {
-            let _ = remove_track_from_agent_playlist(db, &query);
+            if remove_track_from_agent_playlist(db, &query).unwrap_or(0) > 0 {
+                notes.push(format_action_card(
+                    "playlist_remove",
+                    &query,
+                    Some("Removed from playlist · Apple Music"),
+                    None,
+                ));
+            }
         }
     }
 
+    if !notes.is_empty() {
+        if !current.is_empty() {
+            current.push_str("\n\n");
+        }
+        current.push_str(&notes.join("\n"));
+    }
     current
 }
 
@@ -279,10 +336,25 @@ async fn extract_and_apply_music_tags(
                 )
                 .await;
                 if let Some(t) = res.track {
-                    let verb = if mode == "play_now" { "Swapped to" } else { "Queued next" };
-                    notes.push(format!("*{verb}: **{}** — {} ({})*", t.title, t.artist, res.status));
+                    let is_play = mode == "play_now";
+                    let sub = format!(
+                        "{} · Apple Music ({})",
+                        if is_play { "Now playing" } else { "Queued up next" },
+                        res.status
+                    );
+                    notes.push(format_action_card(
+                        if is_play { "music_play" } else { "music_queue" },
+                        &format!("{} — {}", t.title, t.artist),
+                        Some(&sub),
+                        None,
+                    ));
                 } else if res.status == "skipped" {
-                    notes.push(format!("*Aux skipped: {}*", res.detail));
+                    notes.push(format_action_card(
+                        "music_queue",
+                        "Apple Music Aux skipped",
+                        Some(&res.detail),
+                        None,
+                    ));
                 }
             }
         }
@@ -417,10 +489,20 @@ async fn extract_and_apply_bluesky_tags(
                 let mut client = bluesky.lock().await;
                 if is_like {
                     if client.like_post(settings, db, &uri, &cid).await.is_ok() {
-                        notes.push("*Liked post on Bluesky*".to_string());
+                        notes.push(format_action_card(
+                            "bluesky_like",
+                            "Liked a post on Bluesky",
+                            Some("Bluesky"),
+                            None,
+                        ));
                     }
                 } else if client.repost_post(settings, db, &uri, &cid).await.is_ok() {
-                    notes.push("*Reposted on Bluesky*".to_string());
+                    notes.push(format_action_card(
+                        "bluesky_repost",
+                        "Reposted on Bluesky",
+                        Some("Bluesky"),
+                        None,
+                    ));
                 }
             }
         }
@@ -461,7 +543,13 @@ async fn extract_and_apply_bluesky_tags(
                 {
                     Ok(_) => {
                         let handle = settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
-                        notes.push(format!("*Updated Bluesky profile (@{handle})*"));
+                        let url = format!("https://bsky.app/profile/{handle}");
+                        notes.push(format_action_card(
+                            "bluesky_profile",
+                            &format!("Updated Bluesky profile (@{handle})"),
+                            bio.as_deref().or(name.as_deref()),
+                            Some(&url),
+                        ));
                     }
                     Err(err) => {
                         warn!("Bluesky profile update tag failed: {err}");
@@ -528,9 +616,11 @@ async fn extract_and_apply_bluesky_tags(
                 st.recent_feed = posts.iter().take(12).cloned().collect();
                 BlueskyClient::save_state(db, &st);
                 let label = topic.as_deref().unwrap_or("timeline + What's Hot");
-                notes.push(format!(
-                    "*Scrolled Bluesky ({label} — {} live posts absorbed)*",
-                    posts.len()
+                notes.push(format_action_card(
+                    "bluesky_scroll",
+                    &format!("Scrolled Bluesky ({} posts)", posts.len()),
+                    Some(label),
+                    Some("https://bsky.app"),
                 ));
             }
         }
@@ -564,12 +654,28 @@ async fn extract_and_apply_bluesky_tags(
                 let mut client = bluesky.lock().await;
                 if is_follow {
                     match client.follow_handle(settings, db, &handle).await {
-                        Ok(_) => notes.push(format!("*Followed @{handle} on Bluesky*")),
+                        Ok(_) => {
+                            let url = format!("https://bsky.app/profile/{handle}");
+                            notes.push(format_action_card(
+                                "bluesky_follow",
+                                &format!("Followed @{handle}"),
+                                Some("Bluesky"),
+                                Some(&url),
+                            ));
+                        }
                         Err(err) => warn!("Bluesky follow failed: {err}"),
                     }
                 } else {
                     match client.unfollow_handle(settings, db, &handle).await {
-                        Ok(_) => notes.push(format!("*Unfollowed @{handle} on Bluesky*")),
+                        Ok(_) => {
+                            let url = format!("https://bsky.app/profile/{handle}");
+                            notes.push(format_action_card(
+                                "bluesky_unfollow",
+                                &format!("Unfollowed @{handle}"),
+                                Some("Bluesky"),
+                                Some(&url),
+                            ));
+                        }
                         Err(err) => warn!("Bluesky unfollow failed: {err}"),
                     }
                 }
@@ -636,7 +742,12 @@ fn extract_and_apply_ping_later(reply: &str, db: &EpisodicDb) -> String {
                 last_fired_at: None,
             };
             if db.upsert_checkin(&item).is_ok() {
-                notes.push(format!("_Queued a one-shot follow-up ping in ~{mins}m._"));
+                notes.push(format_action_card(
+                    "schedule",
+                    &format!("Scheduled follow-up in ~{mins}m"),
+                    Some(&item.prompt.chars().take(80).collect::<String>()),
+                    None,
+                ));
             }
         }
     }
@@ -878,7 +989,12 @@ async fn extract_and_apply_totem_actions(
                 db,
             )
             .await;
-            notes.push(format!("_{} ({})_", log.summary, log.status));
+            notes.push(format_action_card(
+                "totem_home",
+                &log.summary,
+                Some(&format!("Smart Home · {}", log.status)),
+                None,
+            ));
         }
     }
 

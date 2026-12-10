@@ -38,6 +38,7 @@ final class HubClient: ObservableObject {
     @Published var bluesky: BskySnapshot?
     @Published var autonomic: AutonomicSnapshot?
     @Published var vision: VisionStateSnapshot?
+    @Published var screenTime: ScreenTimeSnapshot?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -725,6 +726,12 @@ final class HubClient: ObservableObject {
            let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
            let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {
             self.vision = decoded
+        }
+        if let url = try? endpoint("/api/screen-time"),
+           let (data, resp) = try? await session.data(from: url),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let decoded = try? JSONDecoder().decode(ScreenTimeSnapshot.self, from: data) {
+            self.screenTime = decoded
         }
     }
 

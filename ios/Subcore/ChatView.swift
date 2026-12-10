@@ -368,9 +368,11 @@ struct ChatView: View {
                     )
             }
         } else {
-            let parsed = extractBskyCards(from: sanitizedDisplayText(msg.content))
-            let cleaned = parsed.cleaned
-            let bskyCards = parsed.cards
+            let parsedBsky = extractBskyCards(from: sanitizedDisplayText(msg.content))
+            let parsedActions = extractActionCards(from: parsedBsky.cleaned)
+            let cleaned = parsedActions.cleaned
+            let bskyCards = parsedBsky.cards
+            let actionCards = parsedActions.actions
             let sandboxPaths = extractSandboxPaths(from: msg.content)
             let bubbleBg = hub.agentBubbleColor
             let bubbleFg = bubbleBg.contrastingForeground
@@ -420,6 +422,15 @@ struct ChatView: View {
 
                     ForEach(bskyCards) { card in
                         blueskyPostCardView(card)
+                    }
+
+                    if !actionCards.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(actionCards) { action in
+                                actionCardChipView(action)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
 
                     if !sandboxPaths.isEmpty {
@@ -475,6 +486,94 @@ struct ChatView: View {
         }
         let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
         return (cleaned, cards)
+    }
+
+    private func extractActionCards(from raw: String) -> (cleaned: String, actions: [ActionCardPayload]) {
+        let pattern = #"\[\[action_card:(\{[^\n]*?\})\]\]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return (raw, [])
+        }
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty { return (raw, []) }
+
+        var actions: [ActionCardPayload] = []
+        let mutable = NSMutableString(string: raw)
+        for m in matches.reversed() {
+            if m.numberOfRanges >= 2 {
+                let jsonStr = ns.substring(with: m.range(at: 1))
+                if let data = jsonStr.data(using: .utf8),
+                   let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
+                    actions.insert(payload, at: 0)
+                }
+            }
+            mutable.replaceCharacters(in: m.range, with: "")
+        }
+        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned, actions)
+    }
+
+    private func actionChipStyle(for kind: String) -> (icon: String, tint: Color) {
+        switch kind {
+        case "bluesky_like": return ("heart.fill", Color(hex: 0xF472B6))
+        case "bluesky_repost": return ("arrow.2.squarepath", Color(hex: 0x34D399))
+        case "bluesky_follow": return ("person.badge.plus", Color(hex: 0x38BDF8))
+        case "bluesky_unfollow": return ("person.badge.minus", Color(hex: 0x94A3B8))
+        case "bluesky_profile": return ("sparkles", Color(hex: 0x38BDF8))
+        case "bluesky_scroll": return ("wind", Color(hex: 0x38BDF8))
+        case "music_play": return ("play.circle.fill", Color(hex: 0xFB7185))
+        case "music_queue": return ("music.note", Color(hex: 0xFB7185))
+        case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
+        case "totem_home": return ("house.fill", Color(hex: 0xFBBF24))
+        case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
+        default: return ("bolt.fill", Color(hex: 0x93C5FD))
+        }
+    }
+
+    @ViewBuilder
+    private func actionCardChipView(_ action: ActionCardPayload) -> some View {
+        let style = actionChipStyle(for: action.kind)
+        let chipBody = HStack(spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(style.tint.opacity(0.20))
+                    .frame(width: 26, height: 26)
+                Image(systemName: style.icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(action.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let sub = action.subtitle, !sub.isEmpty {
+                    Text(sub)
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(1)
+                }
+            }
+            if action.url != nil {
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(style.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(style.tint.opacity(0.30), lineWidth: 1)
+        )
+
+        if let urlStr = action.url, let url = URL(string: urlStr) {
+            Link(destination: url) { chipBody }
+        } else {
+            chipBody
+        }
     }
 
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {

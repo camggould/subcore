@@ -171,6 +171,7 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/studio/status` / `POST /api/studio/stop` | Monitor or pause the side-channel Creative Studio worker |
 | `GET /api/playlist` / `POST /api/playlist/add` | Inspect and manage the agent's curated Apple Music playlist |
 | `GET /api/energy` | 24-hour local vs. cortical energy ledger and offload ratio |
+| `GET /api/screen-time` | 24-hour Apple Screen Time-style activity breakdown (categories, hourly buckets, recent activity) |
 | `GET /api/export/lora-jsonl` | Exports surviving high-engagement conversational exchanges as JSONL for future local LoRA fine-tuning |
 | `POST /api/ingest/ios` | Ingest iPhone Shortcuts telemetry (authenticated via `IOS_INGEST_TOKEN`) |
 

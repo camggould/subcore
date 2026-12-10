@@ -2582,4 +2582,296 @@ impl EpisodicDb {
         }
         Ok(lines.join("\n"))
     }
+
+    /// Compute Mote's real 24-hour **Screen Time** dashboard across all lived activity tables
+    /// (`energy_ledger` wall-clock compute + `chat_messages`, `agent_experiences`, `inner_monologue`,
+    /// `agent_playlist`, `actuator_actions`, `episodic_events` Bluesky signals, and Bluesky stats).
+    pub fn compute_screen_time(&self) -> Result<crate::schemas::ScreenTimeSnapshot, String> {
+        use chrono::{DateTime, Duration, Local, Timelike, Utc};
+        use std::collections::HashMap;
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now_utc = Utc::now();
+        let cutoff = (now_utc - Duration::hours(24)).to_rfc3339();
+
+        // Category accumulators: (minutes, actions)
+        let mut cat_mins: HashMap<&'static str, f64> = HashMap::new();
+        let mut cat_acts: HashMap<&'static str, u64> = HashMap::new();
+        let mut hour_mins = [0.0_f64; 24];
+        let mut hour_events = [0u64; 24];
+        let mut hour_cat_mins: Vec<HashMap<&'static str, f64>> = vec![HashMap::new(); 24];
+        let mut recent: Vec<(String, String, String)> = Vec::new();
+
+        let mut add_activity = |ts_str: &str, cat: &'static str, mins: f64, label: Option<String>| {
+            *cat_mins.entry(cat).or_insert(0.0) += mins;
+            *cat_acts.entry(cat).or_insert(0) += 1;
+            if let Ok(dt) = DateTime::parse_from_rfc3339(ts_str) {
+                let h = dt.with_timezone(&Local).hour() as usize;
+                if h < 24 {
+                    hour_mins[h] += mins;
+                    hour_events[h] += 1;
+                    *hour_cat_mins[h].entry(cat).or_insert(0.0) += mins;
+                }
+            }
+            if let Some(lbl) = label {
+                recent.push((ts_str.to_string(), cat.to_string(), lbl));
+            }
+        };
+
+        // 1. Real wall-clock compute time from `energy_ledger` (Studio, Chat, DMN, Monologue, Reframe)
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, component, duration_us FROM energy_ledger WHERE timestamp >= ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            }) {
+                for row in rows.flatten() {
+                    let (ts, comp, dur_us) = row;
+                    let mins = ((dur_us.max(0) as f64) / 60_000_000.0).clamp(0.08, 12.0);
+                    let cl = comp.to_ascii_lowercase();
+                    let cat = if cl.contains("studio") || cl.contains("sandbox") {
+                        "studio"
+                    } else if cl.contains("dmn") || cl.contains("monologue") || cl.contains("reframe") || cl.contains("broca") {
+                        "inner_life"
+                    } else if cl.contains("forage") || cl.contains("curiosity") {
+                        "curiosity"
+                    } else if cl.contains("music") {
+                        "music"
+                    } else if cl.contains("bluesky") || cl.contains("bsky") {
+                        "bluesky"
+                    } else if cl.contains("chat") || cl.contains("voice") {
+                        "chat"
+                    } else {
+                        continue;
+                    };
+                    add_activity(&ts, cat, mins, None);
+                }
+            }
+        }
+
+        // 2. Chat messages (conversation & Bluesky posts dropped to chat)
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, role, mode, content FROM chat_messages WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 200",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for row in rows.flatten() {
+                    let (ts, role, mode, content) = row;
+                    if role != "assistant" {
+                        continue;
+                    }
+                    if mode.as_deref() == Some("Bluesky") || content.contains("[[bsky_post:") {
+                        add_activity(&ts, "bluesky", 1.2, Some("Posted or replied on Bluesky".to_string()));
+                    } else {
+                        add_activity(&ts, "chat", 0.9, None);
+                    }
+                }
+            }
+        }
+
+        // 3. Curiosity & Art/Music Exploration
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT created_at, source, title FROM agent_experiences WHERE created_at >= ?1 ORDER BY id DESC LIMIT 100",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, src, title) in rows.flatten() {
+                    let cat = if src.to_ascii_lowercase().contains("music")
+                        || src.to_ascii_lowercase().contains("itunes")
+                        || src.to_ascii_lowercase().contains("bandcamp")
+                    {
+                        "music"
+                    } else {
+                        "curiosity"
+                    };
+                    add_activity(&ts, cat, 2.4, Some(format!("Explored: {}", title.chars().take(60).collect::<String>())));
+                }
+            }
+        }
+
+        // 4. Inner Monologue thoughts & impulses
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, kind, content FROM inner_monologue WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 120",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, kind, content) in rows.flatten() {
+                    let cat = if content.to_ascii_lowercase().contains("studio") {
+                        "studio"
+                    } else {
+                        "inner_life"
+                    };
+                    let lbl = if kind == "impulse" {
+                        Some(format!("Impulse: {}", content.chars().take(55).collect::<String>()))
+                    } else {
+                        None
+                    };
+                    add_activity(&ts, cat, 0.7, lbl);
+                }
+            }
+        }
+
+        // 5. Playlist additions
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT added_at, title, artist FROM agent_playlist WHERE added_at >= ?1 ORDER BY id DESC LIMIT 60",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, title, artist) in rows.flatten() {
+                    add_activity(&ts, "music", 1.1, Some(format!("Curated: {title} — {artist}")));
+                }
+            }
+        }
+
+        // 6. Bluesky incoming signals & episodic events
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, event_type, payload_json FROM episodic_events WHERE timestamp >= ?1 AND event_type IN ('bluesky_signal', 'music_change') ORDER BY id DESC LIMIT 120",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, etype, payload) in rows.flatten() {
+                    if etype == "bluesky_signal" {
+                        let parsed = serde_json::from_str::<serde_json::Value>(&payload).ok();
+                        let reason = parsed.as_ref().and_then(|v| v.get("reason")).and_then(|v| v.as_str()).unwrap_or("signal");
+                        let author = parsed.as_ref().and_then(|v| v.get("author")).and_then(|v| v.as_str()).unwrap_or("someone");
+                        add_activity(&ts, "bluesky", 0.8, Some(format!("Bluesky {reason} · @{author}")));
+                    } else {
+                        add_activity(&ts, "music", 0.5, None);
+                    }
+                }
+            }
+        }
+
+        // 7. Smart Home & Autonomic actuators
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, actuator, summary FROM actuator_actions WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 80",
+        ) {
+            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, act, summary) in rows.flatten() {
+                    let cat = if act.contains("music") {
+                        "music"
+                    } else if act.contains("push") {
+                        "chat"
+                    } else {
+                        "home"
+                    };
+                    add_activity(&ts, cat, 0.4, Some(summary.chars().take(60).collect()));
+                }
+            }
+        }
+
+        let catalog: &[(&'static str, &'static str, &'static str)] = &[
+            ("bluesky", "Bluesky & Social", "#0085FF"),
+            ("studio", "Creative Studio", "#38BDF8"),
+            ("curiosity", "Curiosity & Web", "#A78BFA"),
+            ("chat", "Chat & Voice", "#34D399"),
+            ("music", "Music & Playlist", "#FA2D48"),
+            ("inner_life", "Inner Life & DMN", "#F59E0B"),
+            ("home", "Room & Autonomic", "#FB923C"),
+        ];
+
+        let total_mins: f64 = cat_mins.values().sum();
+        let total_acts: u64 = cat_acts.values().sum();
+
+        let mut categories: Vec<crate::schemas::ScreenTimeCategory> = catalog
+            .iter()
+            .map(|&(id, label, color)| {
+                let m = cat_mins.get(id).copied().unwrap_or(0.0);
+                let a = cat_acts.get(id).copied().unwrap_or(0);
+                let share = if total_mins > 0.01 {
+                    (m / total_mins) * 100.0
+                } else {
+                    0.0
+                };
+                crate::schemas::ScreenTimeCategory {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    minutes: (m * 10.0).round() / 10.0,
+                    actions: a,
+                    share_pct: (share * 10.0).round() / 10.0,
+                    color: color.to_string(),
+                }
+            })
+            .filter(|c| c.actions > 0 || c.minutes > 0.0)
+            .collect();
+        categories.sort_by(|a, b| b.minutes.partial_cmp(&a.minutes).unwrap_or(std::cmp::Ordering::Equal));
+
+        let top_category = categories
+            .first()
+            .map(|c| c.label.clone())
+            .unwrap_or_else(|| "Quiet".to_string());
+
+        let hourly: Vec<crate::schemas::ScreenTimeHourBucket> = (0..24)
+            .map(|h| {
+                let top = hour_cat_mins[h]
+                    .iter()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(k, _)| (*k).to_string())
+                    .unwrap_or_else(|| "idle".to_string());
+                crate::schemas::ScreenTimeHourBucket {
+                    hour: h as u32,
+                    minutes: (hour_mins[h] * 10.0).round() / 10.0,
+                    events: hour_events[h],
+                    top_category: top,
+                }
+            })
+            .collect();
+
+        recent.sort_by(|a, b| b.0.cmp(&a.0));
+        let recent_activity = recent
+            .into_iter()
+            .take(10)
+            .map(|(timestamp, category, label)| crate::schemas::ScreenTimeRecentItem {
+                timestamp,
+                category,
+                label,
+            })
+            .collect();
+
+        Ok(crate::schemas::ScreenTimeSnapshot {
+            window_hours: 24,
+            total_active_minutes: (total_mins * 10.0).round() / 10.0,
+            total_actions: total_acts,
+            top_category,
+            categories,
+            hourly,
+            recent_activity,
+        })
+    }
 }

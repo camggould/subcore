@@ -796,6 +796,42 @@ pub struct BrainActivationEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeCategory {
+    pub id: String,
+    pub label: String,
+    pub minutes: f64,
+    pub actions: u64,
+    pub share_pct: f64,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeHourBucket {
+    pub hour: u32,
+    pub minutes: f64,
+    pub events: u64,
+    pub top_category: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeRecentItem {
+    pub timestamp: String,
+    pub category: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeSnapshot {
+    pub window_hours: u32,
+    pub total_active_minutes: f64,
+    pub total_actions: u64,
+    pub top_category: String,
+    pub categories: Vec<ScreenTimeCategory>,
+    pub hourly: Vec<ScreenTimeHourBucket>,
+    pub recent_activity: Vec<ScreenTimeRecentItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveSnapshot {
     pub state: StateVector,
     pub policy: ModulationPolicy,

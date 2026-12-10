@@ -901,3 +901,67 @@ struct VisionStateSnapshot: Codable {
         case lastError = "last_error"
     }
 }
+
+struct ActionCardPayload: Codable, Identifiable {
+    let kind: String
+    let title: String
+    let subtitle: String?
+    let url: String?
+
+    var id: String { "\(kind)-\(title)-\(subtitle ?? "")" }
+}
+
+struct ScreenTimeCategory: Codable, Identifiable {
+    let id: String
+    let label: String
+    let minutes: Double
+    let actions: Int
+    let sharePct: Double
+    let color: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, minutes, actions, color
+        case sharePct = "share_pct"
+    }
+}
+
+struct ScreenTimeHourBucket: Codable, Identifiable {
+    let hour: Int
+    let minutes: Double
+    let events: Int
+    let topCategory: String
+
+    var id: Int { hour }
+
+    enum CodingKeys: String, CodingKey {
+        case hour, minutes, events
+        case topCategory = "top_category"
+    }
+}
+
+struct ScreenTimeRecentItem: Codable, Identifiable {
+    let timestamp: String
+    let category: String
+    let label: String
+
+    var id: String { "\(timestamp)-\(label.prefix(24))" }
+}
+
+struct ScreenTimeSnapshot: Codable {
+    let windowHours: Int
+    let totalActiveMinutes: Double
+    let totalActions: Int
+    let topCategory: String
+    let categories: [ScreenTimeCategory]
+    let hourly: [ScreenTimeHourBucket]
+    let recentActivity: [ScreenTimeRecentItem]
+
+    enum CodingKeys: String, CodingKey {
+        case categories, hourly
+        case windowHours = "window_hours"
+        case totalActiveMinutes = "total_active_minutes"
+        case totalActions = "total_actions"
+        case topCategory = "top_category"
+        case recentActivity = "recent_activity"
+    }
+}

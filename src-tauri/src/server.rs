@@ -575,6 +575,16 @@ async fn api_vision_glance(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+async fn api_screen_time(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<crate::schemas::ScreenTimeSnapshot>, (StatusCode, String)> {
+    state
+        .db
+        .compute_screen_time()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
     let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
     Json(snap)
@@ -1163,6 +1173,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/screenshot", post(api_sandbox_screenshot))
         .route("/api/self-model", get(api_self_model))
         .route("/api/substrate", get(api_substrate))
+        .route("/api/screen-time", get(api_screen_time))
         .route("/api/bluesky", get(api_bluesky_status))
         .route("/api/bluesky/pulse", post(api_bluesky_pulse))
         .route("/api/bluesky/scroll", post(api_bluesky_scroll))

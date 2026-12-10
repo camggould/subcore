@@ -28,6 +28,7 @@ struct VibeView: View {
                     heroVibeCard
                     vibeMixCard
                     agentInnerStateCard
+                    screenTimeCard
                     brainAndMonologueCard
                     curiosityAndSandboxCard
                     thalamusCard
@@ -39,8 +40,12 @@ struct VibeView: View {
             .background(SubcoreTheme.canvas.ignoresSafeArea())
             .navigationTitle("Vibe & Inner Life")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await hub.refreshWorldSenses()
+            }
             .refreshable {
                 await hub.refreshSnapshot()
+                await hub.refreshWorldSenses()
             }
             .sheet(item: $activeSandbox) { target in
                 SandboxSheetView(title: target.title, url: target.url)
@@ -148,6 +153,135 @@ struct VibeView: View {
         .padding(16)
         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var screenTimeCard: some View {
+        let st = hub.screenTime
+        let totalMin = st?.totalActiveMinutes ?? 0
+        let totalActions = st?.totalActions ?? 0
+        let categories = st?.categories ?? []
+        let hourly = st?.hourly ?? []
+        let colorMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, Color(hexString: $0.color)) })
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(agentName)'s Screen Time")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.faint)
+                    .textCase(.uppercase)
+                Spacer()
+                Text("Last 24h")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(formatScreenMinutes(totalMin))
+                    .font(.title2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(SubcoreTheme.fg)
+                Text("\(totalActions) actions")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(SubcoreTheme.secondary)
+                Spacer()
+                if let top = st?.topCategory, !top.isEmpty, top != "Idle" {
+                    Text(top)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: 0x38BDF8).opacity(0.14), in: Capsule())
+                }
+            }
+
+            // Stacked multi-category progress bar (Apple Screen Time style)
+            GeometryReader { geo in
+                HStack(spacing: 1.5) {
+                    if categories.isEmpty {
+                        Capsule().fill(Color.white.opacity(0.08))
+                    } else {
+                        ForEach(categories.filter { $0.sharePct > 0.5 }) { cat in
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color(hexString: cat.color))
+                                .frame(width: max(4, geo.size.width * CGFloat(cat.sharePct / 100.0) - 1.5))
+                        }
+                    }
+                }
+            }
+            .frame(height: 9)
+            .clipShape(Capsule())
+
+            // 24-hour vertical activity sparkline
+            if !hourly.isEmpty {
+                let maxM = max(0.25, hourly.map(\.minutes).max() ?? 0.25)
+                VStack(spacing: 4) {
+                    HStack(alignment: .bottom, spacing: 3) {
+                        ForEach(hourly) { bucket in
+                            let hFrac = bucket.minutes > 0 ? max(0.10, bucket.minutes / maxM) : 0.05
+                            let tint = bucket.minutes > 0
+                                ? (colorMap[bucket.topCategory] ?? Color(hex: 0x38BDF8))
+                                : Color.white.opacity(0.08)
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(tint)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: CGFloat(hFrac) * 52)
+                        }
+                    }
+                    .frame(height: 54, alignment: .bottom)
+
+                    HStack {
+                        Text("12a")
+                        Spacer()
+                        Text("12p")
+                        Spacer()
+                        Text("11p")
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(SubcoreTheme.faint)
+                }
+                .padding(.top, 2)
+            }
+
+            // Category breakdown rows
+            if !categories.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(categories.prefix(5)) { cat in
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(Color(hexString: cat.color))
+                                .frame(width: 8, height: 8)
+                            Text(cat.label)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.fg)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(formatScreenMinutes(cat.minutes)) · \(cat.actions)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            } else {
+                Text("Quiet over the last 24 hours.")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private func formatScreenMinutes(_ minutes: Double) -> String {
+        if minutes >= 60 {
+            let h = Int(minutes) / 60
+            let m = Int(minutes.rounded()) % 60
+            return "\(h)h \(m)m"
+        } else if minutes >= 1 {
+            return String(format: "%.1fm", minutes)
+        } else {
+            return "\(Int((minutes * 60).rounded()))s"
+        }
     }
 
     private var agentInnerStateCard: some View {

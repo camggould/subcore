@@ -664,6 +664,26 @@
             </div>
           </div>
 
+          <!-- Mote's Screen Time (24h) -->
+          <div id="screenTimeSection" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Screen Time · 24h</span>
+              <span id="screenTimeTotal" class="text-[10.5px] font-mono text-[#e4e4e7]">--</span>
+            </div>
+            <div class="rounded-xl bg-[#11131a] border border-white/[0.07] p-2.5 space-y-2 text-[11px]">
+              <div id="screenTimeStackedBar" class="w-full h-2 rounded-full bg-white/[0.06] overflow-hidden flex gap-[1px]"></div>
+              <div class="space-y-1">
+                <div id="screenTimeHourlyBars" class="h-11 flex items-end gap-[2px] pt-1"></div>
+                <div class="flex justify-between text-[9px] font-mono text-[#62626b]">
+                  <span>12a</span>
+                  <span>12p</span>
+                  <span>11p</span>
+                </div>
+              </div>
+              <div id="screenTimeCategories" class="space-y-1 pt-1 border-t border-white/[0.06]"></div>
+            </div>
+          </div>
+
           <div id="monologueSection" class="space-y-1.5 pt-1">
             <div class="flex items-center justify-between">
               <span class="text-[10.5px] uppercase tracking-wider text-[#62626b]">Internal monologue</span>
@@ -1598,6 +1618,94 @@
       return card;
     }
 
+    function extractActionCards(rawText) {
+      const actions = [];
+      const cleaned = (rawText || "").replace(/\[\[action_card:(\{[^\n]*?\})\]\]/g, (_, jsonStr) => {
+        try {
+          const obj = JSON.parse(jsonStr);
+          if (obj && obj.title) actions.push(obj);
+        } catch (_) {}
+        return "";
+      }).trim();
+      return { cleaned, actions };
+    }
+
+    function actionChipStyle(kind) {
+      switch (kind) {
+        case "bluesky_like":
+          return { icon: "♥", accent: "#f472b6", bg: "rgba(244, 114, 182, 0.12)", border: "rgba(244, 114, 182, 0.30)" };
+        case "bluesky_repost":
+          return { icon: "↻", accent: "#34d399", bg: "rgba(52, 211, 153, 0.12)", border: "rgba(52, 211, 153, 0.30)" };
+        case "bluesky_follow":
+          return { icon: "＋", accent: "#38bdf8", bg: "rgba(56, 189, 248, 0.12)", border: "rgba(56, 189, 248, 0.30)" };
+        case "bluesky_unfollow":
+          return { icon: "−", accent: "#94a3b8", bg: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.28)" };
+        case "bluesky_profile":
+          return { icon: "✦", accent: "#38bdf8", bg: "rgba(0, 133, 255, 0.14)", border: "rgba(56, 189, 248, 0.32)" };
+        case "bluesky_scroll":
+          return { icon: "🦋", accent: "#38bdf8", bg: "rgba(0, 133, 255, 0.12)", border: "rgba(56, 189, 248, 0.28)" };
+        case "music_play":
+          return { icon: "▶", accent: "#fb7185", bg: "rgba(251, 113, 133, 0.14)", border: "rgba(251, 113, 133, 0.34)" };
+        case "music_queue":
+          return { icon: "♪", accent: "#fb7185", bg: "rgba(251, 113, 133, 0.11)", border: "rgba(251, 113, 133, 0.30)" };
+        case "playlist_add":
+        case "playlist_remove":
+        case "playlist_rename":
+          return { icon: "♫", accent: "#f43f5e", bg: "rgba(244, 63, 94, 0.12)", border: "rgba(251, 113, 133, 0.32)" };
+        case "totem_home":
+          return { icon: "⌂", accent: "#fbbf24", bg: "rgba(251, 191, 36, 0.12)", border: "rgba(251, 191, 36, 0.30)" };
+        case "schedule":
+          return { icon: "◷", accent: "#a78bfa", bg: "rgba(167, 139, 250, 0.12)", border: "rgba(167, 139, 250, 0.32)" };
+        default:
+          return { icon: "⚡", accent: "#93c5fd", bg: "rgba(147, 197, 253, 0.12)", border: "rgba(147, 197, 253, 0.28)" };
+      }
+    }
+
+    function createActionChip(action) {
+      const style = actionChipStyle(action.kind || "");
+      const tag = action.url ? "a" : "div";
+      const chip = document.createElement(tag);
+      if (action.url) {
+        chip.href = action.url;
+        chip.target = "_blank";
+        chip.rel = "noopener noreferrer";
+      }
+      chip.className = "inline-flex items-center gap-2 max-w-[92%] px-3 py-1.5 rounded-xl border backdrop-blur-xs transition-transform"
+        + (action.url ? " hover:brightness-115 cursor-pointer" : "");
+      chip.style.background = style.bg;
+      chip.style.borderColor = style.border;
+
+      const iconEl = document.createElement("span");
+      iconEl.className = "w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0";
+      iconEl.style.background = "rgba(0, 0, 0, 0.26)";
+      iconEl.style.color = style.accent;
+      iconEl.textContent = style.icon;
+      chip.appendChild(iconEl);
+
+      const textWrap = document.createElement("div");
+      textWrap.className = "min-w-0 leading-tight";
+      const titleEl = document.createElement("div");
+      titleEl.className = "text-[12px] font-semibold text-[#f2f4f8] truncate";
+      titleEl.textContent = action.title;
+      textWrap.appendChild(titleEl);
+      if (action.subtitle) {
+        const subEl = document.createElement("div");
+        subEl.className = "text-[10.5px] text-[#b4b7c4] truncate";
+        subEl.textContent = action.subtitle;
+        textWrap.appendChild(subEl);
+      }
+      chip.appendChild(textWrap);
+
+      if (action.url) {
+        const ext = document.createElement("span");
+        ext.className = "text-[11px] shrink-0 pl-0.5";
+        ext.style.color = style.accent;
+        ext.textContent = "↗";
+        chip.appendChild(ext);
+      }
+      return chip;
+    }
+
     function appendMessage(role, text, mode, proactive = false, timestamp = null) {
       const msgDate = timestamp ? new Date(timestamp) : new Date();
       maybeInsertTimeDivider(msgDate);
@@ -1633,7 +1741,8 @@
         }
         col.appendChild(meta);
 
-        const { cleaned: proseText, cards: bskyCards } = extractBskyCards(text);
+        const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(text);
+        const { cleaned: proseText, actions: actionCards } = extractActionCards(withoutBsky);
         if (proseText) {
           const bubble = document.createElement("div");
           bubble.className = "agent-bubble";
@@ -1646,6 +1755,14 @@
         }
         for (const cardData of bskyCards) {
           col.appendChild(createBskyPostCard(cardData));
+        }
+        if (actionCards.length > 0) {
+          const chipsWrap = document.createElement("div");
+          chipsWrap.className = "flex flex-wrap gap-1.5 pt-0.5";
+          for (const act of actionCards) {
+            chipsWrap.appendChild(createActionChip(act));
+          }
+          col.appendChild(chipsWrap);
         }
 
         if (proactive) {
@@ -1680,9 +1797,14 @@
 
     function speak(text) {
       if (ttsChip.getAttribute("aria-pressed") !== "true" || !("speechSynthesis" in window) || !text) return;
+      const clean = text
+        .replace(/\[\[bsky_post:\{[^\n]*?\}\]\]/g, "")
+        .replace(/\[\[action_card:\{[^\n]*?\}\]\]/g, "")
+        .trim();
+      if (!clean) return;
       try {
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
+        const utter = new SpeechSynthesisUtterance(clean);
         utter.rate = 1.03;
         window.speechSynthesis.speak(utter);
       } catch (_) {}
@@ -3070,10 +3192,11 @@
       if (!force && now - lastWorldFetchAt < 12000) return;
       lastWorldFetchAt = now;
       try {
-        const [bsky, auto, vis] = await Promise.all([
+        const [bsky, auto, vis, st] = await Promise.all([
           fetch("/api/bluesky").then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch("/api/autonomic").then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch("/api/vision").then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch("/api/screen-time").then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (bsky) {
           const link = document.getElementById("bskyHandleLink");
@@ -3118,6 +3241,67 @@
             meta.textContent = vis.last_scene_cue
               ? vis.last_scene_cue
               : (vis.last_error || "100% local in-RAM webcam");
+          }
+        }
+        if (st) {
+          const totalEl = document.getElementById("screenTimeTotal");
+          const barEl = document.getElementById("screenTimeStackedBar");
+          const hourlyEl = document.getElementById("screenTimeHourlyBars");
+          const catsEl = document.getElementById("screenTimeCategories");
+          const fmtMin = (m) => {
+            if (m >= 60) return `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
+            if (m >= 1) return `${m.toFixed(1)}m`;
+            return `${Math.round(m * 60)}s`;
+          };
+          if (totalEl) {
+            totalEl.textContent = `${fmtMin(st.total_active_minutes || 0)} · ${st.total_actions || 0} acts`;
+          }
+          const catColorById = {};
+          for (const c of st.categories || []) catColorById[c.id] = c.color || "#38bdf8";
+          if (barEl) {
+            barEl.innerHTML = "";
+            for (const c of st.categories || []) {
+              if ((c.share_pct || 0) <= 0.4) continue;
+              const seg = document.createElement("div");
+              seg.style.width = `${Math.max(2, c.share_pct)}%`;
+              seg.style.background = c.color || "#38bdf8";
+              seg.title = `${c.label}: ${fmtMin(c.minutes)} (${c.share_pct.toFixed(0)}%)`;
+              barEl.appendChild(seg);
+            }
+          }
+          if (hourlyEl) {
+            hourlyEl.innerHTML = "";
+            const buckets = st.hourly || [];
+            const maxVal = Math.max(0.25, ...buckets.map((b) => b.minutes || 0));
+            for (const b of buckets) {
+              const col = document.createElement("div");
+              col.className = "flex-1 rounded-t-[2px] transition-all";
+              const pct = b.minutes > 0 ? Math.max(10, Math.round((b.minutes / maxVal) * 100)) : 5;
+              col.style.height = `${pct}%`;
+              col.style.background = b.minutes > 0 ? (catColorById[b.top_category] || "#38bdf8") : "rgba(255,255,255,0.06)";
+              col.title = `${String(b.hour).padStart(2, "0")}:00 — ${fmtMin(b.minutes)} (${b.events} events)`;
+              hourlyEl.appendChild(col);
+            }
+          }
+          if (catsEl) {
+            catsEl.innerHTML = "";
+            const shown = (st.categories || []).slice(0, 5);
+            if (shown.length === 0) {
+              catsEl.innerHTML = `<div class="text-[10px] text-[#7a7a85]">Quiet last 24h</div>`;
+            } else {
+              for (const c of shown) {
+                const row = document.createElement("div");
+                row.className = "flex items-center justify-between gap-2 text-[10.5px]";
+                row.innerHTML = `
+                  <span class="flex items-center gap-1.5 min-w-0 text-[#d4d4d8]">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+                    <span class="truncate">${c.label}</span>
+                  </span>
+                  <span class="font-mono text-[#9a9aa6] shrink-0">${fmtMin(c.minutes)} · ${c.actions}</span>
+                `;
+                catsEl.appendChild(row);
+              }
+            }
           }
         }
       } catch (_) {}
