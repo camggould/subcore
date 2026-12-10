@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::associative::{AssociativeMemory, SensoryContextInput, CONTEXT_DIM};
 use crate::db::EpisodicDb;
-use crate::schemas::EndocrineSnapshot;
+use crate::schemas::{EndocrineSnapshot, WorkingMemorySnapshot, WorkingThread};
 
 pub const FABRIC_STATE_KV_KEY: &str = "pattern_fabric_v1";
 pub const MAX_CELLS: usize = 1024;
@@ -141,6 +141,12 @@ pub struct FabricState {
     pub last_tick_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub last_rem_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_user_gist: Option<String>,
+    #[serde(default)]
+    pub last_agent_gist: Option<String>,
+    #[serde(default)]
+    pub turn_count: u64,
 }
 
 fn default_next_id() -> u64 {
@@ -159,6 +165,9 @@ impl Default for FabricState {
             seeded_from_legacy: false,
             last_tick_at: None,
             last_rem_at: None,
+            last_user_gist: None,
+            last_agent_gist: None,
+            turn_count: 0,
         }
     }
 }
@@ -1234,6 +1243,127 @@ impl PatternFabric {
         }
         self.state.rem_bridges.retain(|b| b.cell_id != cell_id);
         true
+    }
+
+    // =========================================================================
+    // UNIFIED WORKING MEMORY PROJECTION (Replaces separate WorkingMemory organ!)
+    // =========================================================================
+
+    pub fn observe_turn_gist(&mut self, speaker_label: &str, text: &str) {
+        let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            self.state.last_user_gist = Some(format!(
+                "{speaker_label}: {}",
+                clean.chars().take(180).collect::<String>()
+            ));
+            self.state.turn_count = self.state.turn_count.saturating_add(1);
+        }
+    }
+
+    pub fn observe_agent_gist(&mut self, reply: &str) {
+        let clean: String = reply.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            self.state.last_agent_gist = Some(clean.chars().take(180).collect());
+        }
+    }
+
+    /// Project the Fabric's live glowing cells (`activation >= 0.22`) directly into the
+    /// `WorkingMemorySnapshot` view consumed by Chat, Studio, Monologue, and iOS/Desktop APIs.
+    pub fn project_working_memory(&self) -> WorkingMemorySnapshot {
+        let mut active: Vec<&PatternCell> = self
+            .state
+            .cells
+            .iter()
+            .filter(|c| c.activation >= 0.20)
+            .collect();
+        active.sort_by(|a, b| {
+            b.activation
+                .partial_cmp(&a.activation)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let active_speakers: Vec<String> = active
+            .iter()
+            .filter(|c| c.kind == "person")
+            .take(4)
+            .map(|c| c.label.clone())
+            .collect();
+
+        let non_person: Vec<&PatternCell> = active
+            .iter()
+            .copied()
+            .filter(|c| c.kind != "person")
+            .collect();
+
+        let active_topic = non_person
+            .first()
+            .map(|c| c.label.chars().take(84).collect::<String>());
+
+        let open_threads: Vec<WorkingThread> = non_person
+            .iter()
+            .take(5)
+            .map(|c| WorkingThread {
+                source: c.kind.clone(),
+                gist: c.label.chars().take(150).collect(),
+                salience: ((c.activation as f64) * 100.0).round() / 100.0,
+                updated_at: c.last_fired_at,
+            })
+            .collect();
+
+        let avg_val = if non_person.is_empty() {
+            0.0
+        } else {
+            non_person.iter().map(|c| c.valence).sum::<f32>() / non_person.len() as f32
+        };
+        let emotional_climate = if avg_val >= 0.30 {
+            "warm".to_string()
+        } else if avg_val <= -0.25 {
+            "tense".to_string()
+        } else {
+            "calm".to_string()
+        };
+
+        WorkingMemorySnapshot {
+            active_topic,
+            active_speakers: if active_speakers.is_empty() {
+                vec!["Primary User".to_string()]
+            } else {
+                active_speakers
+            },
+            open_threads,
+            last_user_gist: self.state.last_user_gist.clone(),
+            last_agent_gist: self.state.last_agent_gist.clone(),
+            emotional_climate,
+            turn_count_in_session: self.state.turn_count,
+            updated_at: self.state.last_tick_at.unwrap_or_else(Utc::now),
+        }
+    }
+
+    pub fn format_working_memory_block(snap: &WorkingMemorySnapshot) -> String {
+        let mut lines = vec!["PREFRONTAL WORKING MEMORY (LIVE PATTERN FABRIC):".to_string()];
+        if let Some(topic) = snap.active_topic.as_deref() {
+            lines.push(format!("Active focus: {topic}"));
+        }
+        if !snap.active_speakers.is_empty() {
+            lines.push(format!("People present: {}", snap.active_speakers.join(", ")));
+        }
+        if let Some(u) = snap.last_user_gist.as_deref() {
+            lines.push(format!("Last heard: {u}"));
+        }
+        if let Some(a) = snap.last_agent_gist.as_deref() {
+            lines.push(format!("Last said: {a}"));
+        }
+        if !snap.open_threads.is_empty() {
+            let th = snap
+                .open_threads
+                .iter()
+                .take(3)
+                .map(|t| format!("  - [{}] {}", t.source, t.gist))
+                .collect::<Vec<_>>()
+                .join("\n");
+            lines.push(format!("Live active threads:\n{th}"));
+        }
+        lines.join("\n")
     }
 
     // =========================================================================

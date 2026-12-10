@@ -25,4 +25,3 @@ pub mod substrate;
 pub mod thalamus;
 pub mod vibe_learner;
 pub mod voice;
-pub mod working_memory;

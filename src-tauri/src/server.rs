@@ -1339,7 +1339,7 @@ async fn api_monologue_think(
 }
 
 async fn api_working_memory(State(state): State<Arc<AppState>>) -> Json<WorkingMemorySnapshot> {
-    Json(state.working_memory.lock().await.snapshot())
+    Json(state.fabric.lock().await.project_working_memory())
 }
 
 async fn api_atelier(

@@ -57,7 +57,6 @@ use crate::core::vibe_learner::{VibeLearner, VibeLearnerState};
 use crate::core::voice::{
     decode_pcm16_base64, synthesize_local_speech_m4a, VoiceTurnRequest, VoiceTurnResponse,
 };
-use crate::core::working_memory::{WorkingMemory, WorkingMemoryState};
 use crate::cortex::agy::{
     generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
 };
@@ -91,7 +90,6 @@ const SOCIAL_RHYTHM_KV_KEY: &str = "social_rhythm_v1";
 const CURIOSITY_STATE_KV_KEY: &str = "curiosity_state_v1";
 const INSULA_STATE_KV_KEY: &str = "insula_state_v1";
 const DMN_STATE_KV_KEY: &str = "dmn_state_v1";
-const WORKING_MEMORY_KV_KEY: &str = "working_memory_v1";
 const MONOLOGUE_STATE_KV_KEY: &str = "monologue_state_v1";
 const AGENT_IDENTITY_KV_KEY: &str = "agent_identity_v1";
 
@@ -2336,7 +2334,6 @@ pub struct AppState {
     pub insula: Arc<Mutex<Insula>>,
     pub fabric: Arc<Mutex<PatternFabric>>,
     pub dmn: Mutex<DefaultModeNetwork>,
-    pub working_memory: Mutex<WorkingMemory>,
     pub monologue: Mutex<InternalMonologue>,
     pub brain_tx: broadcast::Sender<BrainActivationEvent>,
     pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
@@ -2410,9 +2407,6 @@ impl AppState {
         let persisted_dmn: Option<DmnState> = db
             .get_kv(DMN_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
-        let persisted_wm: Option<WorkingMemoryState> = db
-            .get_kv(WORKING_MEMORY_KV_KEY)?
-            .and_then(|raw| serde_json::from_str(&raw).ok());
         let persisted_mono: Option<MonologueState> = db
             .get_kv(MONOLOGUE_STATE_KV_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok());
@@ -2435,7 +2429,6 @@ impl AppState {
         let insula = Insula::new(persisted_insula);
         let fabric = PatternFabric::load_or_seed(&db);
         let dmn = DefaultModeNetwork::new(persisted_dmn);
-        let working_memory = WorkingMemory::new(persisted_wm);
         let monologue = InternalMonologue::new(persisted_mono);
         let autonomic = AutonomicMotorCortex::new(&db);
         let vision = AmbientVision::new(&db);
@@ -2493,7 +2486,6 @@ impl AppState {
             insula: Arc::new(Mutex::new(insula)),
             fabric: Arc::new(Mutex::new(fabric)),
             dmn: Mutex::new(dmn),
-            working_memory: Mutex::new(working_memory),
             monologue: Mutex::new(monologue),
             brain_tx,
             recent_activations: Mutex::new(VecDeque::with_capacity(64)),
@@ -2569,7 +2561,7 @@ impl AppState {
         let identity = load_agent_identity(&self.db);
         let insula_snap = self.insula.lock().await.snapshot(now_utc);
         let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-        let wm_snap = self.working_memory.lock().await.snapshot();
+        let wm_snap = self.fabric.lock().await.project_working_memory();
         let self_model = self.build_self_model(None, None).await;
         let current_caps = self_model.capability_names();
         let np_text = load_now_playing(&self.db).and_then(|np| {
@@ -3470,6 +3462,36 @@ impl AppState {
                                     .unwrap_or_else(|| dev.name.clone()),
                             );
                         }
+                        // Bind this room-lighting habit directly into PatternFabric as a motor cell
+                        let h_ctx = SensoryContextInput {
+                            text: format!("room lights {} {}K {}%", action, color_temp, pct),
+                            location_vibe: Some(thalamus_snap.solar_phase.clone()),
+                            valence: 0.25,
+                            arousal: 0.30,
+                            ..Default::default()
+                        };
+                        let h_vec = AssociativeMemory::encode_sensory_context(&h_ctx, Local::now());
+                        let mut fab = self.fabric.lock().await;
+                        fab.mitosis_or_fold(
+                            &h_vec,
+                            &format!("Room lights {pct}% at {color_temp}K ({action})"),
+                            "motor",
+                            Some(&format!("room_habit:{action}")),
+                            0.25,
+                            0.30,
+                            None,
+                            None,
+                            Some(crate::core::fabric::MotorBinding {
+                                kind: "room_habit".to_string(),
+                                target: action.clone(),
+                                payload: format!("{pct}% brightness, {color_temp}K"),
+                                armed: true,
+                                fires_count: 1,
+                            }),
+                            now_utc,
+                            locked,
+                        );
+                        fab.save(&self.db);
                     } else {
                         let _ = MotorCortex::execute(
                             ActuatorRequest::WizScene {
@@ -4154,7 +4176,7 @@ impl AppState {
         let insula = self.insula.lock().await.snapshot(Utc::now());
         let memory_vitality = Amygdala::vitality_snapshot(&self.db);
         let dmn = self.dmn.lock().await.snapshot(&self.db);
-        let working_memory = self.working_memory.lock().await.snapshot();
+        let working_memory = self.fabric.lock().await.project_working_memory();
         let associative = AssociativeMemory::snapshot(&self.db);
         let mono_last = self.monologue.lock().await.state.last_thought_at;
         let monologue = InternalMonologue::snapshot(&self.db, mono_last);
@@ -5672,7 +5694,7 @@ impl AppState {
         let studio = self.studio_status.lock().await.clone();
         let insula = self.insula.lock().await.snapshot(Utc::now());
         let dmn = self.dmn.lock().await.snapshot(&self.db);
-        let working_memory = self.working_memory.lock().await.snapshot();
+        let working_memory = self.fabric.lock().await.project_working_memory();
         let mono_last = self.monologue.lock().await.state.last_thought_at;
         let monologue = InternalMonologue::snapshot(&self.db, mono_last);
         HarnessSelfModel::build(
@@ -7348,28 +7370,11 @@ impl AppState {
         let eff_speaker_label = speaker_label.unwrap_or("Primary User");
         let eff_speaker_key = speaker_key.unwrap_or("source:primary_user");
 
-        // Prefrontal Working Memory update (0 tokens, model-independent scratchpad)
+        // Unified Working Memory lives directly in PatternFabric's live activation state
         {
-            let mut wm = self.working_memory.lock().await;
-            wm.observe_speaker_turn(
-                eff_speaker_label,
-                user_text,
-                if voice_mode { "voice" } else { "text" },
-                turn_valence,
-                now_utc_turn,
-            );
-            if let Ok(json) = serde_json::to_string(&wm.state) {
-                let _ = self.db.set_kv(WORKING_MEMORY_KV_KEY, &json);
-            }
+            let mut fab = self.fabric.lock().await;
+            fab.observe_turn_gist(eff_speaker_label, user_text);
         }
-        self.emit_activation(
-            "working_memory",
-            0.64,
-            turn_valence,
-            format!("Working memory updated ({})", if voice_mode { "voice" } else { "text" }),
-            format!("Speaker: {eff_speaker_label}"),
-        )
-        .await;
 
         // Sensory-Context Associative Pattern Completion ("Strawberry Scent" recall in <1ms)
         let loc_str = thalamus
@@ -8289,15 +8294,13 @@ impl AppState {
             }
         }
 
-        // Update Prefrontal Working Memory with assistant gist + bind Sensory Engram + reinforce prototype
+        // Update unified Fabric gist + bind Sensory Engram + reinforce prototype
         {
             let now_done = Utc::now();
             {
-                let mut wm = self.working_memory.lock().await;
-                wm.observe_agent_reply(&joined_reply, now_done);
-                if let Ok(json) = serde_json::to_string(&wm.state) {
-                    let _ = self.db.set_kv(WORKING_MEMORY_KV_KEY, &json);
-                }
+                let mut fab = self.fabric.lock().await;
+                fab.observe_agent_gist(&joined_reply);
+                fab.save(&self.db);
             }
             if user_text.split_whitespace().count() >= 5 && !state.plasticity_locked {
                 let engram_summary = format!(
@@ -8633,6 +8636,11 @@ async fn trigger_sleep_cycle(
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<SleepCycleSummary, String> {
     let state = app_state.current_state.lock().await.clone();
+    {
+        let mut fab = app_state.fabric.lock().await;
+        let _ = fab.quiet_rem_replay(0.92, Utc::now());
+        fab.save(&app_state.db);
+    }
     run_sleep_cycle(&app_state.settings, &app_state.db, &state).await
 }
 

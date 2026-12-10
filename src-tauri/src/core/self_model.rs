@@ -15,7 +15,7 @@ use crate::core::curiosity::CuriosityEngine;
 use crate::core::dmn::DefaultModeNetwork;
 use crate::core::insula::Insula;
 use crate::core::monologue::InternalMonologue;
-use crate::core::working_memory::WorkingMemory;
+use crate::core::fabric::PatternFabric;
 use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::{
@@ -500,7 +500,7 @@ impl HarnessSelfModel {
             pl = self.music.playlist_name,
             insula_block = Insula::format_prompt_block(&self.insula),
             dmn_block = DefaultModeNetwork::format_prompt_block(&self.dmn),
-            wm_block = WorkingMemory::format_prompt_block(&self.working_memory),
+            wm_block = PatternFabric::format_working_memory_block(&self.working_memory),
             mono_block = InternalMonologue::format_prompt_block(&self.monologue),
             temporal_block = self.temporal.to_prompt_block(),
             bsky_block = if self.bluesky_block.is_empty() {
