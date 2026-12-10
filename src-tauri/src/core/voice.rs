@@ -55,18 +55,217 @@ pub fn decode_pcm16_base64(encoded: &str) -> Result<Vec<i16>, String> {
     Ok(out)
 }
 
-/// Strip markdown formatting and control tags so spoken audio sounds natural and conversational.
-pub fn clean_for_speech(text: &str) -> String {
-    let mut stripped = text.to_string();
-    for prefix in ["[[action_card:", "[[bsky_post:", "[[image:"] {
-        while let Some(start) = stripped.find(prefix) {
-            if let Some(rel_end) = stripped[start..].find("]]") {
-                stripped.replace_range(start..start + rel_end + 2, " ");
+/// Strip all internal harness tool XML tags (both paired `<tag ...>...</tag>` and self-closing
+/// `<tag .../>`, plus any truncated trailing `<tag ...` fragment) so raw tool syntax never
+/// leaks into chat bubbles or spoken audio.
+pub fn strip_internal_tool_tags(text: &str) -> String {
+    const TOOL_TAGS: &[&str] = &[
+        "totem_action",
+        "bsky_post",
+        "bsky_reply",
+        "bsky_like",
+        "bsky_repost",
+        "bsky_follow",
+        "bsky_unfollow",
+        "bsky_profile",
+        "bsky_search",
+        "bsky_feed",
+        "bsky_browse",
+        "music_play",
+        "music_queue",
+        "music_action",
+        "playlist_add",
+        "playlist_remove",
+        "send_image",
+        "camera_glance",
+        "vision_glance",
+        "sandbox_write",
+        "sandbox_create",
+        "sandbox_run",
+        "sandbox_exec",
+        "sandbox_bg",
+        "sandbox_screenshot",
+        "studio_start",
+        "studio_status",
+        "studio_steer",
+        "studio_checkpoint",
+        "studio_finish",
+        "arc_create",
+        "arc_update",
+        "arc_complete",
+        "craft_note",
+        "private_note",
+        "remember",
+        "set_identity",
+        "set_avatar",
+        "speaker_name",
+        "schedule_checkin",
+        "ping_later",
+        "skill_create",
+        "silent",
+    ];
+
+    let mut out = text.to_string();
+    for tag in TOOL_TAGS {
+        let open_needle = format!("<{tag}");
+        let close_needle = format!("</{tag}>");
+
+        // Remove paired <tag ...>...</tag> or self-closing <tag ... /> blocks
+        let mut guard = 0usize;
+        while guard < 64 {
+            guard += 1;
+            let lower = out.to_ascii_lowercase();
+            let Some(start) = lower.find(&open_needle) else {
+                break;
+            };
+            // Ensure tag name boundary (space, '>', '/', or newline after `<tag`)
+            let after_name = start + open_needle.len();
+            if let Some(ch) = lower[after_name..].chars().next() {
+                if !matches!(ch, ' ' | '\t' | '\n' | '\r' | '>' | '/') {
+                    break;
+                }
+            }
+            if let Some(rel_gt) = out[start..].find('>') {
+                let open_end = start + rel_gt + 1;
+                let is_self_closing = out[start..open_end].trim_end().ends_with("/>");
+                if is_self_closing {
+                    out.replace_range(start..open_end, " ");
+                } else if let Some(rel_close) = lower[open_end..].find(&close_needle) {
+                    let full_end = open_end + rel_close + close_needle.len();
+                    out.replace_range(start..full_end, " ");
+                } else {
+                    // Unclosed opening tag: strip just the opening tag so human prose isn't lost
+                    out.replace_range(start..open_end, " ");
+                }
             } else {
+                // Truncated tag fragment at end of string (`<totem_action action="set"...`)
+                out.truncate(start);
                 break;
             }
         }
+
+        // Remove any stray orphan closing tags `</tag>`
+        let mut close_guard = 0usize;
+        while close_guard < 32 {
+            close_guard += 1;
+            let lower = out.to_ascii_lowercase();
+            let Some(pos) = lower.find(&close_needle) else {
+                break;
+            };
+            out.replace_range(pos..pos + close_needle.len(), " ");
+        }
     }
+    out
+}
+
+/// Strip markdown formatting, code blocks, action cards, URLs, and all tool XML tags
+/// so spoken audio sounds natural and NEVER reads tool calls or code aloud.
+pub fn clean_for_speech(text: &str) -> String {
+    let mut stripped = strip_internal_tool_tags(text);
+
+    // 1. Strip ALL bracketed inline UI tokens: [[action_card:...]], [[bsky_post:...]], [[image:...]], etc.
+    let mut card_guard = 0usize;
+    while card_guard < 64 {
+        card_guard += 1;
+        let Some(start) = stripped.find("[[") else {
+            break;
+        };
+        if let Some(rel_end) = stripped[start..].find("]]") {
+            stripped.replace_range(start..start + rel_end + 2, " ");
+        } else {
+            stripped.truncate(start);
+            break;
+        }
+    }
+
+    // 2. Strip fenced code blocks ```...``` completely (so code/JSON/XML is never read aloud)
+    let mut fence_guard = 0usize;
+    while fence_guard < 32 {
+        fence_guard += 1;
+        let Some(start) = stripped.find("```") else {
+            break;
+        };
+        if let Some(rel_end) = stripped[start + 3..].find("```") {
+            stripped.replace_range(start..start + 3 + rel_end + 3, " ");
+        } else {
+            stripped.truncate(start);
+            break;
+        }
+    }
+
+    // 3. Strip any remaining generic XML/HTML-like tags `<foo_bar attr="...">` so unknown tool tags stay silent
+    let mut xml_guard = 0usize;
+    while xml_guard < 64 {
+        xml_guard += 1;
+        let bytes = stripped.as_bytes();
+        let mut found: Option<(usize, usize)> = None;
+        for i in 0..bytes.len() {
+            if bytes[i] == b'<' {
+                let next = bytes.get(i + 1).copied();
+                let looks_like_tag = matches!(next, Some(b'/') | Some(b'a'..=b'z') | Some(b'A'..=b'Z'));
+                if looks_like_tag {
+                    if let Some(rel_gt) = stripped[i..].find('>') {
+                        let candidate = &stripped[i..i + rel_gt + 1];
+                        // Heuristic: real tool/HTML tags have an identifier and either `/`, `=`, or known tag shape
+                        if candidate.contains('_')
+                            || candidate.contains('=')
+                            || candidate.starts_with("</")
+                            || candidate.ends_with("/>")
+                        {
+                            found = Some((i, i + rel_gt + 1));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((a, b)) = found {
+            stripped.replace_range(a..b, " ");
+        } else {
+            break;
+        }
+    }
+
+    // 4. Convert markdown images `![alt](url)` -> "" and links `[label](url)` -> `label`
+    let mut link_guard = 0usize;
+    while link_guard < 32 {
+        link_guard += 1;
+        let Some(br_open) = stripped.find('[') else {
+            break;
+        };
+        let Some(rel_br_close) = stripped[br_open..].find("](") else {
+            break;
+        };
+        let br_close = br_open + rel_br_close;
+        let Some(rel_paren_close) = stripped[br_close + 2..].find(')') else {
+            break;
+        };
+        let paren_close = br_close + 2 + rel_paren_close;
+        let is_img = br_open > 0 && stripped.as_bytes()[br_open - 1] == b'!';
+        let label = if is_img {
+            String::new()
+        } else {
+            stripped[br_open + 1..br_close].to_string()
+        };
+        let replace_start = if is_img { br_open - 1 } else { br_open };
+        stripped.replace_range(replace_start..paren_close + 1, &label);
+    }
+
+    // 5. Drop bare URLs and `/sandbox/...` or `/gallery/...` paths so TTS never spells them out
+    let mut tokens_clean = Vec::new();
+    for tok in stripped.split_whitespace() {
+        let trimmed = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | '<' | '>' | ',' | '.'));
+        if trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+            || trimmed.starts_with("/sandbox/")
+            || trimmed.starts_with("/gallery/")
+        {
+            continue;
+        }
+        tokens_clean.push(tok);
+    }
+    stripped = tokens_clean.join(" ");
+
     let mut s = stripped
         .replace("```", " ")
         .replace("**", "")
@@ -340,5 +539,26 @@ mod tests {
         let b64 = B64.encode(raw);
         let decoded = decode_pcm16_base64(&b64).unwrap();
         assert_eq!(decoded, samples);
+    }
+
+    #[test]
+    fn silences_tool_tags_code_blocks_action_cards_and_urls() {
+        let leaky = r###"Turning both office lights to red now.<totem_action action="set" target="Office/Office 1" setting="color" value="#FF0000" />
+<totem_action action="set" target="Office/Office 2" setting="color" value="#FF0000" />
+<bsky_post>secret draft</bsky_post>
+<custom_tool foo="bar" />
+```json
+{"hue": 0, "saturation": 1}
+```
+Check out [my synth](https://subcore-art.vercel.app) or https://example.com/raw
+[[action_card:{"kind":"totem_home","title":"Set Office 1"}]]"###;
+
+        let spoken = clean_for_speech(leaky);
+        assert_eq!(spoken, "Turning both office lights to red now. Check out my synth or");
+        assert!(!spoken.contains("totem_action"));
+        assert!(!spoken.contains("FF0000"));
+        assert!(!spoken.contains("hue"));
+        assert!(!spoken.contains("action_card"));
+        assert!(!spoken.contains("https://"));
     }
 }

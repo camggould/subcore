@@ -1342,6 +1342,12 @@ async fn api_working_memory(State(state): State<Arc<AppState>>) -> Json<WorkingM
     Json(state.working_memory.lock().await.snapshot())
 }
 
+async fn api_atelier(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::atelier::AtelierSnapshot> {
+    Json(crate::core::atelier::Atelier::snapshot(&state.db))
+}
+
 async fn api_associative(State(state): State<Arc<AppState>>) -> Json<AssociativeSnapshot> {
     Json(AssociativeMemory::snapshot(&state.db))
 }
@@ -1526,6 +1532,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/monologue", get(api_monologue))
         .route("/api/monologue/think", post(api_monologue_think))
         .route("/api/working-memory", get(api_working_memory))
+        .route("/api/atelier", get(api_atelier))
         .route("/api/associative", get(api_associative))
         .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))

@@ -124,6 +124,8 @@ pub struct HarnessSelfModel {
     pub curiosity: SelfModelCuriosityStatus,
     #[serde(default)]
     pub bluesky_block: String,
+    #[serde(default)]
+    pub atelier_summary: Option<String>,
     pub prompt_block: String,
 }
 
@@ -266,6 +268,7 @@ impl HarnessSelfModel {
             vision,
             curiosity,
             bluesky_block: crate::actuators::bluesky::BlueskyClient::format_prompt_block(settings, db),
+            atelier_summary: crate::core::atelier::Atelier::format_self_model_summary(db),
             prompt_block: String::new(),
         };
         model.prompt_block = model.to_full_prompt_block();
@@ -473,10 +476,11 @@ impl HarnessSelfModel {
                * `<sandbox_write path=\"dir/file.ext\">...</sandbox_write>` (keep inline files <= 7 KB and close the tag; larger files via python/node in `<sandbox_exec>`).\n\
                * `<sandbox_run lang=\"node|python|bash\" filename=\"...\">...</sandbox_run>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_bg>daemon cmd</sandbox_bg>` (bind HTTP servers to `0.0.0.0:9000..9009`, fetch via `/sandbox-api/<port>/...`).\n\
                * `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome PNGs into `/gallery/` so you can visually inspect your own rendered pixels via `read_file`!\n\
-             - Side-Channel Creative Studio (non-blocking, high-effort worker):\n\
+             - Side-Channel Creative Studio (non-blocking, high-effort worker — supports multi-session ambitions!):\n\
                * `<studio_delegate title=\"Short Title\" goal=\"Complete build goal\">initial focus</studio_delegate>` — spin off ambitious multi-file builds/deploys so chat stays uninterrupted.\n\
                * `<studio_steer>adjustment</studio_steer>` — gently steer a running Studio worker mid-flight.\n\
-               * `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />` & `<studio_finish summary=\"1-line\">final message</studio_finish>` — update the live Studio card and cleanly end a Studio session.\n\
+               * `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />`, `<studio_checkpoint arc=\"slug\" title=\"...\" next=\"next frontier\" summary=\"milestone\">optional note</studio_checkpoint>` (pause a big multi-session project cleanly for future sittings), `<craft_note>reusable insight</craft_note>`, & `<studio_finish arc=\"optional-slug\" summary=\"1-line\">final message</studio_finish>`.\n\
+{atelier_line}
              - Smart Home & Public World:\n\
                * `<totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"...\" value=\"...\" />` — control devices/scenes via Totem when online.\n\
                * `<bluesky_post>short human post</bluesky_post>` — publish a new post to your Bluesky account.\n\
@@ -503,6 +507,11 @@ impl HarnessSelfModel {
             } else {
                 format!("{}\n\n", self.bluesky_block)
             },
+            atelier_line = self
+                .atelier_summary
+                .as_deref()
+                .map(|s| format!("               * Ongoing Atelier: {s}\n"))
+                .unwrap_or_default(),
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
             ports = self.sandbox.proxy_ports,

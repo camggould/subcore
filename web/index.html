@@ -2732,12 +2732,25 @@
       chatScroll.scrollTop = chatScroll.scrollHeight;
     }
 
+    function cleanTextForSpeech(text) {
+      if (!text) return "";
+      return String(text)
+        .replace(/\[\[[\s\S]*?\]\]/g, " ")
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/<(totem_action|bsky_\w+|music_\w+|playlist_\w+|send_image|camera_glance|vision_glance|sandbox_\w+|studio_\w+|arc_\w+|craft_note|private_note|remember|set_identity|set_avatar|speaker_name|schedule_checkin|ping_later|skill_create|silent)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+        .replace(/<\/?[a-z][a-z0-9_-]*(?:\s+[^>]*)?\/?>/gi, " ")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/\bhttps?:\/\/\S+/gi, " ")
+        .replace(/(?:^|\s)\/(?:sandbox|gallery)\/\S+/gi, " ")
+        .replace(/[`*_#]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
     function speak(text) {
       if (ttsChip.getAttribute("aria-pressed") !== "true" || !("speechSynthesis" in window) || !text) return;
-      const clean = text
-        .replace(/\[\[bsky_post:\{[^\n]*?\}\]\]/g, "")
-        .replace(/\[\[action_card:\{[^\n]*?\}\]\]/g, "")
-        .trim();
+      const clean = cleanTextForSpeech(text);
       if (!clean) return;
       try {
         window.speechSynthesis.cancel();

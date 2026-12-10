@@ -1195,8 +1195,8 @@ async fn extract_and_apply_totem_actions(
     let mut notes: Vec<String> = Vec::new();
     let open_prefix = "<totem_action";
 
-    // Parse up to 4 self-closing <totem_action ... /> tags per reply
-    for _ in 0..4 {
+    // Parse up to 12 self-closing <totem_action ... /> tags per reply (e.g. on + brightness + color across 4 bulbs)
+    for _ in 0..12 {
         let Some(start) = current.find(open_prefix) else {
             break;
         };
@@ -1320,7 +1320,20 @@ struct StudioStatusUpdate {
 
 #[derive(Debug, Clone, Default)]
 struct StudioFinishCall {
+    arc: Option<String>,
     summary: Option<String>,
+    message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct StudioCheckpointCall {
+    arc: Option<String>,
+    title: Option<String>,
+    vision: Option<String>,
+    dir: Option<String>,
+    next: Option<String>,
+    summary: Option<String>,
+    draws_from: Vec<String>,
     message: String,
 }
 
@@ -1338,6 +1351,8 @@ struct StudioTagParse {
     delegate: Option<StudioDelegateCall>,
     steer_notes: Vec<String>,
     continue_note: Option<String>,
+    checkpoint: Option<StudioCheckpointCall>,
+    craft_notes: Vec<String>,
     finish: Option<StudioFinishCall>,
 }
 
@@ -1478,11 +1493,111 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
         }
     }
 
-    // 4. Terminal tool call: <studio_finish summary="...">final message</studio_finish>
+    // 4. Reusable craft lessons: <craft_note>lesson learned</craft_note>
+    for _ in 0..4 {
+        let Some(start) = current.find("<craft_note>") else {
+            break;
+        };
+        let body_start = start + "<craft_note>".len();
+        let close_tag = "</craft_note>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let note = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !note.is_empty() {
+            out.craft_notes.push(note);
+        }
+    }
+
+    // 5. Multi-session checkpoint: <studio_checkpoint arc="..." title="..." vision="..." dir="..." next="..." summary="..." draws_from="...">optional note</studio_checkpoint>
+    if let Some(start) = current.find("<studio_checkpoint") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let tag_end = start + rel_gt + 1;
+            let header = current[start..tag_end].to_string();
+            let arc = parse_tag_attr(&header, "arc");
+            let title = parse_tag_attr(&header, "title");
+            let vision = parse_tag_attr(&header, "vision");
+            let dir = parse_tag_attr(&header, "dir");
+            let next = parse_tag_attr(&header, "next");
+            let summary = parse_tag_attr(&header, "summary");
+            let draws_from = parse_tag_attr(&header, "draws_from")
+                .map(|raw| {
+                    raw.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if header.ends_with("/>") {
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[tag_end..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.checkpoint = Some(StudioCheckpointCall {
+                    arc,
+                    title,
+                    vision,
+                    dir,
+                    next,
+                    summary,
+                    draws_from,
+                    message: String::new(),
+                });
+            } else if let Some(rel_close) = current[tag_end..].find("</studio_checkpoint>") {
+                let body = current[tag_end..tag_end + rel_close].trim().to_string();
+                let after = tag_end + rel_close + "</studio_checkpoint>".len();
+                current = format!(
+                    "{}{}",
+                    current[..start].trim_end(),
+                    current[after..].trim_start()
+                )
+                .trim()
+                .to_string();
+                out.checkpoint = Some(StudioCheckpointCall {
+                    arc,
+                    title,
+                    vision,
+                    dir,
+                    next,
+                    summary,
+                    draws_from,
+                    message: body,
+                });
+            } else {
+                let body = current[tag_end..].trim().to_string();
+                current = current[..start].trim_end().to_string();
+                out.checkpoint = Some(StudioCheckpointCall {
+                    arc,
+                    title,
+                    vision,
+                    dir,
+                    next,
+                    summary,
+                    draws_from,
+                    message: body,
+                });
+            }
+        }
+    }
+
+    // 6. Terminal tool call: <studio_finish arc="..." summary="...">final message</studio_finish>
     if let Some(start) = current.find("<studio_finish") {
         if let Some(rel_gt) = current[start..].find('>') {
             let tag_end = start + rel_gt + 1;
             let header = current[start..tag_end].to_string();
+            let arc = parse_tag_attr(&header, "arc");
             let summary = parse_tag_attr(&header, "summary");
             if header.ends_with("/>") {
                 current = format!(
@@ -1493,6 +1608,7 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
                 .trim()
                 .to_string();
                 out.finish = Some(StudioFinishCall {
+                    arc,
                     summary,
                     message: String::new(),
                 });
@@ -1507,6 +1623,7 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
                 .trim()
                 .to_string();
                 out.finish = Some(StudioFinishCall {
+                    arc,
                     summary,
                     message: body,
                 });
@@ -1514,6 +1631,7 @@ fn extract_studio_tags(reply: &str) -> StudioTagParse {
                 let body = current[tag_end..].trim().to_string();
                 current = current[..start].trim_end().to_string();
                 out.finish = Some(StudioFinishCall {
+                    arc,
                     summary,
                     message: body,
                 });
@@ -2481,19 +2599,37 @@ impl AppState {
             && !studio_active_now
             && !self.settings.mock_hardware
         {
+            let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
             let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-            let (auto_title, auto_goal) = if let Some(th) = dmn_snap.active_threads.first() {
+            let (auto_title, auto_goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
+                let dir_hint = arc
+                    .workspace_dir
+                    .as_deref()
+                    .map(|d| format!(" in `{d}`"))
+                    .unwrap_or_default();
                 (
-                    format!("Autonomous Study: {}", th.slug),
+                    arc.title.clone(),
                     format!(
-                        "You're feeling a real pull and steady energy to make something in `/workspace` (or `/workspace/site` if worthy of publishing) around an idea you've been chewing on: {}. Keep scope natural for how you feel right now, verify it works, and call `<studio_finish>` cleanly.",
+                        "Resume and deepen your ongoing multi-session arc \"{title}\" (slug `{slug}`, session #{next_s}{dir_hint}). Vision: {vision}. Where you left off: {next}. Push it meaningfully forward — capture any reusable insights with `<craft_note>`, and when you hit a solid milestone or run low on energy, pause cleanly with `<studio_checkpoint>` (or call `<studio_finish arc=\"{slug}\">` only if the whole ambition is genuinely ready to ship).",
+                        title = arc.title,
+                        slug = arc.slug,
+                        next_s = arc.sessions + 1,
+                        vision = arc.vision,
+                        next = arc.current_frontier,
+                    ),
+                )
+            } else if let Some(th) = dmn_snap.active_threads.first() {
+                (
+                    format!("Arc: {}", th.slug),
+                    format!(
+                        "You're feeling a real pull and steady energy to build something ambitious and lasting around a theme you've been chewing on: {}. Look at your Living Atelier below — fuse prior `/workspace` prototypes, weave in what you've absorbed from music/curiosity/Bluesky, or start a real multi-session arc in `/workspace` (or `/workspace/site`). You do NOT have to shrink this into one sitting: use `<studio_checkpoint>` to hand the next frontier to your future self.",
                         th.thesis
                     ),
                 )
             } else {
                 (
-                    "Autonomous Sandbox Study".to_string(),
-                    "You're feeling a pull and steady energy to tinker—build a fresh, small interactive web or audio sketch in `/workspace` (or refine `/workspace/site`), verify it works, and call `<studio_finish>` cleanly.".to_string(),
+                    "Atelier Synthesis".to_string(),
+                    "You have creative energy and a workbench full of prior experiments, craft lessons, and world discoveries (see Living Atelier below). Skip throwaway one-off sketches — compound what you've already learned by fusing earlier `/workspace` builds into a unified system/instrument/tool, meaningfully elevating `/workspace/site`, or kicking off an ambitious multi-session arc that you can advance across sittings with `<studio_checkpoint>`.".to_string(),
                 )
             };
             let _ = InternalMonologue::log_impulse(
@@ -4793,6 +4929,9 @@ impl AppState {
 
         let mut halted_by_user = false;
         let mut completed_cleanly = false;
+        let mut checkpointed_cleanly = false;
+        let mut checkpoint_novelty: Option<(f64, bool)> = None;
+        let mut finished_arc_slug: Option<String> = None;
         let mut final_summary: Option<String> = None;
         tokio::spawn(async move {
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
@@ -4814,6 +4953,7 @@ impl AppState {
             let mut consecutive_timeouts = 0usize;
             let mut consecutive_readonly_steps = 0usize;
             let mut wrote_any_files = false;
+            let mut last_touched_dir: Option<String> = None;
             let mut pending_screenshots: Vec<std::path::PathBuf> = Vec::new();
 
             for step in 1..=max_steps {
@@ -4888,6 +5028,7 @@ impl AppState {
                     None,
                 );
                 let studio_self_block = studio_self_model.to_studio_prompt_block();
+                let atelier_block = crate::core::atelier::Atelier::build_studio_context(&db, &settings);
 
                 let recent_trace = history_log
                     .iter()
@@ -4939,6 +5080,7 @@ impl AppState {
 
                 let step_prompt = format!(
                     "{studio_self_block}\n\n\
+                     {atelier_block}\n\n\
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
@@ -4950,12 +5092,15 @@ impl AppState {
                      - `<sandbox_exec>shell command</sandbox_exec>` — run builds, tests, npm/pip installs, inspect files, `git add/commit/push` (stdout up to 8000 chars).\n\
                      - `<sandbox_bg>command</sandbox_bg>` — launch detached daemon/server on `0.0.0.0:9000..9009`.\n\
                      - `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome desktop/mobile PNG screenshots of your live Vercel deploy or local preview (`http://127.0.0.1:9000`) so you can visually inspect your own pixels with `read_file` on the next step!\n\
-                     - `<studio_finish summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when you are completely finished (and after verifying build + push + visual check if deploying) to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
+                     - `<craft_note>Reusable architectural insight, technique, or discovery worth remembering in future sessions</craft_note>` — crystallize a lasting lesson onto your Atelier bench.\n\
+                     - `<studio_checkpoint arc=\"slug\" title=\"Arc Title\" vision=\"Big-picture ambition\" dir=\"/workspace/...\" next=\"Exact next frontier for future self\" summary=\"1-line milestone\" draws_from=\"prior-piece-1,prior-piece-2\">Optional note to Cameron (or leave empty to pause quietly without spamming chat!)</studio_checkpoint>` — PAUSE an ambitious multi-session arc cleanly so future Studio runs pick up right where you left off!\n\
+                     - `<studio_finish arc=\"optional-slug\" summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when the build/arc is genuinely finished & verified (build + push + visual check if deploying) to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
                      - Keep individual steps focused and decisive (write files, run builds, screenshot deploys, fix visual flaws, commit & push).\n\
-                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_finish>`.\n\
+                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_checkpoint>` or `<studio_finish>`.\n\
+                     - Do NOT shrink ambitious ideas into throwaway toys just to finish in one sitting — use `<studio_checkpoint>` to compound real projects across multiple sessions, and record reusable learnings with `<craft_note>`.\n\
                      - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
                      - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
                     trace = if recent_trace.is_empty() {
@@ -5096,9 +5241,100 @@ impl AppState {
                 );
                 history_log.push(step_summary);
 
+                if !parsed_studio.craft_notes.is_empty() {
+                    let cur_title = studio_status.lock().await.title.clone();
+                    for note in &parsed_studio.craft_notes {
+                        crate::core::atelier::Atelier::record_craft_lesson(
+                            &db,
+                            note,
+                            cur_title.as_deref(),
+                            Utc::now(),
+                        );
+                        let _ = db.insert_episodic_event(
+                            "craft_lesson",
+                            &serde_json::json!({ "lesson": note, "arc": cur_title }).to_string(),
+                        );
+                    }
+                }
+                if let Some(first_url) = sb_res.playable_urls.last() {
+                    if let Some(rest) = first_url.strip_prefix("/sandbox/") {
+                        if let Some(dir) = rest.split('/').next() {
+                            if !dir.is_empty() {
+                                last_touched_dir = Some(format!("/workspace/{dir}"));
+                            }
+                        }
+                    }
+                }
+
+                // Multi-session checkpoint: pause an ambitious arc cleanly for future sittings!
+                if let Some(cp) = parsed_studio.checkpoint {
+                    checkpointed_cleanly = true;
+                    let fallback_title = studio_status.lock().await.title.clone();
+                    let cur_title = cp
+                        .title
+                        .clone()
+                        .or(fallback_title)
+                        .unwrap_or_else(|| "Ongoing Arc".to_string());
+                    let arc_slug = cp.arc.clone().unwrap_or_else(|| cur_title.clone());
+                    let milestone = cp
+                        .summary
+                        .clone()
+                        .unwrap_or_else(|| next_note.clone());
+                    let next_frontier = cp
+                        .next
+                        .clone()
+                        .unwrap_or_else(|| "Continue pushing the arc forward.".to_string());
+                    let dir = cp.dir.clone().or_else(|| last_touched_dir.clone());
+                    let (saved_arc, nov) = crate::core::atelier::Atelier::checkpoint_arc(
+                        &db,
+                        &arc_slug,
+                        &cur_title,
+                        cp.vision.as_deref(),
+                        dir.as_deref(),
+                        &milestone,
+                        &next_frontier,
+                        cp.draws_from.clone(),
+                        Utc::now(),
+                    );
+                    checkpoint_novelty = Some((nov, saved_arc.sessions > 1 || !saved_arc.draws_from.is_empty()));
+                    final_summary = Some(format!(
+                        "Checkpointed session #{} — next: {}",
+                        saved_arc.sessions,
+                        saved_arc.current_frontier.chars().take(72).collect::<String>()
+                    ));
+                    let _ = InternalMonologue::log_impulse(
+                        &db,
+                        "thought",
+                        &format!("Atelier checkpoint · {}", saved_arc.slug),
+                        &format!(
+                            "Paused \"{}\" after session #{} ({}). Next frontier: {}",
+                            saved_arc.title, saved_arc.sessions, milestone, saved_arc.current_frontier
+                        ),
+                        None,
+                        false,
+                        Utc::now(),
+                    );
+                    let _ = db.insert_episodic_event(
+                        "atelier_checkpoint",
+                        &serde_json::json!({
+                            "slug": saved_arc.slug,
+                            "title": saved_arc.title,
+                            "session": saved_arc.sessions,
+                            "milestone": milestone,
+                            "next": saved_arc.current_frontier,
+                        })
+                        .to_string(),
+                    );
+                    if !cp.message.trim().is_empty() {
+                        final_message = Some(cp.message);
+                    }
+                    break;
+                }
+
                 // Explicit terminal tool call ends the studio session cleanly
                 if let Some(fin) = parsed_studio.finish {
                     completed_cleanly = true;
+                    finished_arc_slug = fin.arc.clone();
                     final_summary = fin.summary.clone();
                     let msg = if !fin.message.trim().is_empty() {
                         fin.message
@@ -5151,19 +5387,90 @@ impl AppState {
                 let s = st.step;
                 let art = st.artifacts.last().cloned();
                 st.active = false;
-                st.progress = Some(if halted_by_user { st.progress.unwrap_or(0.5) } else { 1.0 });
-                st.phase = Some(if halted_by_user { "Halted" } else { "Finished" }.to_string());
-                st.last_note = Some(if halted_by_user { "Halted" } else { "Finished" }.to_string());
+                st.progress = Some(if halted_by_user || checkpointed_cleanly {
+                    st.progress.unwrap_or(0.5)
+                } else {
+                    1.0
+                });
+                st.phase = Some(
+                    if halted_by_user {
+                        "Halted"
+                    } else if checkpointed_cleanly {
+                        "Checkpointed"
+                    } else {
+                        "Finished"
+                    }
+                    .to_string(),
+                );
+                st.last_note = st.phase.clone();
                 (t, s, art)
             };
+
+            // If fatigue or max_steps ended a productive run before `<studio_finish>`, automatically
+            // checkpoint the arc so momentum carries cleanly into the next Studio session!
+            let (build_novelty, compounded_arc) = if let Some(pair) = checkpoint_novelty {
+                pair
+            } else if wrote_any_files && !completed_cleanly && !halted_by_user {
+                let (saved_arc, nov) = crate::core::atelier::Atelier::checkpoint_arc(
+                    &db,
+                    &finished_title,
+                    &finished_title,
+                    Some(&goal),
+                    last_touched_dir.as_deref(),
+                    &format!("Progressed through step {finished_steps} ({next_note})"),
+                    &format!("Resume from: {next_note}"),
+                    Vec::new(),
+                    Utc::now(),
+                );
+                checkpointed_cleanly = true;
+                (nov, saved_arc.sessions > 1)
+            } else if wrote_any_files {
+                let summary_str = final_summary
+                    .as_deref()
+                    .or(final_message.as_deref())
+                    .unwrap_or(&finished_title);
+                let pair = crate::core::atelier::Atelier::record_finished_build(
+                    &db,
+                    &finished_title,
+                    summary_str,
+                    last_touched_dir.as_deref(),
+                    finished_arc_slug.as_deref(),
+                    Utc::now(),
+                );
+                let _ = db.insert_episodic_event(
+                    "atelier_shipped",
+                    &serde_json::json!({
+                        "title": finished_title,
+                        "summary": summary_str.chars().take(180).collect::<String>(),
+                        "novelty": pair.0,
+                        "compounded": pair.1,
+                    })
+                    .to_string(),
+                );
+                pair
+            } else {
+                (0.35, false)
+            };
+
             {
                 let mut ins = insula_arc.lock().await;
-                ins.on_studio_finished(wrote_any_files, Utc::now());
-                ins.observe_action_outcome(
-                    "build_studio",
-                    if wrote_any_files { 0.72 } else { -0.25 },
-                    false,
+                ins.on_studio_finished_with_novelty(
+                    wrote_any_files,
+                    build_novelty,
+                    compounded_arc,
+                    Utc::now(),
                 );
+                // Generalized habituation reward: novel/compounded work strongly reinforces Studio;
+                // repetitive shallow sketches yield much flatter reinforcement so Mote naturally
+                // shifts toward exploration, synthesis, or deeper multi-session arcs.
+                let outcome_reward = if !wrote_any_files {
+                    -0.25
+                } else if compounded_arc {
+                    (0.65 + 0.30 * build_novelty).clamp(0.55, 0.95)
+                } else {
+                    (0.15 + 0.72 * build_novelty).clamp(0.15, 0.87)
+                };
+                ins.observe_action_outcome("build_studio", outcome_reward, false);
                 if let Ok(json) = serde_json::to_string(&ins.state) {
                     let _ = db.set_kv(INSULA_STATE_KV_KEY, &json);
                 }
@@ -5175,6 +5482,8 @@ impl AppState {
                 .unwrap_or_else(|| {
                     if halted_by_user {
                         format!("Halted at step {finished_steps}")
+                    } else if checkpointed_cleanly {
+                        format!("Checkpointed at step {finished_steps} — ready to resume")
                     } else if completed_cleanly {
                         format!("Completed in {finished_steps} steps")
                     } else {
@@ -5570,7 +5879,8 @@ impl AppState {
 
         // 3. Local macOS Speech Synthesis modulated by Insula (0 cloud billing)
         let insula_snap = self.insula.lock().await.snapshot(Utc::now());
-        let (audio_base64, audio_mime, voice_name, speech_rate_wpm) = if req.skip_tts {
+        let has_spoken_words = !crate::core::voice::clean_for_speech(&reply_text).is_empty();
+        let (audio_base64, audio_mime, voice_name, speech_rate_wpm) = if req.skip_tts || !has_spoken_words {
             (
                 None,
                 None,
@@ -6325,6 +6635,10 @@ impl AppState {
             &self.db,
         )
         .await;
+        // Final sweep: strip any leftover/unmatched internal tool tags so raw XML never leaks into chat or TTS
+        let reply_after_media = crate::core::voice::strip_internal_tool_tags(&reply_after_media)
+            .trim()
+            .to_string();
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).

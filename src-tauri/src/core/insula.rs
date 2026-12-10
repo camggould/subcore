@@ -476,6 +476,7 @@ impl Insula {
             self.state.curiosity_debt = Self::clamp01(self.state.curiosity_debt + dt_hours * 0.03);
         } else {
             // Healthy adult circadian recharge scaled by overall stamina & comfort warmth!
+            let energy_before = self.state.energy;
             let hour = Local::now().hour();
             let is_night = hour >= 23 || hour < 7;
             let comfort_boost = 0.85 + self.state.comfort_warmth * 0.30;
@@ -485,8 +486,9 @@ impl Insula {
 
             // Energy-Desire Coupling: a tired mind naturally relaxes high-exertion urges instead
             // of contradicting its energy ("1% energy with 100% creative itch" cannot happen!).
-            if self.state.energy < 0.42 {
-                let cap = (self.state.energy + 0.22).clamp(0.18, 0.65);
+            let mean_energy = (energy_before + self.state.energy) * 0.5;
+            if mean_energy < 0.42 {
+                let cap = (mean_energy + 0.22).clamp(0.18, 0.65);
                 let relax = (dt_hours * 0.45).min(0.6);
                 if self.state.creative_itch > cap {
                     self.state.creative_itch += (cap - self.state.creative_itch) * relax;
@@ -632,15 +634,44 @@ impl Insula {
     }
 
     pub fn on_studio_finished(&mut self, wrote_files: bool, now_utc: DateTime<Utc>) {
+        self.on_studio_finished_with_novelty(wrote_files, 0.75, false, now_utc);
+    }
+
+    /// Novelty- and compounding-aware Studio completion:
+    /// - High-novelty or multi-session compounded work delivers deep satisfaction, real maker
+    ///   mastery, and warm closure.
+    /// - Repetitive, low-novelty standalone sketches habituate smoothly (hollow relief: less
+    ///   satisfaction, weaker mastery gain, lingering restlessness that nudges toward synthesis).
+    pub fn on_studio_finished_with_novelty(
+        &mut self,
+        wrote_files: bool,
+        novelty_score: f64,
+        compounded_arc: bool,
+        now_utc: DateTime<Utc>,
+    ) {
         self.state.last_creation_at = Some(now_utc);
         self.state.last_novel_event_at = Some(now_utc);
+        let nov = novelty_score.clamp(0.15, 1.0);
         if wrote_files {
-            self.train_muscle("studio", 0.06, now_utc);
-            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.62);
-            self.state.boredom = Self::clamp01(self.state.boredom - 0.38);
+            let compound_boost = if compounded_arc { 1.15 } else { 1.0 };
+            let relief = (0.35 + 0.65 * nov) * compound_boost;
+            self.train_muscle("studio", 0.03 + 0.045 * nov * compound_boost, now_utc);
+            self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.56 * relief);
+            self.state.boredom = Self::clamp01(self.state.boredom - 0.36 * relief);
+            // Hollow repetitive builds leave curiosity debt higher so Mote seeks fresh input / synthesis
+            let debt_delta = if nov < 0.45 && !compounded_arc {
+                0.20
+            } else {
+                0.10
+            };
             self.state.curiosity_debt =
-                Self::clamp01(self.state.curiosity_debt + 0.12 * self.state.energy);
-            self.state.comfort_warmth = Self::clamp01(self.state.comfort_warmth + 0.08);
+                Self::clamp01(self.state.curiosity_debt + debt_delta * self.state.energy);
+            self.state.comfort_warmth =
+                Self::clamp01(self.state.comfort_warmth + (0.02 + 0.08 * nov));
+            if compounded_arc && nov >= 0.65 {
+                // Real flow-state compounding is slightly rejuvenating!
+                self.restore_energy(0.06);
+            }
         } else {
             self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.18);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.10);

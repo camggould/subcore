@@ -212,7 +212,7 @@ python3 scripts/kokoro_tts.py --serve --port 8089
 | `GET /api/self-model` / `GET /api/substrate` | Inspect the live proprioceptive `HarnessSelfModel` and unified 3-substrate math core |
 | `GET /api/insula` / `GET /api/dmn` / `POST /api/dmn/wander` | Inspect homeostatic drives and evolving DMN obsessions |
 | `GET /api/curiosity` / `POST /api/curiosity/forage` | Inspect Interest Graph & trigger open-ended art/music/sandbox exploration |
-| `GET /api/studio/status` / `POST /api/studio/stop` | Monitor or pause the side-channel Creative Studio worker |
+| `GET /api/studio/status` / `POST /api/studio/stop` / `GET /api/atelier` | Monitor or pause the side-channel Creative Studio worker and inspect persistent multi-session creative arcs, craft lessons, and build novelty/habituation |
 | `GET /api/energy` / `GET /api/screen-time` | 24-hour power offload ledger and Apple Screen Time-style activity breakdown |
 | `GET /api/export/lora-jsonl` | Exports surviving high-engagement conversational exchanges as JSONL for future local LoRA fine-tuning |
 | `POST /api/ingest/ios` | Ingest iPhone Shortcuts telemetry (authenticated via `IOS_INGEST_TOKEN`) |
