@@ -173,6 +173,230 @@ fn mentions_camera_look(text: &str) -> bool {
     .any(|kw| low.contains(kw))
 }
 
+async fn extract_and_apply_send_image_tags(
+    reply: &str,
+    settings: &Settings,
+    vision: &tokio::sync::Mutex<AmbientVision>,
+    db: &EpisodicDb,
+) -> String {
+    let mut current = reply.to_string();
+    let mut emitted_markers: Vec<String> = Vec::new();
+    let _ = std::fs::create_dir_all(&settings.gallery_dir);
+
+    for _ in 0..4 {
+        let Some(start) = current.find("<send_image") else {
+            break;
+        };
+        let after_open = &current[start..];
+        let Some(gt_rel) = after_open.find('>') else {
+            break;
+        };
+        let open_tag = after_open[..=gt_rel].to_string();
+        let is_self_closing = open_tag.trim_end().ends_with("/>");
+
+        let (inner_body, full_end) = if is_self_closing {
+            (String::new(), start + gt_rel + 1)
+        } else {
+            let body_start = start + gt_rel + 1;
+            let Some(close_rel) = current[body_start..].find("</send_image>") else {
+                break;
+            };
+            (
+                current[body_start..body_start + close_rel].trim().to_string(),
+                body_start + close_rel + "</send_image>".len(),
+            )
+        };
+
+        let path_attr = parse_tag_attr(&open_tag, "path");
+        let url_attr = parse_tag_attr(&open_tag, "url");
+        let cam_attr = parse_tag_attr(&open_tag, "camera");
+        let caption_attr = parse_tag_attr(&open_tag, "caption");
+
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            if current[full_end..].trim_start().is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", current[full_end..].trim_start())
+            }
+        )
+        .trim()
+        .to_string();
+
+        let stamp = Utc::now().timestamp_millis();
+        let mut gallery_rel: Option<String> = None;
+
+        // 1. Inline SVG artwork/diagram inside <send_image><svg ...>...</svg></send_image>
+        if let Some(svg_start) = inner_body.find("<svg") {
+            if let Some(svg_end_rel) = inner_body[svg_start..].rfind("</svg>") {
+                let svg_clean = &inner_body[svg_start..svg_start + svg_end_rel + "</svg>".len()];
+                if !svg_clean.to_ascii_lowercase().contains("<script") && svg_clean.len() <= 512_000
+                {
+                    let fname = format!("mote-art-{stamp}.svg");
+                    let dest = settings.gallery_dir.join(&fname);
+                    if std::fs::write(&dest, svg_clean.as_bytes()).is_ok() {
+                        gallery_rel = Some(format!("/gallery/{fname}"));
+                    }
+                }
+            }
+        }
+
+        // 2. Live camera snapshot when requested & Ambient Vision + visual frames are enabled
+        if gallery_rel.is_none()
+            && cam_attr
+                .as_deref()
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(false)
+            && !settings.mock_hardware
+        {
+            let frame_path = vision_latest_frame_path(settings);
+            let mut vis = vision.lock().await;
+            if vis.state.enabled && vis.state.allow_llm_glances {
+                let _ = vis.glance_once(db, Some(&frame_path)).await;
+                if frame_path.is_file() {
+                    let fname = format!("mote-cam-{stamp}.jpg");
+                    let dest = settings.gallery_dir.join(&fname);
+                    if std::fs::copy(&frame_path, &dest).is_ok() {
+                        gallery_rel = Some(format!("/gallery/{fname}"));
+                    }
+                }
+            }
+        }
+
+        // 3. Local gallery, sandbox, or latest camera frame path
+        if gallery_rel.is_none() {
+            if let Some(raw_path) = path_attr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(fname) = raw_path.strip_prefix("/gallery/") {
+                    if !fname.contains("..")
+                        && !fname.contains('/')
+                        && settings.gallery_dir.join(fname).is_file()
+                    {
+                        gallery_rel = Some(format!("/gallery/{fname}"));
+                    }
+                } else {
+                    let candidate_opt: Option<std::path::PathBuf> = if let Some(rel) = raw_path
+                        .strip_prefix("/sandbox/")
+                        .or_else(|| raw_path.strip_prefix("/workspace/"))
+                    {
+                        let joined = settings.sandbox_dir.join(rel);
+                        let base_canon = std::fs::canonicalize(&settings.sandbox_dir).ok();
+                        let file_canon = std::fs::canonicalize(&joined).ok();
+                        match (base_canon, file_canon) {
+                            (Some(b), Some(f)) if f.starts_with(&b) && f.is_file() => Some(f),
+                            _ => None,
+                        }
+                    } else {
+                        let latest_cam = vision_latest_frame_path(settings);
+                        let p = std::path::PathBuf::from(raw_path);
+                        let cam_match = std::fs::canonicalize(&latest_cam)
+                            .ok()
+                            .zip(std::fs::canonicalize(&p).ok())
+                            .map(|(a, b)| a == b)
+                            .unwrap_or(false);
+                        let gal_match = std::fs::canonicalize(&settings.gallery_dir)
+                            .ok()
+                            .zip(std::fs::canonicalize(&p).ok())
+                            .map(|(g, f)| f.starts_with(&g) && f.is_file())
+                            .unwrap_or(false);
+                        if cam_match || gal_match {
+                            Some(p)
+                        } else {
+                            None
+                        }
+                    };
+
+                    if let Some(src_path) = candidate_opt {
+                        let ext = src_path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") {
+                            if let Ok(meta) = std::fs::metadata(&src_path) {
+                                if meta.len() > 0 && meta.len() <= 12 * 1024 * 1024 {
+                                    let fname = format!("mote-{stamp}.{ext}");
+                                    let dest = settings.gallery_dir.join(&fname);
+                                    if std::fs::copy(&src_path, &dest).is_ok() {
+                                        gallery_rel = Some(format!("/gallery/{fname}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Remote public image URL (e.g. artwork or visual find)
+        if gallery_rel.is_none() {
+            if let Some(url) = url_attr.as_deref().map(str::trim).filter(|u| {
+                u.starts_with("https://") || u.starts_with("http://")
+            }) {
+                if let Ok(client) = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .user_agent("Subcore/0.2")
+                    .build()
+                {
+                    if let Ok(resp) = client.get(url).send().await {
+                        if resp.status().is_success() {
+                            let ctype = resp
+                                .headers()
+                                .get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let ext = if ctype.contains("png") {
+                                Some("png")
+                            } else if ctype.contains("jpeg") || ctype.contains("jpg") {
+                                Some("jpg")
+                            } else if ctype.contains("webp") {
+                                Some("webp")
+                            } else if ctype.contains("gif") {
+                                Some("gif")
+                            } else if ctype.contains("svg") {
+                                Some("svg")
+                            } else {
+                                None
+                            };
+                            if let Some(ext) = ext {
+                                if let Ok(bytes) = resp.bytes().await {
+                                    if !bytes.is_empty() && bytes.len() <= 12 * 1024 * 1024 {
+                                        let fname = format!("mote-web-{stamp}.{ext}");
+                                        let dest = settings.gallery_dir.join(&fname);
+                                        if std::fs::write(&dest, &bytes).is_ok() {
+                                            gallery_rel = Some(format!("/gallery/{fname}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(rel) = gallery_rel {
+            let mut block = format!("[[image:{rel}]]");
+            if let Some(cap) = caption_attr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                block.push('\n');
+                block.push_str(cap);
+            }
+            emitted_markers.push(block);
+        }
+    }
+
+    if !emitted_markers.is_empty() {
+        let joined = emitted_markers.join("\n");
+        if current.is_empty() {
+            current = joined;
+        } else {
+            current = format!("{joined}\n\n{current}");
+        }
+    }
+    current
+}
+
 fn format_action_card(
     kind: &str,
     title: &str,
@@ -6094,13 +6318,20 @@ impl AppState {
             &self.db,
         )
         .await;
+        let reply_after_media = extract_and_apply_send_image_tags(
+            &reply_after_bsky,
+            &self.settings,
+            &self.vision,
+            &self.db,
+        )
+        .await;
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).
         let broca_res = Broca::apply_voice_pass_if_needed(
             &self.settings,
             &agent_name_for_reframe,
-            &reply_after_bsky,
+            &reply_after_media,
             user_text,
             eff,
             &style_policy,

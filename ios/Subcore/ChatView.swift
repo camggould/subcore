@@ -1,7 +1,18 @@
 import AVFoundation
+import Photos
 import PhotosUI
 import Speech
 import SwiftUI
+import WebKit
+
+private struct MediaTarget: Identifiable {
+    let id = UUID()
+    let url: URL
+    let filename: String
+    var isSVG: Bool {
+        url.pathExtension.lowercased() == "svg"
+    }
+}
 
 struct ChatView: View {
     @EnvironmentObject var hub: HubClient
@@ -11,6 +22,7 @@ struct ChatView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
     @State private var activeSandbox: SandboxTarget?
+    @State private var activeMedia: MediaTarget?
     @State private var showVoiceSheet = false
     @State private var timestampReveal: CGFloat = 0
     @FocusState private var composerFocused: Bool
@@ -33,6 +45,31 @@ struct ChatView: View {
                     unconfiguredEmptyState
                 } else {
                     chatStream
+                    if let err = hub.lastError, hub.isConnected {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.fg)
+                                .lineLimit(2)
+                            Spacer()
+                            Button {
+                                hub.lastError = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(SubcoreTheme.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
+                        .padding(.horizontal, 14)
+                        .padding(.top, 4)
+                    }
                     if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
                         pendingImagePreviewBar(uiImg)
                     }
@@ -62,6 +99,9 @@ struct ChatView: View {
             .sheet(item: $activeSandbox) { target in
                 SandboxSheetView(title: target.title, url: target.url)
             }
+            .fullScreenCover(item: $activeMedia) { media in
+                MediaLightboxView(media: media)
+            }
             .sheet(isPresented: $showVoiceSheet) {
                 LocalVoiceSheetView(agentName: agentName)
                     .environmentObject(hub)
@@ -69,13 +109,27 @@ struct ChatView: View {
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
                 Task {
-                    if let raw = try? await item.loadTransferable(type: Data.self),
-                       let uiImg = UIImage(data: raw) {
-                        let resized = Self.downscaleImage(uiImg, maxDim: 1600)
-                        if let jpeg = resized.jpegData(compressionQuality: 0.82) {
-                            await MainActor.run {
-                                pendingImageData = jpeg
+                    do {
+                        if let raw = try await item.loadTransferable(type: Data.self),
+                           let uiImg = UIImage(data: raw) {
+                            let resized = Self.downscaleImage(uiImg, maxDim: 1400)
+                            if let jpeg = resized.jpegData(compressionQuality: 0.78) {
+                                await MainActor.run {
+                                    pendingImageData = jpeg
+                                }
+                            } else {
+                                await MainActor.run {
+                                    hub.lastError = "Could not encode selected photo as JPEG."
+                                }
                             }
+                        } else {
+                            await MainActor.run {
+                                hub.lastError = "Could not load selected photo."
+                            }
+                        }
+                    } catch {
+                        await MainActor.run {
+                            hub.lastError = "Photo load failed: \(error.localizedDescription)"
                         }
                     }
                     await MainActor.run {
@@ -89,10 +143,12 @@ struct ChatView: View {
     private static func downscaleImage(_ image: UIImage, maxDim: CGFloat) -> UIImage {
         let size = image.size
         let longest = max(size.width, size.height)
-        guard longest > maxDim else { return image }
-        let scale = maxDim / longest
-        let target = CGSize(width: size.width * scale, height: size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: target)
+        let scale = longest > maxDim ? (maxDim / longest) : 1.0
+        let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
         return renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }
@@ -131,6 +187,7 @@ struct ChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.top, 6)
+        .padding(.bottom, isStudioActive ? 8 : 0)
     }
 
     private var agentName: String {
@@ -321,7 +378,7 @@ struct ChatView: View {
                                 }
                                 if let pending = hub.pendingOutgoingMessage, !pending.isEmpty {
                                     Text(pending)
-                                        .font(.system(size: 15))
+                                        .font(.system(size: 15.5 * hub.chatTextScale))
                                         .foregroundStyle(userBubbleFg)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 10)
@@ -435,21 +492,14 @@ struct ChatView: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     ForEach(parsedImgs.images, id: \.self) { imgPath in
                         if let imgURL = hub.resolvedAssetURL(imgPath) {
-                            AsyncImage(url: imgURL) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(maxWidth: 230, maxHeight: 230)
-                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-                                default:
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(SubcoreTheme.card)
-                                        .frame(width: 180, height: 140)
-                                }
+                            let fname = (imgPath as NSString).lastPathComponent
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                activeMedia = MediaTarget(url: imgURL, filename: fname)
+                            } label: {
+                                ChatMediaThumbnailView(url: imgURL, maxDim: 230)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                     if !parsedImgs.cleaned.isEmpty {
@@ -494,20 +544,14 @@ struct ChatView: View {
 
                     ForEach(parsedImgs.images, id: \.self) { imgPath in
                         if let imgURL = hub.resolvedAssetURL(imgPath) {
-                            AsyncImage(url: imgURL) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(maxWidth: 240, maxHeight: 240)
-                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                default:
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(SubcoreTheme.card)
-                                        .frame(width: 180, height: 140)
-                                }
+                            let fname = (imgPath as NSString).lastPathComponent
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                activeMedia = MediaTarget(url: imgURL, filename: fname)
+                            } label: {
+                                ChatMediaThumbnailView(url: imgURL, maxDim: 250)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
 
@@ -1522,4 +1566,279 @@ struct LocalVoiceSheetView: View {
             }
         }
     }
+}
+
+// MARK: - Rich Chat Media Thumbnail (Raster + SVG) & Full-Screen Lightbox Viewer
+
+private struct ChatMediaThumbnailView: View {
+    let url: URL
+    let maxDim: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if url.pathExtension.lowercased() == "svg" {
+                SVGPreviewWebView(url: url, interactive: false)
+                    .frame(width: maxDim, height: maxDim * 0.78)
+                    .background(Color(hex: 0x13131A))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            } else {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: maxDim, maxHeight: maxDim)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    case .failure:
+                        VStack(spacing: 6) {
+                            Image(systemName: "photo")
+                                .font(.title3)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                            Text("Tap to open")
+                                .font(.caption2)
+                                .foregroundStyle(SubcoreTheme.faint)
+                        }
+                        .frame(width: 180, height: 130)
+                        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    default:
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(SubcoreTheme.card)
+                            .frame(width: 180, height: 140)
+                            .overlay(ProgressView().tint(SubcoreTheme.secondary))
+                    }
+                }
+            }
+
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(6)
+                .background(Color.black.opacity(0.55), in: Circle())
+                .padding(8)
+        }
+    }
+}
+
+private struct SVGPreviewWebView: UIViewRepresentable {
+    let url: URL
+    let interactive: Bool
+
+    func makeUIView(context: Context) -> WKWebView {
+        let webView = WKWebView()
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = interactive
+        webView.isUserInteractionEnabled = interactive
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if webView.url != url {
+            webView.load(URLRequest(url: url))
+        }
+    }
+}
+
+private struct MediaLightboxView: View {
+    let media: MediaTarget
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var loadedImage: UIImage?
+    @State private var rawData: Data?
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    @State private var saveToast: String?
+    @State private var showShareSheet = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            Group {
+                if media.isSVG {
+                    SVGPreviewWebView(url: media.url, interactive: true)
+                        .ignoresSafeArea(edges: .bottom)
+                        .padding(.top, 56)
+                } else if let uiImg = loadedImage {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { val in
+                                    scale = max(1.0, min(4.0, lastScale * val))
+                                }
+                                .onEnded { _ in
+                                    lastScale = scale
+                                    if scale <= 1.02 {
+                                        withAnimation(.spring(response: 0.25)) {
+                                            scale = 1.0
+                                            lastScale = 1.0
+                                            offset = .zero
+                                            lastOffset = .zero
+                                        }
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { val in
+                                    if scale > 1.05 {
+                                        offset = CGSize(
+                                            width: lastOffset.width + val.translation.width,
+                                            height: lastOffset.height + val.translation.height
+                                        )
+                                    } else if val.translation.height > 110 {
+                                        dismiss()
+                                    }
+                                }
+                                .onEnded { _ in
+                                    lastOffset = offset
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                if scale > 1.1 {
+                                    scale = 1.0
+                                    lastScale = 1.0
+                                    offset = .zero
+                                    lastOffset = .zero
+                                } else {
+                                    scale = 2.2
+                                    lastScale = 2.2
+                                }
+                            }
+                        }
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                }
+            }
+
+            // Floating Top Controls Bar
+            VStack {
+                HStack(spacing: 12) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+
+                    Spacer()
+
+                    if !media.isSVG, loadedImage != nil {
+                        Button {
+                            saveToPhotos()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.down")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("Save")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                        }
+                    }
+
+                    if loadedImage != nil || rawData != nil {
+                        Button {
+                            showShareSheet = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                if let toast = saveToast {
+                    Text(toast)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color(hex: 0x10B981).opacity(0.92), in: Capsule())
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                Spacer()
+            }
+        }
+        .task {
+            if let (data, _) = try? await URLSession.shared.data(from: media.url) {
+                rawData = data
+                if !media.isSVG, let img = UIImage(data: data) {
+                    loadedImage = img
+                }
+            }
+        }
+        .sheet(isPresented: $showShareSheet) {
+            if let img = loadedImage {
+                ActivityShareSheet(items: [img])
+            } else if let rawData {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(media.filename)
+                let _ = try? rawData.write(to: tmp)
+                ActivityShareSheet(items: [tmp])
+            }
+        }
+    }
+
+    private func saveToPhotos() {
+        guard let img = loadedImage else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            if status == .authorized || status == .limited {
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAsset(from: img)
+                }) { ok, err in
+                    Task { @MainActor in
+                        withAnimation {
+                            saveToast = ok ? "Saved to Photos" : (err?.localizedDescription ?? "Save failed")
+                        }
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        withAnimation { saveToast = nil }
+                    }
+                }
+            } else {
+                Task { @MainActor in
+                    withAnimation {
+                        saveToast = "Enable Photos access in iOS Settings"
+                    }
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    withAnimation { saveToast = nil }
+                }
+            }
+        }
+    }
+}
+
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

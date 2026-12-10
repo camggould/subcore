@@ -1541,7 +1541,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         )
         .route("/api/actuators/totem/rename", post(api_actuator_totem_rename))
         .route("/api/chat/messages", get(api_chat_messages_page))
-        .route("/api/chat/image", post(api_chat_image))
+        .route(
+            "/api/chat/image",
+            post(api_chat_image).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
         .route("/api/monologue/page", get(api_monologue_page))
         .route("/api/actions/page", get(api_actions_page))
         .route("/api/experiences/page", get(api_experiences_page))

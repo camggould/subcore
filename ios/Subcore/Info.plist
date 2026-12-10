@@ -33,6 +33,8 @@
 	<string>Subcore reads what you are currently listening to on Apple Music and lets your companion queue or swap songs when Aux Access is enabled.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Subcore uses your microphone in Voice Mode to hold real-time local voice conversations and recognize familiar speakers.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Subcore saves shared images and artwork from your companion directly to your Photos library when you tap Save.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Subcore transcribes your speech on-device during Voice Mode.</string>
 	<key>NSLocalNetworkUsageDescription</key>

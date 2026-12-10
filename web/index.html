@@ -1315,6 +1315,27 @@
       </div>
     </aside>
 
+    <!-- Full-Screen Media Lightbox Viewer (Zoom + Download) -->
+    <div id="mediaLightboxModal" class="hidden fixed inset-0 z-[60] bg-black/90 backdrop-blur-md flex flex-col">
+      <div class="px-5 py-3.5 flex items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0a0a0e]/85 shrink-0">
+        <div class="min-w-0">
+          <div id="mediaLightboxTitle" class="text-[13.5px] font-semibold text-[#f4f4f8] truncate">Image</div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnMediaZoom" type="button" class="ui-btn">Zoom</button>
+          <button id="btnMediaDownload" type="button" class="ui-btn ui-btn-accent">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download</span>
+          </button>
+          <a id="btnMediaOpenExternal" href="#" target="_blank" rel="noopener noreferrer" class="ui-btn no-underline">Open ↗</a>
+          <button id="btnMediaClose" type="button" class="ui-btn px-2.5" aria-label="Close image viewer">✕</button>
+        </div>
+      </div>
+      <div id="mediaLightboxBackdrop" class="flex-1 overflow-auto flex items-center justify-center p-6 cursor-zoom-out">
+        <img id="mediaLightboxImg" src="" alt="Full screen preview" class="max-w-[92vw] max-h-[82vh] rounded-xl shadow-2xl border border-white/[0.12] object-contain transition-transform duration-200 cursor-zoom-in select-none" />
+      </div>
+    </div>
+
     <!-- Centered Spacious Reader / Sandbox Modal (never crushes workspace) -->
     <div id="fileDrawer" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6">
       <div id="readerModalShell" class="w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden">
@@ -2411,6 +2432,121 @@
       }
     }
 
+    let lightboxCurrentUrl = "";
+    let lightboxCurrentFilename = "image.png";
+    let lightboxZoomed = false;
+
+    function openMediaLightbox(rawPath, label = "Image") {
+      const modal = document.getElementById("mediaLightboxModal");
+      const img = document.getElementById("mediaLightboxImg");
+      const title = document.getElementById("mediaLightboxTitle");
+      const extLink = document.getElementById("btnMediaOpenExternal");
+      const zoomBtn = document.getElementById("btnMediaZoom");
+      if (!modal || !img) return;
+      const fullUrl = resolveHubAssetUrl(rawPath);
+      lightboxCurrentUrl = fullUrl;
+      lightboxCurrentFilename = (rawPath || "image.png").split("/").pop() || "image.png";
+      lightboxZoomed = false;
+      img.src = fullUrl;
+      img.style.transform = "scale(1)";
+      img.style.cursor = "zoom-in";
+      if (zoomBtn) zoomBtn.textContent = "Zoom";
+      if (title) title.textContent = label || lightboxCurrentFilename;
+      if (extLink) extLink.href = fullUrl;
+      modal.classList.remove("hidden");
+    }
+
+    function closeMediaLightbox() {
+      document.getElementById("mediaLightboxModal")?.classList.add("hidden");
+    }
+
+    async function downloadMediaUrl(url, filename) {
+      if (!url) return;
+      try {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename || "subcore-image";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      } catch (_) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+
+    function toggleMediaLightboxZoom() {
+      const img = document.getElementById("mediaLightboxImg");
+      const zoomBtn = document.getElementById("btnMediaZoom");
+      if (!img) return;
+      lightboxZoomed = !lightboxZoomed;
+      img.style.transform = lightboxZoomed ? "scale(1.85)" : "scale(1)";
+      img.style.cursor = lightboxZoomed ? "zoom-out" : "zoom-in";
+      if (zoomBtn) zoomBtn.textContent = lightboxZoomed ? "Reset" : "Zoom";
+    }
+
+    document.getElementById("btnMediaClose")?.addEventListener("click", closeMediaLightbox);
+    document.getElementById("btnMediaZoom")?.addEventListener("click", toggleMediaLightboxZoom);
+    document.getElementById("btnMediaDownload")?.addEventListener("click", () => {
+      downloadMediaUrl(lightboxCurrentUrl, lightboxCurrentFilename);
+    });
+    document.getElementById("mediaLightboxImg")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleMediaLightboxZoom();
+    });
+    document.getElementById("mediaLightboxBackdrop")?.addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) closeMediaLightbox();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeMediaLightbox();
+    });
+
+    function createChatMediaThumb(imgPath, label = "Shared image") {
+      const fullUrl = resolveHubAssetUrl(imgPath);
+      const fname = (imgPath || "image").split("/").pop() || "image";
+      const wrap = document.createElement("div");
+      wrap.className = "group/media relative inline-block rounded-2xl overflow-hidden border border-white/[0.12] bg-[#14141c] shadow-md cursor-zoom-in";
+
+      const img = document.createElement("img");
+      img.src = fullUrl;
+      img.alt = label;
+      img.loading = "lazy";
+      img.className = "block max-w-[260px] max-h-[260px] object-cover transition-transform duration-200 group-hover/media:scale-[1.02]";
+      wrap.appendChild(img);
+
+      const bar = document.createElement("div");
+      bar.className = "absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/media:opacity-100 transition-opacity";
+
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.title = "Download image";
+      dlBtn.className = "w-7 h-7 rounded-lg bg-black/70 hover:bg-black/90 border border-white/15 text-white flex items-center justify-center cursor-pointer";
+      dlBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+      dlBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        downloadMediaUrl(fullUrl, fname);
+      });
+
+      const expBtn = document.createElement("button");
+      expBtn.type = "button";
+      expBtn.title = "View full screen";
+      expBtn.className = "w-7 h-7 rounded-lg bg-black/70 hover:bg-black/90 border border-white/15 text-white flex items-center justify-center cursor-pointer";
+      expBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+      expBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openMediaLightbox(imgPath, fname);
+      });
+
+      bar.appendChild(dlBtn);
+      bar.appendChild(expBtn);
+      wrap.appendChild(bar);
+      wrap.addEventListener("click", () => openMediaLightbox(imgPath, fname));
+      return wrap;
+    }
+
     function extractChatImages(rawText) {
       const images = [];
       const cleaned = (rawText || "").replace(/\[\[image:(\/gallery\/[A-Za-z0-9._\-]+)\]\]/g, (_, path) => {
@@ -2490,16 +2626,7 @@
         const col = document.createElement("div");
         col.className = "flex flex-col items-end gap-1.5 max-w-[82%]";
         for (const imgPath of userImages) {
-          const a = document.createElement("a");
-          a.href = resolveHubAssetUrl(imgPath);
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          const img = document.createElement("img");
-          img.src = resolveHubAssetUrl(imgPath);
-          img.alt = "Shared photo";
-          img.className = "max-w-[240px] max-h-[240px] rounded-2xl object-cover border border-white/[0.12] shadow-md";
-          a.appendChild(img);
-          col.appendChild(a);
+          col.appendChild(createChatMediaThumb(imgPath, "Shared photo"));
         }
         if (userText) {
           const bubble = document.createElement("div");
@@ -2530,16 +2657,7 @@
         const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(withoutImgs);
         const { cleaned: proseText, actions: actionCards } = extractActionCards(withoutBsky);
         for (const imgPath of agentImages) {
-          const a = document.createElement("a");
-          a.href = resolveHubAssetUrl(imgPath);
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          const img = document.createElement("img");
-          img.src = resolveHubAssetUrl(imgPath);
-          img.alt = "Shared image";
-          img.className = "max-w-[260px] max-h-[260px] rounded-2xl object-cover border border-white/[0.1]";
-          a.appendChild(img);
-          col.appendChild(a);
+          col.appendChild(createChatMediaThumb(imgPath, "Shared image"));
         }
         if (proseText) {
           const bubble = document.createElement("div");
