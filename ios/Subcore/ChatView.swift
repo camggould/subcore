@@ -664,6 +664,7 @@ struct ChatView: View {
         case "music_queue": return ("music.note", Color(hex: 0xFB7185))
         case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
         case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
+        case "camera_glance": return ("camera.fill", Color(hex: 0x22D3EE))
         case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
         case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
         case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))

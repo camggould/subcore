@@ -142,6 +142,37 @@ fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
     }
 }
 
+pub fn vision_latest_frame_path(settings: &Settings) -> std::path::PathBuf {
+    settings
+        .db_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("./data"))
+        .join("latest_glance.jpg")
+}
+
+fn mentions_camera_look(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    [
+        "camera",
+        "webcam",
+        "look at me",
+        "can you see",
+        "what do you see",
+        "do you see",
+        "take a look",
+        "how do i look",
+        "holding up",
+        "what am i holding",
+        "in front of the camera",
+        "my room look",
+        "see my room",
+        "see me",
+        "ambient vision",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
 fn format_action_card(
     kind: &str,
     title: &str,
@@ -2469,24 +2500,28 @@ impl AppState {
                 let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
             }
 
-            // Opt-in 100% local ambient webcam eyes (in-memory only, 0 disk writes, 0 tokens)
+            // Opt-in 100% local ambient webcam eyes (warmed-up capture, honors user cadence / on-demand mode)
             let room_luma = {
+                let frame_path = vision_latest_frame_path(&self.settings);
                 let mut vis = self.vision.lock().await;
+                let prev_luma = vis.state.last_luma.unwrap_or(0.5);
                 let due = vis.state.enabled
+                    && vis.state.interval_sec > 0
                     && vis
                         .state
                         .last_glance_at
-                        .map(|t| (now_utc - t).num_seconds() >= 180)
+                        .map(|t| (now_utc - t).num_seconds() >= vis.state.interval_sec as i64)
                         .unwrap_or(true);
                 if due {
-                    if let Ok(g) = vis.glance_once(&self.db).await {
-                        if g.motion_delta >= 0.16 {
+                    if let Ok(g) = vis.glance_once(&self.db, Some(&frame_path)).await {
+                        let luma_shift = (g.mean_luma - prev_luma).abs();
+                        if g.motion_delta >= 0.14 || luma_shift >= 0.15 {
                             let cue = g.scene_cue.clone();
-                            let motion = g.motion_delta;
+                            let intensity = g.motion_delta.max(luma_shift).clamp(0.35, 0.95);
                             drop(vis);
                             self.emit_activation(
                                 "vision",
-                                motion.clamp(0.35, 0.95),
+                                intensity,
                                 0.20,
                                 "Ambient room glance",
                                 cue,
@@ -5880,13 +5915,52 @@ impl AppState {
         } else {
             None
         };
-        let allow_tools = if voice_mode {
-            user_text.contains("[[image:/gallery/")
+        // On-demand live camera glance when Ambient Vision + visual frames are enabled and user asks Mote to look!
+        let mut live_camera_glance_card: Option<String> = None;
+        let mut fresh_camera_frame_path: Option<std::path::PathBuf> = None;
+        if !self.settings.mock_hardware && mentions_camera_look(user_text) {
+            let frame_path = vision_latest_frame_path(&self.settings);
+            let mut vis = self.vision.lock().await;
+            if vis.state.enabled && vis.state.allow_llm_glances {
+                if let Ok(g) = vis.glance_once(&self.db, Some(&frame_path)).await {
+                    if frame_path.is_file() {
+                        fresh_camera_frame_path = Some(frame_path.clone());
+                        live_camera_glance_card = Some(format_action_card(
+                            "camera_glance",
+                            "Looked through Mac camera",
+                            Some(&g.scene_cue),
+                            None,
+                        ));
+                    }
+                    let cue = g.scene_cue.clone();
+                    drop(vis);
+                    self.emit_activation(
+                        "vision",
+                        0.82,
+                        0.25,
+                        "Live camera glance",
+                        cue,
+                    )
+                    .await;
+                }
+            }
+        }
+
+        let allow_tools = if fresh_camera_frame_path.is_some() || user_text.contains("[[image:/gallery/") {
+            true
+        } else if voice_mode {
+            false
         } else {
             matches!(routed_tier, ComputeTier::Tier3FullCortex)
-                || user_text.contains("[[image:/gallery/")
         };
         let mut prompt = prompt;
+        if let Some(ref cam_path) = fresh_camera_frame_path {
+            let abs_cam = std::fs::canonicalize(cam_path).unwrap_or_else(|_| cam_path.clone());
+            prompt.push_str(&format!(
+                "\n\n[LIVE CAMERA GLANCE CAPTURED JUST NOW]\nA fresh warmed-up frame from the Mac camera was just captured locally at `{}`. Use `read_file` to look at it directly right now before answering so you react to what you actually see.",
+                abs_cam.display()
+            ));
+        }
         if let Some(start) = user_text.find("[[image:/gallery/") {
             let rest = &user_text[start + "[[image:/gallery/".len()..];
             if let Some(end) = rest.find("]]") {
@@ -6049,7 +6123,13 @@ impl AppState {
             )
             .await;
         }
-        let reply_text = broca_res.text;
+        let mut reply_text = broca_res.text;
+        if let Some(cam_card) = live_camera_glance_card {
+            if !reply_text.is_empty() {
+                reply_text.push_str("\n\n");
+            }
+            reply_text.push_str(&cam_card);
+        }
 
         // Forward any mid-flight steering notes to the running side-channel Studio Worker
         if !parsed_studio.steer_notes.is_empty() {

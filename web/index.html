@@ -1124,6 +1124,57 @@
               <div id="hubTotemDevices" class="grid grid-cols-2 gap-2.5 text-[12px]"></div>
             </div>
 
+            <!-- Ambient Vision (Opt-In Mac Camera Eyes & Privacy Controls) -->
+            <div id="ambientVisionCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span id="visionIconBadge" class="w-8 h-8 rounded-xl bg-cyan-500/14 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  </span>
+                  <div class="min-w-0 leading-tight">
+                    <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Ambient Vision</h2>
+                    <div id="visionStatusText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Checking camera…</div>
+                  </div>
+                </div>
+                <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input id="toggleAmbientVision" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+                  <span id="visionToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
+                </label>
+              </div>
+
+              <div id="visionSceneReadout" class="text-[12.5px] text-[#c4c8d6] leading-snug pt-2.5 border-t border-white/[0.06]">
+                Camera disabled — LED stays off.
+              </div>
+
+              <div id="visionControlsBody" class="hidden space-y-3 pt-2 border-t border-white/[0.06]">
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="space-y-1">
+                    <label for="visionCameraSelect" class="text-[11px] text-[#8a8e9c] block">Camera</label>
+                    <select id="visionCameraSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
+                      <option value="0">Camera 0</option>
+                    </select>
+                  </div>
+                  <div class="space-y-1">
+                    <label for="visionIntervalSelect" class="text-[11px] text-[#8a8e9c] block">Glance cadence</label>
+                    <select id="visionIntervalSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
+                      <option value="0">On-demand only</option>
+                      <option value="300">Every 5 min</option>
+                      <option value="900">Every 15 min</option>
+                      <option value="1800">Every 30 min</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 pt-1">
+                  <label class="inline-flex items-center gap-2 text-[12px] text-[#c8ccd8] cursor-pointer">
+                    <input id="toggleVisionLlmFrames" type="checkbox" class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
+                    <span>Let Mote visually see frames</span>
+                  </label>
+                  <button id="btnVisionGlanceNow" type="button" class="ui-btn ui-btn-accent shrink-0">Glance now</button>
+                </div>
+              </div>
+            </div>
+
             <div id="eventsList" class="hidden"></div>
           </div>
         </section>
@@ -2329,6 +2380,13 @@
             accent: "#fbbf24",
             bg: "linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(245, 158, 11, 0.08))",
             border: "rgba(251, 191, 36, 0.38)",
+          };
+        case "camera_glance":
+          return {
+            svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
+            accent: "#22d3ee",
+            bg: "linear-gradient(135deg, rgba(34, 211, 238, 0.16), rgba(56, 189, 248, 0.08))",
+            border: "rgba(34, 211, 238, 0.36)",
           };
         case "schedule":
           return {
@@ -5368,16 +5426,139 @@
       renderBlueskyFeedList();
     });
 
+    let visionCamerasLoaded = false;
+    let cachedVisionState = null;
+
+    function renderVisionCard(v) {
+      if (!v) return;
+      cachedVisionState = v;
+      const toggle = document.getElementById("toggleAmbientVision");
+      const label = document.getElementById("visionToggleLabel");
+      const status = document.getElementById("visionStatusText");
+      const readout = document.getElementById("visionSceneReadout");
+      const body = document.getElementById("visionControlsBody");
+      const camSel = document.getElementById("visionCameraSelect");
+      const ivSel = document.getElementById("visionIntervalSelect");
+      const llmToggle = document.getElementById("toggleVisionLlmFrames");
+      const badge = document.getElementById("visionIconBadge");
+
+      if (toggle) toggle.checked = !!v.enabled;
+      if (label) label.textContent = v.enabled ? "On" : "Off";
+      if (body) body.classList.toggle("hidden", !v.enabled);
+      if (badge) {
+        badge.className = v.enabled
+          ? "w-8 h-8 rounded-xl bg-cyan-500/18 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0"
+          : "w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[#7a7e8c] flex items-center justify-center shrink-0";
+      }
+      if (llmToggle) llmToggle.checked = v.allow_llm_glances !== false;
+      if (ivSel && v.interval_sec != null) {
+        const ivStr = String(v.interval_sec);
+        if ([...ivSel.options].some((o) => o.value === ivStr)) ivSel.value = ivStr;
+      }
+      if (camSel && v.device_index != null) {
+        const idxStr = String(v.device_index);
+        if ([...camSel.options].some((o) => o.value === idxStr)) camSel.value = idxStr;
+      }
+      if (status) {
+        if (!v.enabled) {
+          status.textContent = "Off — camera LED stays off";
+        } else {
+          const iv = Number(v.interval_sec ?? 300);
+          const cadence = iv === 0 ? "On-demand only" : `Every ${Math.max(1, Math.round(iv / 60))} min`;
+          const ago = v.last_glance_at ? formatRelativeTime(v.last_glance_at) : "";
+          status.textContent = ago ? `${cadence} — last glance ${ago}` : cadence;
+        }
+      }
+      if (readout) {
+        if (!v.enabled) {
+          readout.textContent = "Camera disabled. Enable to give Mote room lighting awareness or on-demand visual glances.";
+        } else if (v.last_error) {
+          readout.innerHTML = `<span class="text-amber-300">${escapeHtml(v.last_error)}</span>`;
+        } else if (v.last_scene_cue) {
+          const br = v.last_luma != null ? ` (${Math.round(v.last_luma * 100)}% brightness)` : "";
+          readout.textContent = `${v.last_scene_cue.charAt(0).toUpperCase()}${v.last_scene_cue.slice(1)}${br}`;
+        } else {
+          readout.textContent = "Ready — click Glance now or ask Mote to take a look.";
+        }
+      }
+    }
+
+    async function ensureVisionCamerasLoaded() {
+      if (visionCamerasLoaded) return;
+      visionCamerasLoaded = true;
+      const camSel = document.getElementById("visionCameraSelect");
+      if (!camSel) return;
+      try {
+        const cams = await fetch(resolveHubAssetUrl("/api/vision/cameras")).then((r) => r.ok ? r.json() : []);
+        if (Array.isArray(cams) && cams.length) {
+          camSel.innerHTML = cams
+            .map((c) => `<option value="${escapeHtml(c.index)}">${escapeHtml(c.name)}</option>`)
+            .join("");
+          if (cachedVisionState?.device_index != null) {
+            camSel.value = String(cachedVisionState.device_index);
+          }
+        }
+      } catch (_) {}
+    }
+
+    async function saveVisionSettings(patch) {
+      const base = cachedVisionState || { enabled: false, device_index: "0", allow_llm_glances: true, interval_sec: 300 };
+      const body = {
+        enabled: patch.enabled !== undefined ? patch.enabled : !!base.enabled,
+        device_index: patch.device_index !== undefined ? patch.device_index : String(base.device_index ?? "0"),
+        allow_llm_glances: patch.allow_llm_glances !== undefined ? patch.allow_llm_glances : (base.allow_llm_glances !== false),
+        interval_sec: patch.interval_sec !== undefined ? Number(patch.interval_sec) : Number(base.interval_sec ?? 300),
+      };
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/vision/toggle"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (r.ok) renderVisionCard(await r.json());
+      } catch (_) {}
+    }
+
+    document.getElementById("toggleAmbientVision")?.addEventListener("change", (e) => {
+      saveVisionSettings({ enabled: !!e.target.checked });
+    });
+    document.getElementById("toggleVisionLlmFrames")?.addEventListener("change", (e) => {
+      saveVisionSettings({ allow_llm_glances: !!e.target.checked });
+    });
+    document.getElementById("visionCameraSelect")?.addEventListener("change", (e) => {
+      saveVisionSettings({ device_index: e.target.value });
+    });
+    document.getElementById("visionIntervalSelect")?.addEventListener("change", (e) => {
+      saveVisionSettings({ interval_sec: Number(e.target.value) });
+    });
+    document.getElementById("btnVisionGlanceNow")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Glancing…";
+      try {
+        await fetch(resolveHubAssetUrl("/api/vision/glance"), { method: "POST" });
+        const v = await fetch(resolveHubAssetUrl("/api/vision")).then((r) => r.ok ? r.json() : null);
+        if (v) renderVisionCard(v);
+      } catch (_) {}
+      btn.disabled = false;
+      btn.textContent = "Glance now";
+    });
+
     async function refreshWorldSenses(force = false) {
       const now = Date.now();
       if (!force && now - lastWorldFetchAt < 12000) return;
       lastWorldFetchAt = now;
       try {
-        const [bsky, auto, st] = await Promise.all([
+        const [bsky, auto, st, vis] = await Promise.all([
           fetch(resolveHubAssetUrl("/api/bluesky")).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/autonomic")).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/screen-time")).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(resolveHubAssetUrl("/api/vision")).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
+        if (vis) {
+          renderVisionCard(vis);
+          ensureVisionCamerasLoaded();
+        }
         if (bsky) {
           const link = document.getElementById("bskyHandleLink");
           const meta = document.getElementById("bskyMeta");

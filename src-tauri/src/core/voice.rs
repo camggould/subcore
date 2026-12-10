@@ -57,7 +57,17 @@ pub fn decode_pcm16_base64(encoded: &str) -> Result<Vec<i16>, String> {
 
 /// Strip markdown formatting and control tags so spoken audio sounds natural and conversational.
 pub fn clean_for_speech(text: &str) -> String {
-    let mut s = text
+    let mut stripped = text.to_string();
+    for prefix in ["[[action_card:", "[[bsky_post:", "[[image:"] {
+        while let Some(start) = stripped.find(prefix) {
+            if let Some(rel_end) = stripped[start..].find("]]") {
+                stripped.replace_range(start..start + rel_end + 2, " ");
+            } else {
+                break;
+            }
+        }
+    }
+    let mut s = stripped
         .replace("```", " ")
         .replace("**", "")
         .replace("__", "")

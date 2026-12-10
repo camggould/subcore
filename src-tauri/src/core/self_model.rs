@@ -64,6 +64,21 @@ pub struct SelfModelSmartHomeStatus {
     pub wiz_configured: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SelfModelVisionStatus {
+    pub enabled: bool,
+    pub allow_llm_glances: bool,
+    pub interval_sec: u64,
+    pub device_index: String,
+    pub last_scene_cue: Option<String>,
+    pub last_luma: Option<f64>,
+    pub last_warmth: Option<f64>,
+    pub last_motion: Option<f64>,
+    pub last_glance_age_min: Option<i64>,
+    pub latest_frame_path: Option<String>,
+    pub last_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SelfModelCuriosityStatus {
     pub notebook_entries: usize,
@@ -104,6 +119,8 @@ pub struct HarnessSelfModel {
     pub music: SelfModelMusicStatus,
     pub sandbox: SelfModelSandboxStatus,
     pub smart_home: SelfModelSmartHomeStatus,
+    #[serde(default)]
+    pub vision: SelfModelVisionStatus,
     pub curiosity: SelfModelCuriosityStatus,
     #[serde(default)]
     pub bluesky_block: String,
@@ -179,6 +196,32 @@ impl HarnessSelfModel {
             wiz_configured: !settings.wiz_bulb_ips.is_empty(),
         };
 
+        let vis_state = crate::sensors::vision::AmbientVision::new(db).state;
+        let vis_age_min = vis_state
+            .last_glance_at
+            .map(|t| (Utc::now() - t).num_minutes().max(0));
+        let vis_frame_path = if vis_state.enabled && vis_state.allow_llm_glances {
+            vis_state
+                .last_frame_path
+                .clone()
+                .filter(|p| std::path::Path::new(p).is_file())
+        } else {
+            None
+        };
+        let vision = SelfModelVisionStatus {
+            enabled: vis_state.enabled,
+            allow_llm_glances: vis_state.allow_llm_glances,
+            interval_sec: vis_state.interval_sec,
+            device_index: vis_state.device_index,
+            last_scene_cue: vis_state.last_scene_cue,
+            last_luma: vis_state.last_luma,
+            last_warmth: vis_state.last_warmth,
+            last_motion: vis_state.last_motion,
+            last_glance_age_min: vis_age_min,
+            latest_frame_path: vis_frame_path,
+            last_error: vis_state.last_error,
+        };
+
         let curiosity = SelfModelCuriosityStatus {
             notebook_entries: CuriosityEngine::count_notebook_entries(&settings.inner_notebook_path),
             unshared_finds: db.count_unshared_experiences(),
@@ -220,6 +263,7 @@ impl HarnessSelfModel {
             music,
             sandbox,
             smart_home,
+            vision,
             curiosity,
             bluesky_block: crate::actuators::bluesky::BlueskyClient::format_prompt_block(settings, db),
             prompt_block: String::new(),
@@ -257,6 +301,9 @@ impl HarnessSelfModel {
         }
         if self.smart_home.totem_running {
             caps.push("totem_smart_home".to_string());
+        }
+        if self.vision.enabled {
+            caps.push("ambient_vision".to_string());
         }
         caps
     }
@@ -347,6 +394,46 @@ impl HarnessSelfModel {
             )
         };
 
+        let vision_line = if !self.vision.enabled {
+            "OFF (disabled by user privacy toggle — do not claim to see through the camera)."
+                .to_string()
+        } else {
+            let cadence = if self.vision.interval_sec == 0 {
+                "on-demand only".to_string()
+            } else {
+                format!("every {}m", (self.vision.interval_sec / 60).max(1))
+            };
+            let cue = self
+                .vision
+                .last_scene_cue
+                .as_deref()
+                .unwrap_or("awaiting first glance");
+            let luma_str = self
+                .vision
+                .last_luma
+                .map(|l| format!("brightness {:.0}%", l * 100.0))
+                .unwrap_or_else(|| "brightness --".to_string());
+            let age_str = self
+                .vision
+                .last_glance_age_min
+                .map(|m| if m == 0 { "just now".to_string() } else { format!("{m}m ago") })
+                .unwrap_or_else(|| "never".to_string());
+            let frame_note = if self.vision.allow_llm_glances {
+                match self.vision.latest_frame_path.as_deref() {
+                    Some(p) => format!(
+                        " | latest warmed-up camera frame saved ephemerally at `{p}` (you can visually inspect it with `read_file` whenever relevant!)"
+                    ),
+                    None => " | live visual glances enabled (frame captured on-demand when asked to look)".to_string(),
+                }
+            } else {
+                " | ambient lighting/motion cues only (raw camera frames not shared)".to_string()
+            };
+            format!(
+                "ONLINE ({cadence}, camera #{}) — {cue} ({luma_str}, {age_str}){frame_note}",
+                self.vision.device_index
+            )
+        };
+
         format!(
             "=== HARNESS SELF-MODEL (LIVE PROPRIOCEPTION — WHO YOU ARE & WHAT YOU ACTUALLY HAVE) ===\n\
              IDENTITY: {ident_line}\n\
@@ -366,6 +453,7 @@ impl HarnessSelfModel {
              - Persistent Playground: `{ctr}` Linux microVM at `{mnt}` (Python 3.12, Node 22, git, sqlite3, persistent packages/state; static web at `/sandbox/<path>`, backend ports `{ports}`). {repo_line}\n\
              - Side-Channel Studio: {studio_line}\n\
              - Smart Home & Environment: {smart_home_line}\n\
+             - Ambient Vision (Mac Camera): {vision_line}\n\
              - Autonomous Curiosity: Open-ended multi-hop art & music rabbit holes (Art Institute IIIF real pixel vision, iTunes music graph, Bandcamp Daily, Aquarium Drunkard, Public Domain Review, Hyperallergic, HN, Wikipedia) — no artificial 2-hop/2-per-day walls.\n\n\
              EXACT WIRED CONTROL TAGS (the harness parses and executes these live—stripped cleanly from chat bubbles):\n\
              - Voice & Timing:\n\

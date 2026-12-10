@@ -953,7 +953,10 @@ struct AutonomicSnapshot: Codable {
 
 struct VisionStateSnapshot: Codable {
     let enabled: Bool
+    let allowLlmGlances: Bool?
+    let intervalSec: Int?
     let deviceIndex: String
+    let lastGlanceAt: String?
     let lastLuma: Double?
     let lastWarmth: Double?
     let lastMotion: Double?
@@ -962,7 +965,10 @@ struct VisionStateSnapshot: Codable {
 
     enum CodingKeys: String, CodingKey {
         case enabled
+        case allowLlmGlances = "allow_llm_glances"
+        case intervalSec = "interval_sec"
         case deviceIndex = "device_index"
+        case lastGlanceAt = "last_glance_at"
         case lastLuma = "last_luma"
         case lastWarmth = "last_warmth"
         case lastMotion = "last_motion"

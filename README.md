@@ -170,6 +170,7 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /api/reframe/last` | Inspect the most recent Perceptual Worldview Reframing appraisal |
 | `GET /api/self-model` | Inspect the agent's live proprioceptive `HarnessSelfModel` |
 | `GET /api/substrate` | Inspect the unified 3-substrate mathematical core (`dynamics`, `policy`, `manifold`) |
+| `GET /api/vision` / `POST /api/vision/toggle` / `POST /api/vision/glance` / `GET /api/vision/cameras` | Opt-in local Ambient Vision (warmed-up AVFoundation capture, camera picker, on-demand or timed cadence, optional ephemeral visual frame for Mote) |
 | `GET /api/bluesky` / `POST /api/bluesky/pulse` / `POST /api/bluesky/post` | Dedicated Bluesky (ATProto) presence with 0-token Anti-Hijacking Firewall & public social feedback |
 | `GET /api/autonomic` / `POST /api/autonomic/toggle` | 0-token Unconscious Autonomic Motor Cortex for room lighting/ambient habits with override learning |
 | `GET /api/vision` / `POST /api/vision/toggle` / `POST /api/vision/glance` | Opt-in 100% local in-memory ambient webcam perception (luma, warmth, motion; zero disk/cloud pixels) |

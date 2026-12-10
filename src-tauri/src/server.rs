@@ -530,6 +530,10 @@ async fn api_playlist_mark_synced(
 struct TogglePayload {
     enabled: bool,
     device_index: Option<String>,
+    #[serde(default)]
+    allow_llm_glances: Option<bool>,
+    #[serde(default)]
+    interval_sec: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -644,19 +648,32 @@ async fn api_vision_toggle(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<TogglePayload>,
 ) -> Json<crate::sensors::vision::VisionState> {
+    let frame_path = crate::vision_latest_frame_path(&state.settings);
     let mut vis = state.vision.lock().await;
-    vis.set_enabled(payload.enabled, payload.device_index, &state.db);
+    vis.set_config(
+        payload.enabled,
+        payload.device_index,
+        payload.allow_llm_glances,
+        payload.interval_sec,
+        Some(&frame_path),
+        &state.db,
+    );
     Json(vis.state.clone())
 }
 
 async fn api_vision_glance(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<crate::sensors::vision::VisionGlance>, (StatusCode, String)> {
+    let frame_path = crate::vision_latest_frame_path(&state.settings);
     let mut vis = state.vision.lock().await;
-    vis.glance_once(&state.db)
+    vis.glance_once(&state.db, Some(&frame_path))
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn api_vision_cameras() -> Json<Vec<crate::sensors::vision::CameraDeviceInfo>> {
+    Json(crate::sensors::vision::AmbientVision::list_available_cameras().await)
 }
 
 async fn api_screen_time(
@@ -1499,6 +1516,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/vision", get(api_vision_status))
         .route("/api/vision/toggle", post(api_vision_toggle))
         .route("/api/vision/glance", post(api_vision_glance))
+        .route("/api/vision/cameras", get(api_vision_cameras))
         .route("/api/insula", get(api_insula))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))

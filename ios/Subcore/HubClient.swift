@@ -792,12 +792,21 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func toggleVision(_ enabled: Bool) async {
+    func toggleVision(
+        _ enabled: Bool,
+        allowLlmGlances: Bool? = nil,
+        intervalSec: Int? = nil,
+        deviceIndex: String? = nil
+    ) async {
         guard let url = try? endpoint("/api/vision/toggle") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        var body: [String: Any] = ["enabled": enabled]
+        if let allowLlmGlances { body["allow_llm_glances"] = allowLlmGlances }
+        if let intervalSec { body["interval_sec"] = intervalSec }
+        if let deviceIndex { body["device_index"] = deviceIndex }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         if let (data, resp) = try? await session.data(for: req),
            let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
            let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {

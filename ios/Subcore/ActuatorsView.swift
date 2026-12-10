@@ -615,6 +615,7 @@ struct HomeAndVibeDetailView: View {
                 vibeMixCard
                 biometricsCard
                 totemLightsCard
+                ambientVisionCard
                 thalamusCard
             }
             .padding(16)
@@ -736,6 +737,120 @@ struct HomeAndVibeDetailView: View {
                 Text(hub.totem?.detail ?? "Connecting to local Totem hub…")
                     .font(.footnote)
                     .foregroundStyle(SubcoreTheme.secondary)
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var ambientVisionCard: some View {
+        let vis = hub.vision
+        let isEnabled = vis?.enabled ?? false
+        let allowFrames = vis?.allowLlmGlances ?? true
+        let intervalSec = vis?.intervalSec ?? 300
+        let cadenceLabel: String = {
+            if intervalSec == 0 { return "On-demand only" }
+            return "Every \(max(1, intervalSec / 60)) min"
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: isEnabled ? "camera.fill" : "camera")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isEnabled ? Color(hex: 0x22D3EE) : SubcoreTheme.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        (isEnabled ? Color(hex: 0x22D3EE) : Color.white).opacity(isEnabled ? 0.16 : 0.06),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Ambient vision")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text(isEnabled ? cadenceLabel : "Off — camera LED stays off")
+                        .font(.caption2)
+                        .foregroundStyle(isEnabled ? Color(hex: 0x67E8F9) : SubcoreTheme.faint)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { isEnabled },
+                    set: { next in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.toggleVision(next) }
+                    }
+                ))
+                .labelsHidden()
+                .tint(Color(hex: 0x22D3EE))
+            }
+
+            if isEnabled {
+                if let err = vis?.lastError, !err.isEmpty {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else if let cue = vis?.lastSceneCue, !cue.isEmpty {
+                    let br = vis?.lastLuma.map { " (\(Int(($0 * 100).rounded()))% brightness)" } ?? ""
+                    Text("\(cue.prefix(1).uppercased())\(cue.dropFirst())\(br)")
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                }
+
+                Divider().overlay(SubcoreTheme.hairline)
+
+                HStack {
+                    Text("Cadence")
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    Spacer()
+                    Menu {
+                        ForEach([(0, "On-demand only"), (300, "Every 5 min"), (900, "Every 15 min"), (1800, "Every 30 min")], id: \.0) { sec, title in
+                            Button(title) {
+                                Task { await hub.toggleVision(true, intervalSec: sec) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(cadenceLabel)
+                                .font(.caption.weight(.medium))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9))
+                        }
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+
+                HStack {
+                    Text("Let Mote see frames")
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { allowFrames },
+                        set: { next in
+                            Task { await hub.toggleVision(true, allowLlmGlances: next) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(Color(hex: 0x22D3EE))
+                }
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerVisionGlance() }
+                } label: {
+                    Label("Glance now", systemImage: "eye")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color(hex: 0x0EA5E9).opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(hex: 0x38BDF8).opacity(0.38), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(16)
