@@ -1483,34 +1483,34 @@ impl PatternFabric {
                         _ => (0.0, 0.0, 0.26, 0.0, 0.42 * nocturnal_quiet), // rest_quiet
                     };
 
-                    // Exact same continuous inverse-reserve physical effort law as Insula!
+                    // Exact same continuous inverse-reserve physical effort law as Insula,
+                    // with strong consecutive-beat satiation drag so the simulated day flows
+                    // organically across complementary modes instead of repeating one beat flatly.
                     let effort = if cost > 0.0 {
-                        (cost / node.energy.max(0.035)) * (1.0 + 1.5 * local_sat) + local_sat * 0.48
+                        (cost / node.energy.max(0.035)) * (1.0 + 1.6 * local_sat) + local_sat * 0.85
                     } else {
-                        0.0
+                        local_sat * 0.55
                     };
-                    // Small immediate reward if energy is already healthy; strong delayed value from
-                    // building/exploring toward open Zeigarnik tension when energy is actually charged!
-                    let step_val = base_q * 0.55 + tension_relief * 1.15 + quiet_align - effort * 0.42;
+                    let step_val = base_q * 0.55 + tension_relief * 1.15 + quiet_align - effort * 0.48;
 
                     let mut next_node = node.clone();
                     next_node.energy = (node.energy + energy_delta).clamp(0.05, 1.0);
                     // Partial relief only: tension never collapses to 0 in a single beat
                     next_node.tension = (node.tension * (1.0 - tension_relief * 0.45)).clamp(0.0, 1.0);
                     next_node.sat_studio = if act == "build_studio" {
-                        (node.sat_studio + 0.55).min(1.0)
+                        (node.sat_studio + 0.72).min(1.0)
                     } else {
-                        (node.sat_studio * 0.55).max(0.0)
+                        (node.sat_studio * 0.45).max(0.0)
                     };
                     next_node.sat_explore = if act == "explore_novelty" {
-                        (node.sat_explore + 0.50).min(1.0)
+                        (node.sat_explore + 0.72).min(1.0)
                     } else {
-                        (node.sat_explore * 0.55).max(0.0)
+                        (node.sat_explore * 0.45).max(0.0)
                     };
                     next_node.sat_feed = if act == "browse_feed" {
-                        (node.sat_feed + 0.45).min(1.0)
+                        (node.sat_feed + 0.65).min(1.0)
                     } else {
-                        (node.sat_feed * 0.50).max(0.0)
+                        (node.sat_feed * 0.45).max(0.0)
                     };
                     next_node.total_val += discount * step_val;
                     next_node.seq.push((act.to_string(), next_node.energy as f32));
@@ -1566,8 +1566,7 @@ impl PatternFabric {
             .collect::<Vec<_>>()
             .join(" → ");
         let summary = if let Some(ref anc) = anchor {
-            let short: String = anc.label.chars().take(72).collect();
-            format!("Shape of today: {flow_line}, orbiting \"{short}\"")
+            format!("Orbiting \"{}\"", anc.label.trim())
         } else {
             format!("Shape of today: {flow_line}")
         };
