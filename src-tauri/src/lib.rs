@@ -8989,24 +8989,47 @@ impl AppState {
             )
         };
         let u_low = user_text.to_ascii_lowercase();
-        let needs_external_motor = creative_turn
-            || mentions_smart_home(user_text)
+        let has_custom_local_broca = self.settings.effective().small_llm_url.is_some();
+        // Coding/Studio, multimodal vision inspection, and live web URLs ALWAYS stay locked to Frontier.
+        let needs_frontier_motor = creative_turn
             || mentions_camera_look(user_text)
             || fresh_camera_frame_path.is_some()
             || user_text.contains("[[image:/gallery/")
             || need_archive_dig
-            || u_low.contains("bluesky")
-            || u_low.contains("bsky")
-            || u_low.contains("playlist")
-            || u_low.contains("queue ")
-            || u_low.contains("play ")
-            || u_low.contains("story")
             || u_low.contains("build ")
             || u_low.contains("code ")
             || u_low.contains("website")
             || u_low.contains("http://")
             || u_low.contains("https://")
             || u_low.contains("remind me");
+
+        // When a custom local Mote-LoRA server is active (`SMALL_LLM_URL`), migrate everyday
+        // non-coding actuators (lights, music, stories, Bluesky) locally too!
+        let mut local_motor_hints: Vec<&str> = Vec::new();
+        let wants_lights = mentions_smart_home(user_text);
+        let wants_music = u_low.contains("playlist") || u_low.contains("queue ") || u_low.contains("play ");
+        let wants_story = u_low.contains("story");
+        let wants_bsky = u_low.contains("bluesky") || u_low.contains("bsky");
+        if wants_lights {
+            local_motor_hints.push(r##"Lights: <totem target="all" power="on|off" brightness="0-100" color="#rrggbb" temp="2200-6500" />"##);
+        }
+        if wants_music {
+            local_motor_hints.push(r#"Music: <play_music query="song artist" /> or <queue_music query="song artist" />"#);
+        }
+        if wants_story {
+            local_motor_hints.push(r#"Story: <post_story kind="thought" title="Short title">caption</post_story>"#);
+        }
+        if wants_bsky {
+            local_motor_hints.push(r#"Bluesky: <bsky_post>post text</bsky_post>"#);
+        }
+        let has_everyday_motor = !local_motor_hints.is_empty();
+        let motor_tag_hint_str = if has_custom_local_broca && has_everyday_motor {
+            Some(local_motor_hints.join("\n"))
+        } else {
+            None
+        };
+
+        let needs_external_motor = needs_frontier_motor || (!has_custom_local_broca && has_everyday_motor);
 
         let use_broca_pipeline = !self.settings.mock_hardware
             && active_broca_mode != crate::core::broca::BrocaMode::Legacy
@@ -9017,7 +9040,7 @@ impl AppState {
             let local_user_name = self.settings.effective_user_name();
             let mut seen_assistant_prefixes: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
-            let recent_chat_lines: String = recent_messages
+            let recent_turn_pairs: Vec<(String, String)> = recent_messages
                 .iter()
                 .rev()
                 .take(6)
@@ -9038,12 +9061,21 @@ impl AppState {
                 .into_iter()
                 .rev()
                 .map(|m| {
-                    let who = if m.role == "user" {
+                    (
+                        m.role.clone(),
+                        m.content.chars().take(240).collect::<String>(),
+                    )
+                })
+                .collect();
+            let recent_chat_lines: String = recent_turn_pairs
+                .iter()
+                .map(|(role, content)| {
+                    let who = if role == "user" {
                         local_user_name.as_str()
                     } else {
                         agent_name_for_reframe.as_str()
                     };
-                    format!("{who}: {}", m.content.chars().take(160).collect::<String>())
+                    format!("{who}: {}", content.chars().take(160).collect::<String>())
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -9072,10 +9104,12 @@ impl AppState {
                 let user_c = local_user_name.clone();
                 let utext_c = user_text.to_string();
                 let recent_c = recent_chat_lines.clone();
+                let turns_c = recent_turn_pairs.clone();
                 let style_c = broca_style_snap.clone();
                 let anchors_c = broca_anchors.clone();
                 let tics_c = broca_tics.clone();
                 let pkt_c = pkt.clone();
+                let motor_hint_c = motor_tag_hint_str.clone();
                 async move {
                     if prefer_local {
                         if let Ok((txt, backend)) = Broca::articulate_local(
@@ -9084,11 +9118,13 @@ impl AppState {
                             &user_c,
                             &utext_c,
                             &recent_c,
+                            &turns_c,
                             &pkt_c,
                             &style_c,
                             &anchors_c,
                             &tics_c,
                             tether_fb.as_deref(),
+                            motor_hint_c.as_deref(),
                         )
                         .await
                         {
@@ -9096,7 +9132,7 @@ impl AppState {
                         }
                     }
                     // Frontier Broca (articulator-only, zero tools) — either selected directly
-                    // for the Broca Swap Test or as resilient fallback if local 3B errors out.
+                    // for the Broca Swap Test or as resilient fallback if local errors out.
                     let (b_prompt, _) = Broca::build_articulation_prompt(
                         &agent_c,
                         &user_c,
@@ -9107,6 +9143,7 @@ impl AppState {
                         &anchors_c,
                         &tics_c,
                         tether_fb.as_deref(),
+                        motor_hint_c.as_deref(),
                     );
                     generate_with_agy_custom(&b_prompt, &settings_c, false, Some("low"), Some(35))
                         .await

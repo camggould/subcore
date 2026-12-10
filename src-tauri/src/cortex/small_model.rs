@@ -57,8 +57,10 @@ impl SmallModel {
                     { "role": "system", "content": instructions },
                     { "role": "user", "content": prompt }
                 ],
-                "temperature": 0.55,
-                "max_tokens": 260,
+                "temperature": 0.72,
+                "top_p": 0.92,
+                "repetition_penalty": 1.12,
+                "max_tokens": 420,
                 "stream": false
             }));
             if let Some(ref key) = eff.small_llm_api_key {
@@ -93,6 +95,93 @@ impl SmallModel {
         // 2. macOS native on-device Apple ~3B FoundationModel
         let text = apple_fm::generate_with_apple_fm(prompt, instructions, timeout_sec).await?;
         Ok((text, "apple-fm-3b".to_string()))
+    }
+
+    /// Multi-turn OpenAI-compatible chat generation matching Mote's MLX LoRA training format
+    /// (`[{"role": "system"|"user"|"assistant", "content": "..."}]`). Falls back to `generate`
+    /// when no custom `SMALL_LLM_URL` is set.
+    pub async fn generate_messages(
+        settings: &Settings,
+        system_prompt: &str,
+        turns: &[(String, String)],
+        timeout_sec: u64,
+    ) -> Result<(String, String), String> {
+        let eff = settings.effective();
+        if let Some(ref base_url) = eff.small_llm_url {
+            let trimmed = base_url.trim().trim_end_matches('/');
+            let endpoint = if trimmed.ends_with("/chat/completions") {
+                trimmed.to_string()
+            } else if trimmed.ends_with("/v1") {
+                format!("{trimmed}/chat/completions")
+            } else {
+                format!("{trimmed}/v1/chat/completions")
+            };
+
+            let mut messages: Vec<Value> = Vec::with_capacity(turns.len() + 1);
+            messages.push(serde_json::json!({ "role": "system", "content": system_prompt }));
+            for (role, content) in turns {
+                let r = if role == "assistant" { "assistant" } else { "user" };
+                // Ensure strict alternation for Gemma chat templates
+                if let Some(last) = messages.last_mut() {
+                    if last.get("role").and_then(|v| v.as_str()) == Some(r) {
+                        let prev = last.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                        last["content"] = Value::String(format!("{prev}\n{content}"));
+                        continue;
+                    }
+                }
+                if messages.len() == 1 && r == "assistant" {
+                    continue;
+                }
+                messages.push(serde_json::json!({ "role": r, "content": content }));
+            }
+
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_sec.max(4)))
+                .build()
+                .map_err(|e| format!("small_model http client failed: {e}"))?;
+            let mut req = client.post(&endpoint).json(&serde_json::json!({
+                "model": eff.small_llm_model,
+                "messages": messages,
+                "temperature": 0.72,
+                "top_p": 0.92,
+                "repetition_penalty": 1.12,
+                "max_tokens": 420,
+                "stream": false
+            }));
+            if let Some(ref key) = eff.small_llm_api_key {
+                req = req.bearer_auth(key);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("small_model request failed ({endpoint}): {e}"))?;
+            if !resp.status().is_success() {
+                let code = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("small_model HTTP {code}: {body}"));
+            }
+            let json: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("small_model json parse failed: {e}"))?;
+            let content = json
+                .pointer("/choices/0/message/content")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "small_model returned empty content".to_string())?;
+            return Ok((
+                content.to_string(),
+                format!("local-lora:{}", eff.small_llm_model),
+            ));
+        }
+
+        let flat_prompt = turns
+            .iter()
+            .map(|(r, c)| format!("{r}: {c}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Self::generate(settings, &flat_prompt, system_prompt, timeout_sec).await
     }
 
     /// Dynamic Cortical Offloading gate: decides when a turn can be handled cleanly by the

@@ -446,6 +446,7 @@ impl Broca {
         voice_anchors: &[VoiceAnchor],
         _overused_tics: &[String],
         tether_feedback: Option<&str>,
+        motor_tag_hint: Option<&str>,
     ) -> (String, String) {
         let anchors_str = voice_anchors
             .iter()
@@ -476,6 +477,9 @@ impl Broca {
         } else {
             format!("Already done: {}\n", packet.committed_actions.join("; "))
         };
+        let motor_block = motor_tag_hint
+            .map(|h| format!("Action motor available for this turn (include exact tag only if you choose to execute it):\n{h}\n"))
+            .unwrap_or_default();
         let tether_block = tether_feedback
             .map(|fb| format!("Revision note: {fb}\n"))
             .unwrap_or_default();
@@ -488,27 +492,34 @@ impl Broca {
         let prompt = format!(
             "Conversation so far:\n{}\n\n\
              {user_name} just said: \"{}\"\n\n\
-             {memory_block}{actions_block}{tether_block}\
+             {memory_block}{actions_block}{motor_block}{tether_block}\
              Your stance: {stance_cue}.\n\
              Your tone: {} ({casing_hint}).\n\
              How {agent_name} sounds:\n{}\n\n\
-             Write {agent_name}'s reply to {user_name}'s latest message in 1–2 short, natural sentences. \
+             Write {agent_name}'s reply to {user_name}'s latest message in 1–3 short, natural sentences. \
              Respond directly to what {user_name} JUST said. Do NOT repeat anything from your earlier messages, \
-             do NOT bring up unrelated topics, and do NOT echo words like \"stance\" or \"mixed pull\".",
+             do NOT bring up unrelated topics, and do NOT echo internal prompt labels.",
             if recent_chat_lines.is_empty() { "(start of chat)" } else { recent_chat_lines },
             user_text,
             packet.felt_tone.split('(').next().unwrap_or("grounded").trim(),
             if anchors_str.is_empty() { "- \"yeah fair enough, let's see if it holds up\"" } else { &anchors_str },
         );
 
-        let instructions = format!(
-            "You are {agent_name} texting {user_name}. Reply ONLY to {user_name}'s latest message in 1–2 crisp, witty, natural sentences matching the requested stance. Never repeat previous replies, never mention unrelated topics, and never emit XML tags or assistant clichés."
-        );
+        let instructions = if motor_tag_hint.is_some() {
+            format!(
+                "You are {agent_name}, {user_name}'s sharp, casual companion. Reply directly in 1–3 natural sentences matching the requested stance, and include the requested action XML tag if acting. Never repeat previous replies or use corporate clichés."
+            )
+        } else {
+            format!(
+                "You are {agent_name}, {user_name}'s sharp, casual companion. Reply ONLY to {user_name}'s latest message in 1–3 crisp, natural sentences matching the requested stance. Never repeat previous replies, never mention unrelated topics, and never emit XML tags or assistant clichés."
+            )
+        };
         (prompt, instructions)
     }
 
-    /// Articulate a committed `DecisionPacket` via the local small model (Apple FM 3B / local server,
-    /// zero cloud tokens). Returns `(utterance, backend_name)`.
+    /// Articulate a committed `DecisionPacket` via the local small model (custom Mote LoRA MLX
+    /// server or Apple FM 3B, zero cloud tokens). When a custom `SMALL_LLM_URL` is configured,
+    /// sends real multi-turn chat `messages` matching the LoRA training format!
     #[allow(clippy::too_many_arguments)]
     pub async fn articulate_local(
         settings: &Settings,
@@ -516,24 +527,63 @@ impl Broca {
         user_name: &str,
         user_text: &str,
         recent_chat_lines: &str,
+        recent_turns: &[(String, String)],
         packet: &DecisionPacket,
         style: &StylePolicySnapshot,
         voice_anchors: &[VoiceAnchor],
         overused_tics: &[String],
         tether_feedback: Option<&str>,
+        motor_tag_hint: Option<&str>,
     ) -> Result<(String, String), String> {
-        let (prompt, instructions) = Self::build_articulation_prompt(
-            agent_name,
-            user_name,
-            user_text,
-            recent_chat_lines,
-            packet,
-            style,
-            voice_anchors,
-            overused_tics,
-            tether_feedback,
-        );
-        let (raw, backend) = SmallModel::generate(settings, &prompt, &instructions, 12).await?;
+        let (raw, backend) = if settings.effective().small_llm_url.is_some() {
+            // Native multi-turn chat format matching `export_dataset.py`!
+            let stance_cue = match packet.stance.as_str() {
+                "stonewall" => "push back firmly and stay curt—do not agree",
+                "push_back" => "disagree or push back directly in your own voice",
+                "hesitate" => "stay honest and unhurried—don't fake enthusiasm",
+                "embrace" => "lean in naturally with real energy",
+                _ => "answer straight like a sharp human friend",
+            };
+            let memory_note = if packet.grounded_atoms.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nRelevant memory (only mention if it directly fits): {}",
+                    packet.grounded_atoms.join("; ")
+                )
+            };
+            let motor_note = motor_tag_hint
+                .map(|h| format!("\nActuator tag available (emit raw XML tag with NO backticks if acting):\n{h}"))
+                .unwrap_or_default();
+            let tether_note = tether_feedback
+                .map(|fb| format!("\nSelf-audition revision: {fb}"))
+                .unwrap_or_default();
+            let system_prompt = format!(
+                "You are {agent_name}, {user_name}'s sharp, warm, opinionated companion living inside Subcore. \
+                 Your brain has already weighed your memory, hormones, principles, and mood. \
+                 Articulate your genuine reaction naturally in your own casual, grounded voice — \
+                 never corporate, never sycophantic, no em-dash cliché slogans.\n\
+                 Committed stance: {stance_cue} | Tone: {}{memory_note}{motor_note}{tether_note}",
+                packet.felt_tone.split('(').next().unwrap_or("grounded").trim(),
+            );
+            let mut turns = recent_turns.to_vec();
+            turns.push(("user".to_string(), user_text.to_string()));
+            SmallModel::generate_messages(settings, &system_prompt, &turns, 24).await?
+        } else {
+            let (prompt, instructions) = Self::build_articulation_prompt(
+                agent_name,
+                user_name,
+                user_text,
+                recent_chat_lines,
+                packet,
+                style,
+                voice_anchors,
+                overused_tics,
+                tether_feedback,
+                motor_tag_hint,
+            );
+            SmallModel::generate(settings, &prompt, &instructions, 12).await?
+        };
         let cleaned = raw.trim().trim_matches('"').trim().to_string();
         if cleaned.len() < 2
             || cleaned.contains("As an AI")
