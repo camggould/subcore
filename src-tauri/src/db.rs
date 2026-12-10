@@ -8,9 +8,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::core::amygdala::{Amygdala, MemoryTrace};
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentPlaylistTrack, AssociativePrototype, BeliefRecord,
-    ChatMessage, CompiledSkill, DmnThread, EnergySummary, EpisodicEvent, FtsHit, InterestRecord,
-    IosSignalPayload, MemoryTopic, MonologueEntry, ScheduledCheckin, SensoryEngram, StateVector,
-    TelemetryTick, VoiceAnchor,
+    ChatArchiveHit, ChatMessage, CompiledSkill, DmnThread, EnergySummary, EpisodicEvent, FtsHit,
+    InterestRecord, IosSignalPayload, MemoryTopic, MonologueEntry, ScheduledCheckin,
+    SensoryEngram, StateVector, TelemetryTick, VoiceAnchor,
 };
 
 pub struct EpisodicDb {
@@ -1200,6 +1200,130 @@ impl EpisodicDb {
             out.push(item.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    /// Last-ditch exact chat-history search over SQLite FTS5 (`chat_messages` only), returning
+    /// matching past exchanges with their adjacent partner turn and clean relative timestamps.
+    pub fn search_chat_archive(
+        &self,
+        query: &str,
+        exclude_ids: &[i64],
+        limit: usize,
+    ) -> Result<Vec<ChatArchiveHit>, String> {
+        const STOP: &[&str] = &[
+            "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
+            "what", "when", "were", "where", "about", "remember", "earlier", "before", "said",
+            "told", "talked", "talking", "last", "night", "week", "yesterday", "ago", "did",
+            "you", "can", "could", "would", "just", "like", "know", "think", "really", "very",
+            "some", "more", "then", "than", "them", "they", "been", "here", "there", "thing",
+        ];
+        let mut terms: Vec<String> = Vec::new();
+        for tok in query
+            .split(|c: char| !c.is_alphanumeric())
+            .map(|w| w.trim().to_ascii_lowercase())
+            .filter(|w| w.len() >= 3 && !STOP.contains(&w.as_str()))
+        {
+            if !terms.contains(&tok) {
+                terms.push(tok);
+                if terms.len() >= 6 {
+                    break;
+                }
+            }
+        }
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fts_query = terms.join(" OR ");
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let fetch_limit = ((limit + exclude_ids.len()) * 2).max(12) as i64;
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.id, c.role, c.content, c.timestamp
+                 FROM memory_fts f
+                 JOIN chat_messages c ON c.id = f.source_id
+                 WHERE f.source_table = 'chat_messages'
+                   AND memory_fts MATCH ?1
+                 ORDER BY f.rank
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![fts_query, fetch_limit], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+
+        let strip_cards = |raw: &str| -> String {
+            let mut out = String::with_capacity(raw.len());
+            let mut rest = raw;
+            while let Some(s) = rest.find("[[") {
+                out.push_str(&rest[..s]);
+                if let Some(e) = rest[s..].find("]]") {
+                    rest = &rest[s + e + 2..];
+                } else {
+                    break;
+                }
+            }
+            out.push_str(rest);
+            out.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+
+        let mut hits = Vec::new();
+        let mut seen_ids = std::collections::HashSet::<i64>::new();
+        for item in rows {
+            let (id, role, content, ts_raw) = item.map_err(|e| e.to_string())?;
+            if exclude_ids.contains(&id) || !seen_ids.insert(id) {
+                continue;
+            }
+            let clean = strip_cards(&content);
+            if clean.len() < 8 {
+                continue;
+            }
+            let ts = DateTime::parse_from_rfc3339(&ts_raw)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+
+            // Fetch paired neighbor turn (reply after a user hit, or prompt before an assistant hit)
+            // and mark it seen so we never duplicate both halves of the same exchange!
+            let pair_id = if role == "user" { id + 1 } else { id - 1 };
+            let context_pair: Option<String> = conn
+                .query_row(
+                    "SELECT role, content FROM chat_messages WHERE id = ?1",
+                    params![pair_id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .ok()
+                .and_then(|(pr, pc)| {
+                    if pr == role {
+                        return None;
+                    }
+                    let c = strip_cards(&pc);
+                    if c.is_empty() {
+                        None
+                    } else {
+                        seen_ids.insert(pair_id);
+                        let who = if pr == "user" { "Cameron" } else { "You" };
+                        Some(format!("{who}: {}", c.chars().take(180).collect::<String>()))
+                    }
+                });
+
+            hits.push(ChatArchiveHit {
+                id,
+                role,
+                content: clean.chars().take(240).collect(),
+                timestamp: ts,
+                context_pair,
+            });
+            if hits.len() >= limit {
+                break;
+            }
+        }
+        Ok(hits)
     }
 
     pub fn list_memory_topics(&self) -> Result<Vec<MemoryTopic>, String> {
@@ -3135,5 +3259,43 @@ impl EpisodicDb {
             hourly,
             recent_activity,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_chat_archive_recovers_paired_past_exchanges_and_excludes_recent() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_chat_archive_test_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let old_u = db
+            .insert_chat_message("user", "we should try pour-over Ethiopian Guji beans next weekend", Some("Clear"), false)
+            .unwrap();
+        let _old_a = db
+            .insert_chat_message("assistant", "locked in, light roast Guji with blueberry notes sounds awesome", Some("Clear"), false)
+            .unwrap();
+        let recent_u = db
+            .insert_chat_message("user", "hey remember what beans we talked about earlier?", Some("Clear"), false)
+            .unwrap();
+
+        let hits = db
+            .search_chat_archive(
+                "remember what Ethiopian Guji beans we talked about earlier?",
+                &[recent_u.id.unwrap()],
+                3,
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, old_u.id.unwrap());
+        assert!(hits[0].content.contains("Ethiopian Guji"));
+        let pair = hits[0].context_pair.as_deref().unwrap_or("");
+        assert!(pair.contains("blueberry notes"), "expected paired assistant reply, got {pair}");
+
+        let _ = std::fs::remove_file(path);
     }
 }

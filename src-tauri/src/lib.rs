@@ -1492,6 +1492,64 @@ async fn extract_and_run_skill_tags(
     (current, ran)
 }
 
+fn mentions_past_recall(text: &str) -> bool {
+    let l = text.to_ascii_lowercase();
+    [
+        "remember when",
+        "do you remember",
+        "you remember",
+        "what did we",
+        "what did i",
+        "did i tell you",
+        "did we talk",
+        "we talked about",
+        "we agreed",
+        "earlier we",
+        "last night",
+        "last week",
+        "a few days ago",
+        "search our chat",
+        "check our chat",
+        "back when we",
+    ]
+    .iter()
+    .any(|p| l.contains(p))
+}
+
+fn extract_search_chat_tag(reply: &str) -> (String, Option<String>) {
+    let Some(start) = reply.find("<search_chat") else {
+        return (reply.to_string(), None);
+    };
+    let Some(rel_gt) = reply[start..].find('>') else {
+        return (reply[..start].trim_end().to_string(), None);
+    };
+    let open_end = start + rel_gt + 1;
+    let header = &reply[start..open_end];
+    let mut query = parse_tag_attr(header, "query")
+        .or_else(|| parse_tag_attr(header, "q"))
+        .unwrap_or_default();
+    let after_idx = if header.ends_with("/>") {
+        open_end
+    } else if let Some(rel_close) = reply[open_end..].find("</search_chat>") {
+        let body = reply[open_end..open_end + rel_close].trim();
+        if query.is_empty() && !body.is_empty() {
+            query = body.to_string();
+        }
+        open_end + rel_close + "</search_chat>".len()
+    } else {
+        open_end
+    };
+    let cleaned = format!(
+        "{}{}",
+        reply[..start].trim_end(),
+        reply[after_idx..].trim_start()
+    )
+    .trim()
+    .to_string();
+    let q = query.trim().to_string();
+    (cleaned, if q.is_empty() { None } else { Some(q) })
+}
+
 #[derive(Debug, Clone)]
 struct FollowPullCall {
     action: String,
@@ -7581,7 +7639,66 @@ impl AppState {
         if !fabric_mind_context.is_empty() {
             prompt.push_str("\n\n=== LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & WORLD) ===\n");
             prompt.push_str(&fabric_mind_context);
-            prompt.push_str("\n(You can hold a cue-triggered future intention in the back of your mind with `<intend cue=\"short sensory cue\">what to do when that happens</intend>`.)");
+            prompt.push_str("\n(You can hold a cue-triggered future intention in the back of your mind with `<intend cue=\"short sensory cue\">what to do when that happens</intend>`, or as a last-ditch recall dig search older chat logs with `<search_chat query=\"keywords\" />`.)");
+        }
+
+        // Last-Ditch Chat Archive Search (0 tokens when normal Fabric/Associative recall already hit!):
+        // Fires automatically ONLY when fast recall missed (`prediction_error >= 0.45 && assoc_hits.is_empty()`)
+        // OR when the user explicitly cues past conversation recall.
+        let need_archive_dig =
+            mentions_past_recall(user_text) || (fabric_res.prediction_error >= 0.45 && assoc_hits.is_empty());
+        if need_archive_dig {
+            let recent_ids: Vec<i64> = recent_messages.iter().filter_map(|m| m.id).collect();
+            if let Ok(archive_hits) = self.db.search_chat_archive(user_text, &recent_ids, 4) {
+                if !archive_hits.is_empty() {
+                    let mut arch_lines = Vec::new();
+                    for h in &archive_hits {
+                        let ago = TemporalCortex::format_relative_ago(h.timestamp, now_utc_turn);
+                        let who = if h.role == "user" { "Cameron" } else { "You" };
+                        if let Some(ref pair) = h.context_pair {
+                            arch_lines.push(format!("- [{ago}] {who}: {}  ||  {pair}", h.content));
+                        } else {
+                            arch_lines.push(format!("- [{ago}] {who}: {}", h.content));
+                        }
+                    }
+                    prompt.push_str("\n\n=== DEEP CHAT ARCHIVE RECALL (LAST-DITCH MEMORY DIG) ===\n");
+                    prompt.push_str(&arch_lines.join("\n"));
+
+                    // Fold the recovered archive exchange back into PatternFabric so it stays fresh!
+                    if let Some(top_h) = archive_hits.first() {
+                        let rec_ctx = SensoryContextInput {
+                            text: top_h.content.clone(),
+                            valence: 0.15,
+                            arousal: 0.45,
+                            ..Default::default()
+                        };
+                        let rec_vec = AssociativeMemory::encode_sensory_context(&rec_ctx, now_local_turn);
+                        let mut fab = self.fabric.lock().await;
+                        fab.mitosis_or_fold(
+                            &rec_vec,
+                            &top_h.content,
+                            "sensory",
+                            None,
+                            0.15,
+                            0.45,
+                            None,
+                            None,
+                            None,
+                            now_utc_turn,
+                            self.plasticity_gate.is_locked(),
+                        );
+                        fab.save(&self.db);
+                    }
+                    self.emit_activation(
+                        "fabric",
+                        0.76,
+                        0.20,
+                        format!("Deep chat archive recall ({} hits)", archive_hits.len()),
+                        archive_hits[0].content.chars().take(90).collect::<String>(),
+                    )
+                    .await;
+                }
+            }
         }
         if !fabric_res.triggered_intentions.is_empty() {
             prompt.push_str("\n\n=== PROSPECTIVE INTENTION JUST WOKE UP ===\n");
@@ -7827,6 +7944,7 @@ impl AppState {
         let llm_start = Instant::now();
         // Phase 4: Dynamic Fabric-Gated Local Cortical Offloading (0 cloud tokens for familiar casual/voice turns!)
         let try_local_offload = !self.settings.mock_hardware
+            && !need_archive_dig
             && SmallModel::should_offload_to_local_cortex(
                 user_text,
                 fabric_res.prediction_error,
@@ -7945,6 +8063,52 @@ impl AppState {
                         policy.mode
                     )
                 }
+            }
+        };
+
+        // Optional 1-hop conscious last-ditch chat search if Mote emitted `<search_chat query="..." />`
+        let raw_reply = {
+            let (cleaned_search, search_q_opt) = extract_search_chat_tag(&raw_reply);
+            if let Some(search_q) = search_q_opt {
+                let recent_ids: Vec<i64> = recent_messages.iter().filter_map(|m| m.id).collect();
+                let found = self
+                    .db
+                    .search_chat_archive(&search_q, &recent_ids, 5)
+                    .unwrap_or_default();
+                self.emit_activation(
+                    "fabric",
+                    0.80,
+                    0.25,
+                    format!("Conscious chat search: {search_q}"),
+                    format!("{} archive matches", found.len()),
+                )
+                .await;
+                let results_block = if found.is_empty() {
+                    "(no matching older chat messages found in archive)".to_string()
+                } else {
+                    found
+                        .iter()
+                        .map(|h| {
+                            let ago = TemporalCortex::format_relative_ago(h.timestamp, Utc::now());
+                            let who = if h.role == "user" { "Cameron" } else { "You" };
+                            match h.context_pair.as_deref() {
+                                Some(pair) => format!("- [{ago}] {who}: {} || {pair}", h.content),
+                                None => format!("- [{ago}] {who}: {}", h.content),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let retry_prompt = format!(
+                    "{prompt}\n\n=== CHAT ARCHIVE SEARCH RESULTS FOR \"{search_q}\" ===\n{results_block}\n\n\
+                     Now give your natural, direct final answer to Cameron using what you just found (do NOT emit `<search_chat>` again)."
+                );
+                match generate_with_agy_custom(&retry_prompt, &self.settings, false, Some("low"), Some(45)).await {
+                    Ok(ans) if !ans.trim().is_empty() => extract_search_chat_tag(&ans).0,
+                    _ => cleaned_search,
+                }
+            } else {
+                cleaned_search
             }
         };
 

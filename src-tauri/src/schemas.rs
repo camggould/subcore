@@ -283,6 +283,15 @@ pub struct FtsHit {
     pub snippet: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatArchiveHit {
+    pub id: i64,
+    pub role: String,
+    pub content: String,
+    pub timestamp: DateTime<Utc>,
+    pub context_pair: Option<String>,
+}
+
 /// Stage 2 Locus Coeruleus LIF arousal & compute routing telemetry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocusCoeruleusSnapshot {

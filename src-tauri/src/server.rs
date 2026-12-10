@@ -1529,6 +1529,24 @@ async fn api_export_lora_jsonl(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+#[derive(Deserialize)]
+struct ChatSearchQuery {
+    q: String,
+    limit: Option<usize>,
+}
+
+async fn api_chat_search(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ChatSearchQuery>,
+) -> Result<Json<Vec<crate::schemas::ChatArchiveHit>>, (StatusCode, String)> {
+    let lim = params.limit.unwrap_or(8).clamp(1, 20);
+    state
+        .db
+        .search_chat_archive(&params.q, &[], lim)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 async fn api_lora_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let name = crate::load_agent_identity(&state.db).name;
     let chat_rows = state
@@ -1803,6 +1821,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/soundscape/sample", post(api_soundscape_sample))
         .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
+        .route("/api/chat/search", get(api_chat_search))
         .route("/api/lora/status", get(api_lora_status))
         .route("/api/lora/export-dataset", post(api_lora_export_dataset))
         .route("/api/voice/turn", post(api_voice_turn))
