@@ -8413,15 +8413,13 @@ impl AppState {
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
         // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
         // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
-        let mut turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
-        // WERNICKE NEURAL ENCODER: When local latent bridge is running, project real decoder
-        // hidden states into Subcore's 64-D PatternFabric space + detect social critique/warmth
-        // BEFORE appraisal so roasts/pushback genuinely move Endocrine hormones!
-        if let Some(wern) = SmallModel::wernicke_encode(&self.settings, user_text).await {
-            for (dst, &src) in turn_sensory_vec.iter_mut().zip(wern.vec64.iter()) {
-                *dst = *dst * 0.30 + src * 0.70;
-            }
-            AssociativeMemory::normalize(&mut turn_sensory_vec);
+        let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
+        // WERNICKE NEURAL ENCODER: When local latent bridge is running, extract real neural
+        // hidden-state 64-D vector (fed directly into `BrainToBrocaProjector`) + social-subtext
+        // affect scores so roasts/critique/warmth genuinely move Endocrine hormones BEFORE appraisal!
+        let wernicke_vec64: Option<Vec<f32>> = if let Some(wern) =
+            SmallModel::wernicke_encode(&self.settings, user_text).await
+        {
             if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
                 let mut ins = self.insula.lock().await;
                 let end = &mut ins.state.endocrine;
@@ -8452,7 +8450,10 @@ impl AppState {
                 ),
             )
             .await;
-        }
+            Some(wern.vec64)
+        } else {
+            None
+        };
         let (fabric_res, fabric_appraisal) = {
             let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
@@ -9136,7 +9137,32 @@ impl AppState {
                 crate::core::broca::BrocaMode::Legacy => false,
             };
 
-            let active_fabric_vec64 = self.fabric.lock().await.active_state_centroid();
+            let latent_context_vec64 = wernicke_vec64
+                .clone()
+                .unwrap_or_else(|| vec![0.0_f32; 64]);
+            let active_fabric_vec64 = if wernicke_vec64.is_some() {
+                latent_context_vec64
+            } else {
+                self.fabric.lock().await.active_state_centroid()
+            };
+            // Also include high-confidence associative recall hits or speaker relational facts
+            // when the user asks about identity/past context!
+            if decision_packet.grounded_atoms.len() < 2 {
+                for hit in assoc_hits.iter().filter(|h| h.similarity >= 0.45).take(2) {
+                    let s = hit.summary.trim().chars().take(120).collect::<String>();
+                    if !s.is_empty() && !decision_packet.grounded_atoms.contains(&s) {
+                        decision_packet.grounded_atoms.push(s);
+                    }
+                }
+                if u_low.contains("who am i") || u_low.contains("know who i am") || u_low.contains("remember me") {
+                    for rel in fabric_res.relational_hits.iter().take(2) {
+                        let s = rel.trim().chars().take(120).collect::<String>();
+                        if !s.is_empty() && !decision_packet.grounded_atoms.contains(&s) {
+                            decision_packet.grounded_atoms.push(s);
+                        }
+                    }
+                }
+            }
             let insula_for_latent = insula_for_ctx.clone();
 
             let run_broca_pass = |pkt: &crate::core::fabric::DecisionPacket,

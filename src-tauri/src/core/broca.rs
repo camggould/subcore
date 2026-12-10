@@ -570,9 +570,11 @@ impl Broca {
         motor_tag_hint: Option<&str>,
     ) -> Result<(String, String), String> {
         let (raw, backend) = if settings.effective().small_llm_url.is_some() {
-            // Minimal, non-roleplay system context ONLY when grounded memories, tools, or tether
-            // feedback exist — internal mood/stance/hormones flow purely via `brain_state_78`!
-            let mut sys_parts: Vec<String> = Vec::new();
+            // Crisp factual identity & memory anchor ONLY — zero roleplay adjectives, zero mood
+            // stage directions (hormones, energy, and stance flow purely via `brain_state_78`!).
+            let mut sys_parts: Vec<String> = vec![format!(
+                "Self: {agent_name}. Talking to: {user_name}."
+            )];
             if !packet.grounded_atoms.is_empty() {
                 sys_parts.push(format!(
                     "Recalled memory: {}",
