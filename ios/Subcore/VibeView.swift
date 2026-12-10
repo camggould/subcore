@@ -656,7 +656,7 @@ struct InnerLifeDetailView: View {
     private var monologue: MonologueSnapshot? { hub.snapshot?.monologue }
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 16) {
                 drivesCard
                 dmnAndMemoryCard
@@ -665,6 +665,7 @@ struct InnerLifeDetailView: View {
                 neuralPulseCard
             }
             .padding(16)
+            .frame(maxWidth: .infinity)
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Inner Life")
@@ -785,7 +786,13 @@ struct InnerLifeDetailView: View {
                     .padding(.vertical, 9)
                 }
 
-                HStack(spacing: 10) {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 14),
+                        GridItem(.flexible(), spacing: 14),
+                    ],
+                    spacing: 10
+                ) {
                     hormoneMicroMeter(label: "Drive", value: endo.drive, color: Color(hex: 0x38BDF8))
                     hormoneMicroMeter(label: "Strain", value: endo.strain, color: endo.agitation >= 0.30 ? Color(hex: 0xEF4444) : Color(hex: 0xFB7185))
                     hormoneMicroMeter(label: "Bonding", value: endo.bonding, color: Color(hex: 0xF472B6))
@@ -814,17 +821,17 @@ struct InnerLifeDetailView: View {
 
             if let muscles = ins?.muscleStrengths, !muscles.isEmpty {
                 let orderedKeys = ["studio", "curiosity", "social", "reflection", "comfort"]
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(orderedKeys, id: \.self) { key in
-                            if let val = muscles[key] {
-                                Text(String(format: "%@ %.2f×", key.capitalized, val))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(val >= 1.1 ? Color(hex: 0x6EE7B7) : (val < 0.9 ? Color(hex: 0xFCD34D) : SubcoreTheme.secondary))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(SubcoreTheme.elevated, in: Capsule())
-                            }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], spacing: 6) {
+                    ForEach(orderedKeys, id: \.self) { key in
+                        if let val = muscles[key] {
+                            Text(String(format: "%@ %.2f×", key.capitalized, val))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(val >= 1.1 ? Color(hex: 0x6EE7B7) : (val < 0.9 ? Color(hex: 0xFCD34D) : SubcoreTheme.secondary))
+                                .lineLimit(1)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity)
+                                .background(SubcoreTheme.elevated, in: Capsule())
                         }
                     }
                 }
@@ -1084,9 +1091,12 @@ struct InnerLifeDetailView: View {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(SubcoreTheme.secondary)
+                .lineLimit(1)
             Text(val)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
