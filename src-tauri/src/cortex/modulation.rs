@@ -232,10 +232,10 @@ pub fn build_modulated_prompt_with_self_model(
     };
 
     let register_guidance = match style.turn_register.as_str() {
-        "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back—short, natural, zero formality, match their lowercase/punctuation looseness if casual. You may split into 1-3 short back-to-back text bubbles separated by `<next/>` (the UI plays them with a 1-2s typing pause).",
-        "deep_work" => "DEEP-WORK GEAR: Think deeply, concretely, and with real edge, but STAY 100% IN YOUR OWN HUMAN VOICE—no corporate explainer voice, no bold-lead-in bullet walls (`- **Point:**`), no 'two options:' / 'worth noting' / 'ultimately' transitions, no hollow praise. Keep it cohesive (no `<next/>` splitting), like a sharp friend thinking out loud with you.",
-        "vent" => "VENT GEAR: Be a calm, grounded friend—acknowledge the weight without lecturing, fixing, or asking therapist questions. Optional 1-2 short bubbles via `<next/>` if natural.",
-        _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth—match their pacing. When it feels more human than a wall of text, you can send 2-4 short consecutive texts separated by `<next/>` (delivered with natural 1-2s pauses, not instant bricks).",
+        "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back—one short, natural, punchy text (zero formality, match their lowercase/punctuation looseness if casual). Do NOT fake multi-bubble dividers or `<next/>`; if a genuine afterthought hits you a few seconds later, your own feedback loop can send a real follow-up.",
+        "deep_work" => "DEEP-WORK GEAR: Think deeply, concretely, and with real edge, but STAY 100% IN YOUR OWN HUMAN VOICE—no corporate explainer voice, no bold-lead-in bullet walls (`- **Point:**`), no 'two options:' / 'worth noting' / 'ultimately' transitions, no hollow praise. Keep it cohesive, like a sharp friend thinking out loud with you.",
+        "vent" => "VENT GEAR: Be a calm, grounded friend—acknowledge the weight without lecturing, fixing, or asking therapist questions. One honest, present message.",
+        _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth—match their pacing. Send ONE cohesive message per turn (no `<next/>` dividers); stay tight and real rather than stuffing a wall of text.",
     };
 
     let mut cadence_cues = Vec::new();

@@ -103,6 +103,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "ping_later",
         "skill_create",
         "follow_pull",
+        "next",
         "silent",
     ];
 

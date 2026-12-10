@@ -689,11 +689,16 @@
               </div>
             </div>
 
-            <div class="relative z-10 flex-1 flex items-end pb-1">
-              <span id="hubDominantPull" class="text-[11.5px] font-medium text-white/75 tracking-tight">Calm focus</span>
+            <div class="relative z-10 flex-1 flex items-end justify-between gap-3 pb-1">
+              <div class="flex items-center gap-2 min-w-0">
+                <span id="hubEndoOrb" class="w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.7)] shrink-0"></span>
+                <span id="hubDominantPull" class="text-[12px] font-medium text-white/85 tracking-tight">Even tide</span>
+              </div>
+              <span id="hubEmotionTag" class="text-[11.5px] text-white/60">Steady</span>
             </div>
 
             <div id="hubDrivesList" class="relative z-10 grid grid-cols-3 gap-4 pt-3 border-t border-white/[0.08]"></div>
+            <div id="hubEndocrineStrip" class="relative z-10 grid grid-cols-4 gap-3 pt-2.5 border-t border-white/[0.06]"></div>
           </div>
 
           <!-- Card 3: High-DPI Volumetric Neural Activity Field (Zero Squish, Zero Truncation) -->
@@ -3375,6 +3380,19 @@
           });
         }
 
+        const endo = ins.endocrine || {};
+        liveVisualState.endocrine = {
+          drive: endo.drive ?? 0.34,
+          strain: endo.strain ?? 0.14,
+          bonding: endo.bonding ?? 0.42,
+          quiet: endo.quiet ?? 0.14,
+          agitation: endo.agitation ?? 0.0,
+          valence: endo.valence ?? 0.12,
+          arousal: endo.arousal ?? 0.36,
+          emotion: endo.emotion_label || "steady",
+          tide: endo.tide_label || "Even tide",
+        };
+
         const polEl = document.getElementById("valSubstratePolicy");
         if (polEl) {
           const lean = (ins.preferred_action || "rest").replaceAll("_", " ");
@@ -3382,8 +3400,32 @@
         }
         const domEl = document.getElementById("hubDominantPull");
         if (domEl) {
-          const dom = (ins.dominant_drive || "steady").replaceAll("_", " ");
-          domEl.textContent = dom.replace(/^./, (c) => c.toUpperCase());
+          domEl.textContent = endo.tide_label || ((ins.dominant_drive || "steady").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()));
+        }
+        const emoEl = document.getElementById("hubEmotionTag");
+        if (emoEl) {
+          const em = (endo.emotion_label || "steady").replace(/^./, (c) => c.toUpperCase());
+          emoEl.textContent = em;
+        }
+        const orbEl = document.getElementById("hubEndoOrb");
+        if (orbEl) {
+          const emoColors = {
+            furious: "#ef4444",
+            frustrated: "#f97316",
+            anxious: "#fb7185",
+            melancholy: "#818cf8",
+            annoyed: "#f59e0b",
+            electric: "#38bdf8",
+            proud: "#22d3ee",
+            tender: "#f472b6",
+            wistful: "#a78bfa",
+            warm: "#fbbf24",
+            hushed: "#6366f1",
+            steady: "#34d399",
+          };
+          const col = emoColors[endo.emotion_label || "steady"] || "#34d399";
+          orbEl.style.background = col;
+          orbEl.style.boxShadow = `0 0 12px ${col}`;
         }
         const stamEl = document.getElementById("hubStaminaBadge");
         if (stamEl) stamEl.textContent = `${stam}× stamina`;
@@ -3405,6 +3447,33 @@
               <div class="text-[15px] font-semibold text-[#f4f6fa] tabular leading-none">${r.val}</div>
               <div class="w-full h-1 rounded-full bg-white/[0.10] overflow-hidden">
                 <div class="h-full rounded-full transition-all duration-300" style="width:${Math.max(4, r.pct)}%;background:${r.color}"></div>
+              </div>
+            </div>
+          `).join("");
+        }
+
+        // 4-D Endocrine Chemical Tide micro-strip (borderless flush meters)
+        const endoStripEl = document.getElementById("hubEndocrineStrip");
+        if (endoStripEl) {
+          const dPct = Math.round((endo.drive ?? 0.34) * 100);
+          const sPct = Math.round((endo.strain ?? 0.14) * 100);
+          const bdPct = Math.round((endo.bonding ?? 0.42) * 100);
+          const qPct = Math.round((endo.quiet ?? 0.14) * 100);
+          const strainCol = (endo.agitation ?? 0) >= 0.30 ? "#ef4444" : "#fb7185";
+          const hormones = [
+            { label: "Drive", pct: dPct, color: "#38bdf8" },
+            { label: "Strain", pct: sPct, color: strainCol },
+            { label: "Bonding", pct: bdPct, color: "#f472b6" },
+            { label: "Quiet", pct: qPct, color: "#818cf8" },
+          ];
+          endoStripEl.innerHTML = hormones.map((h) => `
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center justify-between gap-1 text-[10.5px]">
+                <span class="text-[#8a8fa4]">${h.label}</span>
+                <span class="text-[#d4d8e6] tabular font-medium">${h.pct}%</span>
+              </div>
+              <div class="w-full h-[3px] rounded-full bg-white/[0.08] overflow-hidden">
+                <div class="h-full rounded-full transition-all duration-500" style="width:${Math.max(5, h.pct)}%;background:${h.color};box-shadow:0 0 8px ${h.color}88"></div>
               </div>
             </div>
           `).join("");
@@ -5882,7 +5951,7 @@
       const t = now * 0.001;
 
       if (activeHubTab === "overview") {
-        // 1. Full-Bleed Harmonized Resonance Field (Warmth warms palette into amber/gold; Itch adds cyan; Boredom adds violet)
+        // 1. Full-Bleed Harmonized Resonance & Endocrine Chemical Tide Field
         const ec = document.getElementById("energyAuraCanvas");
         if (ec) {
           const ctx = ec.getContext("2d");
@@ -5893,48 +5962,66 @@
           const bored = Math.max(0, Math.min(1, liveVisualState.boredom ?? 0.1));
           const energy = Math.max(0.15, Math.min(1, liveVisualState.energy ?? 0.78));
           const sat = Math.max(0, Math.min(1, liveVisualState.socialSat ?? 0.3));
+          const endo = liveVisualState.endocrine || {};
+          const drive = endo.drive ?? 0.34;
+          const strain = endo.strain ?? 0.14;
+          const bonding = endo.bonding ?? 0.42;
+          const quiet = endo.quiet ?? 0.14;
+          const agit = endo.agitation ?? 0.0;
+          const arousal = endo.arousal ?? 0.36;
 
-          // Blend primary hue smoothly: high warmth pulls deeply toward luminous golden amber (34°),
-          // high creative itch pulls toward electric cyan (196°), high boredom adds magenta-violet (285°)
-          const baseHue = warmth * 34 + (1 - warmth) * (186 + bored * 95);
-          const speedScale = 0.55 + (1 - sat * 0.45) * (0.45 + itch * 0.8 + bored * 0.6);
+          // Chemical tide shifts primary hue organically:
+          // agitation/rage -> crimson-ember (4°), bonding/warmth -> amber-rose (28°),
+          // drive/electric -> cyan (196°), nocturnal quiet/melancholy -> deep indigo (242°)
+          let baseHue = warmth * 34 + (1 - warmth) * (186 + bored * 95);
+          if (agit >= 0.28) {
+            baseHue = 4 + (1 - agit) * 18;
+          } else if (quiet >= 0.48) {
+            baseHue = 238 + quiet * 16;
+          } else if (drive >= 0.56) {
+            baseHue = 194;
+          } else if (bonding >= 0.58) {
+            baseHue = 338 * 0.35 + 32 * 0.65;
+          }
+          const speedScale = (0.50 + (1 - sat * 0.38) * (0.42 + itch * 0.7 + bored * 0.5 + arousal * 0.8 + agit * 1.15)) * (1 - quiet * 0.38);
 
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
 
-          // Warm full-card atmospheric glow responding directly to warmth + energy
-          const g1 = ctx.createRadialGradient(w * (0.34 + 0.08 * Math.sin(t * 0.3)), h * 0.44, 14, w * 0.42, h * 0.46, w * 0.68);
-          g1.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 92%, 56%, ${(0.22 + warmth * 0.16).toFixed(3)})`);
-          g1.addColorStop(0.55, `hsla(${((baseHue + 28) % 360).toFixed(1)}, 86%, 44%, ${(0.09 + energy * 0.08).toFixed(3)})`);
+          // Full-card atmospheric wash driven by live chemical tide
+          const g1 = ctx.createRadialGradient(w * (0.34 + 0.08 * Math.sin(t * 0.3)), h * 0.42, 14, w * 0.42, h * 0.44, w * 0.72);
+          g1.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 92%, ${agit > 0.3 ? 52 : 56}%, ${(0.20 + Math.max(warmth, agit, drive) * 0.20).toFixed(3)})`);
+          g1.addColorStop(0.55, `hsla(${((baseHue + (agit > 0.25 ? 16 : 28)) % 360).toFixed(1)}, 86%, 44%, ${(0.08 + energy * 0.08).toFixed(3)})`);
           g1.addColorStop(1, "rgba(0,0,0,0)");
           ctx.fillStyle = g1;
           ctx.fillRect(0, 0, w, h);
 
-          if (itch > 0.08 || bored > 0.08) {
-            const secHue = itch >= bored ? 196 : 284;
-            const secStrength = Math.max(itch, bored);
-            const g2 = ctx.createRadialGradient(w * 0.74, h * 0.52, 8, w * 0.74, h * 0.52, w * 0.48);
-            g2.addColorStop(0, `hsla(${secHue}, 94%, 60%, ${(0.10 + secStrength * 0.24).toFixed(3)})`);
+          if (itch > 0.08 || bored > 0.08 || strain > 0.25 || bonding > 0.48) {
+            const secHue = agit > 0.25 ? 352 : (bonding > 0.52 ? 330 : (itch >= bored ? 196 : 265));
+            const secStrength = Math.max(itch, bored, strain, bonding * 0.6);
+            const g2 = ctx.createRadialGradient(w * 0.76, h * 0.48, 8, w * 0.76, h * 0.48, w * 0.50);
+            g2.addColorStop(0, `hsla(${secHue}, 94%, 60%, ${(0.09 + secStrength * 0.22).toFixed(3)})`);
             g2.addColorStop(1, "rgba(0,0,0,0)");
             ctx.fillStyle = g2;
             ctx.fillRect(0, 0, w, h);
           }
 
-          // Multi-drive harmonic silk ribbons bleeding edge-to-edge
+          // Multi-hormone harmonic silk ribbons (smooth silk when calm/warm, sharp tension overtones when agitated!)
           const ribbons = [
-            { freq: 2.6, speed: 0.75 * speedScale, amp: 24 * (0.45 + warmth * 0.65), hue: 34 + (1 - warmth) * 145, a: 0.30 + warmth * 0.42, lw: 2.2, yOff: 0.52 },
-            { freq: 4.4, speed: -0.95 * speedScale, amp: 18 * (0.25 + itch * 0.95 + energy * 0.3), hue: 196, a: 0.16 + itch * 0.58 + (1 - warmth) * 0.22, lw: 1.6, yOff: 0.48 },
-            { freq: 3.5, speed: 0.6 * speedScale, amp: 20 * (0.22 + bored * 0.9 + warmth * 0.25), hue: bored > 0.25 ? 286 : 16, a: 0.16 + bored * 0.5 + warmth * 0.2, lw: 1.3, yOff: 0.55 },
+            { freq: 2.5 + agit * 1.4, speed: 0.75 * speedScale, amp: 24 * (0.45 + Math.max(warmth, bonding) * 0.60), hue: agit > 0.3 ? 6 : (34 + (1 - warmth) * 145), a: 0.32 + Math.max(warmth, agit) * 0.42, lw: 2.2, yOff: 0.48, jitter: agit * 5.5 },
+            { freq: 4.2 + drive * 1.6, speed: -0.95 * speedScale, amp: 18 * (0.28 + Math.max(itch, drive) * 0.90), hue: 196, a: 0.18 + Math.max(itch, drive * 0.75) * 0.52, lw: 1.6, yOff: 0.44, jitter: agit * 3.0 },
+            { freq: 3.2, speed: 0.55 * speedScale, amp: 19 * (0.24 + Math.max(bored, quiet, strain) * 0.85), hue: agit > 0.25 ? 350 : (quiet > 0.40 ? 242 : 326), a: 0.16 + Math.max(bored, quiet, strain, bonding * 0.5) * 0.48, lw: 1.35, yOff: 0.52, jitter: agit * 4.0 },
           ];
           for (const rb of ribbons) {
             ctx.beginPath();
-            for (let i = 0; i <= 84; i++) {
-              const u = i / 84;
+            for (let i = 0; i <= 92; i++) {
+              const u = i / 92;
               const env = Math.pow(Math.sin(u * Math.PI), 0.8);
-              const y = h * rb.yOff + Math.sin(u * rb.freq * Math.PI + t * rb.speed) * rb.amp * env;
+              const tension = rb.jitter > 0.2 ? Math.sin(u * 29 + t * 8.5) * rb.jitter * env : 0;
+              const y = h * rb.yOff + Math.sin(u * rb.freq * Math.PI + t * rb.speed) * rb.amp * env + tension;
               if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
             }
-            ctx.strokeStyle = `hsla(${rb.hue.toFixed(1)}, 95%, 68%, ${Math.min(0.85, rb.a).toFixed(3)})`;
+            ctx.strokeStyle = `hsla(${rb.hue.toFixed(1)}, 95%, 68%, ${Math.min(0.88, rb.a).toFixed(3)})`;
             ctx.lineWidth = rb.lw;
             ctx.shadowColor = `hsla(${rb.hue.toFixed(1)}, 100%, 62%, 0.65)`;
             ctx.shadowBlur = 14;

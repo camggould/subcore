@@ -2140,6 +2140,7 @@ pub struct AppState {
     pub chat_in_flight: Arc<AtomicBool>,
     pub agency_wake: Arc<tokio::sync::Notify>,
     pub agency_loop_active: Arc<AtomicBool>,
+    pub followup_generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AppState {
@@ -2292,6 +2293,7 @@ impl AppState {
             chat_in_flight: Arc::new(AtomicBool::new(false)),
             agency_wake: Arc::new(tokio::sync::Notify::new()),
             agency_loop_active: Arc::new(AtomicBool::new(false)),
+            followup_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
 
@@ -6584,6 +6586,12 @@ impl AppState {
             (sl.compute_turn_policy(user_text, &policy.mode, &state), recent_asst)
         };
 
+        // Cancel any pending post-reply follow-up immediately when the user speaks again!
+        let my_followup_gen = self
+            .followup_generation
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+
         // Update Mote's own Insula + Endocrine/PAD affect on incoming chat turn!
         {
             let mut ins = self.insula.lock().await;
@@ -7344,13 +7352,18 @@ impl AppState {
                 .await;
         }
 
-        let bubbles = {
-            let parsed = StyleLearner::split_chat_bubbles(&reply_text);
-            if parsed.is_empty() && !reply_text.trim().is_empty() {
-                vec![reply_text.trim().to_string()]
-            } else {
-                parsed
-            }
+        // Single authentic message per cortical turn (strip any residual <next/> habit tag instead of
+        // faking simultaneous split bubbles — real double-texting comes from the closed-loop follow-up below!).
+        let clean_single = reply_text
+            .replace("<next/>", " ")
+            .replace("<next />", " ")
+            .replace("<NEXT/>", " ")
+            .trim()
+            .to_string();
+        let bubbles = if clean_single.is_empty() {
+            Vec::new()
+        } else {
+            vec![clean_single]
         };
         let joined_reply = bubbles.join("\n\n");
 
@@ -7362,6 +7375,160 @@ impl AppState {
         let _ = self
             .emit_activation("chat_sync", 0.95, 0.0, "assistant_reply", "synced")
             .await;
+
+        // Real Closed-Loop Conversational Follow-Up:
+        // When a text reply was short/low-effort OR emotional/hormonal momentum is still active
+        // (excitement, agitation/frustration, curiosity, high arousal), spawn a lightweight async
+        // post-reply feedback loop that waits a natural human beat (5-11s, cancelling instantly if
+        // Cameron starts typing again) and only sends a genuine 2nd/3rd text if a real afterthought hits!
+        if !voice_mode
+            && !self.settings.mock_hardware
+            && !joined_reply.is_empty()
+            && !joined_reply.contains("[[action_card:")
+            && !active_studio.active
+        {
+            let post_ins = self.insula.lock().await.snapshot(Utc::now());
+            let word_count = joined_reply.split_whitespace().count();
+            let short_boost = if word_count <= 14 {
+                0.30
+            } else if word_count <= 26 {
+                0.16
+            } else {
+                0.0
+            };
+            let emotional_momentum = (post_ins.endocrine.arousal * 0.32
+                + post_ins.endocrine.agitation * 0.36
+                + (post_ins.endocrine.drive - 0.34).max(0.0) * 0.35
+                + post_ins.curiosity_debt * 0.14)
+                .clamp(0.0, 0.72);
+            let drag = (post_ins.social_saturation - 0.65).max(0.0) * 0.65
+                + (0.28 - post_ins.energy).max(0.0) * 0.90
+                + (post_ins.endocrine.quiet - 0.55).max(0.0) * 0.35;
+            let initial_urge = (short_boost + emotional_momentum - drag).clamp(0.0, 1.0);
+
+            if initial_urge >= 0.42 {
+                let settings_fu = self.settings.clone();
+                let insula_fu = Arc::clone(&self.insula);
+                let gen_fu = Arc::clone(&self.followup_generation);
+                let chat_busy_fu = Arc::clone(&self.chat_in_flight);
+                let brain_tx_fu = self.brain_tx.clone();
+                let mode_fu = policy.mode.clone();
+                let user_msg_fu = user_text.to_string();
+                let first_reply_fu = joined_reply.clone();
+                let agent_name_fu = agent_name_for_reframe.clone();
+                tokio::spawn(async move {
+                    let Ok(db_fu) = EpisodicDb::open(&settings_fu.db_path) else {
+                        return;
+                    };
+                    let mut urge = initial_urge;
+                    let mut last_sent = first_reply_fu;
+                    for round in 1..=2usize {
+                        if urge < 0.38 {
+                            break;
+                        }
+                        // Natural human thinking/typing beat (4..10s, faster when fired up)
+                        let wait_ms = ((10_500.0 - urge * 5_500.0).clamp(4_200.0, 10_500.0)) as u64;
+                        let mut waited = 0u64;
+                        while waited < wait_ms {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                            waited += 400;
+                            if gen_fu.load(Ordering::SeqCst) != my_followup_gen
+                                || chat_busy_fu.load(Ordering::SeqCst)
+                            {
+                                return;
+                            }
+                        }
+                        if gen_fu.load(Ordering::SeqCst) != my_followup_gen
+                            || chat_busy_fu.load(Ordering::SeqCst)
+                        {
+                            return;
+                        }
+
+                        let ins_snap = insula_fu.lock().await.snapshot(Utc::now());
+                        let fu_prompt = format!(
+                            "You are {agent_name_fu}. A few seconds ago Cameron said: \"{}\"\n\
+                             You just texted back: \"{}\"\n\
+                             Your inner feel right now: {} (emotional tone: {})\n\n\
+                             This is a REAL post-message beat—NOT a forced second bubble. \
+                             Only if a genuine, distinct afterthought, sharper angle, real emotional follow-up, \
+                             or quick addendum actually just popped into your head, write ONE short casual text \
+                             (4-22 words, zero repetition, zero assistant fluff, no XML tags). \
+                             Otherwise reply with the exact single word DONE.",
+                            user_msg_fu.chars().take(240).collect::<String>(),
+                            last_sent.chars().take(260).collect::<String>(),
+                            ins_snap.felt_texture,
+                            ins_snap.endocrine.emotion_label,
+                        );
+
+                        // Prefer 0-cloud-token local small model; fall back to low-effort agy only if unavailable
+                        let candidate = match SmallModel::generate(
+                            &settings_fu,
+                            &fu_prompt,
+                            "Decide genuinely whether to send one brief human follow-up text, or output DONE.",
+                            10,
+                        )
+                        .await
+                        {
+                            Ok((txt, _)) if !txt.trim().is_empty() => Some(txt),
+                            _ => generate_with_agy(&fu_prompt, &settings_fu, false, Some("low"))
+                                .await
+                                .ok(),
+                        };
+
+                        // Re-check cancellation right before committing the follow-up!
+                        if gen_fu.load(Ordering::SeqCst) != my_followup_gen
+                            || chat_busy_fu.load(Ordering::SeqCst)
+                        {
+                            return;
+                        }
+
+                        let cleaned = candidate
+                            .map(|s| crate::core::voice::strip_internal_tool_tags(&s))
+                            .map(|s| s.trim().trim_matches('"').to_string())
+                            .unwrap_or_default();
+                        let upper = cleaned.to_ascii_uppercase();
+                        if cleaned.len() < 3
+                            || upper == "DONE"
+                            || upper == "SILENT"
+                            || upper.starts_with("DONE")
+                            || cleaned.eq_ignore_ascii_case(&last_sent)
+                        {
+                            break;
+                        }
+
+                        let _ = db_fu.insert_chat_message("assistant", &cleaned, Some(&mode_fu), false);
+                        {
+                            let mut ins = insula_fu.lock().await;
+                            ins.state.social_saturation =
+                                (ins.state.social_saturation + 0.05).clamp(0.0, 1.0);
+                            ins.apply_closed_loop_feedback("reach_out", 0.35);
+                            if let Ok(json) = serde_json::to_string(&ins.state) {
+                                let _ = db_fu.set_kv(INSULA_STATE_KV_KEY, &json);
+                            }
+                        }
+                        let _ = brain_tx_fu.send(BrainActivationEvent {
+                            timestamp: Utc::now(),
+                            organ: "chat_sync".to_string(),
+                            intensity: 0.92,
+                            valence: ins_snap.endocrine.valence,
+                            label: "assistant_reply".to_string(),
+                            detail: format!("closed-loop follow-up #{round}"),
+                        });
+                        let _ = brain_tx_fu.send(BrainActivationEvent {
+                            timestamp: Utc::now(),
+                            organ: "basal_ganglia".to_string(),
+                            intensity: 0.72,
+                            valence: ins_snap.endocrine.valence,
+                            label: format!("Closed-loop follow-up #{round}"),
+                            detail: format!("urge {:.2} · {}", urge, ins_snap.endocrine.emotion_label),
+                        });
+
+                        last_sent = cleaned;
+                        urge = urge * 0.55 - 0.14;
+                    }
+                });
+            }
+        }
 
         // If we surfaced a relevant Curiosity Find and the assistant actually wove it in, mark shared
         if let Some(exp) = relevant_experience {

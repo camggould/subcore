@@ -460,7 +460,7 @@ impl HarnessSelfModel {
              - Autonomous Curiosity: Open-ended multi-hop art & music rabbit holes (Art Institute IIIF real pixel vision, iTunes music graph, Bandcamp Daily, Aquarium Drunkard, Public Domain Review, Hyperallergic, HN, Wikipedia) — no artificial 2-hop/2-per-day walls.\n\n\
              EXACT WIRED CONTROL TAGS (the harness parses and executes these live—stripped cleanly from chat bubbles):\n\
              - Voice & Timing:\n\
-               * `<next/>` on its own line — split casual replies into 2-4 real paced text bubbles (1-2s apart; never in deep_work).\n\
+               * Send ONE authentic message per turn (never use `<next/>` dividers); if a short reply leaves real momentum or an afterthought, your post-turn feedback loop can naturally send a real follow-up seconds later.\n\
                * `<private_note>thought</private_note>` — jot privately to your Inner Notebook (not shown to Cameron).\n\
                * `<ping_later in_minutes=\"45\">context</ping_later>` — schedule a one-shot future ping (10..1440m; self-clears).\n\
                * `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>` — recurring daily check-in (only when asked).\n\
@@ -570,7 +570,7 @@ impl HarnessSelfModel {
              {time_line}\n\
              {insula_line}\n\
              You are {name} (Cortical Core of Subcore on Cameron's Mac + iPhone; APNs push={push}, Aux toggle=`{aux}`, Playlist=\"{pl}\" [{pl_cnt} tracks], Live site=`{deploy}`, Studio ceiling={steps} steps).\n\
-             Wired live tags you can emit when earned: `<next/>` (multi-bubble), `<private_note>`, `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<music_queue note=\"...\">` / `<music_play note=\"...\">` (only when actively listening & Aux != off), `<studio_delegate title=\"...\" goal=\"...\">`, `<ping_later in_minutes=\"...\">`.",
+             Wired live tags you can emit when earned: `<private_note>`, `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<music_queue note=\"...\">` / `<music_play note=\"...\">` (only when actively listening & Aux != off), `<studio_delegate title=\"...\" goal=\"...\">`, `<follow_pull action=\"...\" topic=\"...\" />`, `<ping_later in_minutes=\"...\">`.",
             time_line = self.temporal.to_compact_line(),
             insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,

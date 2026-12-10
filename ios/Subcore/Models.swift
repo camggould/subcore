@@ -514,6 +514,35 @@ struct AgentPlaylistSnapshot: Codable {
     }
 }
 
+struct EndocrineSnapshot: Codable {
+    let drive: Double
+    let strain: Double
+    let bonding: Double
+    let quiet: Double
+    let agitation: Double
+    let valence: Double
+    let arousal: Double
+    let dominance: Double
+    let emotionLabel: String
+    let driveSensitivity: Double
+    let strainSensitivity: Double
+    let tideLabel: String
+    let plasticityGain: Double
+    let inwardDmnGain: Double
+    let outwardActionBias: Double
+
+    enum CodingKeys: String, CodingKey {
+        case drive, strain, bonding, quiet, agitation, valence, arousal, dominance
+        case emotionLabel = "emotion_label"
+        case driveSensitivity = "drive_sensitivity"
+        case strainSensitivity = "strain_sensitivity"
+        case tideLabel = "tide_label"
+        case plasticityGain = "plasticity_gain"
+        case inwardDmnGain = "inward_dmn_gain"
+        case outwardActionBias = "outward_action_bias"
+    }
+}
+
 struct InsulaSnapshot: Codable {
     let energy: Double?
     let energyState: String?
@@ -532,9 +561,10 @@ struct InsulaSnapshot: Codable {
     let impulsePaceMultiplier: Double
     let dominantDrive: String
     let feltTexture: String
+    let endocrine: EndocrineSnapshot?
 
     enum CodingKeys: String, CodingKey {
-        case energy, boredom, stamina
+        case energy, boredom, stamina, endocrine
         case energyState = "energy_state"
         case energySpentToday = "energy_spent_today"
         case comfortWarmth = "comfort_warmth"

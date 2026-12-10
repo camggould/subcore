@@ -242,22 +242,41 @@ struct VibeView: View {
         }
     }
 
+    private func emotionTint(for label: String?) -> Color {
+        switch (label ?? "steady").lowercased() {
+        case "furious": return Color(hex: 0xEF4444)
+        case "frustrated": return Color(hex: 0xF97316)
+        case "anxious": return Color(hex: 0xFB7185)
+        case "melancholy": return Color(hex: 0x818CF8)
+        case "annoyed": return Color(hex: 0xF59E0B)
+        case "electric": return Color(hex: 0x38BDF8)
+        case "proud": return Color(hex: 0x22D3EE)
+        case "tender": return Color(hex: 0xF472B6)
+        case "wistful": return Color(hex: 0xA78BFA)
+        case "warm": return Color(hex: 0xFBBF24)
+        case "hushed": return Color(hex: 0x6366F1)
+        default: return Color(hex: 0x34D399)
+        }
+    }
+
     private var innerLifeHubTile: some View {
         let thoughts = hub.snapshot?.monologue?.recentEntries.count ?? 0
         let obsessions = (hub.snapshot?.dmn?.activeThreads.count ?? 0)
+        let endo = insula?.endocrine
         let dominant = topDriveSummary
+        let tint = endo != nil ? emotionTint(for: endo?.emotionLabel) : Color(hex: 0xA78BFA)
 
         return hubTileShell(
             title: "Inner Life",
             icon: "brain.head.profile",
-            tint: Color(hex: 0xA78BFA)
+            tint: tint
         ) {
-            Text(dominant.value)
-                .font(.title3.weight(.bold).monospacedDigit())
+            Text((endo?.emotionLabel ?? dominant.value).capitalized)
+                .font(.title3.weight(.bold))
                 .foregroundStyle(SubcoreTheme.fg)
-            Text(dominant.label)
+            Text(endo?.tideLabel ?? dominant.label)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(Color(hex: 0xC4B5FD))
+                .foregroundStyle(tint)
                 .lineLimit(1)
             Text("\(thoughts) thoughts, \(obsessions) active")
                 .font(.caption)
@@ -695,8 +714,26 @@ struct InnerLifeDetailView: View {
         }
     }
 
+    private func endocrineEmotionColor(_ label: String) -> Color {
+        switch label.lowercased() {
+        case "furious": return Color(hex: 0xEF4444)
+        case "frustrated": return Color(hex: 0xF97316)
+        case "anxious": return Color(hex: 0xFB7185)
+        case "melancholy": return Color(hex: 0x818CF8)
+        case "annoyed": return Color(hex: 0xF59E0B)
+        case "electric": return Color(hex: 0x38BDF8)
+        case "proud": return Color(hex: 0x22D3EE)
+        case "tender": return Color(hex: 0xF472B6)
+        case "wistful": return Color(hex: 0xA78BFA)
+        case "warm": return Color(hex: 0xFBBF24)
+        case "hushed": return Color(hex: 0x6366F1)
+        default: return Color(hex: 0x34D399)
+        }
+    }
+
     private var drivesCard: some View {
         let ins = insula
+        let endo = ins?.endocrine
         let energyPct = Int(((ins?.energy ?? 0.78) * 100).rounded())
         let comfortPct = Int(((ins?.comfortWarmth ?? 0.55) * 100).rounded())
         let boredomPct = Int(((ins?.boredom ?? 0.34) * 100).rounded())
@@ -704,16 +741,56 @@ struct InnerLifeDetailView: View {
         let debtPct = Int(((ins?.curiosityDebt ?? 0.42) * 100).rounded())
         let satPct = Int(((ins?.socialSaturation ?? 0.30) * 100).rounded())
         let staminaVal = ins?.stamina ?? 1.0
+        let emoColor = endocrineEmotionColor(endo?.emotionLabel ?? "steady")
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Energy & drives")
+                Text("Resonance & Chemical Tide")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.fg)
                 Spacer()
                 Text(String(format: "%.2f× stamina", staminaVal))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(SubcoreTheme.secondary)
+            }
+
+            if let endo {
+                ZStack(alignment: .bottomLeading) {
+                    EndocrineWaveCanvas(
+                        drive: endo.drive,
+                        strain: endo.strain,
+                        bonding: endo.bonding,
+                        quiet: endo.quiet,
+                        agitation: endo.agitation,
+                        arousal: endo.arousal,
+                        accent: emoColor
+                    )
+                    .frame(height: 82)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(emoColor)
+                            .frame(width: 7, height: 7)
+                            .shadow(color: emoColor.opacity(0.8), radius: 5)
+                        Text(endo.tideLabel)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Spacer()
+                        Text(endo.emotionLabel.capitalized)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(emoColor)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                }
+
+                HStack(spacing: 10) {
+                    hormoneMicroMeter(label: "Drive", value: endo.drive, color: Color(hex: 0x38BDF8))
+                    hormoneMicroMeter(label: "Strain", value: endo.strain, color: endo.agitation >= 0.30 ? Color(hex: 0xEF4444) : Color(hex: 0xFB7185))
+                    hormoneMicroMeter(label: "Bonding", value: endo.bonding, color: Color(hex: 0xF472B6))
+                    hormoneMicroMeter(label: "Quiet", value: endo.quiet, color: Color(hex: 0x818CF8))
+                }
             }
 
             if let texture = ins?.feltTexture, !texture.isEmpty {
@@ -724,7 +801,7 @@ struct InnerLifeDetailView: View {
 
             VStack(spacing: 9) {
                 driveMeterRow(
-                    label: "Energy · \((ins?.energyState ?? "charged").capitalized)",
+                    label: "Energy (\((ins?.energyState ?? "charged").capitalized))",
                     pct: energyPct,
                     color: energyPct <= 25 ? Color(hex: 0xFB7185) : Color(hex: 0x10B981)
                 )
@@ -1133,6 +1210,32 @@ struct InnerLifeDetailView: View {
         return ("bolt.fill", Color(hex: 0x93C5FD), raw.capitalized)
     }
 
+    private func hormoneMicroMeter(label: String, value: Double, color: Color) -> some View {
+        let pct = Int((min(max(value, 0), 1) * 100).rounded())
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 2) {
+                Text(label)
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                Spacer(minLength: 2)
+                Text("\(pct)%")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(SubcoreTheme.fg)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(4, geo.size.width * CGFloat(pct) / 100.0))
+                        .shadow(color: color.opacity(0.55), radius: 3)
+                }
+            }
+            .frame(height: 3.5)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private func driveMeterRow(label: String, pct: Int, color: Color) -> some View {
         VStack(spacing: 4) {
             HStack {
@@ -1153,6 +1256,59 @@ struct InnerLifeDetailView: View {
                 }
             }
             .frame(height: 5)
+        }
+    }
+}
+
+private struct EndocrineWaveCanvas: View {
+    let drive: Double
+    let strain: Double
+    let bonding: Double
+    let quiet: Double
+    let agitation: Double
+    let arousal: Double
+    let accent: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let bgGrad = Gradient(colors: [
+                    accent.opacity(0.22 + max(agitation, drive) * 0.14),
+                    Color(hex: 0x0D0D14).opacity(0.92),
+                ])
+                ctx.fill(
+                    Path(CGRect(origin: .zero, size: size)),
+                    with: .radialGradient(
+                        bgGrad,
+                        center: CGPoint(x: w * (0.36 + 0.08 * sin(t * 0.45)), y: h * 0.35),
+                        startRadius: 4,
+                        endRadius: w * 0.72
+                    )
+                )
+
+                let speed = (0.7 + arousal * 1.1 + agitation * 1.5) * (1.0 - quiet * 0.4)
+                let ribbons: [(freq: Double, spd: Double, amp: Double, color: Color, lw: CGFloat, yOff: Double, jitter: Double)] = [
+                    (2.4 + agitation * 1.4, 0.85 * speed, 12 * (0.45 + max(bonding, agitation) * 0.65), accent, 2.0, 0.44, agitation * 3.2),
+                    (3.8 + drive * 1.4, -1.05 * speed, 10 * (0.35 + drive * 0.75), Color(hex: 0x38BDF8).opacity(0.75), 1.4, 0.38, agitation * 1.8),
+                    (3.0, 0.55 * speed, 10 * (0.30 + max(quiet, strain) * 0.70), Color(hex: 0x818CF8).opacity(0.65), 1.2, 0.50, agitation * 2.2),
+                ]
+                for rb in ribbons {
+                    var path = Path()
+                    let steps = 56
+                    for i in 0...steps {
+                        let u = Double(i) / Double(steps)
+                        let env = pow(sin(u * .pi), 0.8)
+                        let tension = rb.jitter > 0.15 ? sin(u * 26.0 + t * 8.0) * rb.jitter * env : 0.0
+                        let y = h * rb.yOff + sin(u * rb.freq * .pi + t * rb.spd) * rb.amp * env + tension
+                        let pt = CGPoint(x: u * w, y: y)
+                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                    ctx.stroke(path, with: .color(rb.color.opacity(0.88)), lineWidth: rb.lw)
+                }
+            }
         }
     }
 }
