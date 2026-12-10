@@ -117,8 +117,10 @@ impl PerceptualReframer {
     }
 
     /// Pass raw incoming text through the local small model (Apple 3B on Mac / Ollama or llama.cpp
-    /// on Linux) to generate Mote's immediate subjective gut read BEFORE the cortical LLM runs.
-    /// Fast-bounded (~6s max) and falls back gracefully to the 0-token subcortical lens if busy.
+    /// Run the intermediate Perceptual Reframing Layer using the local small model (Apple Intelligence
+    /// on macOS / Ollama on Linux) to generate Mote's immediate subjective gut read BEFORE the cortical
+    /// LLM runs. When `fast_mode` is true (live voice conversation), uses the <1ms local heuristic
+    /// lens directly to avoid multi-second pre-turn latency.
     #[allow(clippy::too_many_arguments)]
     pub async fn reframe_input(
         settings: &Settings,
@@ -131,6 +133,7 @@ impl PerceptualReframer {
         dmn: &DmnSnapshot,
         recalled: &[AssociativeRecallHit],
         now_utc: DateTime<Utc>,
+        fast_mode: bool,
     ) -> PerceptualReframe {
         let source_key = source_proto
             .map(|p| p.key.as_str())
@@ -155,8 +158,8 @@ impl PerceptualReframer {
             now_utc,
         );
 
-        // Skip extra small-model call on tiny 1-3 word pings or mock hardware mode
-        if settings.mock_hardware || raw_input.split_whitespace().count() < 4 {
+        // Skip extra small-model call in fast voice mode, tiny pings, or mock hardware mode
+        if fast_mode || settings.mock_hardware || raw_input.split_whitespace().count() < 4 {
             return fallback;
         }
 
@@ -282,6 +285,7 @@ mod tests {
             &dmn,
             &[],
             now,
+            false,
         )
         .await;
         assert_eq!(rf_low.trust_posture, "guarded_skeptical");
@@ -309,6 +313,7 @@ mod tests {
             &dmn,
             &[],
             now,
+            false,
         )
         .await;
         assert_eq!(rf_high.trust_posture, "warm_open");

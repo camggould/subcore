@@ -362,6 +362,13 @@ struct TotemDevice: Codable, Identifiable {
     let room: String?
     let state: String
     let kind: String?
+    let path: String?
+    let on: Bool?
+    let brightness: Int?
+    let colorTempKelvin: Int?
+    let hue: Double?
+    let saturation: Double?
+    let capabilities: [String]?
 
     var id: String { "\(room ?? "")/\(name)" }
     var effectiveName: String {
@@ -374,11 +381,35 @@ struct TotemDevice: Codable, Identifiable {
         if let room, !room.isEmpty { return "\(room)/\(name)" }
         return name
     }
-    var isOn: Bool { state.lowercased().hasPrefix("on") }
+    var isOn: Bool { on ?? state.lowercased().hasPrefix("on") }
+    var brightnessPct: Int {
+        if let b = brightness { return max(5, min(100, b)) }
+        return isOn ? 100 : 50
+    }
 
     enum CodingKeys: String, CodingKey {
-        case name, room, state, kind
+        case name, room, state, kind, path, on, brightness, hue, saturation, capabilities
         case displayName = "display_name"
+        case colorTempKelvin = "color_temp_kelvin"
+    }
+}
+
+struct KokoroVoiceOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+
+    static let all: [KokoroVoiceOption] = [
+        .init(id: "am_michael", label: "Michael"),
+        .init(id: "am_fenrir", label: "Fenrir"),
+        .init(id: "bm_fable", label: "Fable"),
+        .init(id: "bm_george", label: "George"),
+        .init(id: "af_heart", label: "Heart"),
+        .init(id: "af_bella", label: "Bella"),
+        .init(id: "bf_emma", label: "Emma"),
+    ]
+
+    static func label(for id: String) -> String {
+        all.first(where: { $0.id == id })?.label ?? "Michael"
     }
 }
 

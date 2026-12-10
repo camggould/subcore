@@ -1350,6 +1350,40 @@ async fn api_export_lora_jsonl(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+#[derive(Deserialize)]
+struct PlayMacMusicPayload {
+    #[serde(default)]
+    track_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    playlist_name: Option<String>,
+}
+
+async fn api_music_play_mac(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PlayMacMusicPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let playlist = body.playlist_name.or_else(|| {
+        if body.track_id.is_none() && body.title.is_none() {
+            Some(crate::actuators::music::load_playlist_snapshot(&state.db).name)
+        } else {
+            None
+        }
+    });
+    let detail = crate::actuators::music::play_on_mac_apple_music(
+        body.track_id.as_deref(),
+        body.title.as_deref(),
+        body.artist.as_deref(),
+        playlist.as_deref(),
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "detail": detail })))
+}
+
 async fn api_voice_turn(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VoiceTurnRequest>,
@@ -1446,6 +1480,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/ios/music-state", post(api_ios_music_state))
         .route("/api/ios/music-poll", post(api_ios_music_poll))
         .route("/api/music/now-playing", get(api_music_now_playing))
+        .route("/api/music/play-mac", post(api_music_play_mac))
         .route("/api/actuators/music", post(api_actuator_music))
         .route("/api/playlist", get(api_playlist_get))
         .route("/api/playlist/add", post(api_playlist_add))

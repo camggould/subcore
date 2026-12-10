@@ -184,7 +184,17 @@ pub async fn synthesize_local_speech_m4a(
     };
 
     if let Some(wav_bytes) = wav_bytes_opt {
-        // Convert 24kHz WAV -> compact AAC M4A for fast iPhone / Safari streaming
+        // Fast path: for snappy 1-15s voice replies (<= 750KB WAV), return 24kHz WAV directly!
+        // Both iOS AVAudioPlayer and Safari/WebAudio decode audio/wav natively with zero transcode latency.
+        if wav_bytes.len() <= 750_000 {
+            return Ok((
+                B64.encode(wav_bytes),
+                "audio/wav".to_string(),
+                format!("kokoro:{kokoro_voice}"),
+                rate,
+            ));
+        }
+        // Longer clips: convert 24kHz WAV -> compact AAC M4A for lighter transfer
         let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
         let wav_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.wav"));
         let m4a_path = std::env::temp_dir().join(format!("subcore_k_{stamp}.m4a"));

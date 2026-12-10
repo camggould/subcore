@@ -977,22 +977,34 @@ async fn extract_and_apply_totem_actions(
         .to_string();
 
         if !action.is_empty() && !target.is_empty() {
+            let aliases = crate::actuators::totem::load_totem_aliases(db);
+            let display_target = aliases
+                .get(&target)
+                .cloned()
+                .unwrap_or_else(|| target.clone());
             let log = MotorCortex::execute(
                 ActuatorRequest::TotemAction {
-                    action,
-                    target,
-                    setting,
-                    value,
+                    action: action.clone(),
+                    target: target.clone(),
+                    setting: setting.clone(),
+                    value: value.clone(),
                     reason: "chat command".to_string(),
                 },
                 settings,
                 db,
             )
             .await;
+            let (card_title, card_subtitle) = crate::actuators::totem::format_totem_card_copy(
+                &action,
+                &display_target,
+                setting.as_deref(),
+                value.as_deref(),
+                &log.status,
+            );
             notes.push(format_action_card(
                 "totem_home",
-                &log.summary,
-                Some(&format!("Smart Home · {}", log.status)),
+                &card_title,
+                Some(&card_subtitle),
                 None,
             ));
         }
@@ -2519,16 +2531,101 @@ impl AppState {
                 reason,
             } = auto_cmd
             {
-                let _ = MotorCortex::execute(
-                    ActuatorRequest::WizScene {
-                        brightness: brightness as i64,
-                        colortemp: color_temp as i64,
-                        reason: reason.clone(),
-                    },
-                    &self.settings,
-                    &self.db,
-                )
-                .await;
+                let pct = ((brightness as f64 / 255.0) * 100.0).round().clamp(5.0, 100.0) as u8;
+                let mut adjusted_labels: Vec<String> = Vec::new();
+                if !self.settings.mock_hardware {
+                    let mut snap = read_totem_snapshot(&self.settings).await;
+                    crate::actuators::totem::apply_totem_aliases(&mut snap, &self.db);
+                    let on_lights: Vec<_> = snap
+                        .devices
+                        .iter()
+                        .filter(|d| {
+                            d.kind.as_deref().unwrap_or("").eq_ignore_ascii_case("light")
+                                && d.on.unwrap_or_else(|| d.state.to_ascii_lowercase().starts_with("on"))
+                        })
+                        .cloned()
+                        .collect();
+                    if snap.running && !on_lights.is_empty() {
+                        for dev in on_lights.iter().take(4) {
+                            let _ = MotorCortex::execute(
+                                ActuatorRequest::TotemAction {
+                                    action: "set".to_string(),
+                                    target: dev.name.clone(),
+                                    setting: Some("brightness".to_string()),
+                                    value: Some(pct.to_string()),
+                                    reason: reason.clone(),
+                                },
+                                &self.settings,
+                                &self.db,
+                            )
+                            .await;
+                            let _ = MotorCortex::execute(
+                                ActuatorRequest::TotemAction {
+                                    action: "set".to_string(),
+                                    target: dev.name.clone(),
+                                    setting: Some("color-temp".to_string()),
+                                    value: Some(color_temp.to_string()),
+                                    reason: reason.clone(),
+                                },
+                                &self.settings,
+                                &self.db,
+                            )
+                            .await;
+                            adjusted_labels.push(
+                                dev.display_name
+                                    .clone()
+                                    .unwrap_or_else(|| dev.name.clone()),
+                            );
+                        }
+                    } else {
+                        let _ = MotorCortex::execute(
+                            ActuatorRequest::WizScene {
+                                brightness: brightness as i64,
+                                colortemp: color_temp as i64,
+                                reason: reason.clone(),
+                            },
+                            &self.settings,
+                            &self.db,
+                        )
+                        .await;
+                        adjusted_labels.push("Room lights".to_string());
+                    }
+                } else {
+                    let _ = MotorCortex::execute(
+                        ActuatorRequest::WizScene {
+                            brightness: brightness as i64,
+                            colortemp: color_temp as i64,
+                            reason: reason.clone(),
+                        },
+                        &self.settings,
+                        &self.db,
+                    )
+                    .await;
+                    adjusted_labels.push("Room lights".to_string());
+                }
+
+                // Emit a rich Smart Home light card in chat so autonomous light adjustments are visible!
+                let target_desc = if adjusted_labels.len() <= 2 {
+                    adjusted_labels.join(" & ")
+                } else {
+                    format!("{} lights", adjusted_labels.len())
+                };
+                let card_title = format!("Adjusted {target_desc} to {pct}% ({color_temp}K)");
+                let card_msg = format_action_card(
+                    "totem_home",
+                    &card_title,
+                    Some(&reason),
+                    None,
+                );
+                let _ = self.db.insert_chat_message(
+                    "assistant",
+                    &card_msg,
+                    Some("Smart Home"),
+                    true,
+                );
+                let _ = self
+                    .emit_activation("chat_sync", 0.9, 0.25, "autonomic_lights", "synced")
+                    .await;
                 self.emit_activation(
                     "autonomic",
                     0.62,
@@ -5358,9 +5455,9 @@ impl AppState {
         }
 
         // Zero-token Conversational Closure Gate: let the user naturally have the last word
-        // on terminal acknowledgments/sign-offs instead of waking the LLM to force a reply.
+        // on terminal acknowledgments/sign-offs in text chat (in live voice calls, always respond!).
         let closure_start = Instant::now();
-        if StyleLearner::is_terminal_closure(user_text, had_recent_assistant) {
+        if !voice_mode && StyleLearner::is_terminal_closure(user_text, had_recent_assistant) {
             let _ = self.db.insert_chat_message("user", user_text, None, false);
             let _ = self
                 .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
@@ -5463,8 +5560,10 @@ impl AppState {
 
         // Build live HarnessSelfModel (proprioceptive source of truth for identity, senses,
         // actuators, sandbox, Studio, playlist, and real boundaries).
+        // In live voice mode, use cached now-playing & skip subprocess probes to cut turn latency.
         let live_music = match load_now_playing(&self.db) {
             Some(np) if is_actively_listening(&np) => Some(np),
+            existing if voice_mode => existing,
             existing => read_mac_apple_music().await.or(existing),
         };
         let now_utc_turn = Utc::now();
@@ -5547,7 +5646,7 @@ impl AppState {
             .await;
         }
 
-        let totem_for_model = if !self.settings.mock_hardware {
+        let totem_for_model = if !self.settings.mock_hardware && (!voice_mode || mentions_smart_home(user_text)) {
             tokio::time::timeout(
                 std::time::Duration::from_millis(650),
                 read_totem_snapshot(&self.settings),
@@ -5594,6 +5693,7 @@ impl AppState {
             &dmn_for_reframe,
             &assoc_hits,
             now_utc_turn,
+            voice_mode,
         )
         .await;
         *self.last_reframe.lock().await = Some(reframe.clone());
@@ -5741,7 +5841,8 @@ impl AppState {
                      Devices:\n{}\n\
                      Scenes: {}\n\
                      To control a safe device/scene, emit a self-closing tag in your reply:\n\
-                     <totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"brightness|color-temp|volume|temperature|mode\" value=\"...\" />\n\
+                     <totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Room/Device or Scene\" setting=\"brightness|color-temp|color|volume|temperature|mode\" value=\"...\" />\n\
+                     (brightness: 0-100, color-temp: 2200-6500K, color: #RRGGBB or name like amber/coral/cobalt/violet/mint)\n\
                      Never claim you changed a device unless you emit the tag (locks/alarms are automatically held for approval).",
                     totem_snap.hub_url, devs, scns
                 ));
@@ -5749,10 +5850,12 @@ impl AppState {
         }
 
         // Only bump main chat to heavy creative effort when NO side-channel worker is already running
-        let creative_turn = !active_studio.active && is_creative_work_request(user_text);
+        let creative_turn = !voice_mode && !active_studio.active && is_creative_work_request(user_text);
         let routed_tier = {
             let lc = self.locus_coeruleus.lock().await;
-            let effective_effort = if creative_turn {
+            let effective_effort = if voice_mode {
+                "low"
+            } else if creative_turn {
                 self.settings.creative_effort.as_str()
             } else if style_policy.turn_register == "deep_work" {
                 "medium"
@@ -5761,20 +5864,28 @@ impl AppState {
             };
             lc.route_user_query(user_text, effective_effort)
         };
-        let eff = if creative_turn {
+        let eff = if voice_mode {
+            "low"
+        } else if creative_turn {
             self.settings.creative_effort.as_str()
         } else if style_policy.turn_register == "deep_work" {
             "medium"
         } else {
             routed_tier.agy_effort().unwrap_or(&policy.effort)
         };
-        let turn_timeout = if creative_turn {
+        let turn_timeout = if voice_mode {
+            Some(25)
+        } else if creative_turn {
             Some(self.settings.creative_timeout_sec)
         } else {
             None
         };
-        let allow_tools = matches!(routed_tier, ComputeTier::Tier3FullCortex)
-            || user_text.contains("[[image:/gallery/");
+        let allow_tools = if voice_mode {
+            user_text.contains("[[image:/gallery/")
+        } else {
+            matches!(routed_tier, ComputeTier::Tier3FullCortex)
+                || user_text.contains("[[image:/gallery/")
+        };
         let mut prompt = prompt;
         if let Some(start) = user_text.find("[[image:/gallery/") {
             let rest = &user_text[start + "[[image:/gallery/".len()..];

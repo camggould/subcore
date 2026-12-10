@@ -7,6 +7,8 @@ final class HubClient: ObservableObject {
     private static let urlKey = "subcore.hubBaseURL"
     private static let tokenAccount = "ios_ingest_token"
     private static let bubbleColorKey = "subcore.agentBubbleColorHex"
+    private static let chatTextScaleKey = "subcore.chatTextScale"
+    private static let selectedVoiceKey = "subcore.selectedVoice"
 
     @Published var hubBaseURL: String {
         didSet {
@@ -17,6 +19,18 @@ final class HubClient: ObservableObject {
     @Published var agentBubbleColorHex: String {
         didSet {
             UserDefaults.standard.set(agentBubbleColorHex, forKey: Self.bubbleColorKey)
+        }
+    }
+
+    @Published var chatTextScale: Double {
+        didSet {
+            UserDefaults.standard.set(chatTextScale, forKey: Self.chatTextScaleKey)
+        }
+    }
+
+    @Published var selectedVoice: String {
+        didSet {
+            UserDefaults.standard.set(selectedVoice, forKey: Self.selectedVoiceKey)
         }
     }
 
@@ -68,6 +82,9 @@ final class HubClient: ObservableObject {
         let saved = UserDefaults.standard.string(forKey: Self.urlKey) ?? ""
         self.hubBaseURL = saved
         self.agentBubbleColorHex = UserDefaults.standard.string(forKey: Self.bubbleColorKey) ?? SubcoreTheme.defaultAgentBubbleHex
+        let savedScale = UserDefaults.standard.double(forKey: Self.chatTextScaleKey)
+        self.chatTextScale = savedScale >= 0.85 ? min(1.40, savedScale) : 1.06
+        self.selectedVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey) ?? "am_michael"
         self.iosIngestToken = KeychainHelper.load(account: Self.tokenAccount)
 
         let cfg = URLSessionConfiguration.default
@@ -694,7 +711,8 @@ final class HubClient: ObservableObject {
         transcript: String,
         pcm16Base64: String?,
         sampleRate: Int = 16000,
-        speakerHint: String? = nil
+        speakerHint: String? = nil,
+        voice: String? = nil
     ) async throws -> VoiceTurnResponse {
         var req = URLRequest(url: try endpoint("/api/voice/turn"))
         req.httpMethod = "POST"
@@ -702,6 +720,7 @@ final class HubClient: ObservableObject {
         var body: [String: Any] = [
             "transcript": transcript,
             "sample_rate": sampleRate,
+            "voice": voice ?? selectedVoice,
         ]
         if let pcm = pcm16Base64, !pcm.isEmpty {
             body["pcm16_base64"] = pcm

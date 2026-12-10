@@ -174,21 +174,6 @@ struct ChatView: View {
             }
 
             Spacer()
-
-            if hub.isConfigured {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    showVoiceSheet = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.accent)
-                        .frame(width: 30, height: 30)
-                        .background(SubcoreTheme.card, in: Circle())
-                        .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
-                }
-                .accessibilityLabel("Local Voice Mode")
-            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -469,7 +454,7 @@ struct ChatView: View {
                     }
                     if !parsedImgs.cleaned.isEmpty {
                         Text(parsedImgs.cleaned)
-                            .font(.system(size: 15))
+                            .font(.system(size: 15.5 * hub.chatTextScale))
                             .foregroundStyle(userBubbleFg)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -537,7 +522,7 @@ struct ChatView: View {
                                 Text(cleaned)
                             }
                         }
-                        .font(.system(size: 15.5))
+                        .font(.system(size: 15.5 * hub.chatTextScale))
                         .lineSpacing(2.5)
                         .foregroundStyle(bubbleFg)
                         .tint(Color(hex: 0x7DD3FC))
@@ -678,7 +663,7 @@ struct ChatView: View {
         case "music_play": return ("play.circle.fill", Color(hex: 0xFB7185))
         case "music_queue": return ("music.note", Color(hex: 0xFB7185))
         case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
-        case "totem_home": return ("house.fill", Color(hex: 0xFBBF24))
+        case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
         case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
         case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
         case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
@@ -704,10 +689,10 @@ struct ChatView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if let sub = action.subtitle, !sub.isEmpty {
-                    Text(sub)
+                    Text(sub.replacingOccurrences(of: " · ", with: " — "))
                         .font(.caption2)
                         .foregroundStyle(SubcoreTheme.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
             }
             if action.url != nil {
@@ -870,7 +855,7 @@ struct ChatView: View {
                     .zIndex(0)
             }
 
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Image(systemName: "plus")
                         .font(.system(size: 15, weight: .semibold))
@@ -882,33 +867,51 @@ struct ChatView: View {
 
                 TextField("Message \(agentName)…", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
-                    .font(.system(size: 15))
+                    .font(.system(size: 15.5 * min(1.22, hub.chatTextScale)))
                     .foregroundStyle(SubcoreTheme.fg)
+                    .padding(.vertical, 5)
+                    .frame(minHeight: 32)
                     .focused($composerFocused)
                     .submitLabel(.send)
                     .onSubmit(submit)
 
                 let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil) && !hub.isSending
-                Button(action: submit) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(
-                            canSend
-                                ? hub.agentBubbleColor.contrastingForeground
-                                : Color.white
-                        )
-                        .frame(width: 32, height: 32)
-                        .background(
-                            canSend
-                                ? hub.agentBubbleColor
-                                : SubcoreTheme.elevated,
-                            in: Circle()
-                        )
+
+                if !canSend && hub.isConfigured {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        composerFocused = false
+                        showVoiceSheet = true
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(SubcoreTheme.accent)
+                            .frame(width: 32, height: 32)
+                            .background(SubcoreTheme.accent.opacity(0.16), in: Circle())
+                    }
+                    .accessibilityLabel("Start hands-free voice session")
+                } else {
+                    Button(action: submit) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(
+                                canSend
+                                    ? hub.agentBubbleColor.contrastingForeground
+                                    : Color.white
+                            )
+                            .frame(width: 32, height: 32)
+                            .background(
+                                canSend
+                                    ? hub.agentBubbleColor
+                                    : SubcoreTheme.elevated,
+                                in: Circle()
+                            )
+                    }
+                    .disabled(!canSend)
                 }
-                .disabled(!canSend)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -1041,48 +1044,100 @@ private enum ChatTimeFormatter {
 // MARK: - 100% Local Voice Mode (On-Device STT + Acoustic Voiceprint + Local Mac Hub Voice)
 
 @MainActor
-final class LocalVoiceSessionController: ObservableObject {
-    @Published var isListening = false
-    @Published var isThinking = false
+final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    enum Phase: Equatable {
+        case idle
+        case listening
+        case thinking
+        case speaking
+        case paused
+    }
+
+    @Published var phase: Phase = .idle
+    @Published var audioLevel: Double = 0.08
     @Published var liveTranscript = ""
     @Published var lastReply = ""
-    @Published var speakerBadge = "Acoustic voiceprint ready"
+    @Published var speakerBadge = "Voiceprint ready"
     @Published var errorMessage: String?
 
+    var isListening: Bool { phase == .listening }
+    var isThinking: Bool { phase == .thinking }
+    var isSpeaking: Bool { phase == .speaking }
+
+    private var sessionActive = false
+    private weak var activeHub: HubClient?
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var silenceTimer: Timer?
     private var audioPlayer: AVAudioPlayer?
     private let pcmLock = NSLock()
     private var pcmSamples: [Int16] = []
 
-    func toggleListening(hub: HubClient) {
-        if isListening {
-            stopAndSend(hub: hub)
-        } else {
+    func startSession(hub: HubClient) {
+        activeHub = hub
+        sessionActive = true
+        errorMessage = nil
+        startListening()
+    }
+
+    func togglePauseOrInterrupt(hub: HubClient) {
+        activeHub = hub
+        switch phase {
+        case .speaking:
+            audioPlayer?.stop()
+            sessionActive = true
             startListening()
+        case .listening:
+            let tx = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tx.isEmpty {
+                stopAndSend(hub: hub)
+            } else {
+                tearDownCapture()
+                phase = .paused
+            }
+        case .paused, .idle:
+            sessionActive = true
+            startListening()
+        case .thinking:
+            break
         }
     }
 
     func stopAll() {
+        sessionActive = false
+        silenceTimer?.invalidate()
+        silenceTimer = nil
         audioPlayer?.stop()
-        if isListening {
+        audioPlayer = nil
+        tearDownCapture()
+        phase = .idle
+        audioLevel = 0.06
+    }
+
+    private func tearDownCapture() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        if audioEngine.isRunning {
             audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
-            recognitionRequest?.endAudio()
-            recognitionTask?.cancel()
-            isListening = false
         }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionRequest = nil
+        recognitionTask = nil
     }
 
     private func startListening() {
+        guard sessionActive else { return }
         errorMessage = nil
         audioPlayer?.stop()
         SFSpeechRecognizer.requestAuthorization { [weak self] auth in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.sessionActive else { return }
                 guard auth == .authorized else {
                     self.errorMessage = "Enable Speech Recognition in iOS Settings for Voice Mode."
+                    self.phase = .paused
                     return
                 }
                 self.beginAudioCapture()
@@ -1091,6 +1146,8 @@ final class LocalVoiceSessionController: ObservableObject {
     }
 
     private func beginAudioCapture() {
+        guard sessionActive else { return }
+        tearDownCapture()
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
@@ -1117,10 +1174,21 @@ final class LocalVoiceSessionController: ObservableObject {
                 let frames = Int(buffer.frameLength)
                 var downsampled: [Int16] = []
                 var pos = 0.0
+                var sumSq: Double = 0.0
+                var count = 0
                 while Int(pos) < frames {
-                    let s = max(-1.0, min(1.0, channel[Int(pos)]))
+                    let v = Double(channel[Int(pos)])
+                    sumSq += v * v
+                    count += 1
+                    let s = max(-1.0, min(1.0, v))
                     downsampled.append(Int16(s * 32767.0))
                     pos += strideRatio
+                }
+                let rms = count > 0 ? sqrt(sumSq / Double(count)) : 0.0
+                let norm = min(1.0, rms * 5.2)
+                Task { @MainActor [weak self] in
+                    guard let self, self.phase == .listening else { return }
+                    self.audioLevel = self.audioLevel * 0.62 + norm * 0.38
                 }
                 self.pcmLock.lock()
                 if self.pcmSamples.count < 16000 * 12 {
@@ -1131,34 +1199,58 @@ final class LocalVoiceSessionController: ObservableObject {
 
             audioEngine.prepare()
             try audioEngine.start()
-            isListening = true
+            phase = .listening
 
             if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) {
-                recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, _ in
-                    guard let self, let result else { return }
+                recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, err in
+                    guard let self else { return }
                     Task { @MainActor in
-                        self.liveTranscript = result.bestTranscription.formattedString
+                        guard self.phase == .listening, self.sessionActive else { return }
+                        if let result {
+                            let tx = result.bestTranscription.formattedString
+                            if !tx.isEmpty {
+                                self.liveTranscript = tx
+                                self.armEndOfSpeechTimer()
+                            }
+                            if result.isFinal, let hub = self.activeHub, !tx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                self.stopAndSend(hub: hub)
+                            }
+                        } else if err != nil, self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            // Quietly restart recognizer if iOS ended due to brief initial silence
+                            try? await Task.sleep(nanoseconds: 280_000_000)
+                            if self.sessionActive && self.phase == .listening {
+                                self.beginAudioCapture()
+                            }
+                        }
                     }
                 }
             }
         } catch {
             errorMessage = "Mic capture failed: \(error.localizedDescription)"
-            isListening = false
+            phase = .paused
+        }
+    }
+
+    private func armEndOfSpeechTimer() {
+        silenceTimer?.invalidate()
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.35, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionActive, self.phase == .listening, let hub = self.activeHub else { return }
+                let tx = self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tx.isEmpty {
+                    self.stopAndSend(hub: hub)
+                }
+            }
         }
     }
 
     private func stopAndSend(hub: HubClient) {
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
-        recognitionRequest?.endAudio()
-        recognitionTask?.cancel()
-        recognitionRequest = nil
-        recognitionTask = nil
-        isListening = false
+        tearDownCapture()
+        audioLevel = 0.14
 
         let tx = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tx.isEmpty else {
-            errorMessage = "Didn't catch any speech — tap the mic to try again."
+            if sessionActive { startListening() }
             return
         }
 
@@ -1171,23 +1263,130 @@ final class LocalVoiceSessionController: ObservableObject {
             Data(buffer: ptr).base64EncodedString()
         } : nil
 
-        isThinking = true
+        phase = .thinking
         Task {
-            defer { isThinking = false }
             do {
-                let res = try await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64)
+                let res = try await hub.sendVoiceTurn(
+                    transcript: tx,
+                    pcm16Base64: pcmB64,
+                    voice: hub.selectedVoice
+                )
+                guard self.sessionActive else { return }
                 lastReply = res.replyText
                 if let spk = res.speaker {
                     let tag = spk.isNovel ? "New voice" : "\(Int((spk.similarity * 100).rounded()))% match"
-                    speakerBadge = "\(spk.label) · \(tag) · trust \(Int((spk.trust * 100).rounded()))%"
+                    speakerBadge = "\(spk.label) (\(tag))"
                 }
                 if let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
-                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                    audioPlayer = try? AVAudioPlayer(data: audioData)
-                    audioPlayer?.play()
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.defaultToSpeaker])
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    let player = try AVAudioPlayer(data: audioData)
+                    player.delegate = self
+                    player.isMeteringEnabled = true
+                    self.audioPlayer = player
+                    self.phase = .speaking
+                    player.play()
+                } else {
+                    self.startListening()
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                self.errorMessage = error.localizedDescription
+                self.phase = .paused
+            }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.sessionActive else { return }
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            if self.sessionActive {
+                self.startListening()
+            }
+        }
+    }
+}
+
+private struct VoicePlasmaOrbView: View {
+    let phase: LocalVoiceSessionController.Phase
+    let level: Double
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 45.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                let cx = size.width * 0.5
+                let cy = size.height * 0.5
+                let minDim = min(size.width, size.height)
+
+                let baseHue: Double
+                let energy: Double
+                switch phase {
+                case .listening:
+                    baseHue = (188 + sin(t * 1.3) * 18) / 360.0
+                    energy = min(1.0, max(0.16, level * 1.45 + 0.14))
+                case .thinking:
+                    baseHue = (268 + sin(t * 2.1) * 22) / 360.0
+                    energy = 0.54 + 0.18 * sin(t * 4.2)
+                case .speaking:
+                    baseHue = (344 + sin(t * 2.7) * 26).truncatingRemainder(dividingBy: 360.0) / 360.0
+                    energy = 0.52 + 0.34 * abs(sin(t * 6.8) * cos(t * 3.4))
+                case .paused, .idle:
+                    baseHue = 220.0 / 360.0
+                    energy = 0.08
+                }
+
+                context.blendMode = .plusLighter
+
+                // Outer luminous bloom
+                let haloR = minDim * (0.37 + energy * 0.11)
+                let haloRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2)
+                let haloGrad = Gradient(colors: [
+                    Color(hue: baseHue, saturation: 0.90, brightness: 0.95).opacity(0.50),
+                    Color(hue: (baseHue + 0.08).truncatingRemainder(dividingBy: 1.0), saturation: 0.85, brightness: 0.85).opacity(0.20),
+                    .clear,
+                ])
+                context.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .radialGradient(haloGrad, center: CGPoint(x: cx, y: cy), startRadius: 4, endRadius: haloR)
+                )
+
+                // 4 harmonic liquid-plasma wave rings
+                for ring in 0..<4 {
+                    var path = Path()
+                    let rBase = minDim * (0.20 + Double(ring) * 0.048 + energy * 0.045)
+                    let steps = 72
+                    let speed = (phase == .thinking ? 3.8 : 2.3) + Double(ring) * 0.8
+                    let lobes = Double(3 + ring)
+                    for i in 0...steps {
+                        let a = (Double(i) / Double(steps)) * .pi * 2.0
+                        let wave = sin(a * lobes + t * speed) * (4.0 + energy * 13.0)
+                            + cos(a * (lobes - 1) - t * speed * 0.7) * (2.5 + energy * 6.0)
+                        let r = rBase + wave
+                        let pt = CGPoint(x: cx + cos(a) * r, y: cy + sin(a) * r)
+                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                    path.closeSubpath()
+                    let ringHue = (baseHue + Double(ring) * 0.045).truncatingRemainder(dividingBy: 1.0)
+                    context.stroke(
+                        path,
+                        with: .color(Color(hue: ringHue, saturation: 0.88, brightness: 0.98).opacity(0.68 - Double(ring) * 0.13)),
+                        lineWidth: 2.2 - Double(ring) * 0.35
+                    )
+                }
+
+                // Bright liquid nucleus
+                let coreR = minDim * (0.14 + energy * 0.065)
+                let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
+                let coreGrad = Gradient(colors: [
+                    Color.white.opacity(0.95),
+                    Color(hue: baseHue, saturation: 0.78, brightness: 1.0).opacity(0.75),
+                    .clear,
+                ])
+                context.fill(
+                    Path(ellipseIn: coreRect),
+                    with: .radialGradient(coreGrad, center: CGPoint(x: cx - 4, y: cy - 4), startRadius: 1, endRadius: coreR)
+                )
             }
         }
     }
@@ -1200,49 +1399,42 @@ struct LocalVoiceSheetView: View {
 
     @StateObject private var voice = LocalVoiceSessionController()
 
+    private var phaseLabel: String {
+        switch voice.phase {
+        case .listening: return "Listening"
+        case .thinking: return "\(agentName) is thinking"
+        case .speaking: return "\(agentName) is speaking"
+        case .paused: return "Paused — tap orb to resume"
+        case .idle: return "Starting voice session"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 22) {
                 Spacer()
 
-                ZStack {
-                    Circle()
-                        .fill(
-                            (voice.isListening ? Color(hex: 0x38BDF8) : SubcoreTheme.accent)
-                                .opacity(voice.isListening ? 0.22 : 0.12)
-                        )
-                        .frame(width: 148, height: 148)
-                        .scaleEffect(voice.isListening ? 1.1 : 1.0)
-                        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: voice.isListening)
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    voice.togglePauseOrInterrupt(hub: hub)
+                } label: {
+                    VoicePlasmaOrbView(phase: voice.phase, level: voice.audioLevel)
+                        .frame(width: 228, height: 228)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(phaseLabel)
 
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        voice.toggleListening(hub: hub)
-                    } label: {
-                        Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 36, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 96, height: 96)
-                            .background(voice.isListening ? Color.red.opacity(0.85) : SubcoreTheme.accent, in: Circle())
-                    }
-                    .disabled(voice.isThinking)
+                VStack(spacing: 8) {
+                    Text(phaseLabel)
+                        .font(.headline)
+                        .foregroundStyle(SubcoreTheme.fg)
+
+                    Text(voice.speakerBadge)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color(hex: 0x5EEAD4))
                 }
 
-                Text(voice.speakerBadge)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color(hex: 0x5EEAD4))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color(hex: 0x14B8A6).opacity(0.14), in: Capsule())
-
-                if voice.isThinking {
-                    HStack(spacing: 8) {
-                        ProgressView().tint(SubcoreTheme.accent)
-                        Text("\(agentName) is thinking…")
-                            .font(.subheadline)
-                            .foregroundStyle(SubcoreTheme.secondary)
-                    }
-                } else if !voice.liveTranscript.isEmpty {
+                if !voice.liveTranscript.isEmpty && (voice.isListening || voice.isThinking) {
                     Text("“\(voice.liveTranscript)”")
                         .font(.body)
                         .foregroundStyle(SubcoreTheme.fg)
@@ -1257,6 +1449,7 @@ struct LocalVoiceSheetView: View {
                         .multilineTextAlignment(.center)
                         .padding(14)
                         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
                         .padding(.horizontal, 20)
                 }
 
@@ -1270,22 +1463,58 @@ struct LocalVoiceSheetView: View {
 
                 Spacer()
 
-                Text("100% local · on-device speech + pure-Rust voiceprint + Mac Hub audio")
-                    .font(.caption2)
-                    .foregroundStyle(SubcoreTheme.faint)
-                    .padding(.bottom, 12)
+                HStack(spacing: 12) {
+                    Menu {
+                        ForEach(KokoroVoiceOption.all) { opt in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                hub.selectedVoice = opt.id
+                            } label: {
+                                if hub.selectedVoice == opt.id {
+                                    Label(opt.label, systemImage: "checkmark")
+                                } else {
+                                    Text(opt.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "person.wave.2.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(KokoroVoiceOption.label(for: hub.selectedVoice))
+                                .font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .opacity(0.7)
+                        }
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        voice.stopAll()
+                        dismiss()
+                    } label: {
+                        Text("End Session")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(Color.red.opacity(0.82), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+                .padding(.bottom, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SubcoreTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Voice · \(agentName)")
+            .navigationTitle(agentName)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        voice.stopAll()
-                        dismiss()
-                    }
-                }
+            .onAppear {
+                voice.startSession(hub: hub)
             }
             .onDisappear {
                 voice.stopAll()

@@ -217,11 +217,12 @@ private struct AppearanceSettingsView: View {
 
         Form {
             Section("Preview") {
+                let previewFontSize = 15.5 * hub.chatTextScale
                 VStack(spacing: 10) {
                     HStack {
                         Spacer()
                         Text("hey — how does this look?")
-                            .font(.subheadline)
+                            .font(.system(size: previewFontSize))
                             .foregroundStyle(bubbleColor.contrastingForeground)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8)
@@ -240,7 +241,7 @@ private struct AppearanceSettingsView: View {
                                 .foregroundStyle(SubcoreTheme.secondary)
                                 .padding(.leading, 4)
                             Text("clean. way easier on the eyes.")
-                                .font(.subheadline)
+                                .font(.system(size: previewFontSize))
                                 .foregroundStyle(SubcoreTheme.fg)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 8)
@@ -251,6 +252,46 @@ private struct AppearanceSettingsView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            Section("Chat Text Size") {
+                HStack(spacing: 8) {
+                    ForEach([("Compact", 0.94), ("Default", 1.06), ("Large", 1.18), ("XL", 1.32)], id: \.0) { label, val in
+                        let selected = abs(hub.chatTextScale - val) < 0.04
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            hub.chatTextScale = val
+                        } label: {
+                            Text(label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(selected ? .white : SubcoreTheme.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(selected ? SubcoreTheme.accent : SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+
+                HStack(spacing: 12) {
+                    Text("A")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    Slider(value: $hub.chatTextScale, in: 0.88...1.38, step: 0.02)
+                        .tint(SubcoreTheme.accent)
+                    Text("A")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                }
+            }
+
+            Section("Voice") {
+                Picker("Mote's voice", selection: $hub.selectedVoice) {
+                    ForEach(KokoroVoiceOption.all) { opt in
+                        Text(opt.label).tag(opt.id)
+                    }
+                }
             }
 
             Section("Your Bubble Color") {

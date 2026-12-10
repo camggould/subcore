@@ -176,6 +176,145 @@ pub fn is_actively_listening(state: &NowPlayingState) -> bool {
     (Utc::now() - state.updated_at).num_minutes() <= 30
 }
 
+/// Play a track or curated playlist directly in macOS `Music.app`.
+/// 1. Tries matching a local Apple Music library track/playlist via AppleScript (instant, zero browser pop).
+/// 2. Falls back to opening the native `music://` Apple Music catalog deep link in `Music.app`.
+pub async fn play_on_mac_apple_music(
+    track_id: Option<&str>,
+    title: Option<&str>,
+    artist: Option<&str>,
+    playlist_name: Option<&str>,
+) -> Result<String, String> {
+    let clean_title = title.map(str::trim).filter(|s| !s.is_empty());
+    let clean_artist = artist.map(str::trim).filter(|s| !s.is_empty());
+    let clean_id = track_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+    let clean_playlist = playlist_name.map(str::trim).filter(|s| !s.is_empty());
+
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+
+    // 1. Try playing a named playlist directly in macOS Music.app when no specific track is requested
+    if clean_title.is_none() && clean_id.is_none() {
+        if let Some(pl) = clean_playlist {
+            let pl_esc = esc(pl);
+            let script = format!(
+                r#"tell application "Music"
+                    if exists user playlist "{pl_esc}" then
+                        play user playlist "{pl_esc}"
+                        return "PLAYED_PLAYLIST"
+                    end if
+                end tell
+                return "NOT_FOUND""#
+            );
+            if let Ok(Ok(out)) = timeout(
+                Duration::from_secs(4),
+                Command::new("osascript").args(["-e", &script]).output(),
+            )
+            .await
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if text.contains("PLAYED_PLAYLIST") {
+                    return Ok(format!("Playing \"{pl}\" in Apple Music"));
+                }
+            }
+        }
+    }
+
+    // 2. Try matching track directly in macOS Music.app library (instant playback!)
+    if let Some(t) = clean_title {
+        let t_esc = esc(t);
+        let a_esc = clean_artist.map(esc).unwrap_or_default();
+        let script = if !a_esc.is_empty() {
+            format!(
+                r#"tell application "Music"
+                    set matches to (every track of library playlist 1 whose name contains "{t_esc}" and artist contains "{a_esc}")
+                    if (count of matches) > 0 then
+                        play (item 1 of matches)
+                        return "PLAYED_LIB"
+                    end if
+                end tell
+                return "NOT_FOUND""#
+            )
+        } else {
+            format!(
+                r#"tell application "Music"
+                    set matches to (every track of library playlist 1 whose name contains "{t_esc}")
+                    if (count of matches) > 0 then
+                        play (item 1 of matches)
+                        return "PLAYED_LIB"
+                    end if
+                end tell
+                return "NOT_FOUND""#
+            )
+        };
+        if let Ok(Ok(out)) = timeout(
+            Duration::from_secs(4),
+            Command::new("osascript").args(["-e", &script]).output(),
+        )
+        .await
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("PLAYED_LIB") {
+                return Ok(match clean_artist {
+                    Some(a) => format!("Playing \"{t}\" — {a} in Apple Music"),
+                    None => format!("Playing \"{t}\" in Apple Music"),
+                });
+            }
+        }
+    }
+
+    // 3. Resolve catalog track_id if missing, then open native `music://` deep link directly in Music.app
+    let resolved_id: Option<String> = match clean_id {
+        Some(id) => Some(id.to_string()),
+        None => {
+            let query = match (clean_title, clean_artist) {
+                (Some(t), Some(a)) => format!("{a} - {t}"),
+                (Some(t), None) => t.to_string(),
+                _ => String::new(),
+            };
+            if !query.is_empty() {
+                resolve_apple_music_track(&query).await.ok().map(|r| r.track_id)
+            } else {
+                None
+            }
+        }
+    };
+
+    let url = if let Some(id) = resolved_id {
+        format!("music://music.apple.com/us/song/{id}")
+    } else if let Some(t) = clean_title {
+        let q = match clean_artist {
+            Some(a) => format!("{a} {t}"),
+            None => t.to_string(),
+        };
+        format!("music://music.apple.com/us/search?term={}", percent_encode_query(&q))
+    } else {
+        return Err("No track or playlist specified to play".to_string());
+    };
+
+    let open_res = timeout(
+        Duration::from_secs(5),
+        Command::new("open").arg(&url).output(),
+    )
+    .await
+    .map_err(|_| "Timed out opening Apple Music".to_string())?
+    .map_err(|e| format!("Failed to open Apple Music: {e}"))?;
+
+    if !open_res.status.success() {
+        return Err(format!(
+            "Could not open Apple Music: {}",
+            String::from_utf8_lossy(&open_res.stderr).trim()
+        ));
+    }
+
+    Ok(match (clean_title, clean_artist) {
+        (Some(t), Some(a)) => format!("Opened \"{t}\" — {a} in Apple Music"),
+        (Some(t), None) => format!("Opened \"{t}\" in Apple Music"),
+        _ => "Opened in Apple Music".to_string(),
+    })
+}
+
 /// Reads local macOS Apple Music playback state if Music.app is open and playing (zero cost, 0 tokens).
 pub async fn read_mac_apple_music() -> Option<NowPlayingState> {
     let script = r#"

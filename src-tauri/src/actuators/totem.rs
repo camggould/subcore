@@ -16,6 +16,20 @@ pub struct TotemDevice {
     pub room: Option<String>,
     pub state: String,
     pub kind: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub on: Option<bool>,
+    #[serde(default)]
+    pub brightness: Option<u8>,
+    #[serde(default)]
+    pub color_temp_kelvin: Option<u32>,
+    #[serde(default)]
+    pub hue: Option<f64>,
+    #[serde(default)]
+    pub saturation: Option<f64>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
 }
 
 const TOTEM_ALIASES_KV_KEY: &str = "totem_device_aliases_v1";
@@ -77,6 +91,8 @@ pub struct TotemExecResult {
 const ALLOWED_SET_SETTINGS: &[&str] = &[
     "brightness",
     "color-temp",
+    "colortemp",
+    "color",
     "temperature",
     "position",
     "volume",
@@ -87,6 +103,104 @@ const ALLOWED_SET_SETTINGS: &[&str] = &[
     "count",
     "timer",
 ];
+
+/// Parse `#RRGGBB`, `r,g,b`, or named ambient color presets into `(r, g, b)`.
+pub fn parse_color_value(raw: &str) -> Option<(u8, u8, u8)> {
+    let s = raw.trim().to_ascii_lowercase();
+    if let Some(hex) = s.strip_prefix('#') {
+        if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            return Some((r, g, b));
+        }
+        if hex.len() == 3 {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            return Some((r, g, b));
+        }
+    }
+    if s.contains(',') {
+        let parts: Vec<&str> = s.split(',').map(str::trim).collect();
+        if parts.len() == 3 {
+            let r = parts[0].parse::<u8>().ok()?;
+            let g = parts[1].parse::<u8>().ok()?;
+            let b = parts[2].parse::<u8>().ok()?;
+            return Some((r, g, b));
+        }
+    }
+    match s.as_str() {
+        "warm" | "candle" | "amber" => Some((255, 166, 77)),
+        "sunset" | "orange" | "peach" => Some((255, 118, 64)),
+        "coral" | "salmon" => Some((255, 96, 92)),
+        "red" | "crimson" => Some((235, 58, 68)),
+        "rose" | "pink" | "blush" => Some((244, 114, 182)),
+        "magenta" | "fuchsia" => Some((217, 70, 239)),
+        "violet" | "purple" | "lavender" => Some((139, 92, 246)),
+        "indigo" => Some((99, 102, 241)),
+        "blue" | "cobalt" => Some((59, 130, 246)),
+        "sky" | "ice" => Some((56, 189, 248)),
+        "cyan" | "teal" | "aqua" => Some((34, 211, 238)),
+        "mint" | "emerald" | "green" => Some((52, 211, 153)),
+        "gold" | "yellow" => Some((250, 204, 21)),
+        "white" | "daylight" | "cool" => Some((240, 246, 255)),
+        _ => None,
+    }
+}
+
+/// Produce a clean human-readable `(title, subtitle)` for inline chat action cards.
+pub fn format_totem_card_copy(
+    action: &str,
+    target_label: &str,
+    setting: Option<&str>,
+    value: Option<&str>,
+    status: &str,
+) -> (String, String) {
+    let act = action.trim().to_ascii_lowercase();
+    let title = match act.as_str() {
+        "on" => format!("Turned on {target_label}"),
+        "off" => format!("Turned off {target_label}"),
+        "toggle" => format!("Toggled {target_label}"),
+        "scene" | "scene_activate" => format!("Activated scene {target_label}"),
+        "routine" | "routine_run" => format!("Ran routine {target_label}"),
+        "set" => {
+            let s = setting.unwrap_or("").trim().to_ascii_lowercase();
+            let v = value.unwrap_or("").trim();
+            match s.as_str() {
+                "brightness" => {
+                    let clean = v.trim_end_matches('%');
+                    format!("Dimmed {target_label} to {clean}%")
+                }
+                "color-temp" | "colortemp" => {
+                    let clean = v.trim_end_matches(['K', 'k']);
+                    let warmth = clean.parse::<u32>().ok().map(|k| {
+                        if k <= 2700 {
+                            "warm "
+                        } else if k >= 4500 {
+                            "crisp "
+                        } else {
+                            "neutral "
+                        }
+                    }).unwrap_or("");
+                    format!("Set {target_label} to {warmth}{clean}K")
+                }
+                "color" => format!("Set {target_label} color to {v}"),
+                other if !other.is_empty() => format!("Set {target_label} {other} to {v}"),
+                _ => format!("Adjusted {target_label}"),
+            }
+        }
+        _ => format!("Adjusted {target_label}"),
+    };
+    let subtitle = match status {
+        "executed" => "Smart Home".to_string(),
+        "simulated" => "Smart Home (Simulated)".to_string(),
+        "staged_pending_approval" => "Smart Home — Pending Approval".to_string(),
+        "error" => "Smart Home — Failed".to_string(),
+        other => format!("Smart Home ({other})"),
+    };
+    (title, subtitle)
+}
 
 /// Security-sensitive physical actions that MUST NEVER auto-execute without explicit approval.
 pub fn is_sensitive_totem_action(action: &str) -> bool {
@@ -214,12 +328,53 @@ fn parse_devices_json(val: &Value) -> Vec<TotemDevice> {
             .or_else(|| item.get("type"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+        let path = item
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let st_obj = item.get("state");
+        let on = st_obj
+            .and_then(|s| s.get("on"))
+            .or_else(|| item.get("on"))
+            .and_then(|v| v.as_bool());
+        let brightness = st_obj
+            .and_then(|s| s.get("brightness"))
+            .and_then(|v| v.as_f64())
+            .map(|b| {
+                let pct = if b <= 1.0 { b * 100.0 } else { b };
+                pct.round().clamp(0.0, 100.0) as u8
+            });
+        let color_temp_kelvin = st_obj
+            .and_then(|s| s.get("color_temp_kelvin"))
+            .and_then(|v| v.as_f64())
+            .map(|k| k.round().clamp(1500.0, 9000.0) as u32);
+        let hue = st_obj.and_then(|s| s.get("hue")).and_then(|v| v.as_f64());
+        let saturation = st_obj
+            .and_then(|s| s.get("saturation"))
+            .and_then(|v| v.as_f64());
+        let capabilities = item
+            .get("capabilities")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         out.push(TotemDevice {
             name,
             display_name: None,
             room,
             state,
             kind,
+            path,
+            on,
+            brightness,
+            color_temp_kelvin,
+            hue,
+            saturation,
+            capabilities,
         });
     }
     out
@@ -264,8 +419,20 @@ pub async fn read_totem_snapshot(settings: &Settings) -> TotemHubSnapshot {
                     name: "Desk Lamp".to_string(),
                     display_name: None,
                     room: Some("Office".to_string()),
-                    state: "On".to_string(),
+                    state: "On, 85%".to_string(),
                     kind: Some("light".to_string()),
+                    path: Some("/sim/desk-lamp".to_string()),
+                    on: Some(true),
+                    brightness: Some(85),
+                    color_temp_kelvin: Some(3200),
+                    hue: Some(34.0),
+                    saturation: Some(0.6),
+                    capabilities: vec![
+                        "switch@1".to_string(),
+                        "brightness@1".to_string(),
+                        "color@1".to_string(),
+                        "color_temp@1".to_string(),
+                    ],
                 },
                 TotemDevice {
                     name: "Living Room Lamp".to_string(),
@@ -273,6 +440,18 @@ pub async fn read_totem_snapshot(settings: &Settings) -> TotemHubSnapshot {
                     room: Some("Living Room".to_string()),
                     state: "Off".to_string(),
                     kind: Some("light".to_string()),
+                    path: Some("/sim/living-room-lamp".to_string()),
+                    on: Some(false),
+                    brightness: Some(40),
+                    color_temp_kelvin: Some(2700),
+                    hue: Some(28.0),
+                    saturation: Some(0.8),
+                    capabilities: vec![
+                        "switch@1".to_string(),
+                        "brightness@1".to_string(),
+                        "color@1".to_string(),
+                        "color_temp@1".to_string(),
+                    ],
                 },
             ],
             scenes: vec!["Evening Wind-Down".to_string(), "Deep Focus".to_string()],
@@ -440,11 +619,107 @@ pub async fn execute_totem_action(
                     raw_json: None,
                 };
             };
+            if s_low == "color" {
+                let Some((r, g, b)) = parse_color_value(v) else {
+                    return TotemExecResult {
+                        status: "error".to_string(),
+                        detail: format!(
+                            "Unrecognized color '{v}' (use #RRGGBB, r,g,b, or a name like coral/amber/cobalt/violet)"
+                        ),
+                        raw_json: None,
+                    };
+                };
+                if settings.mock_hardware {
+                    return TotemExecResult {
+                        status: "simulated".to_string(),
+                        detail: format!("Simulated: color {tgt} rgb({r},{g},{b})"),
+                        raw_json: Some(serde_json::json!({ "simulated": true, "r": r, "g": g, "b": b })),
+                    };
+                }
+                let dev_path = if tgt.starts_with('/') {
+                    tgt.to_string()
+                } else {
+                    let devs_val = match run_totem_json(settings, &["devices".to_string()], 5).await {
+                        Ok(v) => v,
+                        Err(err) => {
+                            return TotemExecResult {
+                                status: "error".to_string(),
+                                detail: format!("Failed to resolve device path for '{tgt}': {err}"),
+                                raw_json: None,
+                            };
+                        }
+                    };
+                    let devs = parse_devices_json(&devs_val);
+                    let tgt_low = tgt.to_ascii_lowercase();
+                    let matched = devs.iter().find(|d| {
+                        let name_low = d.name.to_ascii_lowercase();
+                        let room_name = d
+                            .room
+                            .as_deref()
+                            .map(|rm| format!("{}/{}", rm.to_ascii_lowercase(), name_low))
+                            .unwrap_or_default();
+                        name_low == tgt_low || room_name == tgt_low
+                    });
+                    match matched.and_then(|d| d.path.clone()) {
+                        Some(p) => p,
+                        None => {
+                            return TotemExecResult {
+                                status: "error".to_string(),
+                                detail: format!("Could not find Totem path for device '{tgt}'"),
+                                raw_json: None,
+                            };
+                        }
+                    }
+                };
+                let payload = serde_json::json!({ "r": r, "g": g, "b": b }).to_string();
+                let color_args = vec![
+                    "dev".to_string(),
+                    "request".to_string(),
+                    "--path".to_string(),
+                    dev_path,
+                    "--schema".to_string(),
+                    "color@1".to_string(),
+                    "--payload".to_string(),
+                    payload,
+                ];
+                return match run_totem_json(settings, &color_args, 15).await {
+                    Ok(val) => TotemExecResult {
+                        status: "executed".to_string(),
+                        detail: format!("Set {tgt} color to #{r:02x}{g:02x}{b:02x}"),
+                        raw_json: Some(val),
+                    },
+                    Err(err) => TotemExecResult {
+                        status: "error".to_string(),
+                        detail: err,
+                        raw_json: None,
+                    },
+                };
+            }
+            let norm_setting = if s_low == "colortemp" {
+                "color-temp".to_string()
+            } else {
+                s_low.clone()
+            };
+            let norm_val = if norm_setting == "brightness" {
+                v.trim_end_matches('%')
+                    .parse::<f64>()
+                    .map(|n| n.round().clamp(0.0, 100.0) as u8)
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|_| v.to_string())
+            } else if norm_setting == "color-temp" {
+                v.trim_end_matches(['K', 'k'])
+                    .parse::<f64>()
+                    .map(|n| n.round().clamp(2000.0, 6500.0) as u32)
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|_| v.to_string())
+            } else {
+                v.to_string()
+            };
             vec![
                 "set".to_string(),
                 tgt.to_string(),
-                s_low,
-                v.to_string(),
+                norm_setting,
+                norm_val,
             ]
         }
         other => {

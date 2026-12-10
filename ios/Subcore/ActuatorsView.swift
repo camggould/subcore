@@ -596,6 +596,7 @@ struct ExploreDetailView: View {
 struct HomeAndVibeDetailView: View {
     @EnvironmentObject var hub: HubClient
     @State private var showSmartHomeSettings = false
+    @State private var selectedLightForControls: TotemDevice?
     @State private var corosJustSynced = false
 
     private let columns = [
@@ -624,6 +625,11 @@ struct HomeAndVibeDetailView: View {
         .sheet(isPresented: $showSmartHomeSettings) {
             SmartHomeSettingsSheet()
                 .environmentObject(hub)
+        }
+        .sheet(item: $selectedLightForControls) { device in
+            TotemLightControlSheet(device: device)
+                .environmentObject(hub)
+                .presentationDetents([.medium])
         }
         .task {
             await hub.refreshTotem()
@@ -665,46 +671,65 @@ struct HomeAndVibeDetailView: View {
             if let t = hub.totem, !t.devices.isEmpty {
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(t.devices.prefix(8)) { dev in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            Task {
-                                await hub.triggerTotemAction(
-                                    action: dev.isOn ? "off" : "on",
-                                    target: dev.targetName
-                                )
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
+                        let glowColor = lightGlowColor(for: dev)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
                                 Image(systemName: dev.isOn ? "lightbulb.fill" : "lightbulb")
                                     .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(dev.isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(dev.effectiveName)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(SubcoreTheme.fg)
-                                        .lineLimit(1)
-                                    HStack {
-                                        Text(dev.room ?? "Room")
-                                            .font(.caption2)
-                                            .foregroundStyle(SubcoreTheme.secondary)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        Text(dev.state)
-                                            .font(.caption2)
-                                            .foregroundStyle(dev.isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.faint)
-                                            .lineLimit(1)
+                                    .foregroundStyle(glowColor)
+                                Spacer()
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    Task {
+                                        await hub.triggerTotemAction(
+                                            action: dev.isOn ? "off" : "on",
+                                            target: dev.targetName
+                                        )
                                     }
+                                } label: {
+                                    Image(systemName: "power")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(dev.isOn ? glowColor : SubcoreTheme.secondary)
+                                        .frame(width: 26, height: 26)
+                                        .background(
+                                            dev.isOn ? glowColor.opacity(0.18) : Color.white.opacity(0.06),
+                                            in: Circle()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(dev.isOn ? "Turn off \(dev.effectiveName)" : "Turn on \(dev.effectiveName)")
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dev.effectiveName)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(SubcoreTheme.fg)
+                                    .lineLimit(1)
+                                HStack {
+                                    Text(dev.room ?? "Room")
+                                        .font(.caption2)
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(dev.isOn ? "\(dev.brightnessPct)%" : "Off")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(dev.isOn ? glowColor : SubcoreTheme.faint)
+                                        .lineLimit(1)
                                 }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(dev.isOn ? Color(hex: 0xFBBF24).opacity(0.32) : SubcoreTheme.hairline, lineWidth: 1)
-                            )
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(dev.isOn ? glowColor.opacity(0.34) : SubcoreTheme.hairline, lineWidth: 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .onTapGesture {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedLightForControls = dev
+                        }
                     }
                 }
             } else {
@@ -875,6 +900,19 @@ struct HomeAndVibeDetailView: View {
             if let workout = tick?.lastWorkoutSummary, !workout.isEmpty {
                 Divider().overlay(SubcoreTheme.hairline).padding(.vertical, 4)
                 workoutShowcaseView(workout)
+            } else if tick == nil {
+                Divider().overlay(SubcoreTheme.hairline).padding(.vertical, 4)
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .frame(width: 30, height: 30)
+                    VStack(alignment: .leading, spacing: 5) {
+                        RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)).frame(width: 110, height: 10)
+                        RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.05)).frame(width: 72, height: 8)
+                    }
+                    Spacer()
+                }
+                .redacted(reason: .placeholder)
             }
         }
         .padding(16)
@@ -890,7 +928,7 @@ struct HomeAndVibeDetailView: View {
                     .foregroundStyle(SubcoreTheme.fg)
                 Spacer()
                 if let phase = thalamus?.solarPhase {
-                    let deg = thalamus?.solarElevationDeg.map { " · \(Int($0.rounded()))°" } ?? ""
+                    let deg = thalamus?.solarElevationDeg.map { " (\(Int($0.rounded()))°)" } ?? ""
                     Text("\(phase.replacingOccurrences(of: "_", with: " ").capitalized)\(deg)")
                         .font(.caption)
                         .foregroundStyle(SubcoreTheme.secondary)
@@ -983,12 +1021,23 @@ struct HomeAndVibeDetailView: View {
         return mins > 0 ? "\(cat.capitalized) (\(mins)m)" : cat.capitalized
     }
 
+    private func lightGlowColor(for dev: TotemDevice) -> Color {
+        guard dev.isOn else { return SubcoreTheme.secondary }
+        if let h = dev.hue, (dev.saturation ?? 1.0) > 0.15 {
+            return Color(hue: (h.truncatingRemainder(dividingBy: 360.0)) / 360.0, saturation: 0.78, brightness: 0.96)
+        }
+        let k = dev.colorTempKelvin ?? 3000
+        if k <= 2600 { return Color(hex: 0xFF9F43) }
+        if k >= 4600 { return Color(hex: 0x93C5FD) }
+        return Color(hex: 0xFBBF24)
+    }
+
     @ViewBuilder
     private func workoutShowcaseView(_ raw: String) -> some View {
         let parsed = parseWorkout(raw)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: parsed.title.lowercased().contains("run") ? "figure.run" : "flame.fill")
+                Image(systemName: parsed.title.lowercased().contains("run") ? "figure.run" : (parsed.isDailySummary ? "figure.walk" : "flame.fill"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color(hex: 0x34D399))
                     .frame(width: 30, height: 30)
@@ -997,7 +1046,7 @@ struct HomeAndVibeDetailView: View {
                     Text(parsed.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SubcoreTheme.fg)
-                    Text("Latest activity")
+                    Text(parsed.isDailySummary ? "Daily movement" : "Latest activity")
                         .font(.caption2)
                         .foregroundStyle(Color(hex: 0x6EE7B7))
                 }
@@ -1009,10 +1058,9 @@ struct HomeAndVibeDetailView: View {
                 }
             }
             HStack(spacing: 12) {
-                workoutStat("Distance", parsed.distance, SubcoreTheme.fg)
-                workoutStat("Duration", parsed.duration, SubcoreTheme.fg)
-                workoutStat("Avg HR", parsed.avgHr, Color(hex: 0xFB7185))
-                workoutStat("Pace", parsed.pace, Color(hex: 0x38BDF8))
+                ForEach(Array(parsed.stats.enumerated()), id: \.offset) { _, st in
+                    workoutStat(st.label, st.value, st.tint)
+                }
             }
         }
     }
@@ -1030,14 +1078,41 @@ struct HomeAndVibeDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func parseWorkout(_ raw: String) -> (title: String, dateLabel: String, distance: String, duration: String, avgHr: String, pace: String) {
+    private struct ParsedWorkoutData {
+        let title: String
+        let dateLabel: String
+        let isDailySummary: Bool
+        let stats: [(label: String, value: String, tint: Color)]
+    }
+
+    private func parseWorkout(_ raw: String) -> ParsedWorkoutData {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let colonIdx = trimmed.firstIndex(of: ":") else {
-            return (trimmed, "", "--", "--", "--", "--")
+            return ParsedWorkoutData(title: trimmed, dateLabel: "", isDailySummary: false, stats: [])
         }
         let head = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespaces)
-        let body = String(trimmed[trimmed.index(after: colonIdx)...])
+        let body = String(trimmed[trimmed.index(after: colonIdx)...]).trimmingCharacters(in: .whitespaces)
         let headParts = head.split(separator: " ", maxSplits: 1)
+
+        // Daily summary format: "2026-12-04: Exercise, 2 min (4,241 steps, 678 kcal)"
+        if headParts.count == 1 && head.count == 10 && head.contains("-") {
+            let dateLabel = RelativeTimeFormatter.string(from: "\(head)T12:00:00Z")
+            let label = body.split(whereSeparator: { $0 == "," || $0 == "(" }).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "Daily Activity"
+            let steps = extractRegexMatch(#"([\d,]+)\s*steps"#, in: body) ?? "--"
+            let kcal = extractRegexMatch(#"([\d,]+)\s*kcal"#, in: body).map { "\($0) kcal" } ?? "--"
+            let active = extractRegexMatch(#"(\d+\s*(?:min|hr))"#, in: body) ?? "--"
+            return ParsedWorkoutData(
+                title: label.isEmpty ? "Daily Activity" : label,
+                dateLabel: dateLabel.isEmpty ? head : dateLabel,
+                isDailySummary: true,
+                stats: [
+                    ("Active Time", active, SubcoreTheme.fg),
+                    ("Steps", steps, Color(hex: 0x38BDF8)),
+                    ("Burn", kcal, Color(hex: 0xFBBF24)),
+                ]
+            )
+        }
+
         let dateRaw = headParts.count == 2 ? String(headParts[0]) : ""
         let title = headParts.count == 2 ? String(headParts[1]) : head
         let dateLabel = dateRaw.isEmpty ? "" : RelativeTimeFormatter.string(from: "\(dateRaw)T12:00:00Z")
@@ -1051,11 +1126,230 @@ struct HomeAndVibeDetailView: View {
                 pace = seg.replacingOccurrences(of: "pace ", with: "", options: .caseInsensitive)
             } else if low.contains("hr") || low.contains("bpm") {
                 avgHr = seg.replacingOccurrences(of: "avg HR ", with: "", options: .caseInsensitive)
-            } else if seg.contains(":") {
+            } else if seg.contains(":") || low.contains("min") {
                 duration = seg
             }
         }
-        return (title, dateLabel.isEmpty ? dateRaw : dateLabel, distance, duration, avgHr, pace)
+        return ParsedWorkoutData(
+            title: title,
+            dateLabel: dateLabel.isEmpty ? dateRaw : dateLabel,
+            isDailySummary: false,
+            stats: [
+                ("Distance", distance, SubcoreTheme.fg),
+                ("Duration", duration, SubcoreTheme.fg),
+                ("Avg HR", avgHr, Color(hex: 0xFB7185)),
+                ("Pace", pace, Color(hex: 0x38BDF8)),
+            ]
+        )
+    }
+
+    private func extractRegexMatch(_ pattern: String, in text: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges >= 2 else { return nil }
+        return ns.substring(with: m.range(at: 1))
+    }
+}
+
+// MARK: - Full Totem Light Control Sheet (Dimming, Warmth, RGB Colors)
+
+private struct TotemLightControlSheet: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    let device: TotemDevice
+
+    @State private var isOn: Bool
+    @State private var brightness: Double
+    @State private var customColor: Color = Color(hex: 0xFFA64D)
+
+    private let colorPresets: [(name: String, hex: String)] = [
+        ("Amber", "#FFA64D"),
+        ("Sunset", "#FF7640"),
+        ("Coral", "#FF605C"),
+        ("Rose", "#F472B6"),
+        ("Violet", "#8B5CF6"),
+        ("Cobalt", "#3B82F6"),
+        ("Cyan", "#22D3EE"),
+        ("Mint", "#34D399"),
+    ]
+    private let tempPresets: [(label: String, kelvin: String)] = [
+        ("Candle", "2200"),
+        ("Warm", "2700"),
+        ("Neutral", "3800"),
+        ("Daylight", "5000"),
+    ]
+
+    init(device: TotemDevice) {
+        self.device = device
+        _isOn = State(initialValue: device.isOn)
+        _brightness = State(initialValue: Double(device.brightnessPct))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                // Power + Brightness
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: isOn ? "lightbulb.fill" : "lightbulb")
+                                .font(.title3)
+                                .foregroundStyle(isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(device.effectiveName)
+                                    .font(.headline)
+                                    .foregroundStyle(SubcoreTheme.fg)
+                                Text(device.room ?? "Smart Home")
+                                    .font(.caption)
+                                    .foregroundStyle(SubcoreTheme.secondary)
+                            }
+                        }
+                        Spacer()
+                        Toggle("", isOn: $isOn)
+                            .labelsHidden()
+                            .tint(Color(hex: 0xFBBF24))
+                            .onChange(of: isOn) { _, next in
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                Task {
+                                    await hub.triggerTotemAction(action: next ? "on" : "off", target: device.targetName)
+                                }
+                            }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Brightness")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                            Spacer()
+                            Text("\(Int(brightness.rounded()))%")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color(hex: 0xFBBF24))
+                        }
+                        Slider(value: $brightness, in: 5...100, step: 1) { editing in
+                            if !editing {
+                                isOn = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task {
+                                    await hub.triggerTotemAction(
+                                        action: "set",
+                                        target: device.targetName,
+                                        setting: "brightness",
+                                        value: "\(Int(brightness.rounded()))"
+                                    )
+                                }
+                            }
+                        }
+                        .tint(Color(hex: 0xFBBF24))
+                    }
+                }
+                .padding(16)
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                // Color Temperature
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Warmth")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    HStack(spacing: 8) {
+                        ForEach(tempPresets, id: \.kelvin) { preset in
+                            Button {
+                                isOn = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task {
+                                    await hub.triggerTotemAction(
+                                        action: "set",
+                                        target: device.targetName,
+                                        setting: "color-temp",
+                                        value: preset.kelvin
+                                    )
+                                }
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(preset.label)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                    Text("\(preset.kelvin)K")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(16)
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                // Color Swatches + Custom ColorPicker
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Color")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SubcoreTheme.secondary)
+                        Spacer()
+                        ColorPicker("Custom", selection: $customColor, supportsOpacity: false)
+                            .labelsHidden()
+                            .onChange(of: customColor) { _, next in
+                                isOn = true
+                                let hex = next.toHexString()
+                                Task {
+                                    await hub.triggerTotemAction(
+                                        action: "set",
+                                        target: device.targetName,
+                                        setting: "color",
+                                        value: hex
+                                    )
+                                }
+                            }
+                    }
+
+                    HStack(spacing: 10) {
+                        ForEach(colorPresets, id: \.hex) { sw in
+                            Button {
+                                isOn = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task {
+                                    await hub.triggerTotemAction(
+                                        action: "set",
+                                        target: device.targetName,
+                                        setting: "color",
+                                        value: sw.hex
+                                    )
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(Color(hexString: sw.hex))
+                                    .frame(width: 28, height: 28)
+                                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(sw.name)
+                        }
+                    }
+                }
+                .padding(16)
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                Spacer()
+            }
+            .padding(16)
+            .background(SubcoreTheme.canvas.ignoresSafeArea())
+            .navigationTitle(device.effectiveName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }
 

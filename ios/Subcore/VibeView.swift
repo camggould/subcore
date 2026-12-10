@@ -793,21 +793,24 @@ struct InnerLifeDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(entries, id: \.stableId) { entry in
                         let ago = RelativeTimeFormatter.string(from: entry.timestamp)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(entry.actedOn ? "Acted on \((entry.impulseAction ?? "action").replacingOccurrences(of: "_", with: " "))" : (entry.impulseAction.map { "Held \($0.replacingOccurrences(of: "_", with: " "))" } ?? (entry.kind == "dmn_whisper" ? "Obsession drift" : "Inner thought")))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(entry.actedOn ? Color(hex: 0x34D399) : Color(hex: 0x5EEAD4))
-                                Spacer()
-                                if !ago.isEmpty {
-                                    Text(ago)
-                                        .font(.caption2)
-                                        .foregroundStyle(SubcoreTheme.faint)
-                                }
-                            }
+                        let ic = thoughtIconMeta(entry)
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: ic.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ic.tint)
+                                .frame(width: 28, height: 28)
+                                .background(ic.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .accessibilityLabel(ic.label)
                             Text(entry.content)
                                 .font(.footnote)
                                 .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if !ago.isEmpty {
+                                Text(ago)
+                                    .font(.caption2)
+                                    .foregroundStyle(SubcoreTheme.faint)
+                                    .padding(.top, 2)
+                            }
                         }
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -857,27 +860,36 @@ struct InnerLifeDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(items, id: \.stableId) { act in
                         let ago = RelativeTimeFormatter.string(from: act.timestamp)
-                        let ok = act.status.lowercased() == "executed" || act.status.lowercased() == "ok"
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
+                        let stLow = act.status.lowercased()
+                        let ok = stLow == "executed" || stLow == "ok" || stLow == "sent"
+                        let ic = actuatorIconMeta(act.actuator)
+                        HStack(alignment: .top, spacing: 10) {
+                            ZStack(alignment: .bottomTrailing) {
+                                Image(systemName: ic.symbol)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(ic.tint)
+                                    .frame(width: 28, height: 28)
+                                    .background(ic.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 Circle()
-                                    .fill(ok ? Color(hex: 0x34D399) : Color(hex: 0xFBBF24))
-                                    .frame(width: 6, height: 6)
-                                Text(act.actuator.replacingOccurrences(of: "_", with: " ").capitalized)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(SubcoreTheme.fg)
-                                    .lineLimit(1)
-                                Spacer()
-                                if !ago.isEmpty {
-                                    Text(ago)
-                                        .font(.caption2)
-                                        .foregroundStyle(SubcoreTheme.faint)
-                                }
+                                    .fill(ok ? Color(hex: 0x34D399) : (stLow == "error" ? Color(hex: 0xFB7185) : Color(hex: 0xFBBF24)))
+                                    .frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(SubcoreTheme.elevated, lineWidth: 1.5))
+                                    .offset(x: 2, y: 2)
                             }
+                            .accessibilityLabel(ic.label)
+
                             Text(act.summary)
                                 .font(.caption)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                                .lineLimit(2)
+                                .foregroundStyle(SubcoreTheme.fg.opacity(0.90))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 2)
+
+                            if !ago.isEmpty {
+                                Text(ago)
+                                    .font(.caption2)
+                                    .foregroundStyle(SubcoreTheme.faint)
+                                    .padding(.top, 3)
+                            }
                         }
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1072,6 +1084,53 @@ struct InnerLifeDetailView: View {
         .padding(16)
         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private func thoughtIconMeta(_ entry: MonologueEntry) -> (symbol: String, tint: Color, label: String) {
+        let act = (entry.impulseAction ?? "").lowercased()
+        let k = entry.kind.lowercased()
+        if entry.actedOn {
+            if act.contains("studio") || act.contains("tinker") {
+                return ("chevron.left.forwardslash.chevron.right", Color(hex: 0x34D399), "Acted on studio")
+            }
+            if act.contains("ping") || act.contains("excitement") || act.contains("message") {
+                return ("bolt.fill", Color(hex: 0x38BDF8), "Excitement ping")
+            }
+            return ("checkmark.circle.fill", Color(hex: 0x34D399), "Acted")
+        }
+        if entry.impulseAction != nil {
+            return ("pause.circle.fill", SubcoreTheme.secondary, "Held impulse")
+        }
+        if k == "dmn_whisper" {
+            return ("sparkles", Color(hex: 0xC084FC), "Obsession drift")
+        }
+        if k == "autonomic" {
+            return ("lightbulb.fill", Color(hex: 0xFBBF24), "Autonomic reflex")
+        }
+        return ("cloud.fill", Color(hex: 0x2DD4BF), "Inner thought")
+    }
+
+    private func actuatorIconMeta(_ raw: String) -> (symbol: String, tint: Color, label: String) {
+        let key = raw.lowercased()
+        if key == "totem" || key == "totem_home" || key == "wiz_scene" {
+            return ("lightbulb.fill", Color(hex: 0xFBBF24), "Smart Home")
+        }
+        if key == "apple_music" {
+            return ("music.note", Color(hex: 0xFB7185), "Apple Music")
+        }
+        if key == "agent_playlist" {
+            return ("music.note.list", Color(hex: 0xF472B6), "Playlist")
+        }
+        if key == "bluesky" {
+            return ("bubble.left.and.text.bubble.right.fill", Color(hex: 0x38BDF8), "Bluesky")
+        }
+        if key == "ios_push" {
+            return ("bell.fill", Color(hex: 0x818CF8), "iOS Push")
+        }
+        if key.contains("studio") || key.contains("sandbox") {
+            return ("chevron.left.forwardslash.chevron.right", Color(hex: 0x34D399), "Studio")
+        }
+        return ("bolt.fill", Color(hex: 0x93C5FD), raw.capitalized)
     }
 
     private func driveMeterRow(label: String, pct: Int, color: Color) -> some View {
