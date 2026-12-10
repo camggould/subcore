@@ -38,60 +38,20 @@ struct ChatView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-
+        Group {
             if !hub.isConfigured {
-                unconfiguredEmptyState
+                VStack(spacing: 0) {
+                    headerBar
+                    unconfiguredEmptyState
+                }
             } else {
                 chatStream
-                if let err = hub.lastError, hub.isConnected {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.fg)
-                            .lineLimit(2)
-                        Spacer()
-                        Button {
-                            hub.lastError = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(SubcoreTheme.secondary)
-                        }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        headerBar
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
-                    .padding(.horizontal, 14)
-                    .padding(.top, 4)
-                }
-                if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
-                    pendingImagePreviewBar(uiImg)
-                }
-                ZStack(alignment: .bottom) {
-                    VStack(spacing: 0) {
-                        if let studio = hub.snapshot?.studio, studio.active {
-                            FlowStudioCard(
-                                studio: studio,
-                                avatarURL: agentAvatarURL,
-                                onPause: {
-                                    Task { await hub.stopStudioLoop() }
-                                }
-                            )
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, -18)
-                            .zIndex(0)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        composerBar
-                            .zIndex(1)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        bottomComposerDock
                     }
-                }
             }
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
@@ -216,40 +176,161 @@ struct ChatView: View {
         return true
     }
 
+    private var bottomComposerDock: some View {
+        VStack(spacing: 0) {
+            if let err = hub.lastError, hub.isConnected {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        hub.lastError = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
+            }
+            if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
+                pendingImagePreviewBar(uiImg)
+            }
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    if let studio = hub.snapshot?.studio, studio.active {
+                        FlowStudioCard(
+                            studio: studio,
+                            avatarURL: agentAvatarURL,
+                            onPause: {
+                                Task { await hub.stopStudioLoop() }
+                            }
+                        )
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, -18)
+                        .zIndex(0)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    composerBar
+                        .zIndex(1)
+                }
+            }
+        }
+        .background {
+            // Soft feathered veil/shadow fade instead of a hard rectangular cut above the composer
+            LinearGradient(
+                stops: [
+                    .init(color: SubcoreTheme.canvas.opacity(0.0), location: 0.0),
+                    .init(color: SubcoreTheme.canvas.opacity(0.68), location: 0.34),
+                    .init(color: SubcoreTheme.canvas.opacity(0.95), location: 0.68),
+                    .init(color: SubcoreTheme.canvas, location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
+    }
+
     private var headerBar: some View {
-        HStack(spacing: 10) {
+        let vibeTint = SubcoreTheme.vibeColor(for: activeMode)
+        let moodSubtitle = hub.snapshot?.insula?.endocrine?.emotionLabel
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 12) {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 composerFocused = false
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
-                    .frame(width: 32, height: 32)
-                    .background(SubcoreTheme.elevated, in: Circle())
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.06), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to \(agentName)")
 
-            HStack(spacing: 9) {
-                AgentAvatarView(
-                    url: agentAvatarURL,
-                    fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
-                    size: 28
-                )
-                Text(agentName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .stroke(
+                            AngularGradient(
+                                colors: [
+                                    vibeTint.opacity(0.85),
+                                    hub.agentBubbleColor.opacity(0.45),
+                                    Color.white.opacity(0.14),
+                                    vibeTint.opacity(0.85)
+                                ],
+                                center: .center
+                            ),
+                            lineWidth: isAgentThinking ? 1.8 : 1.2
+                        )
+                        .frame(width: 36, height: 36)
+                        .shadow(color: vibeTint.opacity(isAgentThinking ? 0.45 : 0.20), radius: 7)
+
+                    AgentAvatarView(
+                        url: agentAvatarURL,
+                        fallbackTint: vibeTint,
+                        size: 31
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agentName)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    if let mood = moodSubtitle, !mood.isEmpty {
+                        Text(mood.capitalized)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(vibeTint.opacity(0.82))
+                    } else {
+                        Text(activeMode)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(vibeTint.opacity(0.82))
+                    }
+                }
             }
 
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(SubcoreTheme.surface)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(SubcoreTheme.hairline).frame(height: 0.5)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background {
+            ZStack(alignment: .topLeading) {
+                // Translucent obsidian glass veil with soft feathered bottom edge
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.55)
+                LinearGradient(
+                    stops: [
+                        .init(color: SubcoreTheme.canvas.opacity(0.94), location: 0.0),
+                        .init(color: SubcoreTheme.canvas.opacity(0.82), location: 0.72),
+                        .init(color: SubcoreTheme.canvas.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                RadialGradient(
+                    colors: [vibeTint.opacity(0.18), .clear],
+                    center: UnitPoint(x: 0.22, y: 0.45),
+                    startRadius: 4,
+                    endRadius: 150
+                )
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
     }
 
@@ -411,12 +492,13 @@ struct ChatView: View {
                         .id("sending-indicator")
                     }
 
-                    Color.clear.frame(height: 2).id("bottom-anchor")
+                    Color.clear.frame(height: 10).id("bottom-anchor")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 6)
             }
+            .defaultScrollAnchor(.bottom)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16, coordinateSpace: .local)
                     .onChanged { value in
@@ -438,6 +520,11 @@ struct ChatView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await hub.refreshSnapshot()
+            }
+            .onAppear {
+                DispatchQueue.main.async {
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
             }
             .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { _, newLastId in
                 guard let newLastId else { return }
@@ -908,7 +995,7 @@ struct ChatView: View {
             if hub.isConnected && !isStudioActive {
                 peekingAgentAvatar
                     .padding(.leading, 22)
-                    .offset(y: isAgentThinking ? -27 : -18)
+                    .offset(y: isAgentThinking ? -23 : -15)
                     .animation(.spring(response: 0.42, dampingFraction: 0.68), value: isAgentThinking)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(0)
@@ -917,9 +1004,9 @@ struct ChatView: View {
             HStack(alignment: .center, spacing: 8) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
                         .background(SubcoreTheme.elevated, in: Circle())
                 }
                 .accessibilityLabel("Share a photo")
@@ -928,8 +1015,8 @@ struct ChatView: View {
                     .lineLimit(1...5)
                     .font(.system(size: 15.5 * min(1.22, hub.chatTextScale)))
                     .foregroundStyle(SubcoreTheme.fg)
-                    .padding(.vertical, 5)
-                    .frame(minHeight: 32)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 34)
                     .focused($composerFocused)
                     .submitLabel(.send)
                     .onSubmit(submit)
@@ -943,22 +1030,22 @@ struct ChatView: View {
                         showVoiceSheet = true
                     } label: {
                         Image(systemName: "waveform")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(SubcoreTheme.accent)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 34, height: 34)
                             .background(SubcoreTheme.accent.opacity(0.16), in: Circle())
                     }
                     .accessibilityLabel("Start hands-free voice session")
                 } else {
                     Button(action: submit) {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14.5, weight: .bold))
                             .foregroundStyle(
                                 canSend
                                     ? hub.agentBubbleColor.contrastingForeground
                                     : Color.white
                             )
-                            .frame(width: 32, height: 32)
+                            .frame(width: 34, height: 34)
                             .background(
                                 canSend
                                     ? hub.agentBubbleColor
@@ -970,18 +1057,18 @@ struct ChatView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.vertical, 8)
+            .background(Color(hex: 0x161720).opacity(0.96), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(isAgentThinking ? hub.agentBubbleColor.opacity(0.42) : SubcoreTheme.hairline, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(isAgentThinking ? hub.agentBubbleColor.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
             )
+            .shadow(color: .black.opacity(0.48), radius: 14, y: 6)
             .zIndex(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, (hub.isConnected && !isStudioActive) ? 24 : 0)
-        .padding(.bottom, 10)
-        .background(isStudioActive ? Color.clear : SubcoreTheme.canvas)
+        .padding(.horizontal, 12)
+        .padding(.top, (hub.isConnected && !isStudioActive) ? 14 : 4)
+        .padding(.bottom, 2)
         .animation(.spring(response: 0.35, dampingFraction: 0.78), value: hub.isConnected)
     }
 
