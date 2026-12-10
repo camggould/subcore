@@ -172,19 +172,44 @@ impl BlueskyClient {
     }
 
     /// Structured inline chat card marker rendered as a rich Bluesky Post Card in Web & iOS chat.
+    /// Supports both Mote's own published posts (`is_self = true`) and external posts he shares with you!
     pub fn format_chat_card_marker(
         handle: &str,
         text: &str,
         uri: &str,
         created_at: DateTime<Utc>,
     ) -> String {
+        Self::format_card_marker_with_meta(handle, None, text, uri, created_at.to_rfc3339(), true)
+    }
+
+    pub fn format_shared_post_card_marker(post: &BskyPostSummary) -> String {
+        Self::format_card_marker_with_meta(
+            &post.author_handle,
+            None,
+            &post.text,
+            &post.uri,
+            post.created_at.clone(),
+            false,
+        )
+    }
+
+    pub fn format_card_marker_with_meta(
+        handle: &str,
+        author_name: Option<&str>,
+        text: &str,
+        uri: &str,
+        created_at: String,
+        is_self: bool,
+    ) -> String {
         let clean_handle = handle.trim().trim_start_matches('@');
         let url = Self::post_web_url(clean_handle, uri);
         let payload = serde_json::json!({
             "handle": clean_handle,
+            "author_name": author_name,
             "text": text,
             "url": url,
-            "created_at": created_at.to_rfc3339(),
+            "created_at": created_at,
+            "is_self": is_self,
         });
         format!("[[bsky_post:{}]]", payload)
     }
@@ -225,6 +250,35 @@ impl BlueskyClient {
         let mut lines = vec![format!(
             "=== YOUR LIVE BLUESKY FEED & MENTIONS (@{handle}) ===",
         )];
+
+        // Surface learned associative familiarity for Bluesky accounts (qualitative gut feel, no raw scores!)
+        let known_bsky: Vec<String> = db
+            .list_associative_prototypes(Some("source"), 24)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.key.starts_with("source:bsky:@"))
+            .filter(|p| p.familiarity_count >= 1)
+            .take(6)
+            .map(|p| {
+                let h = p.key.trim_start_matches("source:bsky:");
+                let feel = if p.trust >= 0.65 && p.valence >= 0.25 {
+                    "close/trusted friend"
+                } else if p.trust >= 0.45 && p.valence >= 0.05 {
+                    "familiar warm presence"
+                } else if p.trust < 0.35 || p.valence < -0.20 {
+                    "prickly/low-trust"
+                } else {
+                    "new acquaintance"
+                };
+                format!("{h} ({feel})")
+            })
+            .collect();
+        if !known_bsky.is_empty() {
+            lines.push(format!(
+                "People you recognize on Bluesky (from lived familiarity): {}",
+                known_bsky.join(", ")
+            ));
+        }
 
         if st.recent_notifications.is_empty() {
             lines.push("Recent mentions/notifications: (none yet)".to_string());
@@ -759,7 +813,99 @@ impl BlueskyClient {
         Ok(out)
     }
 
-    /// Publish a Bluesky post (or threaded reply), cleanly truncated to <= 300 chars.
+    /// Build real AT Protocol UTF-8 byte-offset `facets` for `@handle` mentions (so Bluesky actually
+    /// turns them blue AND notifies the tagged user!) and `https://` links.
+    async fn build_facets(&mut self, settings: &Settings, text: &str) -> Vec<serde_json::Value> {
+        let mut facets = Vec::new();
+        let bytes = text.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            let at_boundary = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'(';
+            if b == b'@' && at_boundary {
+                let start = i;
+                i += 1;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'-')
+                {
+                    i += 1;
+                }
+                let mut end = i;
+                while end > start + 1 && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                if end > start + 3 {
+                    let handle = &text[start + 1..end];
+                    if handle.contains('.') {
+                        if let Ok(did) = self.resolve_handle(settings, handle).await {
+                            facets.push(serde_json::json!({
+                                "index": { "byteStart": start, "byteEnd": end },
+                                "features": [{
+                                    "$type": "app.bsky.richtext.facet#mention",
+                                    "did": did,
+                                }]
+                            }));
+                        }
+                    }
+                }
+                continue;
+            }
+            if at_boundary && (text[i..].starts_with("https://") || text[i..].starts_with("http://")) {
+                let start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let mut end = i;
+                while end > start && matches!(bytes[end - 1], b'.' | b',' | b')' | b']' | b'!' | b'?') {
+                    end -= 1;
+                }
+                if end > start + 10 {
+                    let url_str = &text[start..end];
+                    facets.push(serde_json::json!({
+                        "index": { "byteStart": start, "byteEnd": end },
+                        "features": [{
+                            "$type": "app.bsky.richtext.facet#link",
+                            "uri": url_str,
+                        }]
+                    }));
+                }
+                continue;
+            }
+            i += 1;
+        }
+        facets
+    }
+
+    /// Fetch a single Bluesky post by AT URI (`app.bsky.feed.getPosts`) for sharing into chat.
+    pub async fn fetch_single_post(
+        &mut self,
+        settings: &Settings,
+        uri: &str,
+    ) -> Result<BskyPostSummary, String> {
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/app.bsky.feed.getPosts");
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[("uris", uri)])
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky getPosts failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Bluesky getPosts HTTP {}", resp.status()));
+        }
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        body.get("posts")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(Self::parse_post_view)
+            .ok_or_else(|| format!("Bluesky post not found: {uri}"))
+    }
+
+    /// Publish a Bluesky post (or threaded reply), cleanly truncated to <= 300 chars,
+    /// with real AT Protocol `@mention` and link facets!
     pub async fn create_post(
         &mut self,
         settings: &Settings,
@@ -776,11 +922,15 @@ impl BlueskyClient {
         }
 
         let now = Utc::now();
+        let facets = self.build_facets(settings, &text).await;
         let mut record = serde_json::json!({
             "$type": "app.bsky.feed.post",
             "text": text,
             "createdAt": now.to_rfc3339(),
         });
+        if !facets.is_empty() {
+            record["facets"] = serde_json::Value::Array(facets);
+        }
         if let Some(r) = &reply {
             record["reply"] = serde_json::json!({
                 "root": { "uri": r.root_uri, "cid": r.root_cid },

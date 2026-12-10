@@ -102,6 +102,16 @@ pub struct InsulaState {
     pub last_policy_action: Option<String>,
     #[serde(default)]
     pub last_policy_features: Option<[f64; POLICY_FEATURE_DIM]>,
+    /// Per-domain local cognitive fatigue (0.0 = fresh, 1.0 = locally wrung out).
+    /// Switching from a fatigued domain to a fresh complementary domain actively rejuvenates!
+    #[serde(default)]
+    pub domain_fatigue: BTreeMap<String, f64>,
+    /// Online learned rejuvenation sign per domain (-0.06 draining .. +0.09 rejuvenating),
+    /// learned via Rescorla-Wagner from lived outcomes so Mote discovers what recharges HIM.
+    #[serde(default)]
+    pub domain_rejuvenation: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub last_active_domain: Option<String>,
     pub boredom: f64,
     pub creative_itch: f64,
     pub curiosity_debt: f64,
@@ -126,6 +136,9 @@ impl Default for InsulaState {
             policy_updates: 0,
             last_policy_action: None,
             last_policy_features: None,
+            domain_fatigue: BTreeMap::new(),
+            domain_rejuvenation: BTreeMap::new(),
+            last_active_domain: None,
             boredom: 0.30,
             creative_itch: 0.36,
             curiosity_debt: 0.38,
@@ -210,14 +223,73 @@ impl Insula {
         self.state.muscle_last_used.insert(domain.to_string(), now_utc);
     }
 
-    /// Deduct metabolic energy scaled by domain muscle strength from the shared tank.
+    /// Domain-aware metabolic energy update: NOT a naive linear drain!
+    ///
+    /// Combines three biological properties:
+    /// 1. **Per-domain local fatigue:** Hammering one domain fatigues THAT domain specifically
+    ///    while other domains stay fresh and recover.
+    /// 2. **Complementary switching rejuvenation:** Switching from a fatigued domain to a fresh,
+    ///    contrasting domain produces active recovery (+energy) instead of pure drain!
+    /// 3. **Learned rejuvenation:** Domains whose lived outcomes consistently felt nourishing
+    ///    learn positive `domain_rejuvenation[domain]` and actively recharge Mote when fresh.
     pub fn spend_domain_energy(&mut self, domain: &str, base_cost: f64) -> f64 {
         self.rollover_energy_day();
         let cost = self.effective_cost(domain, base_cost);
-        self.state.energy = Self::clamp01(self.state.energy - cost);
-        self.state.energy_spent_today =
-            ((self.state.energy_spent_today + cost) * 1000.0).round() / 1000.0;
-        cost
+        let local_fat = self.state.domain_fatigue.get(domain).copied().unwrap_or(0.0);
+        let learned_rejuv = self
+            .state
+            .domain_rejuvenation
+            .get(domain)
+            .copied()
+            .unwrap_or(0.0);
+
+        let is_complementary_switch = self
+            .state
+            .last_active_domain
+            .as_deref()
+            .map(|prev| prev != domain)
+            .unwrap_or(false);
+
+        // Switching to a fresh complementary domain actively relieves fatigue in prior domains
+        // and yields a discrete active-recovery boost!
+        let mut net_delta = -cost * (0.45 + 0.90 * local_fat);
+        if is_complementary_switch && local_fat < 0.40 {
+            let prev_fat = self
+                .state
+                .last_active_domain
+                .as_deref()
+                .and_then(|p| self.state.domain_fatigue.get(p).copied())
+                .unwrap_or(0.0);
+            if prev_fat >= 0.20 || self.state.energy < 0.72 {
+                net_delta += (0.045 + 0.055 * prev_fat) * self.stamina();
+            }
+            // Gently recover all other domains while shifting focus
+            for (k, v) in self.state.domain_fatigue.iter_mut() {
+                if k != domain {
+                    *v = (*v - 0.14).max(0.0);
+                }
+            }
+        }
+
+        // Learned rejuvenation: if Mote has learned that this domain restores him & it's fresh,
+        // doing it actually recharges his tank!
+        if learned_rejuv > 0.0 && local_fat < 0.55 {
+            net_delta += learned_rejuv * self.stamina();
+        }
+
+        // Update local fatigue for this domain
+        let next_fat = (local_fat + (base_cost * 4.5).clamp(0.04, 0.28)).clamp(0.0, 1.0);
+        self.state.domain_fatigue.insert(domain.to_string(), next_fat);
+        self.state.last_active_domain = Some(domain.to_string());
+
+        self.state.energy = Self::clamp01(self.state.energy + net_delta);
+        if net_delta < 0.0 {
+            self.state.energy_spent_today =
+                ((self.state.energy_spent_today + (-net_delta)) * 1000.0).round() / 1000.0;
+            -net_delta
+        } else {
+            0.0
+        }
     }
 
     pub fn restore_energy(&mut self, amount: f64) {
@@ -225,11 +297,11 @@ impl Insula {
     }
 
     pub fn energy_state_label(energy: f64) -> &'static str {
-        if energy >= 0.72 {
+        if energy >= 0.70 {
             "charged"
-        } else if energy >= 0.44 {
+        } else if energy >= 0.36 {
             "steady"
-        } else if energy >= 0.24 {
+        } else if energy >= 0.18 {
             "low"
         } else {
             "spent"
@@ -328,6 +400,29 @@ impl Insula {
             }
             self.state.policy_weights.insert(arm_name, arr);
         }
+        // Also update learned domain rejuvenation via Rescorla-Wagner:
+        // domains whose lived outcomes feel genuinely good learn to recharge Mote!
+        let domain_for_action = match action {
+            "build_studio" => Some("studio"),
+            "explore_novelty" => Some("curiosity"),
+            "revisit_comfort" => Some("comfort"),
+            "reach_out" => Some("social"),
+            "monologue" => Some("reflection"),
+            _ => None,
+        };
+        if let Some(dom) = domain_for_action {
+            let cur_r = self
+                .state
+                .domain_rejuvenation
+                .get(dom)
+                .copied()
+                .unwrap_or(0.0);
+            let target = (reward.clamp(-1.0, 1.0) * 0.085).clamp(-0.06, 0.09);
+            let next_r = crate::core::substrate::manifold::rescorla_wagner_step(
+                cur_r, target, 0.22, -0.06, 0.09,
+            );
+            self.state.domain_rejuvenation.insert(dom.to_string(), next_r);
+        }
         self.state.policy_updates = field.updates_total;
     }
 
@@ -345,6 +440,11 @@ impl Insula {
         }
         let dt_hours = dt_secs / 3600.0;
         let stamina = self.stamina();
+
+        // Recover per-domain local fatigue continuously over elapsed time
+        for v in self.state.domain_fatigue.values_mut() {
+            *v = (*v - dt_hours * 0.42).max(0.0);
+        }
 
         // Gentle capacity atrophy via `substrate::dynamics::PlasticCapacity` for ANY domain neglected > 18h
         let domains: Vec<String> = self.state.muscle_strengths.keys().cloned().collect();
@@ -858,5 +958,34 @@ mod tests {
             .unwrap()
             .1;
         assert!(after > before, "positive lived outcomes must raise learned action value");
+    }
+
+    #[test]
+    fn complementary_domain_switching_and_learned_rejuvenation_restore_energy() {
+        let mut ins = Insula::new(None);
+        ins.state.energy = 0.50;
+        // Hammering studio builds local studio fatigue and drains energy
+        for _ in 0..6 {
+            ins.spend_domain_energy("studio", BASE_COST_STUDIO_STEP);
+        }
+        let after_studio = ins.state.energy;
+        assert!(after_studio < 0.50);
+        assert!(ins.state.domain_fatigue.get("studio").copied().unwrap_or(0.0) > 0.20);
+
+        // Learn that social/comfort outcomes feel great -> positive rejuvenation weight
+        for _ in 0..4 {
+            ins.observe_action_outcome("reach_out", 0.85, false);
+        }
+        assert!(
+            ins.state.domain_rejuvenation.get("social").copied().unwrap_or(0.0) > 0.03
+        );
+
+        // Switching from fatigued `studio` to fresh, learned-rejuvenating `social` actively RECHARGES energy!
+        ins.spend_domain_energy("social", BASE_COST_CHAT_TURN);
+        assert!(
+            ins.state.energy > after_studio,
+            "switching to a fresh complementary/rejuvenating domain should recharge energy ({after_studio:.3} -> {:.3})",
+            ins.state.energy
+        );
     }
 }

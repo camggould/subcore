@@ -1533,22 +1533,33 @@
 
     function createBskyPostCard(post) {
       const handle = (post.handle || "subcortical.org").replace(/^@/, "");
+      const isSelf = post.is_self !== false && handle.toLowerCase() === "subcortical.org";
+      const displayName = isSelf ? currentAgentName : (post.author_name || handle.split(".")[0]);
       const postUrl = post.url || `https://bsky.app/profile/${handle}`;
       const card = document.createElement("div");
       card.className = "max-w-[88%] rounded-2xl overflow-hidden border border-sky-400/30 shadow-[0_8px_28px_rgba(0,133,255,0.14)]";
-      card.style.background = "linear-gradient(135deg, rgba(0, 133, 255, 0.16) 0%, rgba(15, 20, 32, 0.96) 55%, rgba(13, 15, 24, 0.98) 100%)";
+      card.style.background = isSelf
+        ? "linear-gradient(135deg, rgba(0, 133, 255, 0.16) 0%, rgba(15, 20, 32, 0.96) 55%, rgba(13, 15, 24, 0.98) 100%)"
+        : "linear-gradient(135deg, rgba(14, 165, 233, 0.10) 0%, rgba(18, 20, 28, 0.96) 55%, rgba(13, 14, 20, 0.98) 100%)";
 
       const header = document.createElement("div");
       header.className = "flex items-center justify-between gap-2 px-3.5 pt-3 pb-2";
 
       const authorRow = document.createElement("div");
       authorRow.className = "flex items-center gap-2 min-w-0";
-      authorRow.appendChild(createAvatarNode("w-7 h-7"));
+      if (isSelf) {
+        authorRow.appendChild(createAvatarNode("w-7 h-7"));
+      } else {
+        const mono = document.createElement("div");
+        mono.className = "w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/35 flex items-center justify-center text-[11px] font-bold text-sky-200 uppercase shrink-0";
+        mono.textContent = handle.slice(0, 1);
+        authorRow.appendChild(mono);
+      }
       const nameWrap = document.createElement("div");
       nameWrap.className = "min-w-0 leading-tight";
       const nameEl = document.createElement("div");
       nameEl.className = "text-[12.5px] font-semibold text-[#f4f7fb] truncate";
-      nameEl.textContent = currentAgentName;
+      nameEl.textContent = displayName;
       const handleEl = document.createElement("div");
       handleEl.className = "text-[11px] text-sky-300/80 truncate";
       handleEl.textContent = `@${handle}`;
@@ -1573,7 +1584,7 @@
       footer.className = "flex items-center justify-between px-3.5 py-2 bg-black/25 border-t border-white/[0.06] text-[11px]";
       const liveTag = document.createElement("span");
       liveTag.className = "text-sky-200/70";
-      liveTag.textContent = "Published live to the open web";
+      liveTag.textContent = isSelf ? "Published live to the open web" : "Shared from Bluesky";
       const link = document.createElement("a");
       link.href = postUrl;
       link.target = "_blank";

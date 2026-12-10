@@ -821,13 +821,17 @@ struct IosIngestResponse: Codable {
 struct BskyPostCardPayload: Codable, Identifiable {
     var id: String { "\(url ?? handle)-\(text.prefix(24))" }
     let handle: String
+    let authorName: String?
     let text: String
     let url: String?
     let createdAt: String?
+    let isSelf: Bool?
 
     enum CodingKeys: String, CodingKey {
         case handle, text, url
+        case authorName = "author_name"
         case createdAt = "created_at"
+        case isSelf = "is_self"
     }
 }
 

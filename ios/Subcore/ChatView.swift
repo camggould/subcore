@@ -479,17 +479,33 @@ struct ChatView: View {
 
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
         let handle = card.handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        let isSelf = (card.isSelf ?? true) && handle.lowercased() == "subcortical.org"
+        let displayName = isSelf ? agentName : (card.authorName ?? String(handle.split(separator: ".").first ?? Substring(handle)))
         let urlStr = card.url ?? "https://bsky.app/profile/\(handle)"
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                AgentAvatarView(
-                    url: agentAvatarURL,
-                    fallbackTint: Color(hex: 0x0085FF),
-                    size: 30
-                )
+                if isSelf {
+                    AgentAvatarView(
+                        url: agentAvatarURL,
+                        fallbackTint: Color(hex: 0x0085FF),
+                        size: 30
+                    )
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(Color(hex: 0x0085FF).opacity(0.22))
+                            .frame(width: 30, height: 30)
+                        Circle()
+                            .stroke(Color(hex: 0x38BDF8).opacity(0.45), lineWidth: 1)
+                            .frame(width: 30, height: 30)
+                        Text(String(handle.prefix(1)).uppercased())
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color(hex: 0xBAE6FD))
+                    }
+                }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(agentName)
+                    Text(displayName)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                     Text("@\(handle)")
@@ -498,7 +514,7 @@ struct ChatView: View {
                 }
                 Spacer()
                 HStack(spacing: 4) {
-                    Image(systemName: "paperplane.fill")
+                    Image(systemName: isSelf ? "paperplane.fill" : "arrowshape.turn.up.right.fill")
                         .font(.system(size: 10, weight: .semibold))
                     Text("Bluesky")
                         .font(.caption2.weight(.semibold))
@@ -519,7 +535,7 @@ struct ChatView: View {
             Divider().overlay(Color.white.opacity(0.08))
 
             HStack {
-                Text("Live on the open web")
+                Text(isSelf ? "Live on the open web" : "Shared from Bluesky")
                     .font(.caption2)
                     .foregroundStyle(Color(hex: 0x7DD3FC).opacity(0.75))
                 Spacer()
@@ -539,10 +555,14 @@ struct ChatView: View {
         .padding(14)
         .background(
             LinearGradient(
-                colors: [
+                colors: isSelf ? [
                     Color(hex: 0x0085FF).opacity(0.20),
                     Color(hex: 0x0F1524),
                     Color(hex: 0x0C101A),
+                ] : [
+                    Color(hex: 0x0EA5E9).opacity(0.14),
+                    Color(hex: 0x131620),
+                    Color(hex: 0x0D0F16),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
