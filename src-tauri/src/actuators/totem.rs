@@ -104,6 +104,27 @@ const ALLOWED_SET_SETTINGS: &[&str] = &[
     "timer",
 ];
 
+/// Convert RGB `(0..255)` into HSV `(hue_deg 0..360, saturation 0..1)` for Totem `color@1`.
+pub fn rgb_to_hs(r: u8, g: u8, b: u8) -> (f64, f64) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let delta = max - min;
+    let saturation = if max <= 1e-6 { 0.0 } else { (delta / max).clamp(0.0, 1.0) };
+    let hue = if delta <= 1e-6 {
+        0.0
+    } else if (max - rf).abs() <= 1e-6 {
+        60.0 * (((gf - bf) / delta).rem_euclid(6.0))
+    } else if (max - gf).abs() <= 1e-6 {
+        60.0 * (((bf - rf) / delta) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / delta) + 4.0)
+    };
+    (((hue * 100.0).round() / 100.0).clamp(0.0, 360.0), ((saturation * 1000.0).round() / 1000.0).clamp(0.0, 1.0))
+}
+
 /// Parse `#RRGGBB`, `r,g,b`, or named ambient color presets into `(r, g, b)`.
 pub fn parse_color_value(raw: &str) -> Option<(u8, u8, u8)> {
     let s = raw.trim().to_ascii_lowercase();
@@ -671,7 +692,15 @@ pub async fn execute_totem_action(
                         }
                     }
                 };
-                let payload = serde_json::json!({ "r": r, "g": g, "b": b }).to_string();
+                let (hue, saturation) = rgb_to_hs(r, g, b);
+                let payload = serde_json::json!({
+                    "hue": hue,
+                    "saturation": saturation,
+                    "r": r,
+                    "g": g,
+                    "b": b
+                })
+                .to_string();
                 let color_args = vec![
                     "dev".to_string(),
                     "request".to_string(),

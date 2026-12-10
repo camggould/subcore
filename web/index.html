@@ -636,11 +636,11 @@
     </nav>
 
     <!-- MAIN STAGE: Organized Hub Canvas -->
-    <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 py-5 max-sm:px-4">
-      <div class="max-w-[1060px] mx-auto space-y-5">
+    <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 pb-6 pt-0 max-sm:px-4">
+      <div class="max-w-[1060px] mx-auto">
 
         <!-- Mobile-only Section Switcher -->
-        <nav id="hubNav" class="hidden max-sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
+        <nav id="hubNav" class="hidden max-sm:inline-flex items-center gap-1 p-1 mt-4 mb-2 rounded-xl bg-[#111116] border border-white/[0.07]">
           <button type="button" data-hub-tab="overview" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Hub</button>
           <button type="button" data-hub-tab="inner" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Mind</button>
           <button type="button" data-hub-tab="world" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">World</button>
@@ -648,7 +648,7 @@
         </nav>
 
         <!-- HUB TAB 1: OVERVIEW (Calm, High-Signal, Techno-Sci-Fi Bento) -->
-        <section data-hub-panel="overview" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section data-hub-panel="overview" class="pt-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
 
           <!-- Card 1: Screen Time (24h) -->
           <div id="screenTimeSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
@@ -767,9 +767,9 @@
           </div>
         </section>
 
-        <!-- HUB TAB 2: MIND (Sticky Sub-Tab Bar + Overview | Thoughts | Actions) -->
-        <section data-hub-panel="inner" class="hidden space-y-4">
-          <div class="sticky top-0 z-20 -mx-6 px-6 py-3 -mt-5 bg-[#0a0a0c]/88 backdrop-blur-md border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+        <!-- HUB TAB 2: MIND (Flush Top Sticky Sub-Tab Bar + Clean Margin Below) -->
+        <section data-hub-panel="inner" class="hidden space-y-5">
+          <div class="sticky top-0 z-20 -mx-6 px-6 pt-4 pb-3.5 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
               <button type="button" data-mind-subtab="overview" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Overview</button>
               <button type="button" data-mind-subtab="thoughts" class="mind-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Thoughts</button>
@@ -877,9 +877,9 @@
           </div>
         </section>
 
-        <!-- HUB TAB 3: WORLD CATALOGUE (Sticky Header, Collapsible Recent Topics, Sticky Music Player Sidebar) -->
-        <section data-hub-panel="world" class="hidden space-y-4">
-          <div class="sticky top-0 z-20 -mx-6 px-6 py-3 -mt-5 bg-[#0a0a0c]/88 backdrop-blur-md border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+        <!-- HUB TAB 3: WORLD CATALOGUE (Flush Top Sticky Header + Clean Margin Below) -->
+        <section data-hub-panel="world" class="hidden space-y-5">
+          <div class="sticky top-0 z-20 -mx-6 px-6 pt-4 pb-3.5 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
               <button type="button" data-world-subtab="bluesky" class="world-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Bluesky</button>
               <button type="button" data-world-subtab="news" class="world-subtab-btn px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Discoveries</button>
@@ -944,7 +944,7 @@
 
           <!-- World Music: Sticky Self-Scrolling Artistic Playlist Player + Scrolling Music Research -->
           <div data-world-panel="music" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div class="lg:col-span-5 lg:sticky lg:top-[68px] music-shell rounded-2xl overflow-hidden flex flex-col lg:max-h-[calc(100vh-115px)]">
+            <div class="lg:col-span-5 lg:sticky lg:top-[84px] music-shell rounded-2xl overflow-hidden flex flex-col lg:max-h-[calc(100vh-115px)]">
               <div class="music-player-hero p-5 border-b border-rose-300/14 shrink-0 space-y-4">
                 <div class="flex items-center gap-4">
                   <div class="vinyl-disc w-14 h-14 rounded-full shrink-0 flex items-center justify-center">
@@ -981,7 +981,7 @@
         </section>
 
         <!-- HUB TAB 4: VIBE & SPACE -->
-        <section data-hub-panel="home" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section data-hub-panel="home" class="hidden pt-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="space-y-4">
             <div class="rounded-2xl bg-[#111118] border border-white/[0.08] overflow-hidden relative">
               <div class="relative w-full h-[215px] bg-[#080910] overflow-hidden">
