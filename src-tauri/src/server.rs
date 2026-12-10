@@ -687,12 +687,19 @@ async fn api_vision_cameras() -> Json<Vec<crate::sensors::vision::CameraDeviceIn
     Json(crate::sensors::vision::AmbientVision::list_available_cameras().await)
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct ScreenTimeQuery {
+    range: Option<String>,
+}
+
 async fn api_screen_time(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<ScreenTimeQuery>,
 ) -> Result<Json<crate::schemas::ScreenTimeSnapshot>, (StatusCode, String)> {
+    let range = query.range.as_deref().unwrap_or("today");
     state
         .db
-        .compute_screen_time()
+        .compute_screen_time(range)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }

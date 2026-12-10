@@ -2992,79 +2992,411 @@ impl EpisodicDb {
 
     /// Compute Mote's real 24-hour **Screen Time** dashboard across all lived activity tables
     /// (`energy_ledger` wall-clock compute + `chat_messages`, `agent_experiences`, `inner_monologue`,
-    /// `agent_playlist`, `actuator_actions`, `episodic_events` Bluesky signals, and Bluesky stats).
-    pub fn compute_screen_time(&self) -> Result<crate::schemas::ScreenTimeSnapshot, String> {
-        use chrono::{DateTime, Duration, Local, Timelike, Utc};
-        use std::collections::HashMap;
+    /// Compute the agent's real wall-clock **Screen Time** dashboard for a requested range
+    /// (`"today"`, `"24h"`, `"7d"`, or `"30d"`).
+    ///
+    /// Uses an exact sweep-line interval union per bucket so:
+    /// 1. Overlapping / concurrent activity across tables NEVER double-counts wall-clock time.
+    /// 2. No hour can ever exceed 60 minutes (or elapsed minutes so far in the current hour),
+    ///    and no window can ever exceed its actual elapsed wall-clock span.
+    /// 3. Category totals, bucket totals, and headline totals always reconcile exactly.
+    pub fn compute_screen_time(
+        &self,
+        range_key: &str,
+    ) -> Result<crate::schemas::ScreenTimeSnapshot, String> {
+        use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let now_utc = Utc::now();
-        let cutoff = (now_utc - Duration::hours(24)).to_rfc3339();
+        const CATALOG: &[(&str, &str, &str)] = &[
+            ("bluesky", "Social & Stories", "#0085FF"),
+            ("studio", "Creative Studio", "#38BDF8"),
+            ("curiosity", "Curiosity & Web", "#A78BFA"),
+            ("chat", "Chat & Voice", "#34D399"),
+            ("music", "Music & Playlist", "#FA2D48"),
+            ("inner_life", "Inner Life & DMN", "#F59E0B"),
+            ("home", "Room & Autonomic", "#FB923C"),
+        ];
 
-        // Category accumulators: (minutes, actions)
-        let mut cat_mins: HashMap<&'static str, f64> = HashMap::new();
-        let mut cat_acts: HashMap<&'static str, u64> = HashMap::new();
-        let mut hour_mins = [0.0_f64; 24];
-        let mut hour_events = [0u64; 24];
-        let mut hour_cat_mins: Vec<HashMap<&'static str, f64>> = vec![HashMap::new(); 24];
-        let mut recent: Vec<(String, String, String)> = Vec::new();
+        fn cat_index(id: &str) -> usize {
+            CATALOG.iter().position(|(k, _, _)| *k == id).unwrap_or(5)
+        }
 
-        let mut add_activity = |ts_str: &str, cat: &'static str, mins: f64, label: Option<String>| {
-            *cat_mins.entry(cat).or_insert(0.0) += mins;
-            *cat_acts.entry(cat).or_insert(0) += 1;
-            if let Ok(dt) = DateTime::parse_from_rfc3339(ts_str) {
-                let h = dt.with_timezone(&Local).hour() as usize;
-                if h < 24 {
-                    hour_mins[h] += mins;
-                    hour_events[h] += 1;
-                    *hour_cat_mins[h].entry(cat).or_insert(0.0) += mins;
+        fn fmt_12h_short(hour: u32) -> String {
+            match hour % 24 {
+                0 => "12a".to_string(),
+                1..=11 => format!("{}a", hour % 24),
+                12 => "12p".to_string(),
+                h => format!("{}p", h - 12),
+            }
+        }
+
+        fn fmt_12h_full(hour: u32) -> String {
+            match hour % 24 {
+                0 => "12 AM".to_string(),
+                1..=11 => format!("{} AM", hour % 24),
+                12 => "12 PM".to_string(),
+                h => format!("{} PM", h - 12),
+            }
+        }
+
+        fn local_midnight(date: chrono::NaiveDate) -> DateTime<Utc> {
+            let naive = date.and_hms_opt(0, 0, 0).unwrap();
+            Local
+                .from_local_datetime(&naive)
+                .earliest()
+                .or_else(|| Local.from_local_datetime(&naive).latest())
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|| Utc.from_utc_datetime(&naive))
+        }
+
+        fn sweep_union(intervals: &[(f64, f64, usize)], start: f64, end: f64) -> (f64, [f64; 7]) {
+            if end <= start {
+                return (0.0, [0.0; 7]);
+            }
+            let mut events: Vec<(f64, i32, usize)> = Vec::new();
+            for &(s, e, cat) in intervals {
+                let cs = s.max(start);
+                let ce = e.min(end);
+                if ce > cs {
+                    events.push((cs, 1, cat));
+                    events.push((ce, -1, cat));
                 }
             }
-            if let Some(lbl) = label {
-                recent.push((ts_str.to_string(), cat.to_string(), lbl));
+            if events.is_empty() {
+                return (0.0, [0.0; 7]);
+            }
+            events.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+            let mut active = [0i32; 7];
+            let mut total_secs = 0.0_f64;
+            let mut cat_secs = [0.0_f64; 7];
+            let mut idx = 0usize;
+            let mut prev_t = events[0].0;
+
+            while idx < events.len() {
+                let curr_t = events[idx].0;
+                let dt = (curr_t - prev_t).max(0.0);
+                if dt > 0.0 {
+                    let active_cats = active.iter().filter(|&&c| c > 0).count();
+                    if active_cats > 0 {
+                        total_secs += dt;
+                        let share = dt / (active_cats as f64);
+                        for (ci, &cnt) in active.iter().enumerate() {
+                            if cnt > 0 {
+                                cat_secs[ci] += share;
+                            }
+                        }
+                    }
+                }
+                while idx < events.len() && (events[idx].0 - curr_t).abs() < 1e-9 {
+                    let (_, delta, ci) = events[idx];
+                    active[ci] = (active[ci] + delta).max(0);
+                    idx += 1;
+                }
+                prev_t = curr_t;
+            }
+            (total_secs, cat_secs)
+        }
+
+        let norm_range = match range_key.trim().to_ascii_lowercase().as_str() {
+            "24h" | "last24h" | "last_24h" => "24h",
+            "7d" | "week" | "last7d" | "last_7d" => "7d",
+            "30d" | "month" | "last30d" | "last_30d" => "30d",
+            _ => "today",
+        };
+
+        let now_utc = Utc::now();
+        let now_local = now_utc.with_timezone(&Local);
+        let today_date = now_local.date_naive();
+
+        // Build exact chronological bucket definitions: (start_utc, end_utc, label, short_label, hour_hint, is_future)
+        let (range_label, bucket_unit, window_hours, window_start, prev_start, prev_end, bucket_specs, axis_labels): (
+            String,
+            String,
+            u32,
+            DateTime<Utc>,
+            DateTime<Utc>,
+            DateTime<Utc>,
+            Vec<(DateTime<Utc>, DateTime<Utc>, String, String, u32, bool)>,
+            Vec<String>,
+        ) = match norm_range {
+            "24h" => {
+                let w_start = now_utc - Duration::hours(24);
+                let prev_s = w_start - Duration::hours(24);
+                let prev_e = w_start;
+                // Align 24 chronological hourly slots ending with the current local hour
+                let cur_hour_local = now_local
+                    .with_minute(0)
+                    .and_then(|d| d.with_second(0))
+                    .and_then(|d| d.with_nanosecond(0))
+                    .unwrap_or(now_local);
+                let cur_hour_utc = cur_hour_local.with_timezone(&Utc);
+                let mut specs = Vec::with_capacity(24);
+                for i in 0..24 {
+                    let offset_h = 23 - (i as i64);
+                    let b_start = (cur_hour_utc - Duration::hours(offset_h)).max(w_start);
+                    let b_end = (cur_hour_utc - Duration::hours(offset_h - 1)).min(now_utc);
+                    let local_h = b_start.with_timezone(&Local).hour();
+                    let label = if i == 23 {
+                        format!("{} (Now)", fmt_12h_full(local_h))
+                    } else {
+                        fmt_12h_full(local_h)
+                    };
+                    let short = if i == 23 {
+                        "Now".to_string()
+                    } else {
+                        fmt_12h_short(local_h)
+                    };
+                    specs.push((b_start, b_end, label, short, local_h, false));
+                }
+                let axis = vec![
+                    specs[0].3.clone(),
+                    specs[6].3.clone(),
+                    specs[12].3.clone(),
+                    specs[18].3.clone(),
+                    "Now".to_string(),
+                ];
+                (
+                    "Last 24 hours".to_string(),
+                    "hour".to_string(),
+                    24,
+                    w_start,
+                    prev_s,
+                    prev_e,
+                    specs,
+                    axis,
+                )
+            }
+            "7d" => {
+                let start_date = today_date - Duration::days(6);
+                let w_start = local_midnight(start_date);
+                let prev_s = local_midnight(start_date - Duration::days(7));
+                let prev_e = w_start;
+                let mut specs = Vec::with_capacity(7);
+                let mut axis = Vec::with_capacity(7);
+                for i in 0..7 {
+                    let d = start_date + Duration::days(i);
+                    let b_start = local_midnight(d);
+                    let b_end = local_midnight(d + Duration::days(1)).min(now_utc);
+                    let short = if d == today_date {
+                        "Today".to_string()
+                    } else {
+                        d.format("%a").to_string()
+                    };
+                    let label = if d == today_date {
+                        "Today".to_string()
+                    } else {
+                        d.format("%a, %b %-d").to_string()
+                    };
+                    axis.push(short.clone());
+                    specs.push((b_start, b_end, label, short, i as u32, false));
+                }
+                (
+                    "Last 7 days".to_string(),
+                    "day".to_string(),
+                    168,
+                    w_start,
+                    prev_s,
+                    prev_e,
+                    specs,
+                    axis,
+                )
+            }
+            "30d" => {
+                let start_date = today_date - Duration::days(29);
+                let w_start = local_midnight(start_date);
+                let prev_s = local_midnight(start_date - Duration::days(30));
+                let prev_e = w_start;
+                let mut specs = Vec::with_capacity(30);
+                for i in 0..30 {
+                    let d = start_date + Duration::days(i);
+                    let b_start = local_midnight(d);
+                    let b_end = local_midnight(d + Duration::days(1)).min(now_utc);
+                    let short = if d == today_date {
+                        "Today".to_string()
+                    } else {
+                        d.format("%b %-d").to_string()
+                    };
+                    let label = if d == today_date {
+                        "Today".to_string()
+                    } else {
+                        d.format("%a, %b %-d").to_string()
+                    };
+                    specs.push((b_start, b_end, label, short, i as u32, false));
+                }
+                let axis = vec![
+                    specs[0].3.clone(),
+                    specs[7].3.clone(),
+                    specs[15].3.clone(),
+                    specs[22].3.clone(),
+                    "Today".to_string(),
+                ];
+                (
+                    "Last 30 days".to_string(),
+                    "day".to_string(),
+                    720,
+                    w_start,
+                    prev_s,
+                    prev_e,
+                    specs,
+                    axis,
+                )
+            }
+            _ => {
+                // "today": Local midnight to now, 24 hourly slots (future slots dimmed)
+                let w_start = local_midnight(today_date);
+                let elapsed_today = (now_utc - w_start).max(Duration::seconds(0));
+                let yest_start = local_midnight(today_date - Duration::days(1));
+                let prev_e = yest_start + elapsed_today;
+                let mut specs = Vec::with_capacity(24);
+                for h in 0..24u32 {
+                    let b_start = w_start + Duration::hours(h as i64);
+                    let b_end_full = w_start + Duration::hours((h + 1) as i64);
+                    let is_future = b_start > now_utc;
+                    let b_end = if is_future {
+                        b_start
+                    } else {
+                        b_end_full.min(now_utc)
+                    };
+                    let local_h = b_start.with_timezone(&Local).hour();
+                    specs.push((
+                        b_start,
+                        b_end,
+                        fmt_12h_full(local_h),
+                        fmt_12h_short(local_h),
+                        local_h,
+                        is_future,
+                    ));
+                }
+                let axis = vec![
+                    "12a".to_string(),
+                    "6a".to_string(),
+                    "12p".to_string(),
+                    "6p".to_string(),
+                    "11p".to_string(),
+                ];
+                (
+                    "Today".to_string(),
+                    "hour".to_string(),
+                    24,
+                    w_start,
+                    yest_start,
+                    prev_e,
+                    specs,
+                    axis,
+                )
             }
         };
 
-        // 1. Real wall-clock compute time from `energy_ledger` (Studio, Chat, DMN, Monologue, Reframe)
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // Fetch both current & comparison windows in a single pass (+10m padding for spans crossing boundary)
+        let fetch_cutoff = (prev_start - Duration::minutes(10)).to_rfc3339();
+        let win_start_f = window_start.timestamp_micros() as f64 / 1_000_000.0;
+        let win_end_f = now_utc.timestamp_micros() as f64 / 1_000_000.0;
+        let prev_start_f = prev_start.timestamp_micros() as f64 / 1_000_000.0;
+        let prev_end_f = prev_end.timestamp_micros() as f64 / 1_000_000.0;
+
+        let mut intervals: Vec<(f64, f64, usize)> = Vec::new();
+        let mut cat_acts = [0u64; 7];
+        let mut bucket_events = vec![0u64; bucket_specs.len()];
+        let mut recent: Vec<(String, String, String)> = Vec::new();
+        let mut earliest_in_window: Option<f64> = None;
+
+        let bucket_bounds: Vec<(f64, f64)> = bucket_specs
+            .iter()
+            .map(|(s, e, _, _, _, _)| {
+                (
+                    s.timestamp_micros() as f64 / 1_000_000.0,
+                    e.timestamp_micros() as f64 / 1_000_000.0,
+                )
+            })
+            .collect();
+
+        let mut record_event = |ts_str: &str, cat: &'static str, dur_secs: f64, count_action: bool, label: Option<String>| {
+            let Ok(dt) = DateTime::parse_from_rfc3339(ts_str) else {
+                return;
+            };
+            let end_s = dt.timestamp_micros() as f64 / 1_000_000.0;
+            let start_s = end_s - dur_secs.max(0.5);
+            let ci = cat_index(cat);
+
+            if end_s >= prev_start_f && start_s <= win_end_f {
+                intervals.push((start_s, end_s, ci));
+            }
+            // Only count actions and recent items inside the active selected window
+            if end_s >= win_start_f && end_s <= win_end_f {
+                earliest_in_window = Some(match earliest_in_window {
+                    Some(prev) => prev.min(end_s),
+                    None => end_s,
+                });
+                if count_action {
+                    cat_acts[ci] += 1;
+                    for (bi, &(bs, be)) in bucket_bounds.iter().enumerate() {
+                        if end_s >= bs && end_s <= be {
+                            bucket_events[bi] += 1;
+                            break;
+                        }
+                    }
+                }
+                if let Some(lbl) = label {
+                    recent.push((ts_str.to_string(), cat.to_string(), lbl));
+                }
+            }
+        };
+
+        // 1. Real wall-clock compute time from `energy_ledger` (measured duration_us)
         if let Ok(mut stmt) = conn.prepare(
             "SELECT timestamp, component, duration_us FROM energy_ledger WHERE timestamp >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, i64>(2)?,
                 ))
             }) {
-                for row in rows.flatten() {
-                    let (ts, comp, dur_us) = row;
-                    let mins = ((dur_us.max(0) as f64) / 60_000_000.0).clamp(0.08, 12.0);
+                for (ts, comp, dur_us) in rows.flatten() {
+                    if dur_us <= 0 {
+                        continue;
+                    }
                     let cl = comp.to_ascii_lowercase();
-                    let cat = if cl.contains("studio") || cl.contains("sandbox") {
+                    if cl.contains("stayed_quiet")
+                        || cl.contains("subcortical_tick")
+                        || cl.contains("selective_memory")
+                        || cl.contains("closure_gate")
+                    {
+                        continue;
+                    }
+                    let cat = if cl.contains("studio") || cl.contains("sandbox") || cl == "creative_chat" {
                         "studio"
-                    } else if cl.contains("dmn") || cl.contains("monologue") || cl.contains("reframe") || cl.contains("broca") {
+                    } else if cl.contains("dmn")
+                        || cl.contains("monologue")
+                        || cl.contains("reframe")
+                        || cl.contains("broca")
+                        || cl.contains("inner_impulse")
+                    {
                         "inner_life"
                     } else if cl.contains("forage") || cl.contains("curiosity") {
                         "curiosity"
                     } else if cl.contains("music") {
                         "music"
-                    } else if cl.contains("bluesky") || cl.contains("bsky") {
+                    } else if cl.contains("bluesky") || cl.contains("bsky") || cl.contains("story") {
                         "bluesky"
-                    } else if cl.contains("chat") || cl.contains("voice") {
+                    } else if cl.contains("chat") || cl.contains("voice") || cl.contains("checkin") {
                         "chat"
                     } else {
                         continue;
                     };
-                    add_activity(&ts, cat, mins, None);
+                    let dur_secs = ((dur_us as f64) / 1_000_000.0).clamp(0.5, 600.0);
+                    record_event(&ts, cat, dur_secs, true, None);
                 }
             }
         }
 
         // 2. Chat messages (conversation & Bluesky posts dropped to chat)
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, role, mode, content FROM chat_messages WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 200",
+            "SELECT timestamp, role, mode, content FROM chat_messages WHERE timestamp >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3072,15 +3404,21 @@ impl EpisodicDb {
                     r.get::<_, String>(3)?,
                 ))
             }) {
-                for row in rows.flatten() {
-                    let (ts, role, mode, content) = row;
+                for (ts, role, mode, content) in rows.flatten() {
                     if role != "assistant" {
                         continue;
                     }
                     if mode.as_deref() == Some("Bluesky") || content.contains("[[bsky_post:") {
-                        add_activity(&ts, "bluesky", 1.2, Some("Posted or replied on Bluesky".to_string()));
+                        record_event(
+                            &ts,
+                            "bluesky",
+                            25.0,
+                            true,
+                            Some("Posted or replied on Bluesky".to_string()),
+                        );
                     } else {
-                        add_activity(&ts, "chat", 0.9, None);
+                        // Merges cleanly with `user_chat` energy_ledger span when simultaneous
+                        record_event(&ts, "chat", 18.0, false, None);
                     }
                 }
             }
@@ -3088,9 +3426,9 @@ impl EpisodicDb {
 
         // 3. Curiosity & Art/Music Exploration
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT created_at, source, title FROM agent_experiences WHERE created_at >= ?1 ORDER BY id DESC LIMIT 100",
+            "SELECT created_at, source, title FROM agent_experiences WHERE created_at >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3098,24 +3436,28 @@ impl EpisodicDb {
                 ))
             }) {
                 for (ts, src, title) in rows.flatten() {
-                    let cat = if src.to_ascii_lowercase().contains("music")
-                        || src.to_ascii_lowercase().contains("itunes")
-                        || src.to_ascii_lowercase().contains("bandcamp")
-                    {
+                    let sl = src.to_ascii_lowercase();
+                    let cat = if sl.contains("music") || sl.contains("itunes") || sl.contains("bandcamp") {
                         "music"
                     } else {
                         "curiosity"
                     };
-                    add_activity(&ts, cat, 2.4, Some(format!("Explored: {}", title.chars().take(60).collect::<String>())));
+                    record_event(
+                        &ts,
+                        cat,
+                        45.0,
+                        true,
+                        Some(format!("Explored: {}", title.chars().take(60).collect::<String>())),
+                    );
                 }
             }
         }
 
         // 4. Inner Monologue thoughts & impulses
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, kind, content FROM inner_monologue WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 120",
+            "SELECT timestamp, kind, content FROM inner_monologue WHERE timestamp >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3133,16 +3475,16 @@ impl EpisodicDb {
                     } else {
                         None
                     };
-                    add_activity(&ts, cat, 0.7, lbl);
+                    record_event(&ts, cat, 12.0, true, lbl);
                 }
             }
         }
 
         // 5. Playlist additions
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT added_at, title, artist FROM agent_playlist WHERE added_at >= ?1 ORDER BY id DESC LIMIT 60",
+            "SELECT added_at, title, artist FROM agent_playlist WHERE added_at >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3150,16 +3492,22 @@ impl EpisodicDb {
                 ))
             }) {
                 for (ts, title, artist) in rows.flatten() {
-                    add_activity(&ts, "music", 1.1, Some(format!("Curated: {title} — {artist}")));
+                    record_event(
+                        &ts,
+                        "music",
+                        25.0,
+                        true,
+                        Some(format!("Curated: {title} — {artist}")),
+                    );
                 }
             }
         }
 
-        // 6. Bluesky incoming signals & episodic events
+        // 6. Bluesky incoming signals & music shifts
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, event_type, payload_json FROM episodic_events WHERE timestamp >= ?1 AND event_type IN ('bluesky_signal', 'music_change') ORDER BY id DESC LIMIT 120",
+            "SELECT timestamp, event_type, payload_json FROM episodic_events WHERE timestamp >= ?1 AND event_type IN ('bluesky_signal', 'music_change')",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3171,19 +3519,48 @@ impl EpisodicDb {
                         let parsed = serde_json::from_str::<serde_json::Value>(&payload).ok();
                         let reason = parsed.as_ref().and_then(|v| v.get("reason")).and_then(|v| v.as_str()).unwrap_or("signal");
                         let author = parsed.as_ref().and_then(|v| v.get("author")).and_then(|v| v.as_str()).unwrap_or("someone");
-                        add_activity(&ts, "bluesky", 0.8, Some(format!("Bluesky {reason} · @{author}")));
+                        record_event(
+                            &ts,
+                            "bluesky",
+                            18.0,
+                            true,
+                            Some(format!("Bluesky {reason} @{author}")),
+                        );
                     } else {
-                        add_activity(&ts, "music", 0.5, None);
+                        record_event(&ts, "music", 12.0, true, None);
                     }
                 }
             }
         }
 
-        // 7. Smart Home & Autonomic actuators
+        // 7. Ephemeral Agent Stories
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, actuator, summary FROM actuator_actions WHERE timestamp >= ?1 ORDER BY id DESC LIMIT 80",
+            "SELECT created_at, kind, caption FROM agent_stories WHERE created_at >= ?1",
         ) {
-            if let Ok(rows) = stmt.query_map([&cutoff], |r| {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (ts, _kind, caption) in rows.flatten() {
+                    record_event(
+                        &ts,
+                        "bluesky",
+                        25.0,
+                        true,
+                        Some(format!("Story: {}", caption.chars().take(55).collect::<String>())),
+                    );
+                }
+            }
+        }
+
+        // 8. Smart Home & Autonomic actuators
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, actuator, summary FROM actuator_actions WHERE timestamp >= ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map([&fetch_cutoff], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3198,31 +3575,107 @@ impl EpisodicDb {
                     } else {
                         "home"
                     };
-                    add_activity(&ts, cat, 0.4, Some(summary.chars().take(60).collect()));
+                    record_event(&ts, cat, 10.0, true, Some(summary.chars().take(60).collect()));
                 }
             }
         }
 
-        let catalog: &[(&'static str, &'static str, &'static str)] = &[
-            ("bluesky", "Bluesky & Social", "#0085FF"),
-            ("studio", "Creative Studio", "#38BDF8"),
-            ("curiosity", "Curiosity & Web", "#A78BFA"),
-            ("chat", "Chat & Voice", "#34D399"),
-            ("music", "Music & Playlist", "#FA2D48"),
-            ("inner_life", "Inner Life & DMN", "#F59E0B"),
-            ("home", "Room & Autonomic", "#FB923C"),
-        ];
+        // Compute exact wall-clock union per bucket & accumulate reconciled category totals
+        let mut total_cat_secs = [0.0_f64; 7];
+        let mut total_wall_secs = 0.0_f64;
+        let mut buckets: Vec<crate::schemas::ScreenTimeBucket> = Vec::with_capacity(bucket_specs.len());
+        let mut hourly: Vec<crate::schemas::ScreenTimeHourBucket> = Vec::with_capacity(bucket_specs.len());
 
-        let total_mins: f64 = cat_mins.values().sum();
-        let total_acts: u64 = cat_acts.values().sum();
+        for (bi, (b_start, b_end, label, short_label, hour_hint, is_future)) in
+            bucket_specs.iter().enumerate()
+        {
+            let bs = b_start.timestamp_micros() as f64 / 1_000_000.0;
+            let be = b_end.timestamp_micros() as f64 / 1_000_000.0;
+            let capacity_minutes = if bucket_unit == "hour" { 60.0 } else { 1440.0 };
 
-        let mut categories: Vec<crate::schemas::ScreenTimeCategory> = catalog
+            let (b_secs, b_cat_secs) = if *is_future || be <= bs {
+                (0.0, [0.0; 7])
+            } else {
+                sweep_union(&intervals, bs, be)
+            };
+
+            total_wall_secs += b_secs;
+            for ci in 0..7 {
+                total_cat_secs[ci] += b_cat_secs[ci];
+            }
+
+            let mut slices: Vec<crate::schemas::ScreenTimeBucketSlice> = (0..7)
+                .filter_map(|ci| {
+                    let mins = b_cat_secs[ci] / 60.0;
+                    if mins > 0.01 {
+                        Some(crate::schemas::ScreenTimeBucketSlice {
+                            category: CATALOG[ci].0.to_string(),
+                            minutes: (mins * 100.0).round() / 100.0,
+                            color: CATALOG[ci].2.to_string(),
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            slices.sort_by(|a, b| b.minutes.partial_cmp(&a.minutes).unwrap_or(std::cmp::Ordering::Equal));
+
+            let top_cat = slices
+                .first()
+                .map(|s| s.category.clone())
+                .unwrap_or_else(|| "idle".to_string());
+            let b_mins = ((b_secs / 60.0) * 10.0).round() / 10.0;
+
+            buckets.push(crate::schemas::ScreenTimeBucket {
+                index: bi as u32,
+                label: label.clone(),
+                short_label: short_label.clone(),
+                minutes: b_mins,
+                capacity_minutes,
+                events: bucket_events[bi],
+                top_category: top_cat.clone(),
+                is_future: *is_future,
+                slices,
+            });
+            hourly.push(crate::schemas::ScreenTimeHourBucket {
+                hour: *hour_hint,
+                minutes: b_mins,
+                events: bucket_events[bi],
+                top_category: top_cat,
+            });
+        }
+
+        // Previous period comparison (same exact sweep-line math!)
+        let (prev_secs, _) = sweep_union(&intervals, prev_start_f, prev_end_f);
+        let prev_mins = (prev_secs / 60.0 * 10.0).round() / 10.0;
+        let total_mins = (total_wall_secs / 60.0 * 10.0).round() / 10.0;
+        let (previous_period_minutes, delta_pct) = if prev_mins >= 1.0 {
+            let pct = ((total_mins - prev_mins) / prev_mins) * 100.0;
+            (Some(prev_mins), Some(pct.round()))
+        } else {
+            (None, None)
+        };
+
+        let daily_average_minutes = if bucket_unit == "day" {
+            let max_days = bucket_specs.len() as f64;
+            let active_span_days = earliest_in_window
+                .map(|first_s| ((win_end_f - first_s) / 86_400.0).ceil().clamp(1.0, max_days))
+                .unwrap_or(1.0);
+            ((total_wall_secs / 60.0 / active_span_days) * 10.0).round() / 10.0
+        } else {
+            total_mins
+        };
+
+        let total_acts: u64 = cat_acts.iter().sum();
+
+        let mut categories: Vec<crate::schemas::ScreenTimeCategory> = CATALOG
             .iter()
-            .map(|&(id, label, color)| {
-                let m = cat_mins.get(id).copied().unwrap_or(0.0);
-                let a = cat_acts.get(id).copied().unwrap_or(0);
-                let share = if total_mins > 0.01 {
-                    (m / total_mins) * 100.0
+            .enumerate()
+            .map(|(ci, &(id, label, color))| {
+                let m = total_cat_secs[ci] / 60.0;
+                let a = cat_acts[ci];
+                let share = if total_wall_secs > 0.5 {
+                    (total_cat_secs[ci] / total_wall_secs) * 100.0
                 } else {
                     0.0
                 };
@@ -3244,26 +3697,10 @@ impl EpisodicDb {
             .map(|c| c.label.clone())
             .unwrap_or_else(|| "Quiet".to_string());
 
-        let hourly: Vec<crate::schemas::ScreenTimeHourBucket> = (0..24)
-            .map(|h| {
-                let top = hour_cat_mins[h]
-                    .iter()
-                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
-                    .map(|(k, _)| (*k).to_string())
-                    .unwrap_or_else(|| "idle".to_string());
-                crate::schemas::ScreenTimeHourBucket {
-                    hour: h as u32,
-                    minutes: (hour_mins[h] * 10.0).round() / 10.0,
-                    events: hour_events[h],
-                    top_category: top,
-                }
-            })
-            .collect();
-
         recent.sort_by(|a, b| b.0.cmp(&a.0));
         let recent_activity = recent
             .into_iter()
-            .take(10)
+            .take(15)
             .map(|(timestamp, category, label)| crate::schemas::ScreenTimeRecentItem {
                 timestamp,
                 category,
@@ -3272,11 +3709,19 @@ impl EpisodicDb {
             .collect();
 
         Ok(crate::schemas::ScreenTimeSnapshot {
-            window_hours: 24,
-            total_active_minutes: (total_mins * 10.0).round() / 10.0,
+            range: norm_range.to_string(),
+            range_label,
+            bucket_unit,
+            window_hours,
+            total_active_minutes: total_mins,
+            daily_average_minutes,
+            previous_period_minutes,
+            delta_pct,
             total_actions: total_acts,
             top_category,
+            axis_labels,
             categories,
+            buckets,
             hourly,
             recent_activity,
         })
@@ -3511,6 +3956,71 @@ mod tests {
         assert!(hits[0].content.contains("Ethiopian Guji"));
         let pair = hits[0].context_pair.as_deref().unwrap_or("");
         assert!(pair.contains("blueberry notes"), "expected paired assistant reply, got {pair}");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn screen_time_merges_overlaps_and_never_exceeds_wall_clock_window() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_screen_time_test_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let now = Utc::now();
+
+        // Insert 20 heavily overlapping 5-minute spans across studio, chat, and curiosity inside the last 10 minutes
+        {
+            let conn = db.conn.lock().unwrap();
+            for i in 0..20 {
+                let ts = (now - chrono::Duration::seconds(10 + i * 15)).to_rfc3339();
+                conn.execute(
+                    "INSERT INTO energy_ledger (timestamp, component, tier, duration_us) VALUES (?1, ?2, 'cortical', ?3)",
+                    rusqlite::params![ts, "creative_studio", 300_000_000i64],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO energy_ledger (timestamp, component, tier, duration_us) VALUES (?1, ?2, 'cortical', ?3)",
+                    rusqlite::params![ts, "user_chat", 180_000_000i64],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO energy_ledger (timestamp, component, tier, duration_us) VALUES (?1, ?2, 'cortical', ?3)",
+                    rusqlite::params![ts, "curiosity_rabbit_hole", 120_000_000i64],
+                )
+                .unwrap();
+            }
+        }
+
+        for (range, expected_buckets, max_bucket_mins) in [
+            ("today", 24usize, 60.0_f64),
+            ("24h", 24usize, 60.0_f64),
+            ("7d", 7usize, 1440.0_f64),
+            ("30d", 30usize, 1440.0_f64),
+        ] {
+            let snap = db.compute_screen_time(range).unwrap();
+            assert_eq!(snap.buckets.len(), expected_buckets, "range={range}");
+            assert!(
+                snap.total_active_minutes <= 12.0,
+                "expected merged wall-clock <= 12m, got {} for {range}",
+                snap.total_active_minutes
+            );
+            assert!(snap.total_active_minutes > 4.0, "expected real merged time > 4m for {range}");
+            for b in &snap.buckets {
+                assert!(
+                    b.minutes <= max_bucket_mins + 0.05,
+                    "bucket {} exceeded capacity: {}",
+                    b.label,
+                    b.minutes
+                );
+            }
+            let cat_sum: f64 = snap.categories.iter().map(|c| c.minutes).sum();
+            assert!(
+                (cat_sum - snap.total_active_minutes).abs() <= 0.3,
+                "categories ({cat_sum}) should reconcile with total ({}) for {range}",
+                snap.total_active_minutes
+            );
+        }
 
         let _ = std::fs::remove_file(path);
     }

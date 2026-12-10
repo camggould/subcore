@@ -1054,6 +1054,42 @@ struct ActionCardPayload: Codable, Identifiable {
     var id: String { "\(kind)-\(title)-\(subtitle ?? "")" }
 }
 
+enum ScreenTimeRange: String, CaseIterable, Identifiable {
+    case today = "today"
+    case last24h = "24h"
+    case last7d = "7d"
+    case last30d = "30d"
+
+    var id: String { rawValue }
+
+    var pillLabel: String {
+        switch self {
+        case .today: return "Today"
+        case .last24h: return "24h"
+        case .last7d: return "7d"
+        case .last30d: return "30d"
+        }
+    }
+
+    var fullTitle: String {
+        switch self {
+        case .today: return "Today"
+        case .last24h: return "Last 24 hours"
+        case .last7d: return "Last 7 days"
+        case .last30d: return "Last 30 days"
+        }
+    }
+
+    var comparisonTarget: String {
+        switch self {
+        case .today: return "yesterday"
+        case .last24h: return "prior 24h"
+        case .last7d: return "prior week"
+        case .last30d: return "prior 30d"
+        }
+    }
+}
+
 struct ScreenTimeCategory: Codable, Identifiable {
     let id: String
     let label: String
@@ -1065,6 +1101,36 @@ struct ScreenTimeCategory: Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, label, minutes, actions, color
         case sharePct = "share_pct"
+    }
+}
+
+struct ScreenTimeBucketSlice: Codable, Identifiable {
+    let category: String
+    let minutes: Double
+    let color: String
+
+    var id: String { category }
+}
+
+struct ScreenTimeBucket: Codable, Identifiable {
+    let index: Int
+    let label: String
+    let shortLabel: String
+    let minutes: Double
+    let capacityMinutes: Double
+    let events: Int
+    let topCategory: String
+    let isFuture: Bool
+    let slices: [ScreenTimeBucketSlice]
+
+    var id: Int { index }
+
+    enum CodingKeys: String, CodingKey {
+        case index, label, minutes, events, slices
+        case shortLabel = "short_label"
+        case capacityMinutes = "capacity_minutes"
+        case topCategory = "top_category"
+        case isFuture = "is_future"
     }
 }
 
@@ -1091,21 +1157,54 @@ struct ScreenTimeRecentItem: Codable, Identifiable {
 }
 
 struct ScreenTimeSnapshot: Codable {
+    let range: String
+    let rangeLabel: String
+    let bucketUnit: String
     let windowHours: Int
     let totalActiveMinutes: Double
+    let dailyAverageMinutes: Double
+    let previousPeriodMinutes: Double?
+    let deltaPct: Double?
     let totalActions: Int
     let topCategory: String
+    let axisLabels: [String]
     let categories: [ScreenTimeCategory]
+    let buckets: [ScreenTimeBucket]
     let hourly: [ScreenTimeHourBucket]
     let recentActivity: [ScreenTimeRecentItem]
 
     enum CodingKeys: String, CodingKey {
-        case categories, hourly
+        case range, categories, buckets, hourly
+        case rangeLabel = "range_label"
+        case bucketUnit = "bucket_unit"
         case windowHours = "window_hours"
         case totalActiveMinutes = "total_active_minutes"
+        case dailyAverageMinutes = "daily_average_minutes"
+        case previousPeriodMinutes = "previous_period_minutes"
+        case deltaPct = "delta_pct"
         case totalActions = "total_actions"
         case topCategory = "top_category"
+        case axisLabels = "axis_labels"
         case recentActivity = "recent_activity"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        range = try c.decodeIfPresent(String.self, forKey: .range) ?? "today"
+        rangeLabel = try c.decodeIfPresent(String.self, forKey: .rangeLabel) ?? "Today"
+        bucketUnit = try c.decodeIfPresent(String.self, forKey: .bucketUnit) ?? "hour"
+        windowHours = try c.decodeIfPresent(Int.self, forKey: .windowHours) ?? 24
+        totalActiveMinutes = try c.decodeIfPresent(Double.self, forKey: .totalActiveMinutes) ?? 0
+        dailyAverageMinutes = try c.decodeIfPresent(Double.self, forKey: .dailyAverageMinutes) ?? totalActiveMinutes
+        previousPeriodMinutes = try c.decodeIfPresent(Double.self, forKey: .previousPeriodMinutes)
+        deltaPct = try c.decodeIfPresent(Double.self, forKey: .deltaPct)
+        totalActions = try c.decodeIfPresent(Int.self, forKey: .totalActions) ?? 0
+        topCategory = try c.decodeIfPresent(String.self, forKey: .topCategory) ?? "Quiet"
+        axisLabels = try c.decodeIfPresent([String].self, forKey: .axisLabels) ?? []
+        categories = try c.decodeIfPresent([ScreenTimeCategory].self, forKey: .categories) ?? []
+        buckets = try c.decodeIfPresent([ScreenTimeBucket].self, forKey: .buckets) ?? []
+        hourly = try c.decodeIfPresent([ScreenTimeHourBucket].self, forKey: .hourly) ?? []
+        recentActivity = try c.decodeIfPresent([ScreenTimeRecentItem].self, forKey: .recentActivity) ?? []
     }
 }
 

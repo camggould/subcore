@@ -446,7 +446,7 @@ struct VibeView: View {
     private var screenTimeHubTile: some View {
         let st = hub.screenTime
         let total = formatScreenMinutes(st?.totalActiveMinutes ?? 0)
-        let topCat = st?.topCategory ?? "Last 24h"
+        let topCat = st?.topCategory ?? "Today"
         let cats = st?.categories ?? []
 
         return hubTileShell(
@@ -678,14 +678,17 @@ struct VibeView: View {
 // MARK: - Shared Helpers
 
 func formatScreenMinutes(_ minutes: Double) -> String {
-    if minutes >= 60 {
-        let h = Int(minutes) / 60
-        let m = Int(minutes.rounded()) % 60
-        return "\(h)h \(m)m"
+    let totalMin = Int(minutes.rounded())
+    if totalMin >= 60 {
+        let h = totalMin / 60
+        let m = totalMin % 60
+        return m > 0 ? "\(h)h \(m)m" : "\(h)h"
     } else if minutes >= 1 {
-        return String(format: "%.1fm", minutes)
+        return "\(totalMin)m"
+    } else if minutes > 0 {
+        return "\(max(1, Int((minutes * 60).rounded())))s"
     } else {
-        return "\(Int((minutes * 60).rounded()))s"
+        return "0m"
     }
 }
 
@@ -695,45 +698,123 @@ struct ScreenTimeDetailView: View {
     @EnvironmentObject var hub: HubClient
     let agentName: String
 
+    @State private var selectedRange: ScreenTimeRange = .today
+    @State private var selectedBucketIndex: Int? = nil
+    @State private var loadingRange = false
+
+    private var activeSnapshot: ScreenTimeSnapshot? {
+        hub.screenTimeByRange[selectedRange] ?? (selectedRange == .today ? hub.screenTime : nil)
+    }
+
     var body: some View {
-        let st = hub.screenTime
+        let st = activeSnapshot
         let totalMin = st?.totalActiveMinutes ?? 0
+        let dailyAvgMin = st?.dailyAverageMinutes ?? totalMin
         let totalActions = st?.totalActions ?? 0
         let categories = st?.categories ?? []
-        let hourly = st?.hourly ?? []
+        let buckets = st?.buckets ?? []
         let recent = st?.recentActivity ?? []
         let colorMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, Color(hexString: $0.color)) })
+        let labelMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.label) })
+        let isMultiDay = selectedRange == .last7d || selectedRange == .last30d
+        let selectedBucket: ScreenTimeBucket? = selectedBucketIndex.flatMap { idx in
+            buckets.first(where: { $0.index == idx })
+        }
 
         ScrollView {
             VStack(spacing: 16) {
-                // Summary + 24h Chart Card
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Last 24 hours")
-                                .font(.caption)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                            Text(formatScreenMinutes(totalMin))
-                                .font(.largeTitle.weight(.bold).monospacedDigit())
-                                .foregroundStyle(SubcoreTheme.fg)
+                // Range Segmented Picker (Today | 24h | 7d | 30d)
+                HStack(spacing: 4) {
+                    ForEach(ScreenTimeRange.allCases) { range in
+                        let isSelected = selectedRange == range
+                        Button {
+                            guard selectedRange != range else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedBucketIndex = nil
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                selectedRange = range
+                            }
+                            Task {
+                                loadingRange = hub.screenTimeByRange[range] == nil
+                                _ = await hub.fetchScreenTime(range: range)
+                                loadingRange = false
+                            }
+                        } label: {
+                            Text(range.pillLabel)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? Color.white : SubcoreTheme.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
+                                )
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 4) {
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                // Summary + Interactive Stacked Bar Chart Card
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(isMultiDay ? "Daily Average" : selectedRange.fullTitle)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(st == nil && loadingRange ? "--" : formatScreenMinutes(isMultiDay ? dailyAvgMin : totalMin))
+                                    .font(.largeTitle.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(SubcoreTheme.fg)
+                                    .contentTransition(.numericText())
+                                if isMultiDay && st != nil {
+                                    Text("Total \(formatScreenMinutes(totalMin))")
+                                        .font(.caption.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                }
+                            }
+                            if let delta = st?.deltaPct {
+                                let absPct = Int(abs(delta).rounded())
+                                let isDown = delta < 0
+                                let deltaTint: Color = absPct < 3
+                                    ? SubcoreTheme.secondary
+                                    : (isDown ? Color(hex: 0x34D399) : Color(hex: 0x38BDF8))
+                                HStack(spacing: 4) {
+                                    if absPct >= 3 {
+                                        Image(systemName: isDown ? "arrow.down.right" : "arrow.up.right")
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                    Text(
+                                        absPct < 3
+                                            ? "About the same as \(selectedRange.comparisonTarget)"
+                                            : "\(absPct)% \(isDown ? "less" : "more") than \(selectedRange.comparisonTarget)"
+                                    )
+                                    .font(.caption)
+                                }
+                                .foregroundStyle(deltaTint)
+                                .padding(.top, 2)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        VStack(alignment: .trailing, spacing: 5) {
                             Text("\(totalActions) actions")
                                 .font(.subheadline.weight(.medium).monospacedDigit())
                                 .foregroundStyle(SubcoreTheme.secondary)
                             if let top = st?.topCategory, !top.isEmpty, top != "Quiet" {
+                                let topColor = categories.first.map { Color(hexString: $0.color) } ?? Color(hex: 0x38BDF8)
                                 Text(top)
                                     .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color(hex: 0x38BDF8))
+                                    .foregroundStyle(topColor)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 3)
-                                    .background(Color(hex: 0x38BDF8).opacity(0.14), in: Capsule())
+                                    .background(topColor.opacity(0.14), in: Capsule())
                             }
                         }
                     }
 
-                    // Stacked multi-color category bar
+                    // Stacked multi-color category overview bar
                     GeometryReader { geo in
                         HStack(spacing: 2) {
                             if categories.isEmpty {
@@ -750,37 +831,95 @@ struct ScreenTimeDetailView: View {
                     .frame(height: 10)
                     .clipShape(Capsule())
 
-                    // 24-hour vertical activity chart
-                    if !hourly.isEmpty {
-                        let maxM = max(0.25, hourly.map(\.minutes).max() ?? 0.25)
-                        VStack(spacing: 6) {
-                            HStack(alignment: .bottom, spacing: 3) {
-                                ForEach(hourly) { bucket in
-                                    let hFrac = bucket.minutes > 0 ? max(0.10, bucket.minutes / maxM) : 0.05
-                                    let tint = bucket.minutes > 0
-                                        ? (colorMap[bucket.topCategory] ?? Color(hex: 0x38BDF8))
-                                        : Color.white.opacity(0.08)
-                                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                        .fill(tint)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: CGFloat(hFrac) * 86)
-                                }
+                    // Selected bucket callout (when user taps a bar)
+                    if let sel = selectedBucket {
+                        HStack(spacing: 10) {
+                            Text(sel.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.fg)
+                            Text(formatScreenMinutes(sel.minutes))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(colorMap[sel.topCategory] ?? Color(hex: 0x38BDF8))
+                            if let catName = labelMap[sel.topCategory], sel.minutes > 0 {
+                                Text(catName)
+                                    .font(.caption)
+                                    .foregroundStyle(SubcoreTheme.secondary)
+                                    .lineLimit(1)
                             }
-                            .frame(height: 90, alignment: .bottom)
+                            Spacer()
+                            Text("\(sel.events) actions")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.faint)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
 
-                            HStack {
-                                Text("12a")
-                                Spacer()
-                                Text("6a")
-                                Spacer()
-                                Text("12p")
-                                Spacer()
-                                Text("6p")
-                                Spacer()
-                                Text("11p")
+                    // Stacked multi-color timeline chart
+                    if !buckets.isEmpty {
+                        let rawMax = buckets.map(\.minutes).max() ?? 0
+                        let scaleMax: Double = isMultiDay
+                            ? max(30.0, rawMax * 1.12)
+                            : max(15.0, min(60.0, max(rawMax * 1.12, 30.0)))
+                        let avgRef = isMultiDay ? dailyAvgMin : (totalMin / max(1.0, Double(buckets.filter { !$0.isFuture }.count)))
+                        let barSpacing: CGFloat = buckets.count >= 24 ? 3 : 8
+
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .bottom) {
+                                // Subtle horizontal gridlines (top & mid)
+                                VStack {
+                                    HStack {
+                                        Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.7)
+                                        Text(formatScreenMinutes(scaleMax))
+                                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                    }
+                                    Spacer()
+                                    if avgRef > 1.0 && avgRef < scaleMax * 0.92 {
+                                        HStack {
+                                            Rectangle()
+                                                .fill(Color(hex: 0x34D399).opacity(0.32))
+                                                .frame(height: 0.8)
+                                            Text("avg")
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(Color(hex: 0x34D399).opacity(0.75))
+                                        }
+                                        .offset(y: CGFloat(1.0 - (avgRef / scaleMax)) * 46 - 23)
+                                    }
+                                    Spacer()
+                                }
+                                .frame(height: 112)
+                                .allowsHitTesting(false)
+
+                                HStack(alignment: .bottom, spacing: barSpacing) {
+                                    ForEach(buckets) { bucket in
+                                        bucketBarView(
+                                            bucket: bucket,
+                                            scaleMax: scaleMax,
+                                            bucketCount: buckets.count
+                                        )
+                                    }
+                                }
+                                .frame(height: 112, alignment: .bottom)
+                                .padding(.trailing, 30)
                             }
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(SubcoreTheme.faint)
+
+                            let axis = st?.axisLabels ?? []
+                            if !axis.isEmpty {
+                                HStack {
+                                    ForEach(Array(axis.enumerated()), id: \.offset) { idx, lbl in
+                                        Text(lbl)
+                                            .frame(maxWidth: selectedRange == .last7d ? .infinity : nil)
+                                        if selectedRange != .last7d && idx < axis.count - 1 {
+                                            Spacer()
+                                        }
+                                    }
+                                }
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.faint)
+                                .padding(.trailing, 30)
+                            }
                         }
                         .padding(.top, 4)
                     }
@@ -796,7 +935,7 @@ struct ScreenTimeDetailView: View {
                         .foregroundStyle(SubcoreTheme.fg)
 
                     if categories.isEmpty {
-                        Text("Quiet over the last 24 hours.")
+                        Text("Quiet during \(selectedRange.fullTitle.lowercased()).")
                             .font(.footnote)
                             .foregroundStyle(SubcoreTheme.secondary)
                     } else {
@@ -849,10 +988,18 @@ struct ScreenTimeDetailView: View {
                                     .fill(colorMap[item.category] ?? Color(hex: 0x38BDF8))
                                     .frame(width: 7, height: 7)
                                     .padding(.top, 5)
-                                Text(item.label)
-                                    .font(.footnote)
-                                    .foregroundStyle(SubcoreTheme.fg)
-                                    .lineLimit(2)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.label)
+                                        .font(.footnote)
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                        .lineLimit(2)
+                                    let ago = RelativeTimeFormatter.string(from: item.timestamp)
+                                    if !ago.isEmpty {
+                                        Text(ago)
+                                            .font(.caption2)
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                    }
+                                }
                                 Spacer(minLength: 4)
                             }
                             .padding(.vertical, 3)
@@ -868,8 +1015,64 @@ struct ScreenTimeDetailView: View {
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Screen Time")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await hub.refreshWorldSenses() }
-        .refreshable { await hub.refreshWorldSenses() }
+        .task {
+            loadingRange = activeSnapshot == nil
+            _ = await hub.fetchScreenTime(range: selectedRange)
+            loadingRange = false
+        }
+        .refreshable {
+            _ = await hub.fetchScreenTime(range: selectedRange)
+        }
+    }
+
+    @ViewBuilder
+    private func bucketBarView(bucket: ScreenTimeBucket, scaleMax: Double, bucketCount: Int) -> some View {
+        let isSel = selectedBucketIndex == bucket.index
+        let isDimmed = (selectedBucketIndex != nil && !isSel) || bucket.isFuture
+        let barHeight: CGFloat = bucket.minutes > 0
+            ? CGFloat(max(6.0, min(1.0, bucket.minutes / scaleMax) * 108.0))
+            : 4.0
+        let corner: CGFloat = bucketCount <= 10 ? 6 : 3
+        let reversedSlices = Array(bucket.slices.reversed())
+
+        Button {
+            guard !bucket.isFuture else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.easeOut(duration: 0.16)) {
+                selectedBucketIndex = (selectedBucketIndex == bucket.index) ? nil : bucket.index
+            }
+        } label: {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if bucket.minutes > 0 && !reversedSlices.isEmpty {
+                    VStack(spacing: 0.5) {
+                        ForEach(reversedSlices) { slice in
+                            let frac = CGFloat(slice.minutes / max(0.01, bucket.minutes))
+                            Rectangle()
+                                .fill(Color(hexString: slice.color))
+                                .frame(height: max(1.5, frac * barHeight))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: barHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .stroke(isSel ? Color.white.opacity(0.9) : Color.clear, lineWidth: 1.5)
+                    )
+                } else {
+                    RoundedRectangle(cornerRadius: bucketCount <= 10 ? 5 : 2.5, style: .continuous)
+                        .fill(bucket.isFuture ? Color.white.opacity(0.03) : Color.white.opacity(0.08))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 112)
+            .contentShape(Rectangle())
+            .opacity(isDimmed ? (bucket.isFuture ? 0.35 : 0.42) : 1.0)
+        }
+        .buttonStyle(.plain)
     }
 }
 

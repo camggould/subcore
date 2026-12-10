@@ -844,6 +844,27 @@ pub struct ScreenTimeCategory {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeBucketSlice {
+    pub category: String,
+    pub minutes: f64,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenTimeBucket {
+    pub index: u32,
+    pub label: String,
+    pub short_label: String,
+    pub minutes: f64,
+    pub capacity_minutes: f64,
+    pub events: u64,
+    pub top_category: String,
+    pub is_future: bool,
+    #[serde(default)]
+    pub slices: Vec<ScreenTimeBucketSlice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScreenTimeHourBucket {
     pub hour: u32,
     pub minutes: f64,
@@ -860,11 +881,27 @@ pub struct ScreenTimeRecentItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScreenTimeSnapshot {
+    #[serde(default)]
+    pub range: String,
+    #[serde(default)]
+    pub range_label: String,
+    #[serde(default)]
+    pub bucket_unit: String,
     pub window_hours: u32,
     pub total_active_minutes: f64,
+    #[serde(default)]
+    pub daily_average_minutes: f64,
+    #[serde(default)]
+    pub previous_period_minutes: Option<f64>,
+    #[serde(default)]
+    pub delta_pct: Option<f64>,
     pub total_actions: u64,
     pub top_category: String,
+    #[serde(default)]
+    pub axis_labels: Vec<String>,
     pub categories: Vec<ScreenTimeCategory>,
+    #[serde(default)]
+    pub buckets: Vec<ScreenTimeBucket>,
     pub hourly: Vec<ScreenTimeHourBucket>,
     pub recent_activity: Vec<ScreenTimeRecentItem>,
 }

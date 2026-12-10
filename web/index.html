@@ -686,19 +686,31 @@
         <!-- HUB TAB 1: OVERVIEW (Calm, High-Signal, Techno-Sci-Fi Bento) -->
         <section data-hub-panel="overview" class="pt-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
 
-          <!-- Card 1: Screen Time (24h) -->
+          <!-- Card 1: Screen Time (Today / 24h / 7d / 30d) -->
           <div id="screenTimeSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
-            <div class="flex items-baseline justify-between gap-2">
+            <div class="flex items-start justify-between gap-2">
               <div>
                 <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Screen Time</h2>
-                <p class="text-[11.5px] text-[#7a7a85]">Last 24 hours</p>
+                <p id="screenTimeSubtitle" class="text-[11.5px] text-[#7a7a85]">Today</p>
               </div>
-              <span id="screenTimeTotal" class="text-[18px] font-semibold tabular text-[#f4f4f6]">--</span>
+              <div id="screenTimeRangeTabs" class="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.05] p-0.5 border border-white/[0.06]">
+                <button type="button" data-st-range="today" class="px-2 py-1 rounded-md text-[11px] font-medium bg-white/[0.14] text-white cursor-pointer">Today</button>
+                <button type="button" data-st-range="24h" class="px-2 py-1 rounded-md text-[11px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">24h</button>
+                <button type="button" data-st-range="7d" class="px-2 py-1 rounded-md text-[11px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">7d</button>
+                <button type="button" data-st-range="30d" class="px-2 py-1 rounded-md text-[11px] font-medium text-[#8a8a96] hover:text-white cursor-pointer">30d</button>
+              </div>
+            </div>
+            <div class="flex items-baseline justify-between gap-2">
+              <div class="flex items-baseline gap-2.5">
+                <span id="screenTimeTotal" class="text-[22px] font-semibold tabular text-[#f4f4f6]">--</span>
+                <span id="screenTimeSecondary" class="text-[11.5px] text-[#7a7a85] tabular"></span>
+              </div>
+              <span id="screenTimeDelta" class="text-[11px] font-medium"></span>
             </div>
             <div id="screenTimeStackedBar" class="w-full h-2.5 rounded-full bg-white/[0.06] overflow-hidden flex gap-[2px]"></div>
             <div class="space-y-1.5">
               <div id="screenTimeHourlyBars" class="h-24 flex items-end gap-[3px] pt-2"></div>
-              <div class="flex justify-between text-[10px] font-mono text-[#62626b]">
+              <div id="screenTimeAxisLabels" class="flex justify-between text-[10px] font-mono text-[#62626b]">
                 <span>12a</span>
                 <span>6a</span>
                 <span>12p</span>
@@ -7024,10 +7036,11 @@
       if (!force && now - lastWorldFetchAt < 12000) return;
       lastWorldFetchAt = now;
       try {
+        const stRange = window.__screenTimeRange || "today";
         const [bsky, auto, st, vis] = await Promise.all([
           fetch(resolveHubAssetUrl("/api/bluesky")).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/autonomic")).then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch(resolveHubAssetUrl("/api/screen-time")).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(resolveHubAssetUrl(`/api/screen-time?range=${encodeURIComponent(stRange)}`)).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch(resolveHubAssetUrl("/api/vision")).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (vis) {
@@ -7096,73 +7109,156 @@
               : `${auto.reflexes_fired_total} reflexes, ${auto.overrides_learned} overrides learned`;
           }
         }
-        if (st) {
-          const totalEl = document.getElementById("screenTimeTotal");
-          const barEl = document.getElementById("screenTimeStackedBar");
-          const hourlyEl = document.getElementById("screenTimeHourlyBars");
-          const catsEl = document.getElementById("screenTimeCategories");
-          const fmtMin = (m) => {
-            if (m >= 60) return `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
-            if (m >= 1) return `${m.toFixed(1)}m`;
-            return `${Math.round(m * 60)}s`;
-          };
-          if (totalEl) {
-            totalEl.textContent = fmtMin(st.total_active_minutes || 0);
-            totalEl.title = `${st.total_actions || 0} actions in the last 24h`;
-          }
-          const catColorById = {};
-          for (const c of st.categories || []) catColorById[c.id] = c.color || "#38bdf8";
-          if (barEl) {
-            barEl.innerHTML = "";
-            for (const c of st.categories || []) {
-              if ((c.share_pct || 0) <= 0.4) continue;
-              const seg = document.createElement("div");
-              seg.style.width = `${Math.max(2, c.share_pct)}%`;
-              seg.style.background = c.color || "#38bdf8";
-              seg.title = `${c.label}: ${fmtMin(c.minutes)} (${c.share_pct.toFixed(0)}%)`;
-              barEl.appendChild(seg);
-            }
-          }
-          if (hourlyEl) {
-            hourlyEl.innerHTML = "";
-            const buckets = st.hourly || [];
-            const maxVal = Math.max(0.25, ...buckets.map((b) => b.minutes || 0));
-            for (const b of buckets) {
-              const col = document.createElement("div");
-              col.className = "flex-1 rounded-t-[3px] transition-all";
-              const pct = b.minutes > 0 ? Math.max(8, Math.round((b.minutes / maxVal) * 100)) : 4;
-              col.style.height = `${pct}%`;
-              col.style.background = b.minutes > 0 ? (catColorById[b.top_category] || "#38bdf8") : "rgba(255,255,255,0.06)";
-              col.title = `${String(b.hour).padStart(2, "0")}:00 — ${fmtMin(b.minutes)} (${b.events} events)`;
-              hourlyEl.appendChild(col);
-            }
-          }
-          if (catsEl) {
-            catsEl.innerHTML = "";
-            const shown = (st.categories || []).slice(0, 6);
-            if (shown.length === 0) {
-              catsEl.innerHTML = `<div class="text-[11.5px] text-[#7a7a85]">Quiet last 24h</div>`;
-            } else {
-              for (const c of shown) {
-                const row = document.createElement("div");
-                row.className = "flex items-center justify-between gap-2 text-[12px]";
-                row.innerHTML = `
-                  <span class="flex items-center gap-2 min-w-0 text-[#e4e4e7]">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
-                    <span class="truncate">${c.label}</span>
-                  </span>
-                  <span class="flex items-center gap-2.5 tabular shrink-0">
-                    <span class="text-[#d4d6e0] font-medium">${fmtMin(c.minutes)}</span>
-                    <span class="text-[#6e7280] text-[11px]">${c.actions}</span>
-                  </span>
-                `;
-                catsEl.appendChild(row);
-              }
-            }
-          }
-        }
+        if (st) renderScreenTimeCard(st);
       } catch (_) {}
     }
+
+    function renderScreenTimeCard(st) {
+      const totalEl = document.getElementById("screenTimeTotal");
+      const subEl = document.getElementById("screenTimeSubtitle");
+      const secEl = document.getElementById("screenTimeSecondary");
+      const deltaEl = document.getElementById("screenTimeDelta");
+      const barEl = document.getElementById("screenTimeStackedBar");
+      const hourlyEl = document.getElementById("screenTimeHourlyBars");
+      const axisEl = document.getElementById("screenTimeAxisLabels");
+      const catsEl = document.getElementById("screenTimeCategories");
+      const fmtMin = (m) => {
+        const tm = Math.round(m || 0);
+        if (tm >= 60) {
+          const h = Math.floor(tm / 60);
+          const rm = tm % 60;
+          return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
+        }
+        if (m >= 1) return `${tm}m`;
+        if (m > 0) return `${Math.max(1, Math.round(m * 60))}s`;
+        return "0m";
+      };
+      const range = st.range || "today";
+      const isMultiDay = range === "7d" || range === "30d";
+      if (subEl) {
+        subEl.textContent = isMultiDay
+          ? `${st.range_label || "Last 7 days"} daily average`
+          : (st.range_label || "Today");
+      }
+      if (totalEl) {
+        const headline = isMultiDay ? (st.daily_average_minutes ?? st.total_active_minutes ?? 0) : (st.total_active_minutes || 0);
+        totalEl.textContent = fmtMin(headline);
+        totalEl.title = `${st.total_actions || 0} actions`;
+      }
+      if (secEl) {
+        secEl.textContent = isMultiDay
+          ? `Total ${fmtMin(st.total_active_minutes || 0)}`
+          : `${st.total_actions || 0} actions`;
+      }
+      if (deltaEl) {
+        if (typeof st.delta_pct === "number") {
+          const absPct = Math.round(Math.abs(st.delta_pct));
+          const targetMap = { today: "yesterday", "24h": "prior 24h", "7d": "prior week", "30d": "prior 30d" };
+          const target = targetMap[range] || "prior period";
+          if (absPct < 3) {
+            deltaEl.textContent = `Even vs ${target}`;
+            deltaEl.className = "text-[11px] font-medium text-[#8a8a96]";
+          } else {
+            const down = st.delta_pct < 0;
+            deltaEl.textContent = `${down ? "↓" : "↑"} ${absPct}% vs ${target}`;
+            deltaEl.className = down
+              ? "text-[11px] font-medium text-emerald-400"
+              : "text-[11px] font-medium text-sky-400";
+          }
+        } else {
+          deltaEl.textContent = "";
+        }
+      }
+      const catColorById = {};
+      for (const c of st.categories || []) catColorById[c.id] = c.color || "#38bdf8";
+      if (barEl) {
+        barEl.innerHTML = "";
+        for (const c of st.categories || []) {
+          if ((c.share_pct || 0) <= 0.4) continue;
+          const seg = document.createElement("div");
+          seg.style.width = `${Math.max(2, c.share_pct)}%`;
+          seg.style.background = c.color || "#38bdf8";
+          seg.title = `${c.label}: ${fmtMin(c.minutes)} (${c.share_pct.toFixed(0)}%)`;
+          barEl.appendChild(seg);
+        }
+      }
+      if (hourlyEl) {
+        hourlyEl.innerHTML = "";
+        const buckets = (st.buckets && st.buckets.length) ? st.buckets : (st.hourly || []);
+        const rawMax = Math.max(0, ...buckets.map((b) => b.minutes || 0));
+        const maxVal = isMultiDay ? Math.max(30, rawMax * 1.1) : Math.max(15, Math.min(60, Math.max(rawMax * 1.1, 30)));
+        hourlyEl.style.gap = buckets.length <= 10 ? "8px" : "3px";
+        for (const b of buckets) {
+          const col = document.createElement("div");
+          col.className = "flex-1 h-full flex flex-col justify-end";
+          const bar = document.createElement("div");
+          const pct = b.minutes > 0 ? Math.max(8, Math.min(100, Math.round((b.minutes / maxVal) * 100))) : 4;
+          bar.className = `w-full overflow-hidden flex flex-col-reverse ${buckets.length <= 10 ? "rounded-t-[5px]" : "rounded-t-[3px]"} transition-all`;
+          bar.style.height = `${pct}%`;
+          if (b.minutes > 0 && b.slices && b.slices.length) {
+            for (const sl of b.slices) {
+              const sEl = document.createElement("div");
+              sEl.style.flexGrow = String(Math.max(0.01, sl.minutes));
+              sEl.style.background = sl.color || "#38bdf8";
+              bar.appendChild(sEl);
+            }
+          } else {
+            bar.style.background = b.minutes > 0
+              ? (catColorById[b.top_category] || "#38bdf8")
+              : (b.is_future ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.07)");
+          }
+          const lbl = b.label || `${String(b.hour || 0).padStart(2, "0")}:00`;
+          bar.title = `${lbl} — ${fmtMin(b.minutes || 0)} (${b.events || 0} actions)`;
+          col.appendChild(bar);
+          hourlyEl.appendChild(col);
+        }
+      }
+      if (axisEl && st.axis_labels && st.axis_labels.length) {
+        axisEl.innerHTML = st.axis_labels
+          .map((l) => `<span class="${range === "7d" ? "flex-1 text-center" : ""}">${escapeHtml(l)}</span>`)
+          .join("");
+      }
+      if (catsEl) {
+        catsEl.innerHTML = "";
+        const shown = (st.categories || []).slice(0, 6);
+        if (shown.length === 0) {
+          catsEl.innerHTML = `<div class="text-[11.5px] text-[#7a7a85]">Quiet during ${(st.range_label || "this window").toLowerCase()}</div>`;
+        } else {
+          for (const c of shown) {
+            const row = document.createElement("div");
+            row.className = "flex items-center justify-between gap-2 text-[12px]";
+            row.innerHTML = `
+              <span class="flex items-center gap-2 min-w-0 text-[#e4e4e7]">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                <span class="truncate">${escapeHtml(c.label)}</span>
+              </span>
+              <span class="flex items-center gap-2.5 tabular shrink-0">
+                <span class="text-[#d4d6e0] font-medium">${fmtMin(c.minutes)}</span>
+                <span class="text-[#6e7280] text-[11px]">${c.actions}</span>
+              </span>
+            `;
+            catsEl.appendChild(row);
+          }
+        }
+      }
+    }
+
+    document.getElementById("screenTimeRangeTabs")?.querySelectorAll("[data-st-range]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const range = btn.dataset.stRange || "today";
+        window.__screenTimeRange = range;
+        document.getElementById("screenTimeRangeTabs")?.querySelectorAll("[data-st-range]").forEach((b) => {
+          const active = b.dataset.stRange === range;
+          b.className = active
+            ? "px-2 py-1 rounded-md text-[11px] font-medium bg-white/[0.14] text-white cursor-pointer"
+            : "px-2 py-1 rounded-md text-[11px] font-medium text-[#8a8a96] hover:text-white cursor-pointer";
+        });
+        try {
+          const r = await fetch(resolveHubAssetUrl(`/api/screen-time?range=${encodeURIComponent(range)}`));
+          if (r.ok) renderScreenTimeCard(await r.json());
+        } catch {}
+      });
+    });
 
     document.getElementById("btnBskyPulse")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnBskyPulse");
