@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum KeychainHelper {
-    private static let service = "com.camggould.subcore"
+    private static let service = Bundle.main.bundleIdentifier ?? "com.subcore.companion"
 
     static func save(_ value: String, account: String) {
         let data = Data(value.utf8)

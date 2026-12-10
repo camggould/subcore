@@ -16,8 +16,9 @@ pub struct SmallModel;
 impl SmallModel {
     /// Human-readable active small-model backend name for HarnessSelfModel & diagnostics.
     pub fn backend_label(settings: &Settings) -> String {
-        if let Some(ref url) = settings.small_llm_url {
-            format!("openai-compat ({} @ {})", settings.small_llm_model, url)
+        let eff = settings.effective();
+        if let Some(ref url) = eff.small_llm_url {
+            format!("openai-compat ({} @ {})", eff.small_llm_model, url)
         } else if cfg!(target_os = "macos") {
             "apple-foundation-3b (on-device ANE)".to_string()
         } else {
@@ -33,8 +34,9 @@ impl SmallModel {
         instructions: &str,
         timeout_sec: u64,
     ) -> Result<(String, String), String> {
+        let eff = settings.effective();
         // 1. Cross-platform OpenAI-compatible local server (Ollama / llama.cpp / vLLM)
-        if let Some(ref base_url) = settings.small_llm_url {
+        if let Some(ref base_url) = eff.small_llm_url {
             let trimmed = base_url.trim().trim_end_matches('/');
             let endpoint = if trimmed.ends_with("/chat/completions") {
                 trimmed.to_string()
@@ -50,7 +52,7 @@ impl SmallModel {
                 .map_err(|e| format!("small_model http client failed: {e}"))?;
 
             let mut req = client.post(&endpoint).json(&serde_json::json!({
-                "model": settings.small_llm_model,
+                "model": eff.small_llm_model,
                 "messages": [
                     { "role": "system", "content": instructions },
                     { "role": "user", "content": prompt }
@@ -59,7 +61,7 @@ impl SmallModel {
                 "max_tokens": 260,
                 "stream": false
             }));
-            if let Some(ref key) = settings.small_llm_api_key {
+            if let Some(ref key) = eff.small_llm_api_key {
                 req = req.bearer_auth(key);
             }
 
@@ -84,7 +86,7 @@ impl SmallModel {
                 .ok_or_else(|| "small_model returned empty content".to_string())?;
             return Ok((
                 content.to_string(),
-                format!("local:{}", settings.small_llm_model),
+                format!("local:{}", eff.small_llm_model),
             ));
         }
 

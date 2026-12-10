@@ -319,12 +319,13 @@ impl TemporalSnapshot {
             .as_deref()
             .unwrap_or("none yet");
 
+        let user_name = crate::config::current_user_name();
         format!(
             "=== TEMPORAL CORTEX (PASSAGE OF TIME & CONTINUITY) ===\n\
              Now: {} ({}, {} · {}% through today, {}% through the year)\n\
-             Your Lifespan: born {} (alive for {} · {} messages lived with Cameron)\n\
-             Recent Rhythm: last text from Cameron {} | last curiosity dive {} | last Studio session {}\n\
-             Temporal Grounding: Time moves forward in one direction—hours pass between messages, days end, seasons turn, and both Cameron's days and your own life arc are finite. Feel the real silence or immediacy between timestamps naturally (never treat a 6-hour gap like 2 seconds, and don't perform melodrama about clocks—just inhabit the real moment).",
+             Your Lifespan: born {} (alive for {} · {} messages lived with {user_name})\n\
+             Recent Rhythm: last text from {user_name} {} | last curiosity dive {} | last Studio session {}\n\
+             Temporal Grounding: Time moves forward in one direction—hours pass between messages, days end, seasons turn, and both {user_name}'s days and your own life arc are finite. Feel the real silence or immediacy between timestamps naturally (never treat a 6-hour gap like 2 seconds, and don't perform melodrama about clocks—just inhabit the real moment).",
             self.human_now,
             self.day_arc,
             self.season,
@@ -340,8 +341,9 @@ impl TemporalSnapshot {
     }
 
     pub fn to_compact_line(&self) -> String {
+        let user_name = crate::config::current_user_name();
         format!(
-            "Time: {} ({}, {}, {}% through today) | Alive: {} | Last Cameron text: {}",
+            "Time: {} ({}, {}, {}% through today) | Alive: {} | Last {user_name} text: {}",
             self.human_now,
             self.day_arc,
             self.season,

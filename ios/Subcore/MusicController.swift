@@ -21,7 +21,7 @@ enum AuxAccessMode: String, CaseIterable, Identifiable {
 
     var description: String {
         switch self {
-        case .off: return "Disabled — Mote won't touch Apple Music."
+        case .off: return "Disabled — your companion won't touch Apple Music."
         case .ask: return "Lock-screen buttons only (Play Now / Queue Next)."
         case .queueNext: return "While playing, slips picks into Up Next automatically."
         case .directHijack: return "While playing, can swap straight into a new track."
@@ -241,16 +241,16 @@ final class MusicController: ObservableObject {
         defer { isSyncingPlaylist = false }
 
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = cleanName.isEmpty ? "Mote's Rotation" : cleanName
+        let finalName = cleanName.isEmpty ? "Subcore Rotation" : cleanName
         let uuid = playlistUUID(for: finalName)
 
         // Always open via `getPlaylist(with:creationMetadata:)` so iOS returns a WRITABLE
         // app-owned MPMediaPlaylist handle (returns existing playlist for `uuid` if it exists).
         let meta = MPMediaPlaylistCreationMetadata(name: finalName)
-        meta.authorDisplayName = "Mote"
+        meta.authorDisplayName = "Subcore"
         meta.descriptionText = description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? description!
-            : "Quietly curated and mutated by Mote."
+            : "Quietly curated and mutated by Subcore."
 
         let (playlist, openErr): (MPMediaPlaylist?, Error?) = await withCheckedContinuation { cont in
             MPMediaLibrary.default().getPlaylist(with: uuid, creationMetadata: meta) { pl, err in
@@ -356,7 +356,7 @@ final class MusicController: ObservableObject {
         let descriptor = MPMusicPlayerStoreQueueDescriptor(storeIDs: ordered)
         player.setQueue(with: descriptor)
         player.play()
-        lastActionNote = "Playing Mote's playlist (\(ordered.count) tracks)"
+        lastActionNote = "Playing curated playlist (\(ordered.count) tracks)"
         Task {
             try? await Task.sleep(for: .milliseconds(700))
             await syncNowPlayingToHub()

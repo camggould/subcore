@@ -147,7 +147,7 @@ final class HubClient: ObservableObject {
     func refreshAll() async {
         guard isConfigured else {
             isConnected = false
-            lastError = "Enter a valid hub URL (e.g. http://100.66.56.95:8080)."
+            lastError = "Enter a valid hub URL (e.g. http://100.x.y.z:8080)."
             return
         }
         isSyncing = true

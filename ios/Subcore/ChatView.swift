@@ -764,7 +764,8 @@ struct ChatView: View {
 
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
         let handle = card.handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-        let isSelf = (card.isSelf ?? true) && handle.lowercased() == "subcortical.org"
+        let ownHandle = (hub.bluesky?.handle ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@")).lowercased()
+        let isSelf = (card.isSelf ?? true) && (!ownHandle.isEmpty ? handle.lowercased() == ownHandle : true)
         let displayName = isSelf ? agentName : (card.authorName ?? String(handle.split(separator: ".").first ?? Substring(handle)))
         let urlStr = card.url ?? "https://bsky.app/profile/\(handle)"
 

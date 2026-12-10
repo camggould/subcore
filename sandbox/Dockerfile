@@ -27,8 +27,8 @@ ENV HOME=/home/sandbox
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 ENV PATH="/home/sandbox/.local/bin:/workspace/node_modules/.bin:${PATH}"
 RUN git config --global init.defaultBranch main \
-    && git config --global user.name "Mote" \
-    && git config --global user.email "mote@subcore.local" \
+    && git config --global user.name "Subcore Companion" \
+    && git config --global user.email "companion@subcore.local" \
     && git config --global safe.directory "*"
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

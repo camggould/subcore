@@ -106,7 +106,7 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: "0.2.0 (3)")
-                    LabeledContent("Bundle ID", value: "com.camggould.subcore")
+                    LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.subcore.companion")
                 }
             }
             .listStyle(.insetGrouped)
@@ -211,7 +211,7 @@ private struct AppearanceSettingsView: View {
     @EnvironmentObject var hub: HubClient
 
     var body: some View {
-        let previewName = hub.snapshot?.identity?.name ?? "Mote"
+        let previewName = hub.snapshot?.identity?.name ?? "Subcore"
         let previewAvatar = hub.snapshot?.identity?.avatarUrl.flatMap { hub.resolvedAssetURL($0) }
         let bubbleColor = hub.agentBubbleColor
 
@@ -287,7 +287,7 @@ private struct AppearanceSettingsView: View {
             }
 
             Section("Voice") {
-                Picker("Mote's voice", selection: $hub.selectedVoice) {
+                Picker("\(hub.snapshot?.identity?.name ?? "Companion")'s voice", selection: $hub.selectedVoice) {
                     ForEach(KokoroVoiceOption.all) { opt in
                         Text(opt.label).tag(opt.id)
                     }
@@ -500,7 +500,7 @@ private struct ScheduledCheckinsSettingsView: View {
                 TextField("Label (e.g. Evening Wind-Down)", text: $newLabel)
                 TextField("Time (24h HH:MM)", text: $newTime)
                     .keyboardType(.numbersAndPunctuation)
-                TextField("What should Mote check in about?", text: $newPrompt)
+                TextField("What should your companion check in about?", text: $newPrompt)
                 Button("Add Check-in") {
                     let lbl = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
                     let tm = newTime.trimmingCharacters(in: .whitespacesAndNewlines)

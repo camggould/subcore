@@ -240,11 +240,12 @@ impl BlueskyClient {
             return String::new();
         }
         let st = Self::load_state(db);
-        let handle = settings
+        let eff = settings.effective();
+        let handle = eff
             .bsky_handle
             .as_deref()
             .or(st.configured_handle.as_deref())
-            .unwrap_or("subcortical.org")
+            .unwrap_or("unconfigured")
             .trim_start_matches('@');
 
         let mut lines = vec![format!(

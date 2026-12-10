@@ -1,0 +1,61 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build & Publish macOS (.dmg)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Run test suite before packaging
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri macOS bundle (signed & notarized when Apple secrets are set)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional Apple Developer ID signing + notarization (see docs/RELEASING.md)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Subcore ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: |
+            ## Subcore for macOS (Apple Silicon)
+
+            1. Download and open the `.dmg`, then drag **Subcore** into **Applications**.
+            2. Launch **Subcore**—the 4-step Guided Onboarding Wizard opens automatically to set your name, companion name, and LLM backend (`agy`, OpenAI, Anthropic, OpenRouter, or local Ollama).
+            3. All companion memory and config stay 100% local in `~/Library/Application Support/Subcore`.
+
+            > See [README.md](https://github.com/${{ github.repository }}#quick-start-2-minutes) for optional iPhone companion, Kokoro local voice, and Creative Studio sandbox setup.
+          releaseDraft: true
+          prerelease: false
+          args: "--target aarch64-apple-darwin"

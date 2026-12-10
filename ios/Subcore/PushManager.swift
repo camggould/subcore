@@ -157,7 +157,7 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         if kind == "playlist_sync",
            let trackIds = userInfo["track_ids"] as? [String],
            !trackIds.isEmpty {
-            let playlistName = userInfo["playlist_name"] as? String ?? "Mote's Rotation"
+            let playlistName = userInfo["playlist_name"] as? String ?? "Subcore Rotation"
             Task { @MainActor in
                 let synced = await MusicController.shared.syncAgentPlaylist(
                     name: playlistName,

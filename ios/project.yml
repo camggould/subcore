@@ -1,6 +1,6 @@
 name: Subcore
 options:
-  bundleIdPrefix: com.camggould
+  bundleIdPrefix: com.subcore
   deploymentTarget:
     iOS: "17.0"
   xcodeVersion: "16.0"
@@ -8,7 +8,6 @@ options:
 
 settings:
   base:
-    DEVELOPMENT_TEAM: 83V9A68V47
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.2.0"
@@ -25,7 +24,6 @@ targets:
       - path: Subcore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.camggould.subcore
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_CFBundleDisplayName: Subcore
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

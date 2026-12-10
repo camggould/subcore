@@ -2,7 +2,7 @@
 
 # Subcore — Local-First Subcortical AI Companion
 
-**A biologically inspired, high-agency companion built natively for macOS and iOS with Rust, Tauri v2, Apple's on-device Foundation Model (~3B), Kokoro-82M neural voice, and the Antigravity CLI (`agy`).**
+**A biologically inspired, zero-KV-cache AI companion built natively for macOS and iOS with Rust, Tauri v2, an $O(1)$ bounded Living Pattern Fabric, Apple's on-device Foundation Model (~3B), Kokoro-82M neural voice, and pluggable cortical LLMs (`agy`, OpenAI, Anthropic, OpenRouter, or Ollama).**
 
 [![Rust](https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2%20macOS-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
@@ -77,18 +77,19 @@ Instead of routing every perception, memory lookup, and habit decision through a
 ### 2. Layer 2 — Pluggable On-Device Reflex Model, Offloading & LoRA Distillation (`cortex/small_model.rs`, `scripts/distill_lora.py`)
 - Runs natively on **Apple's on-device ~3B Foundation Model** on macOS, or swaps cleanly to any local OpenAI-compatible server (Ollama, MLX, `llama.cpp`, vLLM) via `SMALL_LLM_URL` + `SMALL_LLM_MODEL`.
 - **Dynamic Fabric-Gated Cortical Offloading** — Familiar, low-prediction-error casual & voice turns (and routine Bluesky scroll passes) route through the local 3B–9B model at 0 cloud tokens, transparently escalating to `agy` whenever high novelty, complexity, or tool use is needed.
-- **Local MLX LoRA Distillation (`scripts/distill_lora.py`, `/api/lora/status`, `/api/lora/export-dataset`)** — Exports Mote's highest-engagement conversational exchanges **enriched with his myelinated PatternFabric taste & grudge anchors** into MLX-ready `train.jsonl`/`valid.jsonl` so personality lives directly in local weights.
+- **Local MLX LoRA Distillation (`scripts/distill_lora.py`, `/api/lora/status`, `/api/lora/export-dataset`)** — Exports your companion's highest-engagement conversational exchanges **enriched with myelinated PatternFabric taste & grudge anchors** into MLX-ready `train.jsonl`/`valid.jsonl` so personality lives directly in local weights.
 - **Perceptual Worldview Reframing (`core/reframe.rs`)** — Computes a fast subjective gut appraisal conditioned on Rescorla-Wagner source trust, DMN obsessions, live Insula state, and sensory recall before the cortical core speaks (automatically bypassed in live voice mode for sub-second responsiveness).
-- **Broca's Area Living Voice Plasticity (`core/broca.rs`)** — Keeps Mote's voice malleable via recency-decayed Voice Anchors, 0-token crutch detection, and an automatic local Voice Pass that strips corporate RLHF drift on higher-effort turns.
+- **Broca's Area Living Voice Plasticity (`core/broca.rs`)** — Keeps your companion's voice malleable via recency-decayed Voice Anchors, 0-token crutch detection, and an automatic local Voice Pass that strips corporate RLHF drift on higher-effort turns.
 - **Private Internal Monologue (`core/monologue.rs`)** — A zero-social-pressure thinking pocket where the agent reflects and evaluates impulses without draining social saturation.
 - **Default Mode Network (`core/dmn.rs`)** — Stitches distant memories during idle cycles into evolving long-arc obsessions and genuine mind shifts.
 
-### 3. Layer 3 — Cortical Core (`agy`), Real-World Senses & Actuators
+### 3. Layer 3 — Pluggable Stateless Cortex, Real-World Senses & Actuators
+- **Pluggable Stateless Cortex (`cortex/agy.rs`)** — Every cortical turn runs statelessly with only 6 recent messages and Fabric-gated tool schemas. Supports **Antigravity CLI (`agy`)**, **OpenAI / OpenRouter / Local Ollama** (`openai_compat`), or **Anthropic Claude API**—all configurable live inside the Mac app onboarding flow.
 - **Proprioceptive Harness Self-Model (`core/self_model.rs`)** — Dynamically compiled from live runtime state on every cortical turn (`GET /api/self-model`) so the model knows its exact wired senses, actuators, boundaries, and control tags without exposing low-level equations to game.
 - **Hands-Free Local Voice Mode (`core/voice.rs`, `scripts/kokoro_tts.py`)** — Tap once on Desktop or iOS to start a continuous conversational loop: on-device speech recognition + automatic end-of-speech VAD + pure-Rust 64-D voiceprint matching + low-latency fast-path replies + **Kokoro-82M** local neural TTS (direct 24kHz WAV streaming with selectable voices: *Michael, Fenrir, Fable, George, Heart, Bella, Emma*) visualized with an audio-reactive harmonic plasma orb. Zero cloud audio billing.
-- **Full-Duplex Chat Media (`<send_image>`, `/api/chat/image`)** — Share photos from Desktop or iOS directly to Mote's vision tools, and let Mote send back gallery screenshots, sandbox renders, web artwork, camera snapshots, or inline SVG sketches—complete with a full-screen lightbox viewer (zoom, download, pinch-to-zoom, Save to Photos, and native iOS Share Sheet).
+- **Full-Duplex Chat Media (`<send_image>`, `/api/chat/image`)** — Share photos from Desktop or iOS directly to your companion's vision tools, and let it send back gallery screenshots, sandbox renders, web artwork, camera snapshots, or inline SVG sketches—complete with a full-screen lightbox viewer (zoom, download, pinch-to-zoom, Save to Photos, and native iOS Share Sheet).
 - **Side-Channel Creative Studio (`core/sandbox.rs`, `lib.rs`)** — Non-blocking, multi-step high-effort background worker running inside an isolated persistent Linux container (`subcore-playground` at `/workspace`: Node 22, Python 3.12, git, sqlite3) with optional repo-scoped SSH deploys, headless Chrome desktop/mobile screenshots, and a live peeking Flow Studio sleeve fused behind the chat composer while conversation stays completely free.
-- **Opt-In Ambient Vision (`sensors/vision.rs`)** — Warmed-up macOS AVFoundation capture (`nv12` auto-exposure settling + lid/lens-covered detection) with configurable cadence (*On-demand only* or *5m / 15m / 30m*), real camera selector, and optional single rolling ephemeral frame (`data/latest_glance.jpg`, deleted immediately when toggled off) so Mote can visually look when asked.
+- **Opt-In Ambient Vision (`sensors/vision.rs`)** — Warmed-up macOS AVFoundation capture (`nv12` auto-exposure settling + lid/lens-covered detection) with configurable cadence (*On-demand only* or *5m / 15m / 30m*), real camera selector, and optional single rolling ephemeral frame (`data/latest_glance.jpg`, deleted immediately when toggled off) so your companion can visually look when asked.
 - **Anomaly Totem Smart Home (`actuators/totem.rs`)** — Full local light control (power toggle, brightness dimming 5–100%, Kelvin warmth presets `2200K–5000K`, HSV/RGB color swatches & custom color picker, scenes, custom light aliases, and rich inline chat action cards) with hard Tier-2 guardrails staging locks/alarms for explicit approval.
 - **Apple Music & Curated Rotation (`actuators/music.rs`)** — Real-time Now Playing signal, Aux Access (`queue_next` / `direct_hijack` guarded by active listening), autonomous Apple Music playlist curation synced silently to iPhone via APNs, and direct **Play on Mac** playback.
 - **Dedicated Bluesky Presence (`actuators/bluesky.rs`)** — Autonomous ATProto browsing, posting, replying, liking, reposting, following, profile customization, rich inline chat post embeds, and a 0-token Anti-Hijacking Firewall against prompt injection.
@@ -151,36 +152,63 @@ flowchart LR
 
 ---
 
-## Quick Start
+## Memory Architecture
+
+<p align="center">
+  <img src="docs/diagrams/subcore-memory-flow.png" alt="Zero-KV-Cache Companion Memory Flow" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/diagrams/subcore-fabric-lifecycle.png" alt="How Subcore Memory Stays O(1)" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/diagrams/subcore-memory-comparison.png" alt="Agent Memory Compared" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## Quick Start (2 Minutes)
 
 ### Prerequisites
-- **macOS** (Apple Silicon recommended for on-device Apple Foundation Models and fast local Kokoro-82M TTS)
-- **Rust toolchain** (`rustup` / `cargo`)
-- **[Antigravity CLI (`agy`)](https://antigravity.google)** on your `PATH`
-- Optional:
-  - **Docker / OrbStack** for the persistent `subcore-playground` microVM sandbox
-  - **ffmpeg** for local Ambient Vision camera capture
-  - **Anomaly Totem** (`totem` / `totemd`) for local smart-home light & scene control
-  - **Tailscale** + **Xcode** for the native SwiftUI iOS companion app
+- **macOS** (Apple Silicon recommended for Apple's on-device ~3B Foundation Model & fast Kokoro-82M TTS)
+- **Rust toolchain** (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)
+- **Any LLM backend** (pick one during first-run onboarding in the Mac app):
+  - **OpenAI / OpenRouter / Local Ollama** (any OpenAI-compatible API)
+  - **Anthropic Claude API**
+  - **[Antigravity CLI (`agy`)](https://antigravity.google)** (full streaming + MCP tools)
+- **All hardware is optional** — defaults to `MOCK_HARDWARE=true` so you can run immediately with zero extra devices. Optional add-ons: Docker/OrbStack (Creative Studio sandbox), `ffmpeg` (Ambient Vision camera), Anomaly Totem (smart lights), Tailscale + Xcode (iOS app).
 
-### Run Locally
+### One-Command Setup & Launch (or Download Release)
+
+- **Easiest (macOS Apple Silicon):** Download the latest `.dmg` from **GitHub Releases**, drag **Subcore** to Applications, and launch.
+- **From source:**
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/camggould/subcore.git
 cd subcore
-
-# 2. Copy the environment template (defaults to MOCK_HARDWARE=true for zero-hardware testing)
-cp .env.example .env
-
-# 3. Run the Rust unit & integration test suite
-cargo test --manifest-path src-tauri/Cargo.toml
-
-# 4. Build and launch the Mac Hub + companion HTTP server (always run from repo root)
-cargo run --manifest-path src-tauri/Cargo.toml
+./scripts/setup.sh
 ```
 
-> **Note:** Run from the repository root so `./web` (served by Axum on `:8080`) and `./data` (SQLite WAL DB, memory dossiers, inner notebook, gallery, sandbox) resolve cleanly.
+When the Mac app opens on a fresh install, the **4-step Guided Onboarding Flow** launches automatically:
+1. **Identity** — Set your name and your companion's starting name.
+2. **Cortical Backend** — Pick `agy`, OpenAI/OpenRouter/Ollama, or Anthropic, and verify with **Test Connection**.
+3. **Senses & Environment** — Keep simulated sensors on to explore immediately, or switch to live hardware + optional coarse lat/lon for solar rhythm.
+4. **Optional Connections** — Optionally connect Bluesky or a Studio deploy repo, then click **Save & Wake Companion**.
+
+All settings save locally to `subcore.config.json` (`./data/subcore.config.json` in a source checkout, or `~/Library/Application Support/Subcore/subcore.config.json` in the packaged Mac app—see [subcore.config.example.json](subcore.config.example.json)) and apply immediately without restarting. You can edit them anytime in **Preferences → Setup & Config**, or override via `.env` (see [.env.example](.env.example)).
+
+### Building the Optional iOS Companion (`ios/`)
+1. Copy the local signing override template (gitignored):
+   ```bash
+   cp ios/LocalSigning.xcconfig.example ios/LocalSigning.xcconfig
+   ```
+2. Set your own `DEVELOPMENT_TEAM` and unique `PRODUCT_BUNDLE_IDENTIFIER` (e.g. `com.yourname.subcore`) inside `ios/LocalSigning.xcconfig`.
+3. Connect your iPhone and run `./scripts/deploy-ios.sh` (or open `ios/Subcore.xcodeproj` in Xcode).
+4. Enter your Mac's Tailscale URL (`http://100.x.y.z:8080`) in the iOS app's **Settings → Mac Hub** (or skip Xcode entirely and open that URL in mobile Safari). See [docs/RELEASING.md](docs/RELEASING.md) for TestFlight & signed macOS `.dmg` releases.
 
 ### Optional: Warm Local Kokoro-82M Neural Voice Daemon
 
@@ -222,6 +250,7 @@ python3 scripts/kokoro_tts.py --serve --port 8089
 | `GET /api/energy` / `GET /api/screen-time` | 24-hour power offload ledger and Apple Screen Time-style activity breakdown |
 | `GET /api/export/lora-jsonl` | Exports surviving high-engagement conversational exchanges as JSONL for future local LoRA fine-tuning |
 | `POST /api/ingest/ios` | Ingest iPhone Shortcuts telemetry (authenticated via `IOS_INGEST_TOKEN`) |
+| `GET /api/config` / `POST /api/config` / `POST /api/config/test-cortex` | Read/save `./data/subcore.config.json` live (with auto-detected environment diagnostics) and verify the configured cortical LLM backend |
 | `GET /api/settings/ios-ingest` / `POST /api/settings/ios-ingest` | Read, save, or generate the shared `IOS_INGEST_TOKEN` directly from the Mac Hub UI |
 
 ---

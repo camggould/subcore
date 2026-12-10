@@ -454,7 +454,7 @@ mod tests {
         let pem = sk
             .to_pkcs8_pem(p256::pkcs8::LineEnding::LF)
             .expect("pkcs8 pem");
-        let jwt = build_apns_jwt_from_pem(pem.as_str(), "W7RZY8PTPR", "83V9A68V47", 1_700_000_000)
+        let jwt = build_apns_jwt_from_pem(pem.as_str(), "TESTKEY123", "TEAMID1234", 1_700_000_000)
             .expect("jwt build");
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3);
@@ -466,8 +466,8 @@ mod tests {
         let sig = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
 
         assert_eq!(hdr["alg"], "ES256");
-        assert_eq!(hdr["kid"], "W7RZY8PTPR");
-        assert_eq!(clm["iss"], "83V9A68V47");
+        assert_eq!(hdr["kid"], "TESTKEY123");
+        assert_eq!(clm["iss"], "TEAMID1234");
         assert_eq!(clm["iat"], 1_700_000_000);
         assert_eq!(sig.len(), 64);
     }
@@ -478,12 +478,12 @@ mod tests {
         let db = EpisodicDb::open(&dir.join("test.db")).unwrap();
 
         let tok = "AABBCCDD00112233445566778899AABBCCDD00112233445566778899AABBCCDD";
-        let list = register_apns_device(&db, tok, Some("sandbox"), Some("Cameron's iPhone")).unwrap();
+        let list = register_apns_device(&db, tok, Some("sandbox"), Some("Test iPhone")).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].device_token, tok.to_ascii_lowercase());
         assert_eq!(list[0].environment, "sandbox");
 
-        let list2 = register_apns_device(&db, tok, Some("production"), Some("Cameron's iPhone")).unwrap();
+        let list2 = register_apns_device(&db, tok, Some("production"), Some("Test iPhone")).unwrap();
         assert_eq!(list2.len(), 1);
         assert_eq!(list2[0].environment, "production");
 

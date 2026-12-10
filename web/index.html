@@ -741,7 +741,7 @@
                     <svg viewBox="0 0 600 530" class="w-5 h-5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
                   </span>
                   <div class="min-w-0 leading-tight">
-                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">@subcortical.org</a>
+                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">Bluesky</a>
                     <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Active feed</span>
                   </div>
                 </div>
@@ -762,7 +762,7 @@
                 <div class="flex items-center gap-3 min-w-0">
                   <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/20 border border-rose-400/30 flex items-center justify-center text-rose-300 text-[15px] shrink-0">♫</span>
                   <div class="min-w-0 leading-tight">
-                    <div id="hubPlaylistTitle" class="text-[14.5px] font-semibold text-[#f7f2f4] truncate">Mote's Rotation</div>
+                    <div id="hubPlaylistTitle" class="text-[14.5px] font-semibold text-[#f7f2f4] truncate">Curated Rotation</div>
                     <div id="hubPlaylistCount" class="text-[12px] text-rose-300/80 tabular mt-0.5">0 tracks</div>
                   </div>
                 </div>
@@ -968,7 +968,7 @@
                   </span>
                   <div class="leading-tight">
                     <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Bluesky Feed</h2>
-                    <div id="bskyMeta" class="text-[12px] text-[#8a8a94] mt-0.5">@subcortical.org</div>
+                    <div id="bskyMeta" class="text-[12px] text-[#8a8a94] mt-0.5">Not connected</div>
                   </div>
                 </div>
                 <button type="button" onclick="document.getElementById('btnBskyPulse')?.click()" class="ui-btn ui-btn-accent">
@@ -1443,6 +1443,7 @@
       <div class="w-[205px] shrink-0 bg-[#0c0c10] border-r border-white/[0.06] p-4 flex flex-col justify-between">
         <div class="space-y-1">
           <div class="px-2.5 pb-3 text-[14px] font-semibold text-[#f4f4f6]">Preferences</div>
+          <button type="button" data-settings-tab="setup" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
           <button type="button" data-settings-tab="appearance" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
           <button type="button" data-settings-tab="checkins" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
           <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Connections &amp; Shortcuts</button>
@@ -1464,7 +1465,7 @@
             <div class="flex items-center justify-between">
               <div>
                 <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Your Bubble Color</div>
-                <div class="text-[12px] text-[#8a8a94]">Your messages take this primary accent; Mote replies in sleek dark grey.</div>
+                <div class="text-[12px] text-[#8a8a94]">Your messages take this primary accent; your companion replies in sleek dark grey.</div>
               </div>
               <input id="bubbleColorPicker" type="color" value="#0A84FF" class="w-8 h-7 rounded bg-transparent border-0 cursor-pointer" title="Pick custom bubble color" />
             </div>
@@ -1551,13 +1552,139 @@
           </div>
         </div>
 
+        <div data-settings-panel="setup" class="hidden flex-1 overflow-y-auto p-6 space-y-5">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Subcore Configuration</div>
+              <div id="cfgPathLabel" class="text-[11.5px] font-mono text-[#7c7c8a] mt-0.5">./data/subcore.config.json</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="btnOpenOnboardingFromSettings" type="button" class="ui-btn">Guided Setup</button>
+              <button id="btnSaveFullConfig" type="button" class="ui-btn ui-btn-accent">Save Changes</button>
+            </div>
+          </div>
+
+          <div id="cfgSaveFeedback" class="hidden text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/25 bg-emerald-500/10 text-emerald-300"></div>
+
+          <div class="grid grid-cols-2 gap-3.5">
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Your Name</span>
+              <input id="cfgUserName" type="text" placeholder="Alex" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Companion Name</span>
+              <input id="cfgAgentName" type="text" placeholder="Subcore" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+            </label>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-[13px] font-semibold text-[#f0f0f2]">Cortical LLM Backend</div>
+                <div class="text-[11.5px] text-[#8a8a94]">Stateless reasoning backend invoked on novel turns, coding Studio, and tools.</div>
+              </div>
+              <button id="btnCfgTestCortex" type="button" class="ui-btn shrink-0">Test Connection</button>
+            </div>
+            <div id="cfgCortexTestResult" class="hidden text-[12px] rounded-xl px-3.5 py-2 border"></div>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Provider</span>
+                <select id="cfgCortexProvider" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]">
+                  <option value="auto">Auto-detect (agy or API)</option>
+                  <option value="agy">Antigravity CLI (agy)</option>
+                  <option value="openai_compat">OpenAI / OpenRouter / Ollama</option>
+                  <option value="anthropic">Anthropic (Claude API)</option>
+                </select>
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Model</span>
+                <input id="cfgCortexModel" type="text" placeholder="gpt-4o-mini / claude-sonnet-4-5 / default" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Base URL (optional)</span>
+                <input id="cfgCortexUrl" type="text" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Key</span>
+                <input id="cfgCortexKey" type="password" autocomplete="off" placeholder="sk-... (optional for local Ollama / agy)" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] space-y-3">
+            <div>
+              <div class="text-[13px] font-semibold text-[#f0f0f2]">Local Layer-2 Reflex Model</div>
+              <div id="cfgSmallBackendLabel" class="text-[11.5px] text-[#8a8a94]">Leave URL blank on macOS to use Apple's on-device ~3B Foundation Model.</div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Local Server URL (optional)</span>
+                <input id="cfgSmallUrl" type="text" placeholder="http://127.0.0.1:11434/v1" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Local Model Name</span>
+                <input id="cfgSmallModel" type="text" placeholder="qwen2.5:3b" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] space-y-3">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="text-[13px] font-semibold text-[#f0f0f2]">Simulated Sensors Mode</div>
+                <div class="text-[11.5px] text-[#8a8a94]">Turn off when connecting real macOS focus, COROS watch, or smart lights.</div>
+              </div>
+              <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Simulated sensors mode">
+                <span></span>
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Latitude (solar rhythm)</span>
+                <input id="cfgLat" type="text" placeholder="e.g. 37.7749" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Longitude</span>
+                <input id="cfgLon" type="text" placeholder="e.g. -122.4194" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] space-y-3">
+            <div class="text-[13px] font-semibold text-[#f0f0f2]">Optional Social &amp; Studio</div>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky Handle</span>
+                <input id="cfgBskyHandle" type="text" placeholder="you.bsky.social" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky App Password</span>
+                <input id="cfgBskyPass" type="password" autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Studio GitHub Repo</span>
+                <input id="cfgSandboxRepo" type="text" placeholder="username/companion-site" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+              <label class="space-y-1.5">
+                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Live Deploy URL</span>
+                <input id="cfgSandboxUrl" type="text" placeholder="https://your-site.vercel.app" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              </label>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] space-y-2.5">
+            <div class="text-[12.5px] font-semibold text-[#d4d8e4]">Detected Local Capabilities</div>
+            <div id="cfgDiagnosticsList" class="grid grid-cols-2 gap-2 text-[12px]"></div>
+          </div>
+        </div>
+
         <div data-settings-panel="learning" class="hidden flex-1 overflow-y-auto p-6 space-y-4">
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
             <div class="space-y-1">
               <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Adaptive Learning</div>
               <div id="plasticitySub" class="text-[12px] text-[#8a8a94]">0h modeled</div>
               <p class="text-[11.5px] text-[#6e6e7a] pt-1 leading-relaxed max-w-md">
-                When enabled, Mote's circadian baselines, vibe boundaries, and habit curves continue adapting from lived experience. Freeze during travel or unusual weeks to protect your baseline.
+                When enabled, your companion's circadian baselines, vibe boundaries, and habit curves continue adapting from lived experience. Freeze during travel or unusual weeks to protect your baseline.
               </p>
             </div>
             <button id="plasticityToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
@@ -1603,6 +1730,181 @@
           </div>
           <div id="totemDevicesList" class="space-y-2"></div>
           <div id="totemScenesList" class="flex flex-wrap gap-1.5 pt-1"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Guided Onboarding Flow (auto-opens on fresh installs, or from Preferences → Setup & Config) -->
+  <div id="onboardingModal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-6">
+    <div class="w-full max-w-2xl rounded-3xl bg-[#101017] border border-white/[0.11] shadow-[0_32px_90px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-[88vh]"
+         style="background: radial-gradient(460px 240px at 20% 0%, rgba(56,189,248,0.12), transparent 70%), radial-gradient(420px 220px at 85% 0%, rgba(245,158,11,0.09), transparent 70%), #101017;">
+      <div class="px-7 pt-6 pb-4 border-b border-white/[0.07] flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <span class="w-3 h-3 rounded-full bg-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.9)]"></span>
+          <div>
+            <div class="text-[16px] font-semibold text-[#f8fafc] tracking-tight">Welcome to Subcore</div>
+            <div id="obStepSubtitle" class="text-[12.5px] text-[#94a3b8]">Step 1 of 4 — Name your companion</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <div id="obStepDots" class="flex items-center gap-1.5">
+            <span data-ob-dot="0" class="w-6 h-1.5 rounded-full bg-sky-400 transition-all"></span>
+            <span data-ob-dot="1" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
+            <span data-ob-dot="2" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
+            <span data-ob-dot="3" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
+          </div>
+          <button id="obSkipBtn" type="button" class="text-[12px] text-[#7c8498] hover:text-[#d4d8e4] cursor-pointer">Skip</button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto px-7 py-6 space-y-5">
+        <!-- Step 1: Identity -->
+        <div data-ob-step="0" class="space-y-5">
+          <div>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Who is waking up?</h3>
+            <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
+              Subcore keeps all continuity locally in an O(1) bounded Rust cell graph on your machine. Set your name and give your companion a starting identity—it can evolve its own name and avatar later.
+            </p>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <label class="space-y-1.5">
+              <span class="text-[12px] font-medium text-[#d4d8e4]">Your name</span>
+              <input id="obUserName" type="text" placeholder="Alex" class="w-full bg-[#0a0a10] border border-white/[0.11] rounded-xl px-3.5 py-2.5 text-[14px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[12px] font-medium text-[#d4d8e4]">Companion name</span>
+              <input id="obAgentName" type="text" placeholder="Subcore" class="w-full bg-[#0a0a10] border border-white/[0.11] rounded-xl px-3.5 py-2.5 text-[14px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+          </div>
+          <div class="text-[12px] text-[#7c8498]">
+            Saved locally to <code class="font-mono text-sky-300/90">./data/subcore.config.json</code> (gitignored, never leaves your device).
+          </div>
+        </div>
+
+        <!-- Step 2: Cortical LLM Backend -->
+        <div data-ob-step="1" class="hidden space-y-4">
+          <div>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Connect a reasoning cortex</h3>
+            <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
+              Pick any stateless model for deeper reasoning. Familiar banter and inner reflexes run locally on your Mac at zero cloud tokens.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5" id="obProviderCards">
+            <button type="button" data-ob-provider="agy" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Antigravity CLI</div>
+              <div id="obAgyDetectHint" class="text-[11.5px] text-[#8a94a8]">Full streaming + MCP</div>
+            </button>
+            <button type="button" data-ob-provider="openai_compat" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">OpenAI / Ollama</div>
+              <div class="text-[11.5px] text-[#8a94a8]">OpenAI, OpenRouter, local</div>
+            </button>
+            <button type="button" data-ob-provider="anthropic" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Anthropic API</div>
+              <div class="text-[11.5px] text-[#8a94a8]">Claude Messages API</div>
+            </button>
+          </div>
+
+          <div id="obApiPresets" class="hidden flex items-center gap-2 text-[11.5px]">
+            <span class="text-[#7c8498]">Quick fill:</span>
+            <button type="button" data-ob-preset="openai" class="ui-btn text-[11.5px] py-1 px-2.5">OpenAI</button>
+            <button type="button" data-ob-preset="openrouter" class="ui-btn text-[11.5px] py-1 px-2.5">OpenRouter</button>
+            <button type="button" data-ob-preset="ollama" class="ui-btn text-[11.5px] py-1 px-2.5">Local Ollama</button>
+          </div>
+
+          <div id="obApiFields" class="grid grid-cols-2 gap-3">
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Model</span>
+              <input id="obCortexModel" type="text" placeholder="gpt-4o-mini" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Base URL</span>
+              <input id="obCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="col-span-2 space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Key</span>
+              <input id="obCortexKey" type="password" autocomplete="off" placeholder="Paste API key (leave blank for local Ollama)" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between pt-1">
+            <button id="obTestCortexBtn" type="button" class="ui-btn">Test Connection</button>
+            <span id="obTestCortexStatus" class="text-[12px] text-[#94a3b8]"></span>
+          </div>
+        </div>
+
+        <!-- Step 3: Senses & Environment -->
+        <div data-ob-step="2" class="hidden space-y-5">
+          <div>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Senses &amp; local environment</h3>
+            <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
+              Start with simulated sensors to explore immediately, or switch to live Mac telemetry. Everything stays local.
+            </p>
+          </div>
+
+          <div class="flex items-center justify-between gap-4 py-3 border-y border-white/[0.07]">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Simulated hardware mode</div>
+              <div class="text-[12px] text-[#8a94a8] mt-0.5">Generates realistic circadian biometrics &amp; telemetry so you can try Subcore with zero extra hardware.</div>
+            </div>
+            <button id="obMockToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Simulated hardware mode">
+              <span></span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3.5">
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Latitude (optional solar rhythm)</span>
+              <input id="obLat" type="text" placeholder="e.g. 37.7749" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Longitude</span>
+              <input id="obLon" type="text" placeholder="e.g. -122.4194" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-[12px] font-medium text-[#94a3b8]">Detected on this machine</div>
+            <div id="obDiagnosticsGrid" class="grid grid-cols-2 gap-2 text-[12px]"></div>
+          </div>
+        </div>
+
+        <!-- Step 4: Optional Connections -->
+        <div data-ob-step="3" class="hidden space-y-5">
+          <div>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Optional world connections</h3>
+            <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
+              Skip any of these for now—you can wire Bluesky, a Creative Studio deploy repo, smart lights, or the iPhone app anytime in Preferences.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3.5">
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky Handle (optional)</span>
+              <input id="obBskyHandle" type="text" placeholder="companion.bsky.social" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky App Password</span>
+              <input id="obBskyPass" type="password" autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Studio GitHub Repo (optional)</span>
+              <input id="obSandboxRepo" type="text" placeholder="username/companion-site" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Live Deploy URL (optional)</span>
+              <input id="obSandboxUrl" type="text" placeholder="https://your-site.vercel.app" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+            </label>
+          </div>
+          <div id="obSaveError" class="hidden text-[12px] text-rose-300"></div>
+        </div>
+      </div>
+
+      <div class="px-7 py-4 border-t border-white/[0.07] bg-[#0c0c12]/80 flex items-center justify-between">
+        <button id="obBackBtn" type="button" class="ui-btn invisible">Back</button>
+        <div class="flex items-center gap-2.5">
+          <button id="obNextBtn" type="button" class="ui-btn ui-btn-accent px-5">Continue</button>
         </div>
       </div>
     </div>
@@ -2382,8 +2684,8 @@
     }
 
     function createBskyPostCard(post) {
-      const handle = (post.handle || "subcortical.org").replace(/^@/, "");
-      const isSelf = post.is_self !== false && handle.toLowerCase() === "subcortical.org";
+      const handle = (post.handle || bskyHandleCache || "").replace(/^@/, "");
+      const isSelf = post.is_self !== false && (!!bskyHandleCache ? handle.toLowerCase() === bskyHandleCache.toLowerCase() : true);
       const displayName = isSelf ? currentAgentName : (post.author_name || handle.split(".")[0]);
       const postUrl = post.url || `https://bsky.app/profile/${handle}`;
       const card = document.createElement("div");
@@ -3566,7 +3868,7 @@
         const wtEl = document.getElementById("worldPlaylistTitle");
         const cEl = document.getElementById("hubPlaylistCount");
         const wCountEl = document.getElementById("worldMusicCount");
-        if (tEl) tEl.textContent = pl.name || "Mote's Rotation";
+        if (tEl) tEl.textContent = pl.name || `${currentAgentName}'s Rotation`;
         if (wtEl) wtEl.textContent = pl.name || "Curated Rotation";
         if (cEl) cEl.textContent = `${tracks.length} tracks`;
         if (wCountEl) wCountEl.textContent = `${tracks.length} tracks`;
@@ -4724,6 +5026,7 @@
     }
 
     const SETTINGS_TITLES = {
+      setup: "Setup & Config",
       appearance: "Appearance",
       checkins: "Check-ins",
       shortcuts: "Connections & Shortcuts",
@@ -4743,6 +5046,7 @@
           ? "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer"
           : "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
       });
+      if (target === "setup") loadHubConfig();
       if (target === "checkins") loadCheckins();
       if (target === "shortcuts") loadIosIngestSettings();
     }
@@ -6026,7 +6330,7 @@
     let lastWorldFetchAt = 0;
     let allBskyPosts = [];
     let bskyVisibleCount = 6;
-    let bskyHandleCache = "subcortical.org";
+    let bskyHandleCache = "";
 
     function renderBlueskyFeedList() {
       const listEl = document.getElementById("hubBskyRecentList");
@@ -6208,14 +6512,14 @@
         if (bsky) {
           const link = document.getElementById("bskyHandleLink");
           const meta = document.getElementById("bskyMeta");
-          const handle = bsky.handle || "subcortical.org";
+          const handle = (bsky.handle || "").replace(/^@/, "");
           bskyHandleCache = handle;
           if (link) {
-            link.textContent = `@${handle}`;
+            link.textContent = bsky.configured && handle ? `@${handle}` : "Not connected";
             if (bsky.profile_url) link.href = bsky.profile_url;
           }
           if (meta) {
-            meta.textContent = bsky.configured ? `@${handle}` : "Not configured";
+            meta.textContent = bsky.configured && handle ? `@${handle}` : "Not connected";
           }
           const statsGrid = document.getElementById("hubBskyStatsGrid");
           if (statsGrid) {
@@ -6775,8 +7079,361 @@
     }
     requestAnimationFrame(drawAmbientCanvases);
 
+    // ── Config File & First-Run Onboarding Flow ──────────────────────────
+    let cachedHubConfig = null;
+    let obStepIndex = 0;
+    let obSelectedProvider = "auto";
+    let obMockVal = true;
+    let cfgMockVal = true;
+    const OB_SUBTITLES = [
+      "Step 1 of 4 — Name your companion",
+      "Step 2 of 4 — Connect a reasoning cortex",
+      "Step 3 of 4 — Senses & local environment",
+      "Step 4 of 4 — Optional world connections",
+    ];
+
+    function renderDiagnosticsRows(container, diag) {
+      if (!container || !diag) return;
+      const items = [
+        { label: "Antigravity CLI (agy)", ok: !!diag.agy_installed, detail: diag.agy_installed ? "Detected" : "Optional" },
+        { label: "Apple ~3B Reflex Model", ok: !!diag.apple_fm_available, detail: diag.apple_fm_available ? "On-device macOS" : "Use Ollama URL" },
+        { label: "Local Ollama (:11434)", ok: !!diag.ollama_reachable, detail: diag.ollama_reachable ? "Running" : "Not running" },
+        { label: "Docker Sandbox", ok: !!diag.docker_installed, detail: diag.docker_installed ? "Ready" : "Optional" },
+        { label: "Camera (ffmpeg)", ok: !!diag.ffmpeg_installed, detail: diag.ffmpeg_installed ? "Ready" : "Optional" },
+        { label: "Kokoro Neural Voice", ok: !!diag.kokoro_reachable, detail: diag.kokoro_reachable ? "Warm on :8089" : "Falls back to say" },
+      ];
+      container.innerHTML = items.map((it) => `
+        <div class="flex items-center justify-between py-1.5 px-2.5 rounded-xl bg-white/[0.025] border border-white/[0.05]">
+          <span class="flex items-center gap-2 text-[#d4d8e4] truncate">
+            <span class="w-2 h-2 rounded-full shrink-0 ${it.ok ? "bg-emerald-400" : "bg-[#555768]"}"></span>
+            <span class="truncate">${it.label}</span>
+          </span>
+          <span class="text-[11px] ${it.ok ? "text-emerald-300" : "text-[#7a7c8c]"} shrink-0 ml-2">${it.detail}</span>
+        </div>
+      `).join("");
+    }
+
+    function syncObProviderUI() {
+      document.querySelectorAll(".ob-prov-btn").forEach((btn) => {
+        const active = btn.dataset.obProvider === obSelectedProvider;
+        btn.className = active
+          ? "ob-prov-btn text-left p-3.5 rounded-2xl border border-sky-400/70 bg-sky-500/[0.10] cursor-pointer space-y-1"
+          : "ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1";
+      });
+      const apiFields = document.getElementById("obApiFields");
+      const presets = document.getElementById("obApiPresets");
+      const isAgy = obSelectedProvider === "agy";
+      if (apiFields) apiFields.classList.toggle("hidden", isAgy);
+      if (presets) presets.classList.toggle("hidden", obSelectedProvider !== "openai_compat");
+      const urlInp = document.getElementById("obCortexUrl");
+      const modelInp = document.getElementById("obCortexModel");
+      if (obSelectedProvider === "anthropic") {
+        if (urlInp && !urlInp.value) urlInp.placeholder = "https://api.anthropic.com/v1/messages (default)";
+        if (modelInp && !modelInp.value) modelInp.placeholder = "claude-sonnet-4-5";
+      } else if (obSelectedProvider === "openai_compat") {
+        if (urlInp && !urlInp.value) urlInp.placeholder = "https://api.openai.com/v1";
+        if (modelInp && !modelInp.value) modelInp.placeholder = "gpt-4o-mini";
+      }
+    }
+
+    function setObStep(idx) {
+      obStepIndex = Math.max(0, Math.min(3, idx));
+      document.querySelectorAll("[data-ob-step]").forEach((el) => {
+        el.classList.toggle("hidden", Number(el.dataset.obStep) !== obStepIndex);
+      });
+      document.querySelectorAll("[data-ob-dot]").forEach((dot) => {
+        const i = Number(dot.dataset.obDot);
+        dot.className = i === obStepIndex
+          ? "w-6 h-1.5 rounded-full bg-sky-400 transition-all"
+          : i < obStepIndex
+            ? "w-2 h-1.5 rounded-full bg-emerald-400/70 transition-all"
+            : "w-2 h-1.5 rounded-full bg-white/15 transition-all";
+      });
+      const sub = document.getElementById("obStepSubtitle");
+      if (sub) sub.textContent = OB_SUBTITLES[obStepIndex] || "";
+      const backBtn = document.getElementById("obBackBtn");
+      const nextBtn = document.getElementById("obNextBtn");
+      if (backBtn) backBtn.classList.toggle("invisible", obStepIndex === 0);
+      if (nextBtn) nextBtn.textContent = obStepIndex === 3 ? "Save & Wake Companion" : "Continue";
+    }
+
+    function populateConfigFields(cfg) {
+      if (!cfg) return;
+      cachedHubConfig = cfg;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+      setVal("cfgUserName", cfg.user_name || "");
+      setVal("cfgAgentName", cfg.agent_name || "");
+      setVal("cfgCortexProvider", cfg.cortex_provider || "auto");
+      setVal("cfgCortexModel", cfg.cortex_model || cfg.agy_model || "");
+      setVal("cfgCortexUrl", cfg.cortex_api_url || "");
+      setVal("cfgCortexKey", "");
+      const ck = document.getElementById("cfgCortexKey");
+      if (ck) ck.placeholder = cfg.has_cortex_api_key ? "Saved — leave blank to keep current key" : "sk-... (optional for local Ollama / agy)";
+      setVal("cfgSmallUrl", cfg.small_llm_url || "");
+      setVal("cfgSmallModel", cfg.small_llm_model || "qwen2.5:3b");
+      setVal("cfgLat", cfg.latitude != null ? String(cfg.latitude) : "");
+      setVal("cfgLon", cfg.longitude != null ? String(cfg.longitude) : "");
+      setVal("cfgBskyHandle", cfg.bsky_handle || "");
+      setVal("cfgBskyPass", "");
+      const bp = document.getElementById("cfgBskyPass");
+      if (bp) bp.placeholder = cfg.has_bsky_app_password ? "Saved — leave blank to keep" : "xxxx-xxxx-xxxx-xxxx";
+      setVal("cfgSandboxRepo", cfg.sandbox_github_repo || "");
+      setVal("cfgSandboxUrl", cfg.sandbox_deploy_url || "");
+      const pl = document.getElementById("cfgPathLabel");
+      if (pl && cfg.config_path) pl.textContent = cfg.config_path;
+      const sb = document.getElementById("cfgSmallBackendLabel");
+      if (sb && cfg.small_llm_backend) sb.textContent = `Active: ${cfg.small_llm_backend}`;
+      cfgMockVal = !!cfg.mock_hardware;
+      const mt = document.getElementById("cfgMockHardwareToggle");
+      if (mt) mt.setAttribute("aria-checked", cfgMockVal ? "true" : "false");
+      renderDiagnosticsRows(document.getElementById("cfgDiagnosticsList"), cfg.diagnostics);
+
+      // Sync onboarding fields
+      setVal("obUserName", cfg.user_name && cfg.user_name !== "User" ? cfg.user_name : "");
+      setVal("obAgentName", cfg.agent_name || "Subcore");
+      setVal("obCortexModel", cfg.cortex_model || "");
+      setVal("obCortexUrl", cfg.cortex_api_url || "");
+      setVal("obCortexKey", "");
+      setVal("obLat", cfg.latitude != null ? String(cfg.latitude) : "");
+      setVal("obLon", cfg.longitude != null ? String(cfg.longitude) : "");
+      setVal("obBskyHandle", cfg.bsky_handle || "");
+      setVal("obBskyPass", "");
+      setVal("obSandboxRepo", cfg.sandbox_github_repo || "");
+      setVal("obSandboxUrl", cfg.sandbox_deploy_url || "");
+      obMockVal = !!cfg.mock_hardware;
+      const omt = document.getElementById("obMockToggle");
+      if (omt) omt.setAttribute("aria-checked", obMockVal ? "true" : "false");
+      const agyHint = document.getElementById("obAgyDetectHint");
+      if (agyHint && cfg.diagnostics) {
+        agyHint.textContent = cfg.diagnostics.agy_installed ? "Detected on this Mac" : "Install agy CLI or pick API";
+      }
+      if (cfg.cortex_provider && cfg.cortex_provider !== "auto") {
+        obSelectedProvider = cfg.cortex_provider;
+      } else {
+        obSelectedProvider = cfg.diagnostics?.agy_installed ? "agy" : "openai_compat";
+      }
+      syncObProviderUI();
+      renderDiagnosticsRows(document.getElementById("obDiagnosticsGrid"), cfg.diagnostics);
+    }
+
+    async function loadHubConfig(autoShowOnboarding = false) {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/config"));
+        if (!r.ok) return null;
+        const cfg = await r.json();
+        populateConfigFields(cfg);
+        if (autoShowOnboarding && !cfg.onboarding_completed && !localStorage.getItem("subcore_onboarding_dismissed")) {
+          openOnboardingModal();
+        }
+        return cfg;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function openOnboardingModal() {
+      document.getElementById("settingsModal")?.classList.add("hidden");
+      setObStep(0);
+      document.getElementById("onboardingModal")?.classList.remove("hidden");
+    }
+
+    document.getElementById("btnOpenOnboardingFromSettings")?.addEventListener("click", () => {
+      openOnboardingModal();
+    });
+    document.getElementById("obSkipBtn")?.addEventListener("click", async () => {
+      localStorage.setItem("subcore_onboarding_dismissed", "1");
+      document.getElementById("onboardingModal")?.classList.add("hidden");
+      try {
+        await fetch(resolveHubAssetUrl("/api/config"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ onboarding_completed: true }),
+        });
+      } catch (_) {}
+    });
+    document.getElementById("obBackBtn")?.addEventListener("click", () => setObStep(obStepIndex - 1));
+    document.getElementById("obNextBtn")?.addEventListener("click", async () => {
+      if (obStepIndex < 3) {
+        setObStep(obStepIndex + 1);
+        return;
+      }
+      const nextBtn = document.getElementById("obNextBtn");
+      const errEl = document.getElementById("obSaveError");
+      if (errEl) errEl.classList.add("hidden");
+      if (nextBtn) { nextBtn.disabled = true; nextBtn.textContent = "Saving…"; }
+      try {
+        const latRaw = (document.getElementById("obLat")?.value || "").trim();
+        const lonRaw = (document.getElementById("obLon")?.value || "").trim();
+        const payload = {
+          onboarding_completed: true,
+          user_name: (document.getElementById("obUserName")?.value || "").trim() || "User",
+          agent_name: (document.getElementById("obAgentName")?.value || "").trim() || "Subcore",
+          cortex_provider: obSelectedProvider,
+          cortex_model: (document.getElementById("obCortexModel")?.value || "").trim(),
+          cortex_api_url: (document.getElementById("obCortexUrl")?.value || "").trim(),
+          cortex_api_key: (document.getElementById("obCortexKey")?.value || "").trim(),
+          mock_hardware: obMockVal,
+          bsky_handle: (document.getElementById("obBskyHandle")?.value || "").trim(),
+          bsky_app_password: (document.getElementById("obBskyPass")?.value || "").trim(),
+          sandbox_github_repo: (document.getElementById("obSandboxRepo")?.value || "").trim(),
+          sandbox_deploy_url: (document.getElementById("obSandboxUrl")?.value || "").trim(),
+        };
+        if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
+        if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);
+        const r = await fetch(resolveHubAssetUrl("/api/config"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const saved = await r.json();
+        populateConfigFields(saved);
+        localStorage.setItem("subcore_onboarding_dismissed", "1");
+        document.getElementById("onboardingModal")?.classList.add("hidden");
+        refreshSnapshot();
+      } catch (e) {
+        if (errEl) {
+          errEl.textContent = `Could not save config: ${e.message || e}`;
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        if (nextBtn) { nextBtn.disabled = false; nextBtn.textContent = "Save & Wake Companion"; }
+      }
+    });
+
+    document.querySelectorAll(".ob-prov-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        obSelectedProvider = btn.dataset.obProvider || "auto";
+        syncObProviderUI();
+      });
+    });
+    document.querySelectorAll("[data-ob-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = btn.dataset.obPreset;
+        const url = document.getElementById("obCortexUrl");
+        const model = document.getElementById("obCortexModel");
+        if (p === "openai") {
+          if (url) url.value = "https://api.openai.com/v1";
+          if (model) model.value = "gpt-4o-mini";
+        } else if (p === "openrouter") {
+          if (url) url.value = "https://openrouter.ai/api/v1";
+          if (model) model.value = "anthropic/claude-sonnet-4";
+        } else if (p === "ollama") {
+          if (url) url.value = "http://127.0.0.1:11434/v1";
+          if (model) model.value = "qwen2.5:7b";
+        }
+      });
+    });
+    document.getElementById("obMockToggle")?.addEventListener("click", () => {
+      obMockVal = !obMockVal;
+      document.getElementById("obMockToggle")?.setAttribute("aria-checked", obMockVal ? "true" : "false");
+    });
+    document.getElementById("cfgMockHardwareToggle")?.addEventListener("click", () => {
+      cfgMockVal = !cfgMockVal;
+      document.getElementById("cfgMockHardwareToggle")?.setAttribute("aria-checked", cfgMockVal ? "true" : "false");
+    });
+
+    async function runCortexTest(payload, statusEl, isBanner = false) {
+      if (!statusEl) return;
+      statusEl.classList.remove("hidden");
+      statusEl.textContent = "Testing connection…";
+      if (isBanner) {
+        statusEl.className = "text-[12px] rounded-xl px-3.5 py-2 border border-white/10 bg-white/[0.03] text-[#c8ccd8]";
+      } else {
+        statusEl.className = "text-[12px] text-[#94a3b8]";
+      }
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/config/test-cortex"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const res = await r.json();
+        if (res.ok) {
+          statusEl.textContent = `Connected via ${res.provider} (${res.latency_ms} ms)`;
+          statusEl.className = isBanner
+            ? "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
+            : "text-[12px] text-emerald-300";
+        } else {
+          statusEl.textContent = res.error || "Connection failed";
+          statusEl.className = isBanner
+            ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/30 bg-rose-500/10 text-rose-300"
+            : "text-[12px] text-rose-300";
+        }
+      } catch (e) {
+        statusEl.textContent = `Test failed: ${e.message || e}`;
+      }
+    }
+
+    document.getElementById("obTestCortexBtn")?.addEventListener("click", () => {
+      runCortexTest({
+        cortex_provider: obSelectedProvider,
+        cortex_model: (document.getElementById("obCortexModel")?.value || "").trim(),
+        cortex_api_url: (document.getElementById("obCortexUrl")?.value || "").trim(),
+        cortex_api_key: (document.getElementById("obCortexKey")?.value || "").trim(),
+      }, document.getElementById("obTestCortexStatus"), false);
+    });
+    document.getElementById("btnCfgTestCortex")?.addEventListener("click", () => {
+      runCortexTest({
+        cortex_provider: document.getElementById("cfgCortexProvider")?.value || "auto",
+        cortex_model: (document.getElementById("cfgCortexModel")?.value || "").trim(),
+        cortex_api_url: (document.getElementById("cfgCortexUrl")?.value || "").trim(),
+        cortex_api_key: (document.getElementById("cfgCortexKey")?.value || "").trim(),
+      }, document.getElementById("cfgCortexTestResult"), true);
+    });
+
+    document.getElementById("btnSaveFullConfig")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnSaveFullConfig");
+      const fb = document.getElementById("cfgSaveFeedback");
+      if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+      try {
+        const latRaw = (document.getElementById("cfgLat")?.value || "").trim();
+        const lonRaw = (document.getElementById("cfgLon")?.value || "").trim();
+        const payload = {
+          onboarding_completed: true,
+          user_name: (document.getElementById("cfgUserName")?.value || "").trim(),
+          agent_name: (document.getElementById("cfgAgentName")?.value || "").trim(),
+          cortex_provider: document.getElementById("cfgCortexProvider")?.value || "auto",
+          cortex_model: (document.getElementById("cfgCortexModel")?.value || "").trim(),
+          cortex_api_url: (document.getElementById("cfgCortexUrl")?.value || "").trim(),
+          cortex_api_key: (document.getElementById("cfgCortexKey")?.value || "").trim(),
+          small_llm_url: (document.getElementById("cfgSmallUrl")?.value || "").trim(),
+          small_llm_model: (document.getElementById("cfgSmallModel")?.value || "").trim(),
+          mock_hardware: cfgMockVal,
+          bsky_handle: (document.getElementById("cfgBskyHandle")?.value || "").trim(),
+          bsky_app_password: (document.getElementById("cfgBskyPass")?.value || "").trim(),
+          sandbox_github_repo: (document.getElementById("cfgSandboxRepo")?.value || "").trim(),
+          sandbox_deploy_url: (document.getElementById("cfgSandboxUrl")?.value || "").trim(),
+        };
+        if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
+        if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);
+        const r = await fetch(resolveHubAssetUrl("/api/config"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const saved = await r.json();
+        populateConfigFields(saved);
+        if (fb) {
+          fb.textContent = "Saved to ./data/subcore.config.json — active immediately.";
+          fb.classList.remove("hidden");
+          setTimeout(() => fb.classList.add("hidden"), 3500);
+        }
+        refreshSnapshot();
+      } catch (e) {
+        if (fb) {
+          fb.textContent = `Save failed: ${e.message || e}`;
+          fb.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Save Changes"; }
+      }
+    });
+
     connectBrainStream();
     refreshSnapshot();
+    loadHubConfig(true);
     loadHubTotemDevices();
     loadCheckins();
     setInterval(refreshSnapshot, 2500);

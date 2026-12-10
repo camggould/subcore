@@ -1307,7 +1307,12 @@ impl EpisodicDb {
                         None
                     } else {
                         seen_ids.insert(pair_id);
-                        let who = if pr == "user" { "Cameron" } else { "You" };
+                        let user_name = crate::config::current_user_name();
+                        let who = if pr == "user" {
+                            user_name.as_str()
+                        } else {
+                            "You"
+                        };
                         Some(format!("{who}: {}", c.chars().take(180).collect::<String>()))
                     }
                 });

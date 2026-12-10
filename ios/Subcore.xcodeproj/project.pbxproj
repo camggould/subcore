@@ -38,6 +38,7 @@
 		61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxWebView.swift; sourceTree = "<group>"; };
 		8508B11E5784112A24CCCF76 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		91E270047AAD27E079A402E7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9B1E4F00C3A24D11AA110001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActuatorsView.swift; sourceTree = "<group>"; };
 		A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosTelemetryBridge.swift; sourceTree = "<group>"; };
 		B72C91F17CD30CB0B1CD2A29 /* Subcore.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Subcore.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -84,6 +85,7 @@
 		7BCAA7CCFD0CD329B4C2FB06 = {
 			isa = PBXGroup;
 			children = (
+				9B1E4F00C3A24D11AA110001 /* Signing.xcconfig */,
 				16DE95F48363A673634BB476 /* Subcore */,
 				0E223648DF315497520BC644 /* Products */,
 			);
@@ -120,7 +122,6 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					7A119B09952C1B819E69DF74 = {
-						DevelopmentTeam = 83V9A68V47;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -183,6 +184,7 @@
 /* Begin XCBuildConfiguration section */
 		2272D91997416CE279270C42 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9B1E4F00C3A24D11AA110001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Subcore/Subcore.entitlements;
@@ -199,7 +201,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.camggould.subcore;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -207,6 +208,7 @@
 		};
 		67D62F295C18798235A96F31 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9B1E4F00C3A24D11AA110001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Subcore/Subcore.entitlements;
@@ -223,7 +225,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.camggould.subcore;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -267,7 +268,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 83V9A68V47;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -337,7 +337,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 83V9A68V47;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;

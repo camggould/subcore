@@ -63,4 +63,4 @@ env_path.write_text("\n".join(lines) + "\n")
 PY
 
 echo "Done! Bound $REPO -> /workspace/site inside subcore-playground."
-echo "Restart Subcore hub so Mote sees SANDBOX_GITHUB_REPO=$REPO in its context."
+echo "Restart Subcore hub (or save in Hub Settings) so your companion sees SANDBOX_GITHUB_REPO=$REPO in its context."

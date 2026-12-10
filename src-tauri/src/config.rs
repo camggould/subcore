@@ -1,8 +1,154 @@
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+
+use serde::{Deserialize, Serialize};
+
+/// Persistent JSON configuration saved at `./data/subcore.config.json` (gitignored)
+/// and editable directly through the Mac app onboarding flow & Hub Settings.
+///
+/// Precedence:
+/// 1. Explicit runtime changes saved via the Mac app (`subcore.config.json`)
+/// 2. Environment variables / `.env`
+/// 3. Clean, generic defaults (safe for any fresh install)
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubcoreFileConfig {
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub user_name: Option<String>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    pub agent_tagline: Option<String>,
+    /// Cortical LLM backend: "auto" | "agy" | "openai_compat" | "anthropic"
+    #[serde(default)]
+    pub cortex_provider: Option<String>,
+    /// Base URL for OpenAI-compatible cortex (OpenAI, OpenRouter, Ollama, LM Studio, MLX)
+    #[serde(default)]
+    pub cortex_api_url: Option<String>,
+    #[serde(default)]
+    pub cortex_api_key: Option<String>,
+    #[serde(default)]
+    pub cortex_model: Option<String>,
+    #[serde(default)]
+    pub agy_bin: Option<String>,
+    #[serde(default)]
+    pub agy_model: Option<String>,
+    #[serde(default)]
+    pub agy_effort: Option<String>,
+    /// Local Layer-2 reflex model (blank = Apple ~3B FoundationModel on macOS)
+    #[serde(default)]
+    pub small_llm_url: Option<String>,
+    #[serde(default)]
+    pub small_llm_model: Option<String>,
+    #[serde(default)]
+    pub small_llm_api_key: Option<String>,
+    #[serde(default)]
+    pub mock_hardware: Option<bool>,
+    #[serde(default)]
+    pub api_port: Option<u16>,
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
+    #[serde(default)]
+    pub bsky_handle: Option<String>,
+    #[serde(default)]
+    pub bsky_app_password: Option<String>,
+    #[serde(default)]
+    pub bsky_pds_url: Option<String>,
+    #[serde(default)]
+    pub bsky_enabled: Option<bool>,
+    #[serde(default)]
+    pub totem_url: Option<String>,
+    #[serde(default)]
+    pub totem_token: Option<String>,
+    #[serde(default)]
+    pub totem_arrival_scene: Option<String>,
+    #[serde(default)]
+    pub wiz_bulb_ips: Option<Vec<String>>,
+    #[serde(default)]
+    pub sandbox_github_repo: Option<String>,
+    #[serde(default)]
+    pub sandbox_deploy_url: Option<String>,
+    #[serde(default)]
+    pub ntfy_topic_url: Option<String>,
+    #[serde(default)]
+    pub ios_ingest_token: Option<String>,
+    #[serde(default)]
+    pub apns_bundle_id: Option<String>,
+}
+
+static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();
+
+fn runtime_lock() -> &'static RwLock<SubcoreFileConfig> {
+    RUNTIME_CONFIG.get_or_init(|| RwLock::new(SubcoreFileConfig::default()))
+}
+
+pub fn current_runtime_config() -> SubcoreFileConfig {
+    runtime_lock()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn set_runtime_config(cfg: SubcoreFileConfig) {
+    if let Ok(mut g) = runtime_lock().write() {
+        *g = cfg;
+    }
+}
+
+pub fn current_user_name() -> String {
+    let rt = current_runtime_config();
+    clean_opt(&rt.user_name)
+        .or_else(|| non_empty_env("USER_NAME"))
+        .unwrap_or_else(|| "User".to_string())
+}
+
+pub fn current_agent_name() -> String {
+    let rt = current_runtime_config();
+    clean_opt(&rt.agent_name)
+        .or_else(|| non_empty_env("AGENT_NAME"))
+        .unwrap_or_else(|| "Subcore".to_string())
+}
+
+pub fn load_file_config(path: &Path) -> SubcoreFileConfig {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<SubcoreFileConfig>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_file_config(path: &Path, cfg: &SubcoreFileConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create config directory: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("failed to serialize config: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    set_runtime_config(cfg.clone());
+    Ok(())
+}
+
+fn clean_opt(s: &Option<String>) -> Option<String> {
+    s.as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from)
+}
 
 #[derive(Debug, Clone)]
 pub struct Settings {
+    pub config_path: PathBuf,
+    pub user_name: String,
+    pub default_agent_name: String,
+    pub cortex_provider: String,
+    pub cortex_api_url: Option<String>,
+    pub cortex_api_key: Option<String>,
+    pub cortex_model: Option<String>,
     pub mock_hardware: bool,
     pub db_path: PathBuf,
     pub dreams_path: PathBuf,
@@ -60,6 +206,67 @@ pub struct Settings {
     pub bsky_enabled: bool,
 }
 
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            config_path: PathBuf::from("./data/subcore.config.json"),
+            user_name: "User".to_string(),
+            default_agent_name: "Subcore".to_string(),
+            cortex_provider: "auto".to_string(),
+            cortex_api_url: None,
+            cortex_api_key: None,
+            cortex_model: None,
+            mock_hardware: true,
+            db_path: PathBuf::from("./data/subcortical.db"),
+            dreams_path: PathBuf::from("./data/dreams.md"),
+            scratchpad_path: PathBuf::from("./data/scratchpad.md"),
+            persona_memory_path: PathBuf::from("./data/persona_memory.md"),
+            inner_notebook_path: PathBuf::from("./data/inner_notebook.md"),
+            sandbox_dir: PathBuf::from("./data/sandbox"),
+            gallery_dir: PathBuf::from("./data/gallery"),
+            local_cpu_watts: 0.6,
+            api_port: 8080,
+            tick_interval_sec: 30,
+            coros_poll_interval_min: 15,
+            wiz_bulb_ips: Vec::new(),
+            agy_bin: "agy".to_string(),
+            agy_model: String::new(),
+            agy_effort: "low".to_string(),
+            agy_timeout_sec: 60,
+            ema_alpha: 0.15,
+            ios_ingest_token: None,
+            ntfy_topic_url: None,
+            ntfy_token: None,
+            apns_key_path: None,
+            apns_key_id: None,
+            apns_team_id: None,
+            apns_bundle_id: "com.subcore.companion".to_string(),
+            focus_shortcut_on: "Subcore Evening DND".to_string(),
+            focus_shortcut_off: "Subcore Focus Off".to_string(),
+            home_arrival_wiz_brightness: 120,
+            home_arrival_wiz_temp: 2700,
+            latitude: None,
+            longitude: None,
+            totem_bin: "totem".to_string(),
+            totem_url: None,
+            totem_token: None,
+            totem_arrival_scene: None,
+            sandbox_github_repo: None,
+            sandbox_deploy_url: None,
+            creative_effort: "high".to_string(),
+            creative_timeout_sec: 300,
+            creative_max_steps: 40,
+            small_llm_url: None,
+            small_llm_model: "qwen2.5:3b".to_string(),
+            small_llm_api_key: None,
+            bsky_handle: None,
+            bsky_app_password: None,
+            bsky_pds_url: "https://bsky.social".to_string(),
+            bsky_enabled: true,
+        }
+    }
+}
+
 fn non_empty_env(key: &str) -> Option<String> {
     env::var(key)
         .ok()
@@ -67,46 +274,129 @@ fn non_empty_env(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn default_data_dir() -> PathBuf {
+    if let Some(dir) = non_empty_env("SUBCORE_DATA_DIR") {
+        let p = PathBuf::from(dir);
+        let _ = fs::create_dir_all(&p);
+        return p;
+    }
+    // In a source checkout, keep local ./data right beside the repo
+    if Path::new("./web/index.html").is_file() || Path::new("./src-tauri/Cargo.toml").is_file() {
+        return PathBuf::from("./data");
+    }
+    // When launched as a packaged macOS .app bundle (/Applications/Subcore.app),
+    // store all private companion state inside ~/Library/Application Support/Subcore
+    if let Ok(home) = env::var("HOME") {
+        let dir = if cfg!(target_os = "macos") {
+            PathBuf::from(home).join("Library/Application Support/Subcore")
+        } else {
+            PathBuf::from(home).join(".local/share/subcore")
+        };
+        let _ = fs::create_dir_all(&dir);
+        return dir;
+    }
+    PathBuf::from("./data")
+}
+
+/// Resolves the `web/` frontend directory for the Axum companion HTTP server (`:8080`),
+/// working identically in both source checkouts (`./web`) and packaged macOS `.app` bundles.
+pub fn resolve_web_dir() -> PathBuf {
+    if Path::new("./web/index.html").is_file() {
+        return PathBuf::from("./web");
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(macos_dir) = exe.parent() {
+            let candidates = [
+                macos_dir.join("../Resources/_up_/web"),
+                macos_dir.join("../Resources/web"),
+                macos_dir.join("web"),
+            ];
+            for c in candidates {
+                if c.join("index.html").is_file() {
+                    return c;
+                }
+            }
+        }
+    }
+    PathBuf::from("./web")
+}
+
 impl Settings {
     pub fn load() -> Self {
         let _ = dotenvy::dotenv();
+        let data_dir = default_data_dir();
+        let _ = dotenvy::from_path(data_dir.join(".env"));
 
-        let mock_hardware = env::var("MOCK_HARDWARE")
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
+        let config_path = PathBuf::from(
+            non_empty_env("SUBCORE_CONFIG_PATH")
+                .unwrap_or_else(|| data_dir.join("subcore.config.json").to_string_lossy().into_owned()),
+        );
+        let file_cfg = load_file_config(&config_path);
+        set_runtime_config(file_cfg.clone());
 
-        let db_path = PathBuf::from(
-            env::var("DB_PATH").unwrap_or_else(|_| "./data/subcortical.db".to_string()),
-        );
-        let dreams_path = PathBuf::from(
-            env::var("DREAMS_PATH").unwrap_or_else(|_| "./data/dreams.md".to_string()),
-        );
-        let scratchpad_path = PathBuf::from(
-            env::var("SCRATCHPAD_PATH").unwrap_or_else(|_| "./data/scratchpad.md".to_string()),
-        );
-        let persona_memory_path = PathBuf::from(
-            env::var("PERSONA_MEMORY_PATH")
-                .unwrap_or_else(|_| "./data/persona_memory.md".to_string()),
-        );
-        let inner_notebook_path = PathBuf::from(
-            env::var("INNER_NOTEBOOK_PATH")
-                .unwrap_or_else(|_| "./data/inner_notebook.md".to_string()),
-        );
-        let sandbox_dir = PathBuf::from(
-            env::var("SANDBOX_DIR").unwrap_or_else(|_| "./data/sandbox".to_string()),
-        );
-        let gallery_dir = PathBuf::from(
-            env::var("GALLERY_DIR").unwrap_or_else(|_| "./data/gallery".to_string()),
-        );
+        let user_name = clean_opt(&file_cfg.user_name)
+            .or_else(|| non_empty_env("USER_NAME"))
+            .unwrap_or_else(|| "User".to_string());
+        let default_agent_name = clean_opt(&file_cfg.agent_name)
+            .or_else(|| non_empty_env("AGENT_NAME"))
+            .unwrap_or_else(|| "Subcore".to_string());
+
+        let cortex_provider = clean_opt(&file_cfg.cortex_provider)
+            .or_else(|| non_empty_env("CORTEX_PROVIDER"))
+            .unwrap_or_else(|| "auto".to_string());
+        let cortex_api_url =
+            clean_opt(&file_cfg.cortex_api_url).or_else(|| non_empty_env("CORTEX_API_URL"));
+        let cortex_api_key = clean_opt(&file_cfg.cortex_api_key)
+            .or_else(|| non_empty_env("CORTEX_API_KEY"))
+            .or_else(|| non_empty_env("OPENAI_API_KEY"))
+            .or_else(|| non_empty_env("ANTHROPIC_API_KEY"));
+        let cortex_model =
+            clean_opt(&file_cfg.cortex_model).or_else(|| non_empty_env("CORTEX_MODEL"));
+
+        let mock_hardware = file_cfg
+            .mock_hardware
+            .or_else(|| {
+                env::var("MOCK_HARDWARE")
+                    .ok()
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            })
+            .unwrap_or(true);
+
+        let db_path = env::var("DB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("subcortical.db"));
+        let dreams_path = env::var("DREAMS_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("dreams.md"));
+        let scratchpad_path = env::var("SCRATCHPAD_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("scratchpad.md"));
+        let persona_memory_path = env::var("PERSONA_MEMORY_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("persona_memory.md"));
+        let inner_notebook_path = env::var("INNER_NOTEBOOK_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("inner_notebook.md"));
+        let sandbox_dir = env::var("SANDBOX_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("sandbox"));
+        let gallery_dir = env::var("GALLERY_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("gallery"));
         let local_cpu_watts = env::var("LOCAL_CPU_WATTS")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|&v| v > 0.05 && v < 100.0)
             .unwrap_or(0.6);
-        let api_port = env::var("API_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
+        let api_port = file_cfg
+            .api_port
             .filter(|&v| v > 0)
+            .or_else(|| {
+                env::var("API_PORT")
+                    .ok()
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .filter(|&v| v > 0)
+            })
             .unwrap_or(8080);
         let tick_interval_sec = env::var("TICK_INTERVAL_SEC")
             .ok()
@@ -119,16 +409,27 @@ impl Settings {
             .filter(|&v| v > 0)
             .unwrap_or(15);
 
-        let wiz_bulb_ips = env::var("WIZ_BULB_IPS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let wiz_bulb_ips = file_cfg
+            .wiz_bulb_ips
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                env::var("WIZ_BULB_IPS")
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            });
 
-        let agy_bin = env::var("AGY_BIN").unwrap_or_else(|_| "agy".to_string());
-        let agy_model = env::var("AGY_MODEL").unwrap_or_default();
-        let agy_effort = env::var("AGY_EFFORT").unwrap_or_else(|_| "low".to_string());
+        let agy_bin = clean_opt(&file_cfg.agy_bin)
+            .or_else(|| non_empty_env("AGY_BIN"))
+            .unwrap_or_else(|| "agy".to_string());
+        let agy_model = clean_opt(&file_cfg.agy_model)
+            .or_else(|| non_empty_env("AGY_MODEL"))
+            .unwrap_or_default();
+        let agy_effort = clean_opt(&file_cfg.agy_effort)
+            .or_else(|| non_empty_env("AGY_EFFORT"))
+            .unwrap_or_else(|| "low".to_string());
         let agy_timeout_sec = env::var("AGY_TIMEOUT_SEC")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -140,14 +441,17 @@ impl Settings {
             .map(|v| v.clamp(0.01, 1.0))
             .unwrap_or(0.15);
 
-        let ios_ingest_token = non_empty_env("IOS_INGEST_TOKEN");
-        let ntfy_topic_url = non_empty_env("NTFY_TOPIC_URL");
+        let ios_ingest_token =
+            clean_opt(&file_cfg.ios_ingest_token).or_else(|| non_empty_env("IOS_INGEST_TOKEN"));
+        let ntfy_topic_url =
+            clean_opt(&file_cfg.ntfy_topic_url).or_else(|| non_empty_env("NTFY_TOPIC_URL"));
         let ntfy_token = non_empty_env("NTFY_TOKEN");
         let apns_key_path = non_empty_env("APNS_KEY_PATH").map(PathBuf::from);
         let apns_key_id = non_empty_env("APNS_KEY_ID");
         let apns_team_id = non_empty_env("APNS_TEAM_ID");
-        let apns_bundle_id = non_empty_env("APNS_BUNDLE_ID")
-            .unwrap_or_else(|| "com.camggould.subcore".to_string());
+        let apns_bundle_id = clean_opt(&file_cfg.apns_bundle_id)
+            .or_else(|| non_empty_env("APNS_BUNDLE_ID"))
+            .unwrap_or_else(|| "com.subcore.companion".to_string());
         let focus_shortcut_on = non_empty_env("FOCUS_SHORTCUT_ON")
             .unwrap_or_else(|| "Subcore Evening DND".to_string());
         let focus_shortcut_off = non_empty_env("FOCUS_SHORTCUT_OFF")
@@ -162,22 +466,37 @@ impl Settings {
             .and_then(|v| v.parse::<i64>().ok())
             .map(|v| v.clamp(2200, 6500))
             .unwrap_or(2700);
-        let latitude = env::var("LATITUDE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| (-90.0..=90.0).contains(v));
-        let longitude = env::var("LONGITUDE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| (-180.0..=180.0).contains(v));
+        let latitude = file_cfg
+            .latitude
+            .filter(|v| (-90.0..=90.0).contains(v))
+            .or_else(|| {
+                env::var("LATITUDE")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| (-90.0..=90.0).contains(v))
+            });
+        let longitude = file_cfg
+            .longitude
+            .filter(|v| (-180.0..=180.0).contains(v))
+            .or_else(|| {
+                env::var("LONGITUDE")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| (-180.0..=180.0).contains(v))
+            });
 
         let totem_bin = non_empty_env("TOTEM_BIN").unwrap_or_else(|| "totem".to_string());
-        let totem_url = non_empty_env("TOTEM_URL");
-        let totem_token = non_empty_env("TOTEM_TOKEN");
-        let totem_arrival_scene = non_empty_env("TOTEM_ARRIVAL_SCENE");
-        let sandbox_github_repo = non_empty_env("SANDBOX_GITHUB_REPO");
-        let sandbox_deploy_url = non_empty_env("SANDBOX_DEPLOY_URL");
-        let creative_effort = non_empty_env("CREATIVE_EFFORT").unwrap_or_else(|| "high".to_string());
+        let totem_url = clean_opt(&file_cfg.totem_url).or_else(|| non_empty_env("TOTEM_URL"));
+        let totem_token =
+            clean_opt(&file_cfg.totem_token).or_else(|| non_empty_env("TOTEM_TOKEN"));
+        let totem_arrival_scene = clean_opt(&file_cfg.totem_arrival_scene)
+            .or_else(|| non_empty_env("TOTEM_ARRIVAL_SCENE"));
+        let sandbox_github_repo = clean_opt(&file_cfg.sandbox_github_repo)
+            .or_else(|| non_empty_env("SANDBOX_GITHUB_REPO"));
+        let sandbox_deploy_url = clean_opt(&file_cfg.sandbox_deploy_url)
+            .or_else(|| non_empty_env("SANDBOX_DEPLOY_URL"));
+        let creative_effort =
+            non_empty_env("CREATIVE_EFFORT").unwrap_or_else(|| "high".to_string());
         let creative_timeout_sec = env::var("CREATIVE_TIMEOUT_SEC")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -188,19 +507,37 @@ impl Settings {
             .and_then(|v| v.parse::<usize>().ok())
             .map(|v| v.clamp(1, 100))
             .unwrap_or(40);
-        let small_llm_url = non_empty_env("SMALL_LLM_URL");
-        let small_llm_model =
-            non_empty_env("SMALL_LLM_MODEL").unwrap_or_else(|| "qwen2.5:3b".to_string());
-        let small_llm_api_key = non_empty_env("SMALL_LLM_API_KEY");
-        let bsky_handle = non_empty_env("BSKY_HANDLE");
-        let bsky_app_password = non_empty_env("BSKY_APP_PASSWORD");
-        let bsky_pds_url =
-            non_empty_env("BSKY_PDS_URL").unwrap_or_else(|| "https://bsky.social".to_string());
-        let bsky_enabled = env::var("BSKY_ENABLED")
-            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+        let small_llm_url =
+            clean_opt(&file_cfg.small_llm_url).or_else(|| non_empty_env("SMALL_LLM_URL"));
+        let small_llm_model = clean_opt(&file_cfg.small_llm_model)
+            .or_else(|| non_empty_env("SMALL_LLM_MODEL"))
+            .unwrap_or_else(|| "qwen2.5:3b".to_string());
+        let small_llm_api_key = clean_opt(&file_cfg.small_llm_api_key)
+            .or_else(|| non_empty_env("SMALL_LLM_API_KEY"));
+        let bsky_handle =
+            clean_opt(&file_cfg.bsky_handle).or_else(|| non_empty_env("BSKY_HANDLE"));
+        let bsky_app_password =
+            clean_opt(&file_cfg.bsky_app_password).or_else(|| non_empty_env("BSKY_APP_PASSWORD"));
+        let bsky_pds_url = clean_opt(&file_cfg.bsky_pds_url)
+            .or_else(|| non_empty_env("BSKY_PDS_URL"))
+            .unwrap_or_else(|| "https://bsky.social".to_string());
+        let bsky_enabled = file_cfg
+            .bsky_enabled
+            .or_else(|| {
+                env::var("BSKY_ENABLED")
+                    .ok()
+                    .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            })
             .unwrap_or(true);
 
         Self {
+            config_path,
+            user_name,
+            default_agent_name,
+            cortex_provider,
+            cortex_api_url,
+            cortex_api_key,
+            cortex_model,
             mock_hardware,
             db_path,
             dreams_path,
@@ -251,11 +588,165 @@ impl Settings {
         }
     }
 
+    /// Returns a snapshot of `Settings` merged with any live edits saved from the Mac app UI
+    /// so onboarding & config changes take effect immediately without restarting the hub.
+    pub fn effective(&self) -> Self {
+        let rt = current_runtime_config();
+        let mut s = self.clone();
+        if let Some(v) = clean_opt(&rt.user_name) {
+            s.user_name = v;
+        }
+        if let Some(v) = clean_opt(&rt.agent_name) {
+            s.default_agent_name = v;
+        }
+        if let Some(v) = clean_opt(&rt.cortex_provider) {
+            s.cortex_provider = v;
+        }
+        if let Some(v) = clean_opt(&rt.cortex_api_url) {
+            s.cortex_api_url = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.cortex_api_key) {
+            s.cortex_api_key = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.cortex_model) {
+            s.cortex_model = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.agy_bin) {
+            s.agy_bin = v;
+        }
+        if let Some(v) = clean_opt(&rt.agy_model) {
+            s.agy_model = v;
+        }
+        if let Some(v) = clean_opt(&rt.agy_effort) {
+            s.agy_effort = v;
+        }
+        if let Some(v) = clean_opt(&rt.small_llm_url) {
+            s.small_llm_url = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.small_llm_model) {
+            s.small_llm_model = v;
+        }
+        if let Some(v) = clean_opt(&rt.small_llm_api_key) {
+            s.small_llm_api_key = Some(v);
+        }
+        if let Some(v) = rt.mock_hardware {
+            s.mock_hardware = v;
+        }
+        if let Some(v) = rt.latitude.filter(|v| (-90.0..=90.0).contains(v)) {
+            s.latitude = Some(v);
+        }
+        if let Some(v) = rt.longitude.filter(|v| (-180.0..=180.0).contains(v)) {
+            s.longitude = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.bsky_handle) {
+            s.bsky_handle = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.bsky_app_password) {
+            s.bsky_app_password = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.bsky_pds_url) {
+            s.bsky_pds_url = v;
+        }
+        if let Some(v) = rt.bsky_enabled {
+            s.bsky_enabled = v;
+        }
+        if let Some(v) = clean_opt(&rt.totem_url) {
+            s.totem_url = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.totem_token) {
+            s.totem_token = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.totem_arrival_scene) {
+            s.totem_arrival_scene = Some(v);
+        }
+        if let Some(v) = rt.wiz_bulb_ips.filter(|v| !v.is_empty()) {
+            s.wiz_bulb_ips = v;
+        }
+        if let Some(v) = clean_opt(&rt.sandbox_github_repo) {
+            s.sandbox_github_repo = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.sandbox_deploy_url) {
+            s.sandbox_deploy_url = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.ntfy_topic_url) {
+            s.ntfy_topic_url = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.ios_ingest_token) {
+            s.ios_ingest_token = Some(v);
+        }
+        if let Some(v) = clean_opt(&rt.apns_bundle_id) {
+            s.apns_bundle_id = v;
+        }
+        s
+    }
+
+    pub fn effective_user_name(&self) -> String {
+        let rt = current_runtime_config();
+        clean_opt(&rt.user_name)
+            .unwrap_or_else(|| self.user_name.clone())
+    }
+
     pub fn bluesky_configured(&self) -> bool {
-        self.bsky_handle.as_deref().is_some_and(|s| !s.is_empty())
-            && self
+        let eff = self.effective();
+        eff.bsky_enabled
+            && eff.bsky_handle.as_deref().is_some_and(|s| !s.is_empty())
+            && eff
                 .bsky_app_password
                 .as_deref()
                 .is_some_and(|s| !s.is_empty())
+    }
+
+    /// Derive a short repo label (e.g. `"my-site"` from `"user/my-site"`) if configured.
+    pub fn sandbox_repo_short_name(&self) -> Option<String> {
+        let eff = self.effective();
+        eff.sandbox_github_repo
+            .as_deref()
+            .and_then(|r| r.split('/').next_back())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn json_config_roundtrips_and_applies_live_runtime_overrides() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("subcore_cfg_{nanos}"));
+        let cfg_path = dir.join("subcore.config.json");
+
+        let cfg = SubcoreFileConfig {
+            onboarding_completed: true,
+            user_name: Some("Alex".to_string()),
+            agent_name: Some("Kestrel".to_string()),
+            cortex_provider: Some("openai_compat".to_string()),
+            cortex_api_url: Some("http://127.0.0.1:11434/v1".to_string()),
+            cortex_model: Some("qwen2.5:7b".to_string()),
+            mock_hardware: Some(false),
+            ..SubcoreFileConfig::default()
+        };
+        save_file_config(&cfg_path, &cfg).expect("save config");
+        let loaded = load_file_config(&cfg_path);
+        assert!(loaded.onboarding_completed);
+        assert_eq!(loaded.user_name.as_deref(), Some("Alex"));
+        assert_eq!(loaded.agent_name.as_deref(), Some("Kestrel"));
+
+        let base = Settings::default();
+        let eff = base.effective();
+        assert_eq!(eff.user_name, "Alex");
+        assert_eq!(eff.cortex_provider, "openai_compat");
+        assert_eq!(eff.cortex_model.as_deref(), Some("qwen2.5:7b"));
+        assert!(!eff.mock_hardware);
+
+        // Reset global runtime override so other tests stay isolated
+        set_runtime_config(SubcoreFileConfig::default());
+        let _ = fs::remove_dir_all(dir);
     }
 }

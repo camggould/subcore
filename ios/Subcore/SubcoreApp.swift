@@ -27,7 +27,7 @@ struct RootTabView: View {
 
     private var agentTabLabel: String {
         let name = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "Mote" : name
+        return name.isEmpty ? "Subcore" : name
     }
 
     var body: some View {

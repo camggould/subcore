@@ -32,10 +32,14 @@ target/
 src-tauri/target/
 src-tauri/gen/
 
-# Xcode / iOS build artifacts
+# Xcode / iOS build artifacts & local signing overrides
 ios/build/
+ios/LocalSigning.xcconfig
+ios/ExportOptions.plist
 *.xcarchive
 *.ipa
+*.p8
+*.p12
 xcuserdata/
 DerivedData/
 

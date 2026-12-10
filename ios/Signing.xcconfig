@@ -1,0 +1,7 @@
+// Public default signing settings for Subcore iOS.
+// Never commit personal Apple Team IDs or private bundle identifiers here.
+// Copy ios/LocalSigning.xcconfig.example -> ios/LocalSigning.xcconfig (gitignored) to override locally.
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = com.subcore.companion
+
+#include? "LocalSigning.xcconfig"

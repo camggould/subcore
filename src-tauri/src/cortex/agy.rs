@@ -76,6 +76,165 @@ fn spawn_cleanup_agy_conversation(agy_path: std::path::PathBuf, conversation_id:
     });
 }
 
+pub fn resolve_cortex_provider(settings: &Settings) -> String {
+    let eff = settings.effective();
+    match eff.cortex_provider.trim().to_ascii_lowercase().as_str() {
+        "openai_compat" | "openai" | "openrouter" | "ollama" | "local" => {
+            "openai_compat".to_string()
+        }
+        "anthropic" | "claude" => "anthropic".to_string(),
+        "agy" => "agy".to_string(),
+        _ => {
+            if resolve_agy_binary(&eff.agy_bin).is_some() {
+                "agy".to_string()
+            } else if eff.cortex_api_url.is_some()
+                || std::env::var("OPENAI_API_KEY")
+                    .ok()
+                    .is_some_and(|v| !v.trim().is_empty())
+            {
+                "openai_compat".to_string()
+            } else if std::env::var("ANTHROPIC_API_KEY")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty())
+            {
+                "anthropic".to_string()
+            } else if eff.cortex_api_key.is_some() {
+                "openai_compat".to_string()
+            } else {
+                "agy".to_string()
+            }
+        }
+    }
+}
+
+async fn generate_with_openai_compat(
+    prompt: &str,
+    settings: &Settings,
+    timeout_sec: u64,
+) -> Result<String, String> {
+    let base = settings
+        .cortex_api_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://api.openai.com/v1")
+        .trim_end_matches('/');
+    let endpoint = if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    };
+    let model = settings
+        .cortex_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("gpt-4o-mini");
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_sec.max(10)))
+        .build()
+        .map_err(|e| format!("Failed to build cortex HTTP client: {e}"))?;
+
+    let mut req = client.post(&endpoint).json(&serde_json::json!({
+        "model": model,
+        "messages": [
+            { "role": "user", "content": prompt }
+        ],
+        "temperature": 0.7
+    }));
+    if let Some(ref key) = settings.cortex_api_key {
+        let k = key.trim();
+        if !k.is_empty() {
+            req = req.bearer_auth(k);
+        }
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Cortex API request failed ({endpoint}): {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Cortex API HTTP {status}: {body}"));
+    }
+    let json: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Cortex API JSON parse failed: {e}"))?;
+    let text = json
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Cortex API returned empty content".to_string())?;
+    Ok(text.to_string())
+}
+
+async fn generate_with_anthropic(
+    prompt: &str,
+    settings: &Settings,
+    timeout_sec: u64,
+) -> Result<String, String> {
+    let api_key = settings
+        .cortex_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Anthropic API key not configured (set in Setup or ANTHROPIC_API_KEY)".to_string())?;
+    let model = settings
+        .cortex_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("claude-sonnet-4-5");
+    let endpoint = settings
+        .cortex_api_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://api.anthropic.com/v1/messages");
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_sec.max(10)))
+        .build()
+        .map_err(|e| format!("Failed to build Anthropic HTTP client: {e}"))?;
+
+    let resp = client
+        .post(endpoint)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&serde_json::json!({
+            "model": model,
+            "max_tokens": 2048,
+            "messages": [
+                { "role": "user", "content": prompt }
+            ]
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Anthropic API request failed: {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Anthropic API HTTP {status}: {body}"));
+    }
+    let json: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Anthropic API JSON parse failed: {e}"))?;
+    let text = json
+        .pointer("/content/0/text")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Anthropic API returned empty content".to_string())?;
+    Ok(text.to_string())
+}
+
 pub async fn generate_with_agy_custom(
     prompt: &str,
     settings: &Settings,
@@ -83,14 +242,21 @@ pub async fn generate_with_agy_custom(
     effort_override: Option<&str>,
     timeout_override_sec: Option<u64>,
 ) -> Result<String, String> {
-    let agy_path = resolve_agy_binary(&settings.agy_bin).ok_or_else(|| {
+    let eff = settings.effective();
+    let timeout_sec = timeout_override_sec.unwrap_or(eff.agy_timeout_sec);
+    match resolve_cortex_provider(&eff).as_str() {
+        "openai_compat" => return generate_with_openai_compat(prompt, &eff, timeout_sec).await,
+        "anthropic" => return generate_with_anthropic(prompt, &eff, timeout_sec).await,
+        _ => {}
+    }
+
+    let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
         format!(
-            "Antigravity CLI binary not found (configured AGY_BIN={:?})",
-            settings.agy_bin
+            "No cortical backend configured: Antigravity CLI ({:?}) not found on PATH. Open Hub Settings → Setup to configure OpenAI, Anthropic, OpenRouter, Ollama, or agy.",
+            eff.agy_bin
         )
     })?;
 
-    let timeout_sec = timeout_override_sec.unwrap_or(settings.agy_timeout_sec);
     let mut cmd = Command::new(&agy_path);
     cmd.arg("-p")
         .arg(prompt)
@@ -100,13 +266,13 @@ pub async fn generate_with_agy_custom(
         .arg("--print-timeout")
         .arg(format!("{timeout_sec}s"));
 
-    if !settings.agy_model.trim().is_empty() {
-        cmd.arg("--model").arg(settings.agy_model.trim());
+    if !eff.agy_model.trim().is_empty() {
+        cmd.arg("--model").arg(eff.agy_model.trim());
     }
     let effort = effort_override
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| settings.agy_effort.trim());
+        .unwrap_or_else(|| eff.agy_effort.trim());
     if !effort.is_empty() {
         cmd.arg("--effort").arg(effort);
     }
@@ -182,14 +348,43 @@ pub async fn generate_with_agy_streaming_custom<F>(
 where
     F: FnMut(AgentProgressEvent),
 {
-    let agy_path = resolve_agy_binary(&settings.agy_bin).ok_or_else(|| {
+    let eff = settings.effective();
+    let timeout_sec = timeout_override_sec.unwrap_or(eff.agy_timeout_sec);
+    match resolve_cortex_provider(&eff).as_str() {
+        "openai_compat" => {
+            on_progress(AgentProgressEvent {
+                kind: "thinking".to_string(),
+                label: "Thinking…".to_string(),
+            });
+            let res = generate_with_openai_compat(prompt, &eff, timeout_sec).await;
+            on_progress(AgentProgressEvent {
+                kind: "done".to_string(),
+                label: "Done".to_string(),
+            });
+            return res;
+        }
+        "anthropic" => {
+            on_progress(AgentProgressEvent {
+                kind: "thinking".to_string(),
+                label: "Thinking…".to_string(),
+            });
+            let res = generate_with_anthropic(prompt, &eff, timeout_sec).await;
+            on_progress(AgentProgressEvent {
+                kind: "done".to_string(),
+                label: "Done".to_string(),
+            });
+            return res;
+        }
+        _ => {}
+    }
+
+    let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
         format!(
-            "Antigravity CLI binary not found (configured AGY_BIN={:?})",
-            settings.agy_bin
+            "No cortical backend configured: Antigravity CLI ({:?}) not found on PATH. Open Hub Settings → Setup to configure OpenAI, Anthropic, OpenRouter, Ollama, or agy.",
+            eff.agy_bin
         )
     })?;
 
-    let timeout_sec = timeout_override_sec.unwrap_or(settings.agy_timeout_sec);
     let mut cmd = Command::new(&agy_path);
     cmd.arg("-p")
         .arg(prompt)
@@ -201,13 +396,13 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    if !settings.agy_model.trim().is_empty() {
-        cmd.arg("--model").arg(settings.agy_model.trim());
+    if !eff.agy_model.trim().is_empty() {
+        cmd.arg("--model").arg(eff.agy_model.trim());
     }
     let effort = effort_override
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| settings.agy_effort.trim());
+        .unwrap_or_else(|| eff.agy_effort.trim());
     if !effort.is_empty() {
         cmd.arg("--effort").arg(effort);
     }

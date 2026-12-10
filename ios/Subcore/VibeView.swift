@@ -11,7 +11,7 @@ struct VibeView: View {
 
     private var agentName: String {
         let n = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return n.isEmpty ? "Mote" : n
+        return n.isEmpty ? "Subcore" : n
     }
 
     private var agentAvatarURL: URL? {

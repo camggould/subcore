@@ -1785,7 +1785,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
              Write 1-2 sharp, opinionated sentences with a REAL take (what hits, what's overrated, what connects to your taste—no generic praise).\n\
              Optional live harness actions (use only when genuinely earned):\n\
              - Follow a tangent deeper (an influence, label, collaborator, movement, or URL): `<dig_deeper>query or url</dig_deeper>`\n\
-             - Quietly add a killer track you discovered here to your own Apple Music playlist (synced straight to Cameron's iPhone): `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
+             - Quietly add a killer track you discovered here to your own Apple Music playlist (synced straight to your human's iPhone): `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
              If you've reached a satisfying take, simply omit `<dig_deeper>` and finish.",
             source = hit.source,
             title = hit.title,
@@ -2170,6 +2170,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .map(|u| format!(" (deploys live to {u}, which you can visually screenshot via headless Chrome!)"))
             .unwrap_or_default();
 
+        let user_name = settings.effective_user_name();
         let ping_rule = if allow_ping {
             format!(
                 "3) PING: <1-3 short casual friend-style text bubbles separated by <next/> (no essay, no wellness-bot voice)>\n\
@@ -2177,7 +2178,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             )
         } else {
             format!(
-                "NOTE: Cameron is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build to surprise him in the morning.\n\
+                "NOTE: {user_name} is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build.\n\
                  3) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
             )
         };
@@ -2199,7 +2200,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
              Your harness gives you a persistent sandbox (`/workspace`), live repo `/workspace/site` (`{repo_name}`){deploy_hint}, a high-effort side-channel Creative Studio worker, and native iOS APNs push.\n\
              {insula_section}\
              {friction_directive}\n\
-             Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while Cameron sleeps!\n\n\
+             Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while {user_name} sleeps!\n\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\
              Reply with EXACTLY ONE of these formats:\n\

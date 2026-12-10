@@ -480,12 +480,20 @@ impl Atelier {
             }
         }
 
-        // Also treat modifying `/workspace/site` or a pre-existing directory as partial compounding
+        // Also treat modifying `/workspace/site` or the configured deploy repo as partial compounding
+        let configured_repo_slug = crate::config::current_runtime_config()
+            .sandbox_github_repo
+            .or_else(|| std::env::var("SANDBOX_GITHUB_REPO").ok())
+            .and_then(|r| r.split('/').next_back().map(|s| s.trim().to_ascii_lowercase()))
+            .filter(|s| !s.is_empty());
+        let summary_lower = summary.to_ascii_lowercase();
         let is_site_evolution = workspace_dir
             .map(|d| d.contains("/site") || d == "site")
             .unwrap_or(false)
-            || summary.to_ascii_lowercase().contains("subcore-art")
-            || summary.to_ascii_lowercase().contains("/workspace/site");
+            || configured_repo_slug
+                .as_deref()
+                .is_some_and(|slug| summary_lower.contains(slug))
+            || summary_lower.contains("/workspace/site");
         let is_continuation = continued_arc || is_site_evolution;
 
         let novelty = Self::compute_build_novelty(
@@ -638,7 +646,8 @@ impl Atelier {
         let mut lines = Vec::<String>::new();
         lines.push("=== LIVING ATELIER (SHARED MIND, ONGOING AMBITIONS & PRIOR WORK) ===".to_string());
 
-        // 0A. Recent Conversation Continuity (so Studio never has amnesia of what you & Cameron just discussed!)
+        let user_name = settings.effective_user_name();
+        // 0A. Recent Conversation Continuity (so Studio never has amnesia of recent chat)
         if let Ok(msgs) = db.get_recent_messages(8) {
             let mut recent_turns: Vec<String> = Vec::new();
             for m in msgs.into_iter().rev().take(6).rev() {
@@ -646,7 +655,11 @@ impl Atelier {
                 if clean.is_empty() {
                     continue;
                 }
-                let who = if m.role == "user" { "Cameron" } else { "You" };
+                let who = if m.role == "user" {
+                    user_name.as_str()
+                } else {
+                    "You"
+                };
                 let excerpt: String = clean.chars().take(210).collect();
                 recent_turns.push(format!("  - {who}: {excerpt}"));
             }

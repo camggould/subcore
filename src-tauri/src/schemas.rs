@@ -464,7 +464,7 @@ pub struct AgentIdentity {
 impl Default for AgentIdentity {
     fn default() -> Self {
         Self {
-            name: "Subcore".to_string(),
+            name: crate::config::current_agent_name(),
             tagline: None,
             avatar_url: None,
             updated_at: Utc::now(),
@@ -549,9 +549,10 @@ pub struct AgentPlaylistSnapshot {
 
 impl Default for AgentPlaylistSnapshot {
     fn default() -> Self {
+        let name = crate::config::current_agent_name();
         Self {
-            name: "Mote's Rotation".to_string(),
-            description: Some("Tracks Mote quietly collects and edits over time.".to_string()),
+            name: format!("{name}'s Rotation"),
+            description: Some(format!("Tracks {name} quietly collects and edits over time.")),
             tracks: Vec::new(),
             unsynced_track_ids: Vec::new(),
         }

@@ -2,10 +2,10 @@
 """
 Local Apple Silicon LoRA Distillation for Subcore (Phase 4).
 
-Pulls Mote's highest-engagement conversational turns + myelinated PatternFabric
+Pulls your companion's highest-engagement conversational turns + myelinated PatternFabric
 taste/grudge anchors from the running Mac Hub (`GET /api/export/lora-jsonl`),
 writes an MLX-ready train/valid split into `data/lora_dataset/`, and optionally
-runs `mlx_lm.lora` to distill Mote's voice into a lightweight local 3B-9B adapter.
+runs `mlx_lm.lora` to distill that voice into a lightweight local 3B-9B adapter.
 
 Usage:
   # 1. Export dataset only (zero external deps):
@@ -15,8 +15,8 @@ Usage:
   pip install mlx-lm
   python3 scripts/distill_lora.py --train --base-model mlx-community/Qwen2.5-3B-Instruct-4bit
 
-  # 3. Serve your distilled local Mote model for Subcore's cortical offloader:
-  mlx_lm.server --model mlx-community/Qwen2.5-3B-Instruct-4bit --adapter-path data/lora_adapters/mote --port 8081
+  # 3. Serve your distilled local companion model for Subcore's cortical offloader:
+  mlx_lm.server --model mlx-community/Qwen2.5-3B-Instruct-4bit --adapter-path data/lora_adapters/companion --port 8081
   # Then set in .env:
   #   SMALL_LLM_URL=http://127.0.0.1:8081/v1
   #   SMALL_LLM_MODEL=mlx-community/Qwen2.5-3B-Instruct-4bit
@@ -37,7 +37,7 @@ def pull_dataset(hub_url: str, out_dir: pathlib.Path) -> tuple[int, int]:
         raw = resp.read().decode("utf-8")
     lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
     if len(lines) < 4:
-        raise RuntimeError(f"Only {len(lines)} examples found — chat more with Mote before distilling.")
+        raise RuntimeError(f"Only {len(lines)} examples found — chat more with your companion before distilling.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     split = max(1, int(round(len(lines) * 0.90)))
@@ -74,7 +74,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Distill Subcore's PatternFabric + voice into a local MLX LoRA.")
     parser.add_argument("--hub", default="http://127.0.0.1:8080", help="Subcore Mac Hub base URL")
     parser.add_argument("--data-dir", default="data/lora_dataset", help="Output dataset directory")
-    parser.add_argument("--adapter-dir", default="data/lora_adapters/mote", help="Output LoRA adapter directory")
+    parser.add_argument("--adapter-dir", default="data/lora_adapters/companion", help="Output LoRA adapter directory")
     parser.add_argument("--base-model", default="mlx-community/Qwen2.5-3B-Instruct-4bit", help="Local MLX base model")
     parser.add_argument("--iters", type=int, default=200, help="LoRA fine-tuning iterations")
     parser.add_argument("--train", action="store_true", help="Run mlx_lm.lora immediately after export")

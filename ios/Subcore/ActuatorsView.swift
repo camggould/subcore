@@ -9,7 +9,7 @@ struct BlueskyDetailView: View {
 
     var body: some View {
         let bsky = hub.bluesky
-        let handle = bsky?.handle ?? "subcortical.org"
+        let handle = bsky?.handle ?? "Not connected"
         let recent = bsky?.recentPosts ?? []
 
         ScrollView {
@@ -177,7 +177,7 @@ struct MusicDetailView: View {
     var body: some View {
         let playlist = hub.snapshot?.playlist
         let tracks = playlist?.tracks ?? []
-        let playlistName = playlist?.name ?? "Mote's Rotation"
+        let playlistName = playlist?.name ?? "\(hub.snapshot?.identity?.name ?? "Subcore")'s Rotation"
 
         ScrollView {
             VStack(spacing: 16) {
@@ -824,7 +824,7 @@ struct HomeAndVibeDetailView: View {
                 }
 
                 HStack {
-                    Text("Let Mote see frames")
+                    Text("Let \(hub.snapshot?.identity?.name ?? "Subcore") see frames")
                         .font(.caption)
                         .foregroundStyle(SubcoreTheme.secondary)
                     Spacer()

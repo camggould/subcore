@@ -1,0 +1,4 @@
+// Copy this file to ios/LocalSigning.xcconfig (gitignored) and enter your Apple signing details.
+// Find your Team ID at https://developer.apple.com/account -> Membership details.
+DEVELOPMENT_TEAM = YOUR_APPLE_TEAM_ID
+PRODUCT_BUNDLE_IDENTIFIER = com.yourname.subcore

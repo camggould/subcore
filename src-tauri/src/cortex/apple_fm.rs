@@ -8,12 +8,19 @@ use tokio::time::timeout;
 
 /// Resolves or compiles the native macOS Apple FoundationModels (~3B on-device ANE) helper binary.
 pub async fn resolve_or_build_apple_fm_helper() -> Option<PathBuf> {
-    // 1. Check standard compiled output paths relative to workspace root or src-tauri
-    let candidates = [
+    let data_bin = crate::config::default_data_dir().join("bin/apple-fm-helper");
+    let mut candidates = vec![
         PathBuf::from("./target/apple-fm-helper"),
         PathBuf::from("../target/apple-fm-helper"),
         PathBuf::from("./src-tauri/target/apple-fm-helper"),
+        data_bin.clone(),
     ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("apple-fm-helper"));
+            candidates.push(dir.join("../Resources/apple-fm-helper"));
+        }
+    }
     for c in &candidates {
         if c.is_file() {
             return Some(c.clone());
@@ -21,12 +28,21 @@ pub async fn resolve_or_build_apple_fm_helper() -> Option<PathBuf> {
     }
 
     // 2. Compile lazily once if Swift source & swiftc are available on macOS 26+
-    let swift_sources = [
+    let mut swift_sources = vec![
         PathBuf::from("./src-tauri/swift/apple_fm_helper.swift"),
         PathBuf::from("./swift/apple_fm_helper.swift"),
     ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            swift_sources.push(dir.join("../Resources/swift/apple_fm_helper.swift"));
+        }
+    }
     let src = swift_sources.into_iter().find(|p| p.is_file())?;
-    let dst = PathBuf::from("./target/apple-fm-helper");
+    let dst = if PathBuf::from("./target").is_dir() {
+        PathBuf::from("./target/apple-fm-helper")
+    } else {
+        data_bin
+    };
     if let Some(parent) = dst.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
