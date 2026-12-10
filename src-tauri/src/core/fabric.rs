@@ -2464,33 +2464,42 @@ impl PatternFabric {
         let fake_compliance = sounds_compliant
             && matches!(packet.stance.as_str(), "push_back" | "stonewall");
 
-        // Refractory echo detector: catch when a small articulator repeats the previous turn!
+        // Refractory echo detector: catch when a small articulator repeats recent phrases
+        // (including short 2-3 word loops like "under permanent leverage") OR collapses into
+        // consecutive <= 4-word cryptic fragments!
+        let draft_words = lower.split_whitespace().count();
         let draft_tokens: HashSet<String> = lower
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| w.len() >= 4)
             .map(|w| w.to_string())
             .collect();
         let mut max_repeat_overlap = 0.0_f32;
-        if draft_tokens.len() >= 4 {
-            for prev in recent_assistant_msgs.iter().take(2) {
+        if draft_tokens.len() >= 2 {
+            for prev in recent_assistant_msgs.iter().take(3) {
                 let prev_tokens: HashSet<String> = prev
                     .to_ascii_lowercase()
                     .split(|c: char| !c.is_alphanumeric())
                     .filter(|w| w.len() >= 4)
                     .map(|w| w.to_string())
                     .collect();
-                if prev_tokens.len() >= 4 {
+                if prev_tokens.len() >= 2 {
                     let inter = draft_tokens.intersection(&prev_tokens).count() as f32;
                     let union = draft_tokens.union(&prev_tokens).count().max(1) as f32;
                     max_repeat_overlap = max_repeat_overlap.max(inter / union);
                 }
             }
         }
+        let recent_short_streak = recent_assistant_msgs
+            .iter()
+            .take(2)
+            .filter(|m| m.split_whitespace().count() <= 5)
+            .count();
+        let vaguepost_collapse = draft_words <= 4 && recent_short_streak >= 2;
         let parroted_jargon = lower.contains("mixed pull")
             || lower.contains("decision packet")
             || lower.contains("room vision:")
             || lower.contains("grounded memory");
-        let repetitive_echo = max_repeat_overlap >= 0.30 || parroted_jargon;
+        let repetitive_echo = max_repeat_overlap >= 0.30 || vaguepost_collapse || parroted_jargon;
 
         let ctx = SensoryContextInput {
             text: draft_text.to_string(),

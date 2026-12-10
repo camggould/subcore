@@ -208,27 +208,20 @@ impl StyleLearner {
             return false;
         }
 
-        let closure_phrases = [
+        let multi_word_closures = [
             "of course i will",
             "will do",
             "sounds good",
             "sounds great",
             "got it",
-            "gotcha",
             "makes sense",
             "fair enough",
             "for sure",
             "all good",
             "no worries",
             "appreciate it",
-            "thanks",
             "thank you",
-            "thx",
-            "ty",
-            "goodnight",
             "good night",
-            "night!",
-            "ttyl",
             "talk later",
             "see ya",
             "catch you later",
@@ -236,24 +229,38 @@ impl StyleLearner {
             "lol yeah",
             "you're funny",
             "youre funny",
-            "bet",
-            "word",
-            "cool",
-            "nice",
-            "awesome",
-            "sweet",
-            "ok",
-            "okay",
-            "k",
-            "yup",
-            "yep",
-            "alright",
-            "aight",
-            "bye",
+        ];
+        let short_exact_acks = [
+            "gotcha", "thanks", "thx", "ty", "goodnight", "night", "ttyl",
+            "bet", "word", "cool", "nice", "awesome", "sweet", "ok", "okay",
+            "k", "yup", "yep", "alright", "aight", "bye", "haha", "lol", "lmao",
         ];
 
-        // Exact short ack or contains a clear closing phrase
-        if closure_phrases.iter().any(|p| lower == *p || lower.contains(p)) {
+        // Single-word acks ONLY match when the entire message is 1-2 ack words (never
+        // substring-matching "k" in "like"/"fucking" or "word" in "words"!).
+        let norm_words: Vec<String> = words
+            .iter()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                    .to_ascii_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        if !norm_words.is_empty()
+            && norm_words.len() <= 2
+            && norm_words
+                .iter()
+                .all(|w| short_exact_acks.contains(&w.as_str()))
+        {
+            return true;
+        }
+
+        // Multi-word closing phrases require word-boundary containment (padded spaces)
+        let norm_joined = format!(" {} ", norm_words.join(" "));
+        if multi_word_closures
+            .iter()
+            .any(|p| norm_joined.contains(&format!(" {p} ")))
+        {
             return true;
         }
         false
@@ -677,10 +684,13 @@ mod tests {
         assert!(StyleLearner::is_terminal_closure("gotcha", true));
         // Must NOT swallow without a recent assistant turn
         assert!(!StyleLearner::is_terminal_closure("sounds good", false));
-        // Must NOT swallow questions, requests, or new context
+        // Must NOT swallow questions, requests, or normal sentences containing 'k'/'word'/'ok'
         assert!(!StyleLearner::is_terminal_closure("thanks, can you remind me at 8?", true));
         assert!(!StyleLearner::is_terminal_closure("cool, how's my recovery?", true));
         assert!(!StyleLearner::is_terminal_closure("yeah I'm exhausted today", true));
+        assert!(!StyleLearner::is_terminal_closure("Ok are we just on r/DecreasinglyVerbose or what", true));
+        assert!(!StyleLearner::is_terminal_closure("Like you can use your words", true));
+        assert!(!StyleLearner::is_terminal_closure("Are you fucking stupid", true));
     }
 
     #[test]

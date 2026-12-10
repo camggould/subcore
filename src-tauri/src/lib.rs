@@ -9145,10 +9145,11 @@ impl AppState {
             let local_user_name = self.settings.effective_user_name();
             let mut seen_assistant_prefixes: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
+            let mut kept_tiny_assistant = 0usize;
             let recent_turn_pairs: Vec<(String, String)> = recent_messages
                 .iter()
                 .rev()
-                .take(6)
+                .take(8)
                 .filter(|m| {
                     if m.role != "assistant" {
                         return true;
@@ -9159,7 +9160,18 @@ impl AppState {
                         .chars()
                         .take(36)
                         .collect();
-                    seen_assistant_prefixes.insert(key)
+                    if !seen_assistant_prefixes.insert(key) {
+                        return false;
+                    }
+                    // Break 3-word vaguepost inertia: keep at most 1 ultra-short assistant stub
+                    // in few-shot chat history so Broca doesn't mimic 3-word loops forever.
+                    if m.content.split_whitespace().count() <= 4 {
+                        if kept_tiny_assistant >= 1 {
+                            return false;
+                        }
+                        kept_tiny_assistant += 1;
+                    }
+                    true
                 })
                 .take(4)
                 .collect::<Vec<_>>()
@@ -9172,6 +9184,26 @@ impl AppState {
                     )
                 })
                 .collect();
+
+            // Live Global Workspace broadcast (100% brain-generated factual contents, ZERO
+            // hardcoded identity/persona/mood prompts) so Broca has real substance to articulate.
+            let mut live_workspace_notes: Vec<String> = Vec::new();
+            if let Some(top_thread) = dmn_for_reframe.active_threads.first() {
+                let thesis: String = top_thread.thesis.trim().chars().take(140).collect();
+                if !thesis.is_empty() {
+                    live_workspace_notes.push(format!("Active thought: {thesis}"));
+                }
+            } else if let Some(ref synth) = dmn_for_reframe.last_synthesis {
+                let s: String = synth.trim().chars().take(140).collect();
+                if !s.is_empty() {
+                    live_workspace_notes.push(format!("Recent thought: {s}"));
+                }
+            }
+            for cue in live_sensory_cues.iter().take(2) {
+                if !cue.trim().is_empty() {
+                    live_workspace_notes.push(cue.clone());
+                }
+            }
             let recent_chat_lines: String = recent_turn_pairs
                 .iter()
                 .map(|(role, content)| {
@@ -9231,6 +9263,7 @@ impl AppState {
                 let anchors_c = broca_anchors.clone();
                 let tics_c = broca_tics.clone();
                 let pkt_c = pkt.clone();
+                let workspace_c = live_workspace_notes.clone();
                 let motor_hint_c = motor_tag_hint_str.clone();
                 let brain_vec_c = Broca::pack_brain_state_78(
                     &insula_for_latent,
@@ -9248,6 +9281,7 @@ impl AppState {
                             &turns_c,
                             &pkt_c,
                             Some(&brain_vec_c),
+                            &workspace_c,
                             &style_c,
                             &anchors_c,
                             &tics_c,
@@ -9297,7 +9331,7 @@ impl AppState {
                     let mut reasons = Vec::new();
                     if audition.repetitive_echo_detected {
                         reasons.push(format!(
-                            "Your draft repeated an earlier message or internal jargon. Drop all repeated topics completely and answer ONLY what {local_user_name} just said."
+                            "Your draft repeated an earlier phrase or collapsed into a tiny vague fragment. Answer {local_user_name} directly in a complete, specific thought."
                         ));
                         // Clear stale atoms that may have caused repetition
                         decision_packet.grounded_atoms.clear();

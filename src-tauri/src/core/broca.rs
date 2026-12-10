@@ -563,6 +563,7 @@ impl Broca {
         recent_turns: &[(String, String)],
         packet: &DecisionPacket,
         brain_state_78: Option<&[f32]>,
+        workspace_notes: &[String],
         style: &StylePolicySnapshot,
         voice_anchors: &[VoiceAnchor],
         overused_tics: &[String],
@@ -571,11 +572,14 @@ impl Broca {
     ) -> Result<(String, String), String> {
         let (raw, backend) = if settings.effective().small_llm_url.is_some() {
             // ZERO hardcoded identity, personality, or mood prompts!
-            // Identity, mood, hormones, and stance emerge purely from:
-            // (1) the 78-D continuous latent vector (`brain_state_78`),
-            // (2) sleep-consolidated LoRA weights, and
-            // (3) organic high-resonance PatternFabric cells surfaced by the Thalamus.
+            // Mood, hormones, and stance flow purely via `brain_state_78`; voice & identity
+            // emerge from sleep-consolidated LoRA weights; Global Workspace broadcasts ONLY
+            // live brain-generated factual contents (active thoughts, resonant cells, sensory
+            // percepts) so Broca has real conscious substance to articulate.
             let mut sys_parts: Vec<String> = Vec::new();
+            if !workspace_notes.is_empty() {
+                sys_parts.push(workspace_notes.join("\n"));
+            }
             if !packet.grounded_atoms.is_empty() {
                 sys_parts.push(packet.grounded_atoms.join(" | "));
             }
