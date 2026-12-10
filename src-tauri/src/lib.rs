@@ -44,7 +44,6 @@ use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context}
 use crate::core::monologue::{InternalMonologue, MonologueState};
 use crate::core::plasticity::PlasticityGate;
 use crate::core::predictive::{LearnedPatternState, PredictiveCore};
-use crate::core::reframe::{PerceptualReframe, PerceptualReframer};
 use crate::core::sandbox::{
     capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
     write_sandbox_file,
@@ -2524,7 +2523,6 @@ pub struct AppState {
     pub monologue: Mutex<InternalMonologue>,
     pub brain_tx: broadcast::Sender<BrainActivationEvent>,
     pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
-    pub last_reframe: Mutex<Option<PerceptualReframe>>,
     pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub foraging_in_progress: AtomicBool,
     pub plasticity_gate: PlasticityGate,
@@ -2682,7 +2680,6 @@ impl AppState {
             monologue: Mutex::new(monologue),
             brain_tx,
             recent_activations: Mutex::new(VecDeque::with_capacity(64)),
-            last_reframe: Mutex::new(None),
             last_decay_pass_at: Mutex::new(None),
             foraging_in_progress: AtomicBool::new(false),
             plasticity_gate: PlasticityGate::new(),
@@ -8448,55 +8445,7 @@ impl AppState {
         };
         let assoc_hits =
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
-        // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
-        // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
-        // WERNICKE NEURAL ENCODER: Unified 64-D neural geometry for BOTH PatternFabric AND
-        // BrainToBrocaProjector! Falls back cleanly to deterministic 64-D hash when offline.
-        let mut turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
-        let broca_mode_now = self.broca_runtime.lock().await.mode;
-        let wernicke_vec64: Option<Vec<f32>> = if broca_mode_now
-            != crate::core::broca::BrocaMode::Legacy
-            && self.settings.effective().small_llm_url.is_some()
-        {
-            if let Some(wern) = SmallModel::wernicke_encode(&self.settings, user_text).await {
-                turn_sensory_vec = wern.vec64.clone();
-                if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
-                    let mut ins = self.insula.lock().await;
-                    let end = &mut ins.state.endocrine;
-                    if wern.critique_intensity >= 0.42 {
-                        end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
-                            (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
-                                + (wern.critique_intensity as f64) * 0.14)
-                                .clamp(0.0, 1.0);
-                        end.affect[2] = (end.affect[2] + 0.10).clamp(-1.0, 1.0);
-                    }
-                    if wern.warmth >= 0.55 {
-                        end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING] =
-                            (end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING]
-                                + (wern.warmth as f64) * 0.10)
-                                .clamp(0.0, 1.0);
-                    }
-                }
-                self.emit_activation(
-                    "wernicke",
-                    (0.65 + wern.arousal as f64 * 0.30).clamp(0.65, 0.96),
-                    wern.valence as f64,
-                    "Wernicke neural perception",
-                    format!(
-                        "valence {:+.2} | critique {:.0}% | warmth {:.0}%",
-                        wern.valence,
-                        wern.critique_intensity * 100.0,
-                        wern.warmth * 100.0
-                    ),
-                )
-                .await;
-                Some(wern.vec64)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
         let (fabric_res, fabric_appraisal) = {
             let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
@@ -8678,39 +8627,9 @@ impl AppState {
             Some(&turn_self_block),
         );
 
-        // Intermediate Worldview Reframing Layer (Perceptual Lens): pass raw input through
-        // Mote's learned source trust, active DMN obsessions, and live Insula BEFORE the cortical LLM.
-        let source_proto = self.db.get_associative_prototype(eff_speaker_key);
         let dmn_for_reframe = self.dmn.lock().await.snapshot(&self.db);
         let agent_name_for_reframe = load_agent_identity(&self.db).name;
-        let reframe = PerceptualReframer::reframe_input(
-            &self.settings,
-            &agent_name_for_reframe,
-            user_text,
-            source_proto.as_ref(),
-            eff_speaker_key,
-            eff_speaker_label,
-            &insula_for_ctx,
-            &dmn_for_reframe,
-            &assoc_hits,
-            now_utc_turn,
-            voice_mode,
-        )
-        .await;
-        *self.last_reframe.lock().await = Some(reframe.clone());
-        self.emit_activation(
-            "associative",
-            (0.62 + reframe.skepticism * 0.30).clamp(0.62, 0.96),
-            reframe.source_valence,
-            format!("Perceptual lens: {}", reframe.trust_posture),
-            reframe.subjective_take.chars().take(120).collect::<String>(),
-        )
-        .await;
-
-        // Inject Perceptual Reframing Lens + Living Pattern Fabric (Shared Whole-Brain Context)
         let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
-        prompt.push_str("\n\n");
-        prompt.push_str(&PerceptualReframer::format_prompt_block(&reframe));
         if !fabric_mind_context.is_empty() {
             prompt.push_str("\n\n=== LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & WORLD) ===\n");
             prompt.push_str(&fabric_mind_context);
@@ -9027,423 +8946,7 @@ impl AppState {
         }
 
         let llm_start = Instant::now();
-        // =========================================================================
-        // UNIFIED LIVING CORE -> DECISION PACKET -> SWAPPABLE BROCA + RE-ENTRANT TETHER
-        // =========================================================================
-        let active_broca_mode = self.broca_runtime.lock().await.mode;
-        let mut live_sensory_cues: Vec<String> = Vec::new();
-        {
-            let vis = self.vision.lock().await;
-            if vis.state.enabled {
-                if let Some(ref cue) = vis.state.last_scene_cue {
-                    if !cue.trim().is_empty() {
-                        live_sensory_cues.push(format!("Room vision: {cue}"));
-                    }
-                }
-            }
-        }
-        if let Some(ref np) = resolve_live_now_playing(&self.db).await {
-            if np.is_playing {
-                if let (Some(t), Some(a)) = (np.title.as_deref(), np.artist.as_deref()) {
-                    live_sensory_cues.push(format!("Now playing: {t} by {a}"));
-                }
-            }
-        }
-        let felt_tone_summary = format!(
-            "{} ({}, energy {:.0}%)",
-            insula_for_ctx.endocrine.emotion_label,
-            insula_for_ctx.felt_texture,
-            insula_for_ctx.energy * 100.0
-        );
-        let mut decision_packet = {
-            let fab = self.fabric.lock().await;
-            fab.decide_packet(
-                &turn_sensory_vec,
-                &fabric_res.active_cell_ids,
-                &fabric_appraisal,
-                insula_for_ctx.energy as f32,
-                insula_for_ctx.endocrine.strain as f32,
-                insula_for_ctx.endocrine.drive as f32,
-                &felt_tone_summary,
-                Some(eff_speaker_key),
-                &live_sensory_cues,
-                Vec::new(),
-                now_utc_turn,
-            )
-        };
-        let u_low = user_text.to_ascii_lowercase();
-        let has_custom_local_broca = self.settings.effective().small_llm_url.is_some();
-        // Coding/Studio, multimodal vision inspection, and live web URLs ALWAYS stay locked to Frontier.
-        let needs_frontier_motor = creative_turn
-            || mentions_camera_look(user_text)
-            || fresh_camera_frame_path.is_some()
-            || user_text.contains("[[image:/gallery/")
-            || need_archive_dig
-            || u_low.contains("build ")
-            || u_low.contains("code ")
-            || u_low.contains("website")
-            || u_low.contains("http://")
-            || u_low.contains("https://")
-            || u_low.contains("remind me");
-
-        // When a custom local Mote-LoRA server is active (`SMALL_LLM_URL`), migrate everyday
-        // non-coding actuators (lights, music, stories, Bluesky) locally too!
-        let mut local_motor_hints: Vec<&str> = Vec::new();
-        let wants_lights = mentions_smart_home(user_text);
-        let wants_music = u_low.contains("playlist") || u_low.contains("queue ") || u_low.contains("play ");
-        let wants_story = u_low.contains("story");
-        let wants_bsky = u_low.contains("bluesky") || u_low.contains("bsky");
-        if wants_lights {
-            local_motor_hints.push(r##"Lights: <totem target="all" power="on|off" brightness="0-100" color="#rrggbb" temp="2200-6500" />"##);
-        }
-        if wants_music {
-            local_motor_hints.push(r#"Music: <play_music query="song artist" /> or <queue_music query="song artist" />"#);
-        }
-        if wants_story {
-            local_motor_hints.push(r#"Story: <post_story kind="thought" title="Short title">caption</post_story>"#);
-        }
-        if wants_bsky {
-            local_motor_hints.push(r#"Bluesky: <bsky_post>post text</bsky_post>"#);
-        }
-        let has_everyday_motor = !local_motor_hints.is_empty();
-        let motor_tag_hint_str = if has_custom_local_broca && has_everyday_motor {
-            Some(local_motor_hints.join("\n"))
-        } else {
-            None
-        };
-
-        let needs_external_motor = needs_frontier_motor || (!has_custom_local_broca && has_everyday_motor);
-
-        let use_broca_pipeline = !self.settings.mock_hardware
-            && active_broca_mode != crate::core::broca::BrocaMode::Legacy
-            && !needs_external_motor;
-
-        let mut broca_handled_reply: Option<(String, String, bool)> = None;
-        if use_broca_pipeline {
-            let local_user_name = self.settings.effective_user_name();
-            let mut seen_assistant_prefixes: std::collections::HashSet<String> =
-                std::collections::HashSet::new();
-            let mut kept_tiny_assistant = 0usize;
-            let recent_turn_pairs: Vec<(String, String)> = recent_messages
-                .iter()
-                .rev()
-                .take(8)
-                .filter(|m| {
-                    if m.role != "assistant" {
-                        return true;
-                    }
-                    let key: String = m
-                        .content
-                        .to_ascii_lowercase()
-                        .chars()
-                        .take(36)
-                        .collect();
-                    if !seen_assistant_prefixes.insert(key) {
-                        return false;
-                    }
-                    // Break 3-word vaguepost inertia: keep at most 1 ultra-short assistant stub
-                    // in few-shot chat history so Broca doesn't mimic 3-word loops forever.
-                    if m.content.split_whitespace().count() <= 4 {
-                        if kept_tiny_assistant >= 1 {
-                            return false;
-                        }
-                        kept_tiny_assistant += 1;
-                    }
-                    true
-                })
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .map(|m| {
-                    (
-                        m.role.clone(),
-                        m.content.chars().take(240).collect::<String>(),
-                    )
-                })
-                .collect();
-
-            // Live Global Workspace broadcast (100% brain-generated factual contents, ZERO
-            // hardcoded identity/persona/mood prompts) so Broca has real substance to articulate.
-            let mut live_workspace_notes: Vec<String> = Vec::new();
-            if let Some(top_thread) = dmn_for_reframe.active_threads.first() {
-                let thesis: String = top_thread.thesis.trim().chars().take(140).collect();
-                if !thesis.is_empty() {
-                    live_workspace_notes.push(format!("Active thought: {thesis}"));
-                }
-            } else if let Some(ref synth) = dmn_for_reframe.last_synthesis {
-                let s: String = synth.trim().chars().take(140).collect();
-                if !s.is_empty() {
-                    live_workspace_notes.push(format!("Recent thought: {s}"));
-                }
-            }
-            for cue in live_sensory_cues.iter().take(2) {
-                if !cue.trim().is_empty() {
-                    live_workspace_notes.push(cue.clone());
-                }
-            }
-            let recent_chat_lines: String = recent_turn_pairs
-                .iter()
-                .map(|(role, content)| {
-                    let who = if role == "user" {
-                        local_user_name.as_str()
-                    } else {
-                        agent_name_for_reframe.as_str()
-                    };
-                    format!("{who}: {}", content.chars().take(160).collect::<String>())
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let recent_assistant_for_broca: Vec<String> = recent_messages
-                .iter()
-                .filter(|m| m.role == "assistant")
-                .rev()
-                .take(6)
-                .map(|m| m.content.clone())
-                .collect();
-            let broca_tics = Broca::detect_overused_tics(&recent_assistant_for_broca);
-            let broca_anchors = voice_anchors.clone();
-            let broca_style_snap = style_policy.clone();
-
-            let prefer_local = match active_broca_mode {
-                crate::core::broca::BrocaMode::LocalBroca => true,
-                crate::core::broca::BrocaMode::FrontierBroca => false,
-                crate::core::broca::BrocaMode::HybridAuto => fabric_res.prediction_error <= 0.68,
-                crate::core::broca::BrocaMode::Legacy => false,
-            };
-
-            // Pure general state: blend live firing fabric centroid with current Wernicke percept
-            let active_fabric_vec64 = {
-                let fab_c = self.fabric.lock().await.active_state_centroid();
-                if let Some(ref wv) = wernicke_vec64 {
-                    let mut blended: Vec<f32> = fab_c
-                        .iter()
-                        .zip(wv.iter())
-                        .map(|(f, w)| f * 0.50 + w * 0.50)
-                        .collect();
-                    AssociativeMemory::normalize(&mut blended);
-                    blended
-                } else {
-                    fab_c
-                }
-            };
-            let insula_for_latent = insula_for_ctx.clone();
-
-            let run_broca_pass = |pkt: &crate::core::fabric::DecisionPacket,
-                                  tether_fb: Option<String>| {
-                let settings_c = self.settings.clone();
-                let agent_c = agent_name_for_reframe.clone();
-                let user_c = local_user_name.clone();
-                let utext_c = user_text.to_string();
-                let recent_c = recent_chat_lines.clone();
-                let turns_c = recent_turn_pairs.clone();
-                let style_c = broca_style_snap.clone();
-                let anchors_c = broca_anchors.clone();
-                let tics_c = broca_tics.clone();
-                let pkt_c = pkt.clone();
-                let workspace_c = live_workspace_notes.clone();
-                let motor_hint_c = motor_tag_hint_str.clone();
-                let brain_vec_c = Broca::pack_brain_state_78(
-                    &insula_for_latent,
-                    pkt,
-                    &active_fabric_vec64,
-                );
-                async move {
-                    if prefer_local {
-                        if let Ok((txt, backend)) = Broca::articulate_local(
-                            &settings_c,
-                            &agent_c,
-                            &user_c,
-                            &utext_c,
-                            &recent_c,
-                            &turns_c,
-                            &pkt_c,
-                            Some(&brain_vec_c),
-                            &workspace_c,
-                            &style_c,
-                            &anchors_c,
-                            &tics_c,
-                            tether_fb.as_deref(),
-                            motor_hint_c.as_deref(),
-                        )
-                        .await
-                        {
-                            return Ok((txt, backend, true));
-                        }
-                    }
-                    // Frontier Broca (articulator-only, zero tools) — either selected directly
-                    // for the Broca Swap Test or as resilient fallback if local errors out.
-                    let (b_prompt, _) = Broca::build_articulation_prompt(
-                        &agent_c,
-                        &user_c,
-                        &utext_c,
-                        &recent_c,
-                        &pkt_c,
-                        &style_c,
-                        &anchors_c,
-                        &tics_c,
-                        tether_fb.as_deref(),
-                        motor_hint_c.as_deref(),
-                    );
-                    generate_with_agy_custom(&b_prompt, &settings_c, false, Some("low"), Some(35))
-                        .await
-                        .map(|t| (t.trim().to_string(), "frontier-broca".to_string(), false))
-                }
-            };
-
-            if let Ok((mut draft_text, mut backend, mut was_local)) =
-                run_broca_pass(&decision_packet, None).await
-            {
-                // RE-ENTRANT SELF-AUDITION TETHER (Broca -> Wernicke -> PatternFabric, <0.5ms)
-                let audition = {
-                    let fab = self.fabric.lock().await;
-                    fab.audition_articulation(
-                        &draft_text,
-                        &decision_packet,
-                        &recent_assistant_for_broca,
-                        now_local_turn,
-                    )
-                };
-                decision_packet.self_audition_surprise = audition.surprise;
-                if audition.should_revise {
-                    let mut reasons = Vec::new();
-                    if audition.repetitive_echo_detected {
-                        reasons.push(format!(
-                            "Your draft repeated an earlier phrase or collapsed into a tiny vague fragment. Answer {local_user_name} directly in a complete, specific thought."
-                        ));
-                        // Clear stale atoms that may have caused repetition
-                        decision_packet.grounded_atoms.clear();
-                    }
-                    if audition.fake_compliance_detected {
-                        reasons.push("Your first draft sounded like polite compliance even though your brain committed to pushing back.".to_string());
-                    }
-                    if let Some(ref clash) = audition.principle_clash {
-                        reasons.push(format!("Hearing your first draft collided with an earned principle: \"{clash}\"."));
-                    }
-                    if !audition.newly_sparked_atoms.is_empty() {
-                        reasons.push(format!(
-                            "Putting it into words unexpectedly surfaced: {}.",
-                            audition.newly_sparked_atoms.join("; ")
-                        ));
-                        for atom in &audition.newly_sparked_atoms {
-                            if !decision_packet.grounded_atoms.contains(atom) {
-                                decision_packet.grounded_atoms.push(atom.clone());
-                            }
-                        }
-                    }
-                    if let Some(ref new_stance) = audition.revised_stance {
-                        decision_packet.stance = new_stance.clone();
-                    }
-                    let fb = reasons.join(" ");
-                    decision_packet.self_audition_note = Some(fb.clone());
-                    self.emit_activation(
-                        "broca_tether",
-                        (0.70 + audition.surprise as f64 * 0.28).clamp(0.70, 0.98),
-                        -0.25,
-                        format!("Re-entrant self-audition (surprise {:.0}%)", audition.surprise * 100.0),
-                        fb.chars().take(120).collect::<String>(),
-                    )
-                    .await;
-                    if let Ok((revised, rev_backend, rev_local)) =
-                        run_broca_pass(&decision_packet, Some(fb)).await
-                    {
-                        draft_text = revised;
-                        backend = rev_backend;
-                        was_local = rev_local;
-                        decision_packet.tether_revisions = 1;
-                    }
-                }
-                broca_handled_reply = Some((draft_text, backend, was_local));
-            }
-        }
-
-        let raw_reply = if let Some((broca_text, backend, was_local)) = broca_handled_reply {
-            let elapsed_us = llm_start.elapsed().as_micros() as u64;
-            decision_packet.broca_backend = backend.clone();
-            decision_packet.latency_ms = elapsed_us / 1000;
-            if was_local {
-                EnergyMeter::record_apple_fm_call(
-                    &self.db,
-                    &self.settings,
-                    "broca_local_articulation",
-                    elapsed_us,
-                    user_text.len(),
-                    broca_text.len(),
-                );
-            } else {
-                EnergyMeter::record_cortical_call(
-                    &self.db,
-                    &self.settings,
-                    "broca_frontier_articulation",
-                    "tier2_light_cortex",
-                    elapsed_us,
-                    user_text.len() + 600,
-                    broca_text.len(),
-                    "low",
-                );
-            }
-            {
-                let mut br = self.broca_runtime.lock().await;
-                if was_local {
-                    br.local_broca_turns += 1;
-                } else {
-                    br.frontier_broca_turns += 1;
-                }
-                br.tether_revisions_total += decision_packet.tether_revisions as u64;
-                br.surprise_sum += decision_packet.self_audition_surprise as f64;
-                br.surprise_count += 1;
-                br.last_decision = Some(decision_packet.clone());
-            }
-            // Online causal transition learning from the Broca echo
-            {
-                let locked = self.plasticity_gate.is_locked();
-                let echo_ctx = SensoryContextInput {
-                    text: broca_text.clone(),
-                    speaker_key: Some("self_echo".to_string()),
-                    speaker_label: Some("self_echo".to_string()),
-                    music_cue: None,
-                    location_vibe: Some(policy.mode.clone()),
-                    insula: None,
-                    valence: turn_valence,
-                    arousal: 0.5,
-                };
-                let echo_vec = AssociativeMemory::encode_sensory_context(&echo_ctx, now_local_turn);
-                let mut fab = self.fabric.lock().await;
-                let echo_res = fab.resonate_and_spread(
-                    &echo_vec,
-                    None,
-                    turn_valence as f32,
-                    0.35,
-                    now_local_turn,
-                    Utc::now(),
-                    true, // read-only resonance to locate post-state cells
-                );
-                fab.observe_causal_transition(
-                    &fabric_res.active_cell_ids,
-                    &echo_res.active_cell_ids,
-                    "articulate",
-                    fabric_appraisal.alignment * 0.45,
-                    if was_local { -0.01 } else { -0.04 },
-                    locked,
-                );
-                fab.fatigue_articulated_atoms(&decision_packet.grounded_atoms);
-                fab.save(&self.db);
-            }
-            self.emit_activation(
-                "broca",
-                0.78,
-                fabric_appraisal.alignment as f64,
-                format!("Broca articulated ({backend})"),
-                format!(
-                    "stance={} | atoms={} | tether_rev={}",
-                    decision_packet.stance,
-                    decision_packet.grounded_atoms.len(),
-                    decision_packet.tether_revisions
-                ),
-            )
-            .await;
-            broca_text
-        } else {
+        let raw_reply = {
             let reply_out = match generate_with_agy_streaming_custom(
                 &prompt,
                 &self.settings,
@@ -9479,16 +8982,9 @@ impl AppState {
                     )
                 }
             };
-            decision_packet.broca_backend = if needs_external_motor {
-                "frontier-motor".to_string()
-            } else {
-                "legacy-frontier".to_string()
-            };
-            decision_packet.latency_ms = llm_start.elapsed().as_millis() as u64;
             {
                 let mut br = self.broca_runtime.lock().await;
                 br.legacy_turns += 1;
-                br.last_decision = Some(decision_packet.clone());
             }
             reply_out
         };

@@ -16,7 +16,6 @@ pub mod memory;
 pub mod monologue;
 pub mod plasticity;
 pub mod predictive;
-pub mod reframe;
 pub mod sandbox;
 pub mod self_model;
 pub mod social_rhythm;
