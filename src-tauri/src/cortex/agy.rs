@@ -55,6 +55,27 @@ pub async fn generate_with_agy(
     generate_with_agy_custom(prompt, settings, allow_mcp_tools, effort_override, None).await
 }
 
+/// Fire-and-forget cleanup of the exact one-shot `agy` conversation UUID that Subcore just spawned
+/// (Subcore persists all real history in SQLite + PatternFabric, so keeping duplicate `agy` session
+/// archives on disk only wastes gigabytes of SSD space). Never touches user interactive sessions.
+fn spawn_cleanup_agy_conversation(agy_path: std::path::PathBuf, conversation_id: String) {
+    let cid = conversation_id.trim().to_string();
+    if cid.len() < 16 || cid.contains(char::is_whitespace) {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = timeout(
+            Duration::from_secs(12),
+            Command::new(&agy_path)
+                .args(["conversations", "clean", "--yes", &cid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status(),
+        )
+        .await;
+    });
+}
+
 pub async fn generate_with_agy_custom(
     prompt: &str,
     settings: &Settings,
@@ -75,7 +96,7 @@ pub async fn generate_with_agy_custom(
         .arg(prompt)
         .arg("--disable-slash-commands")
         .arg("--output-format")
-        .arg("text")
+        .arg("json")
         .arg("--print-timeout")
         .arg(format!("{timeout_sec}s"));
 
@@ -101,8 +122,28 @@ pub async fn generate_with_agy_custom(
     .map_err(|_| format!("Antigravity CLI timed out after {timeout_sec}s"))?
     .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let raw_stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    // Parse JSON payload so we extract both the clean reply AND the exact `conversation_id` to prune
+    let (stdout, conv_id) = if let Ok(val) = serde_json::from_str::<Value>(&raw_stdout) {
+        let cid = val
+            .get("conversation_id")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let resp = val
+            .get("response")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| raw_stdout.clone());
+        (resp, cid)
+    } else {
+        (raw_stdout, None)
+    };
+
+    if let Some(cid) = conv_id {
+        spawn_cleanup_agy_conversation(agy_path, cid);
+    }
 
     if !output.status.success() {
         return Err(format!(
@@ -186,6 +227,7 @@ where
 
     let mut accumulated = String::new();
     let mut final_response: Option<String> = None;
+    let mut captured_conv_id: Option<String> = None;
 
     on_progress(AgentProgressEvent {
         kind: "thinking".to_string(),
@@ -201,6 +243,15 @@ where
             let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
                 continue;
             };
+            if captured_conv_id.is_none() {
+                if let Some(cid) = val
+                    .get("conversation_id")
+                    .or_else(|| val.pointer("/result/conversation_id"))
+                    .and_then(|v| v.as_str())
+                {
+                    captured_conv_id = Some(cid.to_string());
+                }
+            }
             let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
             match ev_type {
                 "step_update" => {
@@ -268,6 +319,10 @@ where
         .wait()
         .await
         .map_err(|e| format!("Failed waiting for agy CLI: {e}"))?;
+
+    if let Some(cid) = captured_conv_id {
+        spawn_cleanup_agy_conversation(agy_path, cid);
+    }
 
     on_progress(AgentProgressEvent {
         kind: "done".to_string(),

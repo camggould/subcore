@@ -7522,6 +7522,11 @@ impl AppState {
         let self_model = self
             .build_self_model(live_music.as_ref(), totem_for_model.as_ref())
             .await;
+        let turn_self_block = self_model.to_prompt_block_for_turn(
+            user_text,
+            &fabric_res.top_labels,
+            self_model.sandbox.studio_active,
+        );
 
         let mut prompt = build_modulated_prompt_with_self_model(
             user_text,
@@ -7537,7 +7542,7 @@ impl AppState {
             &recent_events,
             &recent_messages,
             self.settings.mock_hardware,
-            Some(&self_model.prompt_block),
+            Some(&turn_self_block),
         );
 
         // Intermediate Worldview Reframing Layer (Perceptual Lens): pass raw input through

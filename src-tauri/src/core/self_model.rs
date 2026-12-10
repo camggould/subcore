@@ -581,6 +581,98 @@ impl HarnessSelfModel {
             steps = self.sandbox.studio_max_steps,
         )
     }
+
+    /// Fabric-gated lean prompt block for live chat turns: keeps full identity, inner state,
+    /// and active working memory, but injects XML tool schemas ONLY for domains resonating in
+    /// the current user message or active `PatternFabric` cells (~45–60% fewer prompt tokens!).
+    pub fn to_prompt_block_for_turn(
+        &self,
+        user_text: &str,
+        active_fabric_labels: &[String],
+        studio_active: bool,
+    ) -> String {
+        let mut combined = user_text.to_ascii_lowercase();
+        for lbl in active_fabric_labels.iter().take(6) {
+            combined.push(' ');
+            combined.push_str(&lbl.to_ascii_lowercase());
+        }
+        let has = |words: &[&str]| words.iter().any(|w| combined.contains(w));
+
+        let need_music = self.music.actively_playing
+            || has(&["music", "song", "track", "album", "playlist", "aux", "listen", "artist", "band", "spotify", "queue"]);
+        let need_studio = studio_active
+            || has(&["build", "code", "site", "website", "studio", "sandbox", "deploy", "project", "arc", "image", "pic", "photo", "draw", "svg", "screenshot", "render", "skill", "tool"]);
+        let need_home = has(&["light", "lamp", "totem", "dim", "bright", "warm", "kelvin", "color", "scene", "room", "camera", "look", "vision", "see me"]);
+        let need_bluesky = has(&["bluesky", "bsky", "scroll", "feed", "post", "reply", "follow", "repost", "social", "timeline", "mutual"]);
+        let need_meta = has(&["name", "avatar", "pfp", "identity", "voice", "speaker", "wife", "remind", "ping", "schedule", "check-in", "checkin"]);
+
+        let mut sections = Vec::<String>::new();
+        let ident_line = match self.identity.tagline.as_deref() {
+            Some(tag) if !tag.is_empty() => format!("{} — {tag}", self.identity.name),
+            _ => self.identity.name.clone(),
+        };
+        sections.push(format!(
+            "=== HARNESS SELF-MODEL (FABRIC-GATED PROPRIOCEPTION) ===\n\
+             IDENTITY: {ident_line}\n\
+             BODY & MIND: Your inner nervous system is a black box you feel directly (shifting energy, restlessness, comfort, taste drift, and memories)—never treat it as an algorithm to game.\n\
+             {insula}\n\
+             {temporal}\n\
+             {wm}",
+            insula = Insula::format_prompt_block(&self.insula),
+            temporal = self.temporal.to_compact_line(),
+            wm = PatternFabric::format_working_memory_block(&self.working_memory),
+        ));
+
+        if need_bluesky && !self.bluesky_block.is_empty() {
+            sections.push(self.bluesky_block.clone());
+        }
+        if need_studio {
+            if let Some(ref at) = self.atelier_summary {
+                sections.push(format!("Ongoing Atelier: {at}"));
+            }
+        }
+
+        let mut tools = vec![
+            "- Core: Send ONE authentic message per turn (no `<next/>`). `<private_note>thought</private_note>`, `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|monologue\" topic=\"...\" intensity=\"0.6\" />`.".to_string(),
+        ];
+        if need_music {
+            tools.push(format!(
+                "- Music (Aux=`{}`, Playlist=\"{}\"): `<music_queue note=\"...\">Artist - Song</music_queue>`, `<music_play note=\"...\">Artist - Song</music_play>`, `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<playlist_remove>...</playlist_remove>`.",
+                self.music.aux_mode, self.music.playlist_name
+            ));
+        }
+        if need_studio {
+            tools.push(format!(
+                "- Studio & Media (site: {}, ceiling {} steps): `<studio_delegate title=\"...\" goal=\"...\">focus</studio_delegate>`, `<studio_steer>note</studio_steer>`, `<send_image path=\"/gallery/...\" />` (or `camera=\"true\"` or inline `<svg>`), `<sandbox_write path=\"...\">...</sandbox_write>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_screenshot url=\"...\" />`.",
+                self.sandbox.deploy_url.as_deref().unwrap_or("/sandbox"),
+                self.sandbox.studio_max_steps
+            ));
+        }
+        if need_home {
+            tools.push(format!(
+                "- Smart Home & Camera (Totem={}): `<totem_action action=\"on|off|toggle|set|scene|routine\" target=\"Device/Room\" setting=\"brightness|color-temp|color\" value=\"...\" />`, `<send_image camera=\"true\" />`.",
+                if self.smart_home.totem_running { "online" } else { "offline" }
+            ));
+        }
+        if need_bluesky {
+            tools.push(
+                "- Bluesky: `<bluesky_post>text</bluesky_post>`, `<bluesky_reply uri=\"...\" cid=\"...\" handle=\"...\">text</bluesky_reply>`, `<bluesky_like uri=\"...\" cid=\"...\" />`, `<bluesky_repost uri=\"...\" cid=\"...\" />`, `<bluesky_follow>@handle</bluesky_follow>`, `<bluesky_share uri=\"...\" />`, `<bluesky_scroll topic=\"optional\" />`, `<bluesky_profile name=\"...\" bio=\"...\" />`."
+                    .to_string(),
+            );
+        }
+        if need_meta {
+            tools.push(
+                "- Identity & Timing: `<set_identity name=\"...\" tagline=\"...\" />`, `<set_avatar><svg>...</svg></set_avatar>`, `<name_speaker key=\"speaker:voice_2\">Name</name_speaker>`, `<ping_later in_minutes=\"45\">context</ping_later>`, `<schedule_checkin label=\"...\" time=\"HH:MM\">prompt</schedule_checkin>`."
+                    .to_string(),
+            );
+        }
+
+        sections.push(format!(
+            "ACTIVE WIRED TAGS FOR THIS TURN (stripped cleanly from bubbles):\n{}",
+            tools.join("\n")
+        ));
+        sections.join("\n\n")
+    }
 }
 
 #[cfg(test)]
@@ -654,6 +746,24 @@ mod tests {
         let compact = model.to_compact_prompt_block();
         assert!(compact.contains("Mote"));
         assert!(compact.contains("<playlist_add"));
+
+        // Fabric-gated turn prompt slashes static tool bloat on casual chat while attaching tools on demand
+        let casual_turn = model.to_prompt_block_for_turn("morning man how are you feeling today", &[], false);
+        assert!(
+            casual_turn.len() < (model.prompt_block.len() * 55) / 100,
+            "casual Fabric-gated prompt should be >=45% smaller than full block ({} vs {})",
+            casual_turn.len(),
+            model.prompt_block.len()
+        );
+        assert!(!casual_turn.contains("<bluesky_profile"));
+        assert!(!casual_turn.contains("<totem_action"));
+
+        let light_turn = model.to_prompt_block_for_turn("dim the bedroom lights", &[], false);
+        assert!(light_turn.contains("<totem_action"));
+        assert!(!light_turn.contains("<bluesky_profile"));
+
+        let bsky_turn = model.to_prompt_block_for_turn("go scroll bluesky", &[], false);
+        assert!(bsky_turn.contains("<bluesky_scroll"));
 
         let _ = std::fs::remove_file(path);
     }
