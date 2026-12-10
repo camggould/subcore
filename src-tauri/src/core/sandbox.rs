@@ -201,7 +201,7 @@ pub async fn detect_sandbox_backend() -> SandboxBackend {
     SandboxBackend::MacSeatbelt
 }
 
-async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
+async fn ensure_persistent_docker_playground(abs_dir: &Path, force_recreate: bool) -> bool {
     // Only reuse the shared persistent container for the real workspace sandbox (never ephemeral temp tests)
     let path_str = abs_dir.to_string_lossy();
     if path_str.contains("/tmp/")
@@ -212,32 +212,46 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
     {
         return false;
     }
-    let inspect_out = timeout(
-        Duration::from_secs(3),
-        Command::new("docker")
-            .args([
-                "inspect",
-                "-f",
-                "{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"/workspace\"}}{{.Source}}{{end}}{{end}}|{{with index .NetworkSettings.Ports \"9000/tcp\"}}ok{{end}}",
-                PERSISTENT_CONTAINER_NAME,
-            ])
-            .output(),
-    )
-    .await
-    .ok()
-    .and_then(|r| r.ok());
+    if !force_recreate {
+        let inspect_out = timeout(
+            Duration::from_secs(3),
+            Command::new("docker")
+                .args([
+                    "inspect",
+                    "-f",
+                    "{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"/workspace\"}}{{.Source}}{{end}}{{end}}|{{with index .NetworkSettings.Ports \"9000/tcp\"}}ok{{end}}|{{.HostConfig.Init}}|{{.HostConfig.PidsLimit}}",
+                    PERSISTENT_CONTAINER_NAME,
+                ])
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok());
 
-    if let Some(o) = inspect_out {
-        let info = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        let parts: Vec<&str> = info.split('|').collect();
-        if parts.len() == 3 && parts[0] == "true" && parts[1] == path_str && parts[2] == "ok" {
-            return true;
+        if let Some(o) = inspect_out {
+            let info = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let parts: Vec<&str> = info.split('|').collect();
+            let init_ok = parts.get(3).copied() == Some("true");
+            let pids_ok = parts
+                .get(4)
+                .and_then(|s| s.parse::<i64>().ok())
+                .map(|n| n >= 512)
+                .unwrap_or(false);
+            if parts.len() >= 5
+                && parts[0] == "true"
+                && parts[1] == path_str
+                && parts[2] == "ok"
+                && init_ok
+                && pids_ok
+            {
+                return true;
+            }
         }
     }
 
-    // Remove stale stopped or differently-mounted container, then start fresh persistent playground
+    // Remove stale, stopped, un-inited, or PID-exhausted container, then start fresh persistent playground
     let _ = timeout(
-        Duration::from_secs(3),
+        Duration::from_secs(4),
         Command::new("docker")
             .args(["rm", "-f", PERSISTENT_CONTAINER_NAME])
             .output(),
@@ -250,13 +264,14 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
             .args([
                 "run",
                 "-d",
+                "--init",
                 "--name",
                 PERSISTENT_CONTAINER_NAME,
                 "--restart",
                 "unless-stopped",
                 "--cpus=2",
-                "--memory=1g",
-                "--pids-limit=256",
+                "--memory=1536m",
+                "--pids-limit=512",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
                 "-p",
@@ -281,6 +296,15 @@ async fn ensure_persistent_docker_playground(abs_dir: &Path) -> bool {
         install_repo_scoped_deploy_key(abs_dir).await;
     }
     started
+}
+
+fn is_container_pid_exhaustion_error(stderr: &str) -> bool {
+    let low = stderr.to_lowercase();
+    low.contains("procready not received")
+        || low.contains("cannot fork")
+        || low.contains("resource temporarily unavailable")
+        || low.contains("pthread_create")
+        || low.contains("unable to start container process")
 }
 
 /// Copies ONLY the dedicated repo-scoped SSH deploy key (`./data/sandbox-ssh/id_ed25519`, if present)
@@ -352,6 +376,28 @@ pub async fn exec_in_sandbox(
     let backend = detect_sandbox_backend().await;
     let clamped_timeout = timeout_sec.clamp(2, 45);
 
+    let mut used_persistent_docker = false;
+    let build_persistent_exec = |clamped_s: u64, cmd_str: &str| {
+        let mut c = Command::new("docker");
+        // Run with GNU `timeout -k 2` inside the container so hung builds/Node trees are actually
+        // reaped inside the container on timeout rather than leaking threads/PIDs forever.
+        c.args([
+            "exec",
+            "-w",
+            "/workspace",
+            PERSISTENT_CONTAINER_NAME,
+            "timeout",
+            "-k",
+            "2",
+            &clamped_s.to_string(),
+            "sh",
+            "-lc",
+            cmd_str,
+        ]);
+        c.kill_on_drop(true);
+        c
+    };
+
     let mut cmd = match backend {
         SandboxBackend::AppleContainer => {
             let mut c = Command::new("container");
@@ -374,27 +420,19 @@ pub async fn exec_in_sandbox(
             c
         }
         SandboxBackend::DockerMicroVm => {
-            if ensure_persistent_docker_playground(&abs_dir).await {
-                let mut c = Command::new("docker");
-                c.args([
-                    "exec",
-                    "-w",
-                    "/workspace",
-                    PERSISTENT_CONTAINER_NAME,
-                    "sh",
-                    "-lc",
-                    shell_command,
-                ]);
-                c
+            if ensure_persistent_docker_playground(&abs_dir, false).await {
+                used_persistent_docker = true;
+                build_persistent_exec(clamped_timeout, shell_command)
             } else {
                 let mut c = Command::new("docker");
                 c.args([
                     "run",
                     "--rm",
+                    "--init",
                     "--network=none",
                     "--cpus=2",
                     "--memory=512m",
-                    "--pids-limit=128",
+                    "--pids-limit=256",
                     "--cap-drop=ALL",
                     "--security-opt=no-new-privileges",
                     "-v",
@@ -446,17 +484,15 @@ pub async fn exec_in_sandbox(
             };
             let profile = format!(
                 "(version 1)\n\
-                 (deny default)\n\
-                 (allow process*)\n\
-                 (allow sysctl-read)\n\
-                 (allow mach-lookup)\n\
-                 (allow file-read-metadata)\n\
-                 (allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/opt/homebrew\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/private/var\") (subpath \"/private/tmp\") (subpath \"/tmp\") (subpath \"/dev\") (subpath \"{}\"){})\n\
+                 (allow default)\n\
+                 (deny network*)\n\
+                 (deny file-write* (subpath \"/\"))\n\
                  (allow file-write* (subpath \"{}\") (literal \"/dev/null\"))\n\
-                 (deny network*)\n",
+                 (deny file-read-data (subpath \"/Users\"))\n\
+                 (allow file-read-data (subpath \"{}\"){})\n",
                 abs_dir.display(),
-                extra_read_rules,
-                abs_dir.display()
+                abs_dir.display(),
+                extra_read_rules
             );
             let mut c = Command::new("/usr/bin/sandbox-exec");
             c.args(["-p", &profile, "/bin/sh", "-lc", shell_command])
@@ -469,26 +505,57 @@ pub async fn exec_in_sandbox(
     };
     cmd.kill_on_drop(true);
 
-    match timeout(Duration::from_secs(clamped_timeout), cmd.output()).await {
-        Ok(Ok(out)) => {
+    let host_timeout = if used_persistent_docker {
+        // Give in-container GNU `timeout -k 2` a 3s grace margin to cleanly reap children first
+        clamped_timeout + 3
+    } else {
+        clamped_timeout
+    };
+
+    match timeout(Duration::from_secs(host_timeout), cmd.output()).await {
+        Ok(Ok(mut out)) => {
+            let mut stderr: String = String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .chars()
+                .take(MAX_OUTPUT_CHARS)
+                .collect();
+            // Self-heal once if persistent container hit PID/thread exhaustion (`procReady not received`)
+            if used_persistent_docker
+                && !out.status.success()
+                && is_container_pid_exhaustion_error(&stderr)
+                && ensure_persistent_docker_playground(&abs_dir, true).await
+            {
+                let mut retry_cmd = build_persistent_exec(clamped_timeout, shell_command);
+                if let Ok(Ok(retry_out)) =
+                    timeout(Duration::from_secs(host_timeout), retry_cmd.output()).await
+                {
+                    out = retry_out;
+                    stderr = String::from_utf8_lossy(&out.stderr)
+                        .trim()
+                        .chars()
+                        .take(MAX_OUTPUT_CHARS)
+                        .collect();
+                }
+            }
             let stdout: String = String::from_utf8_lossy(&out.stdout)
                 .trim()
                 .chars()
                 .take(MAX_OUTPUT_CHARS)
                 .collect();
-            let stderr: String = String::from_utf8_lossy(&out.stderr)
-                .trim()
-                .chars()
-                .take(MAX_OUTPUT_CHARS)
-                .collect();
+            let exit_code = out.status.code();
+            let timed_out = used_persistent_docker && exit_code == Some(124);
             Ok(SandboxRunResult {
                 backend: backend.as_str().to_string(),
                 filename: label_filename.to_string(),
                 lang: lang.to_string(),
-                exit_code: out.status.code(),
-                timed_out: false,
+                exit_code: if timed_out { None } else { exit_code },
+                timed_out,
                 stdout,
-                stderr,
+                stderr: if timed_out && stderr.is_empty() {
+                    format!("Timed out after {clamped_timeout}s sandbox limit")
+                } else {
+                    stderr
+                },
             })
         }
         Ok(Err(e)) => Err(format!(
@@ -542,10 +609,9 @@ pub async fn exec_bg_in_sandbox(
     let backend = detect_sandbox_backend().await;
 
     if matches!(backend, SandboxBackend::DockerMicroVm)
-        && ensure_persistent_docker_playground(&abs_dir).await
+        && ensure_persistent_docker_playground(&abs_dir, false).await
     {
-        let out = timeout(
-            Duration::from_secs(6),
+        let run_bg = || {
             Command::new("docker")
                 .args([
                     "exec",
@@ -557,11 +623,22 @@ pub async fn exec_bg_in_sandbox(
                     "-lc",
                     shell_command,
                 ])
-                .output(),
-        )
-        .await
-        .map_err(|_| "Timed out launching background daemon in sandbox".to_string())?
-        .map_err(|e| format!("Failed to start background daemon: {e}"))?;
+                .output()
+        };
+        let mut out = timeout(Duration::from_secs(6), run_bg())
+            .await
+            .map_err(|_| "Timed out launching background daemon in sandbox".to_string())?
+            .map_err(|e| format!("Failed to start background daemon: {e}"))?;
+        let err_s = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success()
+            && is_container_pid_exhaustion_error(&err_s)
+            && ensure_persistent_docker_playground(&abs_dir, true).await
+        {
+            out = timeout(Duration::from_secs(6), run_bg())
+                .await
+                .map_err(|_| "Timed out launching background daemon in sandbox".to_string())?
+                .map_err(|e| format!("Failed to start background daemon: {e}"))?;
+        }
 
         return Ok(SandboxRunResult {
             backend: backend.as_str().to_string(),
