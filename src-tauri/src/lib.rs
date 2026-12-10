@@ -1492,6 +1492,45 @@ async fn extract_and_run_skill_tags(
     (current, ran)
 }
 
+fn extract_open_tension_tags(reply: &str) -> (String, Vec<String>) {
+    let mut current = reply.to_string();
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        let Some(start) = current.find("<open_tension") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let open_end = start + rel_gt + 1;
+        let (body, after_idx) = if current[start..open_end].ends_with("/>") {
+            (
+                parse_tag_attr(&current[start..open_end], "about").unwrap_or_default(),
+                open_end,
+            )
+        } else if let Some(rel_close) = current[open_end..].find("</open_tension>") {
+            (
+                current[open_end..open_end + rel_close].trim().to_string(),
+                open_end + rel_close + "</open_tension>".len(),
+            )
+        } else {
+            (String::new(), open_end)
+        };
+        if body.len() >= 6 {
+            out.push(body);
+        }
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after_idx..].trim_start()
+        )
+        .trim()
+        .to_string();
+    }
+    (current, out)
+}
+
 fn mentions_past_recall(text: &str) -> bool {
     let l = text.to_ascii_lowercase();
     [
@@ -2981,7 +3020,8 @@ impl AppState {
                 ..Default::default()
             };
             let tick_vec = AssociativeMemory::encode_sensory_context(&tick_ctx, Local::now());
-            let (triggered_intents, rem_pair) = {
+            let action_scores_for_horizon = self.insula.lock().await.score_actions();
+            let (triggered_intents, rem_pair, refreshed_horizon) = {
                 let mut fab = self.fabric.lock().await;
                 let res = fab.resonate_and_spread(
                     &tick_vec,
@@ -2993,9 +3033,36 @@ impl AppState {
                     self.plasticity_gate.is_locked(),
                 );
                 let rem = fab.quiet_rem_replay(insula_snap.endocrine.quiet, now_utc);
+                // Re-simulate the 4-step forward Day Horizon (~every 90 min or on fresh boot)
+                let horizon_due = fab
+                    .state
+                    .day_horizon
+                    .as_ref()
+                    .map(|h| (now_utc - h.generated_at).num_minutes() >= 90)
+                    .unwrap_or(true);
+                let new_h = if horizon_due {
+                    Some(fab.simulate_day_horizon(
+                        &insula_snap,
+                        &action_scores_for_horizon,
+                        Local::now(),
+                        now_utc,
+                    ))
+                } else {
+                    None
+                };
                 fab.save(&self.db);
-                (res.triggered_intentions, rem)
+                (res.triggered_intentions, rem, new_h)
             };
+            if let Some(h) = refreshed_horizon {
+                self.emit_activation(
+                    "fabric",
+                    0.72,
+                    0.25,
+                    "Day horizon projected",
+                    h.summary,
+                )
+                .await;
+            }
             for intent in triggered_intents {
                 let note = intent
                     .motor
@@ -6726,6 +6793,12 @@ impl AppState {
                         Utc::now(),
                         false,
                     );
+                    // Partial tension relief only: unresolved multi-day obsessions survive sleep cycles!
+                    fab.update_tension_after_studio(
+                        &studio_vec,
+                        wrote_any_files && !fatigue_aborted,
+                        fatigue_aborted,
+                    );
                     fab.save(&db);
                 }
             }
@@ -7639,7 +7712,7 @@ impl AppState {
         if !fabric_mind_context.is_empty() {
             prompt.push_str("\n\n=== LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & WORLD) ===\n");
             prompt.push_str(&fabric_mind_context);
-            prompt.push_str("\n(You can hold a cue-triggered future intention in the back of your mind with `<intend cue=\"short sensory cue\">what to do when that happens</intend>`, or as a last-ditch recall dig search older chat logs with `<search_chat query=\"keywords\" />`.)");
+            prompt.push_str("\n(You can hold a cue-triggered future intention with `<intend cue=\"short cue\">what to do</intend>`, hold a multi-day unresolved obsession that shouldn't close in one sitting with `<open_tension>what won't resolve overnight</open_tension>`, or dig older chat logs as a last-ditch recall with `<search_chat query=\"keywords\" />`.)");
         }
 
         // Last-Ditch Chat Archive Search (0 tokens when normal Fabric/Associative recall already hit!):
@@ -8196,8 +8269,27 @@ impl AppState {
         }
         let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
         let (reply_after_intend, armed_intentions) = extract_intend_tags(&reply_after_totem);
+        let (reply_after_tension, opened_tensions) = extract_open_tension_tags(&reply_after_intend);
+        if !opened_tensions.is_empty() {
+            let now_t = Utc::now();
+            let now_l = Local::now();
+            let ins_snap = self.insula.lock().await.snapshot(now_t);
+            let scores = self.insula.lock().await.score_actions();
+            {
+                let mut fab = self.fabric.lock().await;
+                for label in &opened_tensions {
+                    fab.open_tension(label, 0.80, now_l, now_t);
+                }
+                let _ = fab.simulate_day_horizon(&ins_snap, &scores, now_l, now_t);
+                fab.save(&self.db);
+            }
+            for label in opened_tensions {
+                self.emit_activation("fabric", 0.86, 0.40, "Open multi-day tension", label)
+                    .await;
+            }
+        }
         let (reply_after_skills, ran_skills) =
-            extract_and_run_skill_tags(&reply_after_intend, &self.fabric, &self.settings, &self.db)
+            extract_and_run_skill_tags(&reply_after_tension, &self.fabric, &self.settings, &self.db)
                 .await;
         for (slug, ok, snippet) in ran_skills {
             self.emit_activation(

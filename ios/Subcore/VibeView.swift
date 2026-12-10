@@ -835,16 +835,33 @@ struct InnerLifeDetailView: View {
                                             with: .radialGradient(ag, center: pt, startRadius: 1, endRadius: ar)
                                         )
                                     }
-                                    if c.motor?.armed == true {
+                                    if c.motor?.armed == true || (c.tension ?? 0) >= 0.35 {
+                                        let ringCol = (c.tension ?? 0) >= 0.35 ? Color(hex: 0xF59E0B) : color
                                         ctx.stroke(
                                             Path(ellipseIn: CGRect(x: pt.x - r - 3, y: pt.y - r - 3, width: (r + 3) * 2, height: (r + 3) * 2)),
-                                            with: .color(color.opacity(0.7)),
-                                            lineWidth: 1.0
+                                            with: .color(ringCol.opacity(0.75)),
+                                            lineWidth: 1.15
                                         )
                                     }
                                     ctx.fill(
                                         Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
                                         with: .color(color.opacity(min(1.0, (0.45 + c.vitality * 0.45 + c.activation * 0.4) * dim)))
+                                    )
+                                }
+
+                                if let ancId = fab.dayHorizon?.anchorCellId, let ancPt = posMap[ancId] {
+                                    let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                                    let ctrl = CGPoint(
+                                        x: (center.x + ancPt.x) * 0.5 + (ancPt.y - center.y) * 0.20,
+                                        y: (center.y + ancPt.y) * 0.5 - (ancPt.x - center.x) * 0.20
+                                    )
+                                    var arc = Path()
+                                    arc.move(to: center)
+                                    arc.addQuadCurve(to: ancPt, control: ctrl)
+                                    ctx.stroke(
+                                        arc,
+                                        with: .color(Color(hex: 0xFBBF24).opacity(0.55)),
+                                        style: StrokeStyle(lineWidth: 1.3, dash: [4, 4])
                                     )
                                 }
                             }
@@ -872,6 +889,30 @@ struct InnerLifeDetailView: View {
                         }
                     }
                     .frame(height: 190)
+                }
+
+                if let horizon = fab.dayHorizon, !horizon.beats.isEmpty {
+                    Divider().overlay(Color.white.opacity(0.08))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(horizon.summary)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SubcoreTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(horizon.beats) { beat in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(beat.window)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(SubcoreTheme.faint)
+                                    Text(beat.label)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
                 }
 
                 if !fab.armedIntentions.isEmpty || !fab.remBridges.isEmpty {

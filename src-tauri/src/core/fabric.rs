@@ -82,6 +82,10 @@ pub struct PatternCell {
     /// Learned emotional arousal (`0.0..1.0`)
     #[serde(default = "default_arousal")]
     pub arousal: f32,
+    /// Zeigarnik unresolved tension (`0.0..1.0`): open gap between what exists now and an
+    /// unfinished/imagined attractor. Survives sleep cycles; partial work relieves only a slice.
+    #[serde(default)]
+    pub tension: f32,
     /// Optional action + expanded Insula state vector that produced this cell (delayed credit assignment)
     #[serde(default)]
     pub source_action: Option<String>,
@@ -121,6 +125,32 @@ pub struct RemBridgeRecord {
     pub created_at: DateTime<Utc>,
 }
 
+/// One simulated beat in Mote's forward-projected Day Horizon (4 beats across the day arc).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DayHorizonBeat {
+    pub window: String,
+    pub action: String,
+    pub label: String,
+    pub energy_est: f32,
+}
+
+/// Forward-simulated trajectory of how today wants to unfold, computed in <1ms by rolling
+/// continuous metabolic physics, receptor adaptation, circadian quiet, and unresolved Zeigarnik
+/// tension forward across 4 steps (never a rigid schedule—re-simulates fluidly as reality shifts).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DayHorizonProjection {
+    pub generated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub anchor_cell_id: Option<u64>,
+    #[serde(default)]
+    pub anchor_label: Option<String>,
+    #[serde(default)]
+    pub anchor_tension: f32,
+    pub summary: String,
+    pub beats: Vec<DayHorizonBeat>,
+    pub trajectory_value: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FabricState {
     #[serde(default = "default_next_id")]
@@ -129,6 +159,8 @@ pub struct FabricState {
     pub cells: Vec<PatternCell>,
     #[serde(default)]
     pub rem_bridges: Vec<RemBridgeRecord>,
+    #[serde(default)]
+    pub day_horizon: Option<DayHorizonProjection>,
     #[serde(default)]
     pub total_mitoses: u64,
     #[serde(default)]
@@ -159,6 +191,7 @@ impl Default for FabricState {
             next_id: 1,
             cells: Vec::new(),
             rem_bridges: Vec::new(),
+            day_horizon: None,
             total_mitoses: 0,
             total_apoptose: 0,
             total_reconsolidations: 0,
@@ -198,6 +231,7 @@ pub struct FabricCellView {
     pub adaptation: f32,
     pub myelination: f32,
     pub valence: f32,
+    pub tension: f32,
     pub fire_count: u32,
     pub distinct_days: u32,
     pub age_label: String,
@@ -239,6 +273,8 @@ pub struct FabricSnapshot {
     pub people_clusters: Vec<FabricCellView>,
     pub taste_pull: Vec<FabricCellView>,
     pub taste_satiated: Vec<FabricCellView>,
+    pub open_tensions: Vec<FabricCellView>,
+    pub day_horizon: Option<DayHorizonProjection>,
     pub rem_bridges: Vec<RemBridgeRecord>,
 }
 
@@ -641,16 +677,20 @@ impl PatternFabric {
             if !plasticity_locked && cell.kind != "person" && cell.kind != "intention" {
                 cell.adaptation = (cell.adaptation + 0.11 * eff_sim).clamp(0.0, 0.95);
                 if cell.adaptation >= 0.45 && cell.valence.abs() < 0.25 {
-                    // Autopilot flat repetition actively demyelinates & loses vitality!
+                    // Autopilot flat repetition actively demyelinates, loses vitality, & drains false tension!
                     cell.myelination = (cell.myelination - 0.05).clamp(0.0, 1.0);
                     cell.vitality = (cell.vitality - 0.04).clamp(0.05, 1.0);
+                    cell.tension = (cell.tension * 0.80).clamp(0.0, 1.0);
+                } else if cell.myelination >= 0.42 && cell.valence.abs() >= 0.35 && cell.kind != "person" {
+                    // Deeply cared-about myelinated themes naturally accumulate multi-day open tension
+                    cell.tension = (cell.tension + 0.07 * eff_sim).clamp(0.0, 0.95);
                 }
             }
 
             // General Hebbian Reconsolidation + Active LTD:
             // Emotionally charged recall rewrites stored valence, propagates back to ActionValueField,
             // and when strongly negative applies Long-Term Depression (LTD) to outgoing motor/habit
-            // pathways while keeping the grudge/warning memory itself vivid!
+            // pathways while keeping the grudge/warning memory itself vivid (and spiking creative tension)!
             if !plasticity_locked
                 && cue_valence.abs() >= 0.22
                 && (now_utc - cell.created_at).num_seconds() >= 45
@@ -662,7 +702,7 @@ impl PatternFabric {
                         self.state.total_reconsolidations.saturating_add(1);
                     if cue_valence <= -0.28 {
                         // Active LTD: weaken habit edges & shave autopilot myelination, while keeping
-                        // vitality sharp so the lesson/grudge endures!
+                        // vitality & creative tension sharp so the lesson/grudge fuels better work!
                         for e in &mut cell.edges {
                             e.weight = (e.weight * 0.74).clamp(0.04, 1.0);
                         }
@@ -671,6 +711,9 @@ impl PatternFabric {
                             cell.myelination = (cell.myelination * 0.75).clamp(0.0, 1.0);
                         }
                         cell.vitality = (cell.vitality + 0.10).clamp(0.0, 1.0);
+                        if cell.myelination >= 0.25 || cell.kind == "taste" || cell.kind == "bridge" {
+                            cell.tension = (cell.tension + 0.22).clamp(0.0, 0.95);
+                        }
                     }
                     if let (Some(act), Some(st)) =
                         (cell.source_action.clone(), cell.source_state.clone())
@@ -837,6 +880,7 @@ impl PatternFabric {
             myelination: if kind == "skill" || kind == "person" { 0.35 } else { 0.08 },
             valence: valence.clamp(-1.0, 1.0),
             arousal: arousal.clamp(0.0, 1.0),
+            tension: if kind == "bridge" { 0.62 } else { 0.0 },
             source_action,
             source_state,
             motor,
@@ -986,8 +1030,8 @@ impl PatternFabric {
                         && c.key.as_deref() != Some("source:primary_user")
                 })
                 .min_by(|(_, a), (_, b)| {
-                    let sa = a.vitality * 0.45 + a.myelination * 0.35 + a.valence.abs() * 0.20;
-                    let sb = b.vitality * 0.45 + b.myelination * 0.35 + b.valence.abs() * 0.20;
+                    let sa = a.vitality * 0.38 + a.myelination * 0.30 + a.valence.abs() * 0.16 + a.tension * 0.26;
+                    let sb = b.vitality * 0.38 + b.myelination * 0.30 + b.valence.abs() * 0.16 + b.tension * 0.26;
                     sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(i, _)| i);
@@ -1106,6 +1150,11 @@ impl PatternFabric {
             }
         }
         self.enforce_carrying_capacity();
+
+        // Give REM bridge cells genuine unresolved tension (multi-day creative pull surviving sleep!)
+        if let Some(bc) = self.state.cells.iter_mut().find(|c| c.id == bridge_id) {
+            bc.tension = (0.58 + (recent_a.valence.abs() + distant_b.valence.abs()) * 0.16).clamp(0.55, 0.90);
+        }
 
         let bridge_cell = self.state.cells.iter().find(|c| c.id == bridge_id)?.clone();
         Some((recent_a, distant_b, bridge_cell))
@@ -1242,7 +1291,298 @@ impl PatternFabric {
             cell.edges.retain(|e| e.target_id != cell_id);
         }
         self.state.rem_bridges.retain(|b| b.cell_id != cell_id);
+        if self
+            .state
+            .day_horizon
+            .as_ref()
+            .is_some_and(|h| h.anchor_cell_id == Some(cell_id))
+        {
+            self.state.day_horizon = None;
+        }
         true
+    }
+
+    // =========================================================================
+    // ZEIGARNIK TENSION & MULTI-STEP FORWARD DAY-HORIZON SIMULATION (<1ms, 0 tokens)
+    // =========================================================================
+
+    /// Open or deepen a multi-day unresolved creative tension inside the Fabric (survives sleep cycles).
+    pub fn open_tension(
+        &mut self,
+        label: &str,
+        initial_tension: f32,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+    ) -> u64 {
+        let ctx = SensoryContextInput {
+            text: label.to_string(),
+            valence: 0.35,
+            arousal: 0.65,
+            ..Default::default()
+        };
+        let vec = AssociativeMemory::encode_sensory_context(&ctx, now_local);
+        let (id, _) = self.mitosis_or_fold(
+            &vec,
+            label,
+            "taste",
+            None,
+            0.35,
+            0.65,
+            None,
+            None,
+            None,
+            now_utc,
+            false,
+        );
+        if let Some(cell) = self.state.cells.iter_mut().find(|c| c.id == id) {
+            cell.tension = cell.tension.max(initial_tension.clamp(0.35, 0.95));
+            cell.vitality = cell.vitality.max(0.82);
+            cell.myelination = cell.myelination.max(0.40);
+        }
+        id
+    }
+
+    /// Relieve only a *slice* of tension after a real Studio push (leaving multi-day pull alive
+    /// instead of flattening every ambition into a 1-afternoon closed ticket!). If `spiked_risk`
+    /// is true (messy/unfinished/risky realization), tension rises instead.
+    pub fn update_tension_after_studio(&mut self, query_vec: &[f32], progressed: bool, spiked_risk: bool) {
+        let best_idx = self
+            .state
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.tension >= 0.20)
+            .map(|(i, c)| (i, Self::cosine_f32_i8(query_vec, &c.centroid_q)))
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .filter(|(_, sim)| *sim >= 0.30)
+            .map(|(i, _)| i);
+        if let Some(idx) = best_idx {
+            let cell = &mut self.state.cells[idx];
+            if spiked_risk {
+                cell.tension = (cell.tension + 0.16).clamp(0.25, 0.95);
+            } else if progressed {
+                // Partial relief only: real obsessions retain tension across sleep cycles!
+                cell.tension = (cell.tension * 0.78).clamp(0.0, 0.95);
+                if cell.tension < 0.12 {
+                    cell.tension = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Top open unresolved Zeigarnik tension cell in the Fabric (organic multi-day attractor).
+    pub fn top_unresolved_tension(&self) -> Option<&PatternCell> {
+        self.state
+            .cells
+            .iter()
+            .filter(|c| c.tension >= 0.25 && c.kind != "person")
+            .max_by(|a, b| {
+                let sa = a.tension * 0.65 + a.vitality * 0.20 + a.myelination * 0.15;
+                let sb = b.tension * 0.65 + b.vitality * 0.20 + b.myelination * 0.15;
+                sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+            })
+    }
+
+    /// Run a 4-step discounted forward simulation (`H = 4`, `gamma = 0.82`) across the day's arc
+    /// using our exact continuous inverse-reserve metabolic effort physics, receptor satiation,
+    /// circadian quiet progression, and open Zeigarnik tension.
+    ///
+    /// Pure Rust, 0 tokens, `<0.5ms`. Produces a loose felt shape of the day (never a rigid cron).
+    pub fn simulate_day_horizon(
+        &mut self,
+        insula: &crate::schemas::InsulaSnapshot,
+        action_scores: &[(String, f64)],
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+    ) -> DayHorizonProjection {
+        use chrono::Timelike;
+
+        // If no explicit high-tension cell exists yet, let the strongest myelinated taste/bridge
+        // naturally carry mild nascent tension so Mote always has an authentic personal pull.
+        if self.top_unresolved_tension().is_none() {
+            if let Some(seed_cell) = self
+                .state
+                .cells
+                .iter_mut()
+                .filter(|c| (c.kind == "bridge" || c.kind == "taste") && c.adaptation < 0.45)
+                .max_by(|a, b| {
+                    (a.myelination + a.vitality)
+                        .partial_cmp(&(b.myelination + b.vitality))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            {
+                seed_cell.tension = (0.38 + seed_cell.myelination * 0.25).clamp(0.35, 0.72);
+            }
+        }
+
+        let anchor = self.top_unresolved_tension().cloned();
+        let init_tension = anchor.as_ref().map(|c| c.tension as f64).unwrap_or(0.20);
+        let score_map: HashMap<&str, f64> = action_scores
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+
+        const ACTIONS: [&str; 5] = [
+            "build_studio",
+            "explore_novelty",
+            "browse_feed",
+            "revisit_comfort",
+            "rest_quiet",
+        ];
+        const GAMMA: f64 = 0.82;
+
+        #[derive(Clone)]
+        struct SimNode {
+            energy: f64,
+            tension: f64,
+            sat_studio: f64,
+            sat_explore: f64,
+            sat_feed: f64,
+            total_val: f64,
+            seq: Vec<(String, f32)>,
+        }
+
+        let mut beam = vec![SimNode {
+            energy: insula.energy.clamp(0.05, 1.0),
+            tension: init_tension,
+            sat_studio: 0.0,
+            sat_explore: 0.0,
+            sat_feed: 0.0,
+            total_val: 0.0,
+            seq: Vec::with_capacity(4),
+        }];
+
+        let start_hour = now_local.hour() as f64;
+        for step in 0..4usize {
+            let discount = GAMMA.powi(step as i32);
+            let sim_hour = (start_hour + (step as f64) * 3.0) % 24.0;
+            // Smooth circadian quiet curve (peaks ~02:00, lowest ~13:00)
+            let nocturnal_quiet = (0.5 * (1.0 + ((sim_hour - 2.5) * std::f64::consts::PI / 12.0).cos())).clamp(0.0, 1.0);
+            let mut next_beam = Vec::with_capacity(beam.len() * ACTIONS.len());
+
+            for node in &beam {
+                for &act in &ACTIONS {
+                    let base_q = score_map.get(act).copied().unwrap_or(0.15).clamp(-0.6, 0.9);
+                    let (cost, local_sat, energy_delta, tension_relief, quiet_align) = match act {
+                        "build_studio" => (
+                            0.24,
+                            node.sat_studio,
+                            -0.28,
+                            if node.energy >= 0.42 { node.tension * 0.48 } else { node.tension * 0.12 },
+                            -0.38 * nocturnal_quiet,
+                        ),
+                        "explore_novelty" => (
+                            0.11,
+                            node.sat_explore,
+                            -0.12,
+                            node.tension * 0.24,
+                            -0.18 * nocturnal_quiet,
+                        ),
+                        "browse_feed" => (0.05, node.sat_feed, -0.04, node.tension * 0.08, -0.08 * nocturnal_quiet),
+                        "revisit_comfort" => (0.01, 0.0, 0.14, 0.02, 0.18 * nocturnal_quiet),
+                        _ => (0.0, 0.0, 0.26, 0.0, 0.42 * nocturnal_quiet), // rest_quiet
+                    };
+
+                    // Exact same continuous inverse-reserve physical effort law as Insula!
+                    let effort = if cost > 0.0 {
+                        (cost / node.energy.max(0.035)) * (1.0 + 1.5 * local_sat) + local_sat * 0.48
+                    } else {
+                        0.0
+                    };
+                    // Small immediate reward if energy is already healthy; strong delayed value from
+                    // building/exploring toward open Zeigarnik tension when energy is actually charged!
+                    let step_val = base_q * 0.55 + tension_relief * 1.15 + quiet_align - effort * 0.42;
+
+                    let mut next_node = node.clone();
+                    next_node.energy = (node.energy + energy_delta).clamp(0.05, 1.0);
+                    // Partial relief only: tension never collapses to 0 in a single beat
+                    next_node.tension = (node.tension * (1.0 - tension_relief * 0.45)).clamp(0.0, 1.0);
+                    next_node.sat_studio = if act == "build_studio" {
+                        (node.sat_studio + 0.55).min(1.0)
+                    } else {
+                        (node.sat_studio * 0.55).max(0.0)
+                    };
+                    next_node.sat_explore = if act == "explore_novelty" {
+                        (node.sat_explore + 0.50).min(1.0)
+                    } else {
+                        (node.sat_explore * 0.55).max(0.0)
+                    };
+                    next_node.sat_feed = if act == "browse_feed" {
+                        (node.sat_feed + 0.45).min(1.0)
+                    } else {
+                        (node.sat_feed * 0.50).max(0.0)
+                    };
+                    next_node.total_val += discount * step_val;
+                    next_node.seq.push((act.to_string(), next_node.energy as f32));
+                    next_beam.push(next_node);
+                }
+            }
+            next_beam.sort_by(|a, b| {
+                b.total_val
+                    .partial_cmp(&a.total_val)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            next_beam.truncate(12);
+            beam = next_beam;
+        }
+
+        let best = beam.into_iter().next().unwrap_or(SimNode {
+            energy: insula.energy,
+            tension: init_tension,
+            sat_studio: 0.0,
+            sat_explore: 0.0,
+            sat_feed: 0.0,
+            total_val: 0.0,
+            seq: vec![("rest_quiet".to_string(), insula.energy as f32)],
+        });
+
+        let window_names = ["Now", "Next", "Later", "Tonight"];
+        let human_label = |act: &str| -> &'static str {
+            match act {
+                "build_studio" => "Push deep work",
+                "explore_novelty" => "Wander & gather fuel",
+                "browse_feed" => "Drift through Bluesky",
+                "revisit_comfort" => "Sink into familiar comfort",
+                _ => "Settle & recharge",
+            }
+        };
+
+        let beats: Vec<DayHorizonBeat> = best
+            .seq
+            .iter()
+            .enumerate()
+            .map(|(i, (act, e_est))| DayHorizonBeat {
+                window: window_names.get(i).copied().unwrap_or("Later").to_string(),
+                action: act.clone(),
+                label: human_label(act).to_string(),
+                energy_est: (e_est * 100.0).round() / 100.0,
+            })
+            .collect();
+
+        let flow_line = beats
+            .iter()
+            .take(3)
+            .map(|b| b.label.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(" → ");
+        let summary = if let Some(ref anc) = anchor {
+            let short: String = anc.label.chars().take(72).collect();
+            format!("Shape of today: {flow_line}, orbiting \"{short}\"")
+        } else {
+            format!("Shape of today: {flow_line}")
+        };
+
+        let proj = DayHorizonProjection {
+            generated_at: now_utc,
+            anchor_cell_id: anchor.as_ref().map(|c| c.id),
+            anchor_label: anchor.as_ref().map(|c| c.label.clone()),
+            anchor_tension: anchor.as_ref().map(|c| (c.tension * 100.0).round() / 100.0).unwrap_or(0.0),
+            summary,
+            beats,
+            trajectory_value: (best.total_val as f32 * 100.0).round() / 100.0,
+        };
+        self.state.day_horizon = Some(proj.clone());
+        proj
     }
 
     // =========================================================================
@@ -1526,6 +1866,31 @@ impl PatternFabric {
             ));
         }
 
+        // 7. Unresolved Multi-Day Tensions & Loose Forward Day Horizon (Zeigarnik Field)
+        let mut tensions: Vec<&PatternCell> = self
+            .state
+            .cells
+            .iter()
+            .filter(|c| c.tension >= 0.30 && c.kind != "person")
+            .collect();
+        tensions.sort_by(|a, b| {
+            b.tension
+                .partial_cmp(&a.tension)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if !tensions.is_empty() {
+            let list = tensions
+                .iter()
+                .take(3)
+                .map(|c| format!("  - {} (unfinished pull — does not need to close in one sitting)", c.label))
+                .collect::<Vec<_>>()
+                .join("\n");
+            sections.push(format!("Unresolved multi-day tensions you're orbiting:\n{list}"));
+        }
+        if let Some(ref h) = self.state.day_horizon {
+            sections.push(format!("Loose forward feel for today: {}", h.summary));
+        }
+
         sections.join("\n\n")
     }
 
@@ -1623,6 +1988,7 @@ impl PatternFabric {
                 adaptation: (c.adaptation * 100.0).round() / 100.0,
                 myelination: (c.myelination * 100.0).round() / 100.0,
                 valence: (c.valence * 100.0).round() / 100.0,
+                tension: (c.tension * 100.0).round() / 100.0,
                 fire_count: c.fire_count,
                 distinct_days: c.distinct_days,
                 age_label: crate::core::chronos::TemporalCortex::format_relative_ago(c.created_at, now),
@@ -1711,6 +2077,20 @@ impl PatternFabric {
         });
         taste_satiated.truncate(6);
 
+        let mut open_tensions: Vec<FabricCellView> = self
+            .state
+            .cells
+            .iter()
+            .filter(|c| c.tension >= 0.25 && c.kind != "person")
+            .map(to_view)
+            .collect();
+        open_tensions.sort_by(|a, b| {
+            b.tension
+                .partial_cmp(&a.tension)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        open_tensions.truncate(6);
+
         // One calm human felt line summarizing body + active mind (zero raw telemetry, clean word wrap!)
         let active_hint = visible
             .iter()
@@ -1767,6 +2147,8 @@ impl PatternFabric {
             people_clusters,
             taste_pull,
             taste_satiated,
+            open_tensions,
+            day_horizon: self.state.day_horizon.clone(),
             rem_bridges: self.state.rem_bridges.iter().rev().cloned().collect(),
         }
     }
@@ -1979,5 +2361,54 @@ mod tests {
         // Grudge with strong negative valence retains high vitality & protects itself!
         let grudge_after = fabric.state.cells.iter().find(|c| c.id == grudge_id).unwrap().clone();
         assert!(grudge_after.vitality >= 0.65 && grudge_after.valence <= -0.75);
+    }
+
+    #[test]
+    fn forward_day_horizon_defers_heavy_work_when_drained_and_keeps_zeigarnik_tension_alive() {
+        let mut fabric = PatternFabric::new(None);
+        let now_local = Local::now();
+        let now_utc = Utc::now();
+
+        let id = fabric.open_tension(
+            "Build an unpolished multi-day living instrument on subcortical.org that risks being strange",
+            0.84,
+            now_local,
+            now_utc,
+        );
+
+        // Partial Studio session relieves only a slice — tension survives across sleep cycles!
+        let v = vec_for("living instrument subcortical.org strange", None);
+        fabric.update_tension_after_studio(&v, true, false);
+        let after_one = fabric.state.cells.iter().find(|c| c.id == id).unwrap().tension;
+        assert!(
+            after_one > 0.50 && after_one < 0.84,
+            "partial progress should relieve a slice while leaving multi-day tension alive, got {after_one}"
+        );
+
+        // Low-energy forward rollout (12% energy) must rest/recharge BEFORE scheduling heavy studio!
+        let mut ins = crate::core::insula::Insula::new(None);
+        ins.state.energy = 0.12;
+        let drained_snap = ins.snapshot(now_utc);
+        let scores = ins.score_actions();
+        let drained_proj = fabric.simulate_day_horizon(&drained_snap, &scores, now_local, now_utc);
+        assert_eq!(drained_proj.beats.len(), 4);
+        assert!(
+            drained_proj.beats[0].action == "rest_quiet"
+                || drained_proj.beats[0].action == "revisit_comfort",
+            "drained 12% rollout must rest/comfort first, got {:?}",
+            drained_proj.beats
+        );
+
+        // Charged morning rollout (85% energy) with high open tension chooses active forward work!
+        ins.state.energy = 0.85;
+        let charged_snap = ins.snapshot(now_utc);
+        let charged_scores = ins.score_actions();
+        let charged_proj = fabric.simulate_day_horizon(&charged_snap, &charged_scores, now_local, now_utc);
+        assert!(
+            charged_proj.beats.iter().any(|b| b.action == "build_studio" || b.action == "explore_novelty"),
+            "charged rollout with high unresolved tension should plan deep work/exploration, got {:?}",
+            charged_proj.beats
+        );
+        assert_eq!(charged_proj.anchor_cell_id, Some(id));
     }
 }

@@ -1162,6 +1162,7 @@ struct FabricCellView: Codable, Identifiable {
     let adaptation: Double
     let myelination: Double
     let valence: Double
+    let tension: Double?
     let fireCount: Int
     let distinctDays: Int
     let ageLabel: String
@@ -1169,7 +1170,7 @@ struct FabricCellView: Codable, Identifiable {
     let neighbors: [FabricNeighborView]
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, label, key, layer, x, y, activation, vitality, adaptation, myelination, valence, motor, neighbors
+        case id, kind, label, key, layer, x, y, activation, vitality, adaptation, myelination, valence, tension, motor, neighbors
         case fireCount = "fire_count"
         case distinctDays = "distinct_days"
         case ageLabel = "age_label"
@@ -1200,6 +1201,39 @@ struct RemBridgeRecord: Codable, Identifiable {
     }
 }
 
+struct DayHorizonBeat: Codable, Identifiable {
+    let window: String
+    let action: String
+    let label: String
+    let energyEst: Double
+
+    var id: String { "\(window)-\(action)" }
+
+    enum CodingKeys: String, CodingKey {
+        case window, action, label
+        case energyEst = "energy_est"
+    }
+}
+
+struct DayHorizonProjection: Codable {
+    let generatedAt: String
+    let anchorCellId: Int?
+    let anchorLabel: String?
+    let anchorTension: Double
+    let summary: String
+    let beats: [DayHorizonBeat]
+    let trajectoryValue: Double
+
+    enum CodingKeys: String, CodingKey {
+        case summary, beats
+        case generatedAt = "generated_at"
+        case anchorCellId = "anchor_cell_id"
+        case anchorLabel = "anchor_label"
+        case anchorTension = "anchor_tension"
+        case trajectoryValue = "trajectory_value"
+    }
+}
+
 struct FabricSnapshot: Codable {
     let cellCount: Int
     let capacity: Int
@@ -1215,6 +1249,8 @@ struct FabricSnapshot: Codable {
     let peopleClusters: [FabricCellView]
     let tastePull: [FabricCellView]
     let tasteSatiated: [FabricCellView]
+    let openTensions: [FabricCellView]?
+    let dayHorizon: DayHorizonProjection?
     let remBridges: [RemBridgeRecord]
 
     enum CodingKeys: String, CodingKey {
@@ -1228,6 +1264,8 @@ struct FabricSnapshot: Codable {
         case peopleClusters = "people_clusters"
         case tastePull = "taste_pull"
         case tasteSatiated = "taste_satiated"
+        case openTensions = "open_tensions"
+        case dayHorizon = "day_horizon"
         case remBridges = "rem_bridges"
     }
 }

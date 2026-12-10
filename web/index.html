@@ -786,6 +786,7 @@
             </div>
 
             <div class="flex items-center gap-2">
+              <button id="btnFabricProject" type="button" class="ui-btn">Project</button>
               <button id="btnFabricRem" type="button" class="ui-btn">Dream</button>
               <button id="btnMonologueThink" type="button" class="ui-btn">Think</button>
               <button id="btnDmnDrift" type="button" class="ui-btn ui-btn-accent">Drift</button>
@@ -853,8 +854,20 @@
             </div>
           </div>
 
-          <!-- Mind Sub-Tab 1B: Unified Fabric Lenses (Intentions & Skills, People & Taste, REM Bridges) -->
+          <!-- Mind Sub-Tab 1B: Unified Fabric Lenses (Day Horizon, Intentions & Skills, People & Taste, REM Bridges) -->
           <div data-mind-panel="fabric" class="hidden space-y-4">
+            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-[15px] font-semibold text-[#f0f0f2]">Day Horizon &amp; Open Tensions</h2>
+                  <p id="fabricHorizonSummary" class="text-[12px] text-[#9aa0b4] mt-0.5 leading-snug">Simulating the shape of today…</p>
+                </div>
+                <span id="fabricHorizonTension" class="text-[11.5px] text-amber-300 tabular shrink-0"></span>
+              </div>
+              <div id="fabricHorizonBeats" class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-white/[0.06]"></div>
+              <div id="fabricTensionsList" class="divide-y divide-white/[0.06] text-[12.5px] pt-2 border-t border-white/[0.06]"></div>
+            </div>
+
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
                 <div>
@@ -4326,6 +4339,35 @@
       }
 
       // Mind → Fabric sub-tab lenses
+      const horSumEl = document.getElementById("fabricHorizonSummary");
+      const horTenEl = document.getElementById("fabricHorizonTension");
+      const horBeatsEl = document.getElementById("fabricHorizonBeats");
+      const hor = fab.day_horizon;
+      if (horSumEl) horSumEl.textContent = hor?.summary || "No forward day simulation yet.";
+      if (horTenEl) horTenEl.textContent = hor?.anchor_tension ? `${Math.round(hor.anchor_tension * 100)}% open pull` : "";
+      if (horBeatsEl) {
+        const beats = hor?.beats || [];
+        horBeatsEl.innerHTML = beats.map((b) => `
+          <div class="py-1 space-y-0.5">
+            <div class="text-[11px] text-[#8a8e9c]">${escapeHtml(b.window)}</div>
+            <div class="text-[12.5px] font-medium text-[#eef0f6] leading-snug">${escapeHtml(b.label)}</div>
+            <div class="text-[11px] text-sky-300/80 tabular">${Math.round((b.energy_est || 0) * 100)}% energy</div>
+          </div>
+        `).join("");
+      }
+      const tenListEl = document.getElementById("fabricTensionsList");
+      if (tenListEl) {
+        const tens = fab.open_tensions || [];
+        tenListEl.innerHTML = tens.length === 0
+          ? `<div class="py-2 text-[#7a7a85]">No multi-day unresolved tensions orbiting yet.</div>`
+          : tens.map((c) => `
+              <div class="py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] rounded-lg px-1" onclick="openFabricCellModal(${c.id})">
+                <div class="text-[#eef0f6] leading-snug">${escapeHtml(c.label)}</div>
+                <span class="text-[11.5px] text-amber-300 tabular shrink-0">${Math.round((c.tension || 0) * 100)}%</span>
+              </div>
+            `).join("");
+      }
+
       const intEl = document.getElementById("fabricIntentionsList");
       if (intEl) {
         const intents = fab.armed_intentions || [];
@@ -4557,6 +4599,18 @@
       modal.querySelector("#fcModalForget").onclick = () => window.forgetFabricCell(cell.id);
       modal.classList.remove("hidden");
     };
+
+    document.getElementById("btnFabricProject")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        await fetch(resolveHubAssetUrl("/api/fabric/project"), { method: "POST" });
+        await fetchFabricSnapshot();
+      } catch {}
+      btn.disabled = false;
+      btn.textContent = "Project";
+    });
 
     document.getElementById("btnFabricRem")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -6517,12 +6571,13 @@
                 ctx.fill();
               }
 
-              // Orbital ring for armed prospective intentions or myelinated skills
-              if (c.motor && c.motor.armed) {
-                ctx.strokeStyle = `${baseColor}99`;
-                ctx.lineWidth = 1.1;
+              // Orbital ring for armed prospective intentions, myelinated skills, or high open tension
+              if ((c.motor && c.motor.armed) || (c.tension || 0) >= 0.35) {
+                const ringCol = (c.tension || 0) >= 0.35 ? "#f59e0b" : baseColor;
+                ctx.strokeStyle = `${ringCol}99`;
+                ctx.lineWidth = (c.tension || 0) >= 0.35 ? 1.35 : 1.1;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, coreR + 3.2 + Math.sin(t * 3 + c.id) * 0.9, 0, Math.PI * 2);
+                ctx.arc(p.x, p.y, coreR + 3.4 + Math.sin(t * 2.6 + c.id) * 1.1, 0, Math.PI * 2);
                 ctx.stroke();
               }
 
@@ -6532,6 +6587,27 @@
               ctx.arc(p.x, p.y, coreR, 0, Math.PI * 2);
               ctx.fill();
               ctx.globalAlpha = 1;
+            }
+
+            // Forward Horizon Arc: luminous curved pull from center core toward top unresolved tension attractor
+            if (fab.day_horizon && fab.day_horizon.anchor_cell_id != null) {
+              const anc = posById.get(fab.day_horizon.anchor_cell_id);
+              if (anc) {
+                const sx = cssW * 0.5;
+                const sy = padTop + usableH * 0.5;
+                const mx = (sx + anc.x) * 0.5 + (anc.y - sy) * 0.22;
+                const my = (sy + anc.y) * 0.5 - (anc.x - sx) * 0.22;
+                ctx.save();
+                ctx.setLineDash([4, 5]);
+                ctx.lineDashOffset = -t * 14;
+                ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+                ctx.lineWidth = 1.4;
+                ctx.beginPath();
+                ctx.moveTo(sx, sy);
+                ctx.quadraticCurveTo(mx, my, anc.x, anc.y);
+                ctx.stroke();
+                ctx.restore();
+              }
             }
 
             // Traveling pulses along real Hebbian edges

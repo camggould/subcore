@@ -1356,14 +1356,41 @@ async fn api_fabric(
     State(state): State<Arc<AppState>>,
 ) -> Json<crate::core::fabric::FabricSnapshot> {
     let now = chrono::Utc::now();
-    let ins_snap = state.insula.lock().await.snapshot(now);
-    let fab = state.fabric.lock().await;
+    let (ins_snap, action_scores) = {
+        let ins = state.insula.lock().await;
+        (ins.snapshot(now), ins.score_actions())
+    };
+    let mut fab = state.fabric.lock().await;
+    if fab.state.day_horizon.is_none() {
+        let _ = fab.simulate_day_horizon(&ins_snap, &action_scores, chrono::Local::now(), now);
+        fab.save(&state.db);
+    }
     Json(fab.snapshot(
         Some(ins_snap.endocrine.clone()),
         ins_snap.energy,
         &ins_snap.felt_texture,
         now,
     ))
+}
+
+async fn api_fabric_project(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::core::fabric::DayHorizonProjection> {
+    let now = chrono::Utc::now();
+    let (ins_snap, action_scores) = {
+        let ins = state.insula.lock().await;
+        (ins.snapshot(now), ins.score_actions())
+    };
+    let proj = {
+        let mut fab = state.fabric.lock().await;
+        let p = fab.simulate_day_horizon(&ins_snap, &action_scores, chrono::Local::now(), now);
+        fab.save(&state.db);
+        p
+    };
+    state
+        .emit_activation("fabric", 0.78, 0.30, "Day horizon projected", proj.summary.clone())
+        .await;
+    Json(proj)
 }
 
 #[derive(Deserialize)]
@@ -1814,6 +1841,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/atelier", get(api_atelier))
         .route("/api/associative", get(api_associative))
         .route("/api/fabric", get(api_fabric))
+        .route("/api/fabric/project", post(api_fabric_project))
         .route("/api/fabric/forget", post(api_fabric_forget))
         .route("/api/fabric/rem", post(api_fabric_rem))
         .route("/api/soundscape", get(api_soundscape))
