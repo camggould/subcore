@@ -1305,10 +1305,12 @@
 
     <!-- RIGHT DOCKED PANEL: Companion Chat Rail -->
     <aside id="leftSidebar" class="w-[410px] xl:w-[450px] max-md:w-full min-w-0 overflow-x-hidden shrink-0 h-full flex flex-col bg-[#0d0d11] border-l border-white/[0.07] px-4 pb-4 pt-3">
-      <!-- Clean Chat Header: Agent PFP + Name only -->
+      <!-- Clean Chat Header: Agent PFP (opens Story when active) + Name -->
       <div class="flex items-center gap-2.5 pb-2.5 mb-1 border-b border-white/[0.06] shrink-0">
-        <img id="chatHeaderAvatar" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
-        <div id="chatHeaderAvatarFallback" class="w-7 h-7 rounded-full bg-[#1a1a24] border border-white/[0.1] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
+        <button id="chatStoryAvatarTrigger" type="button" title="View Story" class="relative rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-default">
+          <img id="chatHeaderAvatar" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-[#0d0d11] bg-[#14141a] shrink-0" />
+          <div id="chatHeaderAvatarFallback" class="w-7 h-7 rounded-full bg-[#1a1a24] border border-white/[0.1] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
+        </button>
         <span id="chatHeaderName" class="text-[14px] font-semibold text-[#f4f4f6] truncate">Subcore</span>
       </div>
 
@@ -1474,6 +1476,7 @@
 
         <!-- Bottom Quick Reactions & Inline Reply -->
         <div class="relative z-20 px-4 pt-3 pb-4 space-y-2.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent">
+          <div id="storyReactionToast" class="hidden mx-auto w-fit px-3 py-1 rounded-full bg-violet-500/25 border border-violet-300/45 text-[11.5px] font-medium text-white"></div>
           <div id="storyReactionsRow" class="flex items-center justify-center gap-2"></div>
           <form id="storyReplyForm" class="flex items-center gap-2">
             <input id="storyReplyInput" type="text" placeholder="Reply to story…" class="flex-1 bg-white/10 border border-white/15 rounded-full px-4 py-2 text-[13px] text-white placeholder:text-white/45 focus:outline-none focus:border-white/35" />
@@ -3046,9 +3049,9 @@
       const unseen = Number(storiesSnap?.unseen_count || 0);
       storyState.stories = list;
       storyState.unseenCount = unseen;
-      const trigger = document.getElementById("storyAvatarTrigger");
-      const pill = document.getElementById("storyUnseenPill");
-      if (trigger) {
+      for (const triggerId of ["storyAvatarTrigger", "chatStoryAvatarTrigger"]) {
+        const trigger = document.getElementById(triggerId);
+        if (!trigger) continue;
         trigger.classList.remove("story-ring-unseen", "story-ring-seen", "cursor-pointer", "cursor-default");
         if (list.length > 0) {
           trigger.classList.add(unseen > 0 ? "story-ring-unseen" : "story-ring-seen", "cursor-pointer");
@@ -3058,6 +3061,7 @@
           trigger.title = currentAgentName;
         }
       }
+      const pill = document.getElementById("storyUnseenPill");
       if (pill) {
         if (unseen > 0) {
           pill.textContent = unseen === 1 ? "New story" : `${unseen} new stories`;
@@ -3143,9 +3147,27 @@
       if (nameEl) nameEl.textContent = currentAgentName;
       const ageEl = document.getElementById("storyHeaderAge");
       if (ageEl) ageEl.textContent = formatRelativeTime(s.created_at) || "Just now";
+      const humanizeStorySource = (raw) => {
+        const key = String(raw || "").trim().toLowerCase();
+        const known = {
+          bandcamp_daily: "Bandcamp Daily",
+          hacker_news: "Hacker News",
+          hackernews: "Hacker News",
+          apple_music: "Apple Music",
+          ambient_vision: "Through his eyes",
+          camera: "Through his eyes",
+          eyes: "Through his eyes",
+          bluesky: "Bluesky",
+          wikipedia: "Wikipedia",
+          arxiv: "arXiv",
+          studio: "Studio",
+        };
+        if (known[key]) return known[key];
+        return String(raw || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+      };
       const kindEl = document.getElementById("storyHeaderKind");
       if (kindEl) {
-        const map = { exploration: "Explored", studio: "Studio", music: "Music", media: "Snapshot", thought: "Thought" };
+        const map = { exploration: "Explored", studio: "Studio", music: "Listening & Music", media: "Through his eyes", thought: "Thought" };
         kindEl.textContent = map[s.kind] || "Story";
         kindEl.style.color = accent;
       }
@@ -3153,7 +3175,7 @@
       if (mediaWrap) {
         if (s.media_path) {
           const url = resolveHubAssetUrl(s.media_path);
-          mediaWrap.innerHTML = `<img src="${escapeHtml(url)}" alt="Story visual" class="w-full max-h-[320px] object-contain rounded-2xl border border-white/15 bg-[#11121a] shadow-xl" />`;
+          mediaWrap.innerHTML = `<img src="${escapeHtml(url)}" alt="Story visual" class="w-full max-h-[340px] object-cover rounded-2xl border border-white/15 bg-[#11121a] shadow-xl" />`;
           mediaWrap.classList.remove("hidden");
         } else {
           mediaWrap.innerHTML = "";
@@ -3166,7 +3188,7 @@
       if (titleWrap && ttlEl) {
         if (s.title) {
           if (srcEl) {
-            srcEl.textContent = s.source || "";
+            srcEl.textContent = s.source ? humanizeStorySource(s.source) : "";
             srcEl.style.color = accent;
           }
           ttlEl.textContent = s.title;
@@ -3205,6 +3227,13 @@
             const em = btn.dataset.storyReact;
             s.reaction = em;
             renderCurrentStory();
+            const toast = document.getElementById("storyReactionToast");
+            if (toast) {
+              toast.textContent = `${currentAgentName} felt ${em}`;
+              toast.classList.remove("hidden");
+              clearTimeout(toast._t);
+              toast._t = setTimeout(() => toast.classList.add("hidden"), 1500);
+            }
             try {
               const r = await fetch(resolveHubAssetUrl(`/api/stories/${s.id}/react`), {
                 method: "POST",
@@ -3227,6 +3256,7 @@
     }
 
     document.getElementById("storyAvatarTrigger")?.addEventListener("click", openStoryViewer);
+    document.getElementById("chatStoryAvatarTrigger")?.addEventListener("click", openStoryViewer);
     document.getElementById("storyUnseenPill")?.addEventListener("click", openStoryViewer);
     document.getElementById("btnStoryClose")?.addEventListener("click", closeStoryViewer);
     document.getElementById("storyPrevZone")?.addEventListener("click", () => stepStory(-1));
@@ -3307,6 +3337,75 @@
       bar.appendChild(expBtn);
       wrap.appendChild(bar);
       wrap.addEventListener("click", () => openMediaLightbox(fullUrl, fname));
+      return wrap;
+    }
+
+    function extractStoryReply(rawText) {
+      const s = String(rawText || "");
+      const m1 = s.match(/\[\[story_reply:(\{[^\n]*?\})\]\]/);
+      if (m1) {
+        try {
+          const story = JSON.parse(m1[1]);
+          return { cleaned: s.replace(m1[0], "").trim(), story };
+        } catch {}
+      }
+      const m2 = s.match(/^\(replying to your story:\s*"([\s\S]*?)"\)\s*/i);
+      if (m2) {
+        return {
+          cleaned: s.slice(m2[0].length).trim(),
+          story: { caption: m2[1], mood_color: "#A78BFA" },
+        };
+      }
+      return { cleaned: s, story: null };
+    }
+
+    function createStoryReplyCard(story) {
+      const accent = story.mood_color || "#A78BFA";
+      const wrap = document.createElement("div");
+      wrap.className = "flex flex-col items-end gap-1 max-w-[280px]";
+      const label = document.createElement("div");
+      label.className = "text-[10.5px] font-medium text-[#9a9aa8] pr-1";
+      label.textContent = `Replied to ${currentAgentName}'s story`;
+      wrap.appendChild(label);
+
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "w-full text-left flex items-stretch gap-2.5 px-3 py-2.5 rounded-2xl border bg-[#14151f] hover:brightness-110 transition cursor-pointer";
+      card.style.borderColor = `${accent}44`;
+      card.style.backgroundImage = `radial-gradient(circle at 0% 0%, ${accent}26, transparent 65%)`;
+      card.addEventListener("click", () => {
+        if (storyState.stories.length) openStoryViewer();
+      });
+
+      const bar = document.createElement("div");
+      bar.className = "w-[3px] rounded-full shrink-0";
+      bar.style.background = accent;
+      card.appendChild(bar);
+
+      const body = document.createElement("div");
+      body.className = "min-w-0 flex-1 space-y-0.5";
+      if (story.title) {
+        const ttl = document.createElement("div");
+        ttl.className = "text-[11px] font-semibold truncate";
+        ttl.style.color = accent;
+        ttl.textContent = story.title;
+        body.appendChild(ttl);
+      }
+      const cap = document.createElement("div");
+      cap.className = "text-[12px] text-[#e6e7f0]/90 leading-snug line-clamp-3";
+      cap.textContent = story.caption || "";
+      body.appendChild(cap);
+      card.appendChild(body);
+
+      if (story.media_path) {
+        const img = document.createElement("img");
+        img.src = resolveHubAssetUrl(story.media_path);
+        img.alt = "Story";
+        img.className = "w-10 h-12 rounded-lg object-cover shrink-0 border border-white/10";
+        card.appendChild(img);
+      }
+
+      wrap.appendChild(card);
       return wrap;
     }
 
@@ -3402,9 +3501,13 @@
           ts.textContent = clockText;
           el.appendChild(ts);
         }
-        const { cleaned: userText, images: userImages } = extractChatImages(text);
+        const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
+        const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
         const col = document.createElement("div");
         col.className = "flex flex-col items-end gap-1.5 max-w-[82%]";
+        if (storyRef) {
+          col.appendChild(createStoryReplyCard(storyRef));
+        }
         for (const imgPath of userImages) {
           col.appendChild(createChatMediaThumb(imgPath, "Shared photo"));
         }

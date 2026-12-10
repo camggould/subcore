@@ -1967,7 +1967,7 @@ private struct FloatingOrbPressStyle: ButtonStyle {
 
 // MARK: - Full-Screen Tap-Through Story Viewer (Instagram / Snapchat style)
 
-private struct StoryViewerSheet: View {
+struct StoryViewerSheet: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.dismiss) private var dismiss
     let agentName: String
@@ -1980,6 +1980,10 @@ private struct StoryViewerSheet: View {
     @State private var replyDraft: String = ""
     @State private var sendingReply: Bool = false
     @State private var sentReactionPop: String?
+    @State private var localReactions: [Int: String] = [:]
+    @State private var reactionToast: String?
+    @State private var burstEmoji: String?
+    @State private var burstActive: Bool = false
     @FocusState private var replyFocused: Bool
 
     private let frameDurationSec: Double = 6.8
@@ -2008,9 +2012,29 @@ private struct StoryViewerSheet: View {
         switch kind.lowercased() {
         case "exploration": return "Explored"
         case "studio": return "Studio"
-        case "music": return "Music"
-        case "media": return "Snapshot"
+        case "music": return "Listening & Music"
+        case "media": return "Through his eyes"
         default: return "Thought"
+        }
+    }
+
+    private func prettySource(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "bandcamp_daily": return "Bandcamp Daily"
+        case "hacker_news", "hackernews": return "Hacker News"
+        case "apple_music": return "Apple Music"
+        case "ambient_vision", "camera", "eyes": return "Through his eyes"
+        case "bluesky": return "Bluesky"
+        case "wikipedia": return "Wikipedia"
+        case "arxiv": return "arXiv"
+        case "studio": return "Studio"
+        default:
+            return raw
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: "-", with: " ")
+                .split(separator: " ")
+                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                .joined(separator: " ")
         }
     }
 
@@ -2125,36 +2149,82 @@ private struct StoryViewerSheet: View {
 
                     // Bottom Interaction Bar: Quick reactions + Reply to story
                     VStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            ForEach(quickReactions, id: \.self) { emoji in
-                                let selected = story.reaction == emoji
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    sentReactionPop = emoji
-                                    Task {
-                                        await hub.reactToStory(id: story.id, reaction: emoji)
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                                        if sentReactionPop == emoji { sentReactionPop = nil }
-                                    }
-                                } label: {
-                                    Text(emoji)
-                                        .font(.system(size: 20))
-                                        .frame(width: 40, height: 38)
-                                        .background(
-                                            selected ? accent.opacity(0.32) : Color.white.opacity(0.08),
-                                            in: Capsule()
+                        if let toast = reactionToast {
+                            Text(toast)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.95))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .background(accent.opacity(0.32), in: Capsule())
+                                .overlay(Capsule().stroke(accent.opacity(0.55), lineWidth: 1))
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        ZStack {
+                            if let em = burstEmoji {
+                                ForEach(0..<4, id: \.self) { idx in
+                                    let xSpread: CGFloat = CGFloat(idx - 1) * 34 - 16
+                                    Text(em)
+                                        .font(.system(size: idx == 1 ? 34 : 24))
+                                        .offset(
+                                            x: burstActive ? xSpread : 0,
+                                            y: burstActive ? -135 - CGFloat(idx) * 24 : -8
                                         )
-                                        .overlay(
-                                            Capsule().stroke(
-                                                selected ? accent.opacity(0.85) : Color.white.opacity(0.12),
-                                                lineWidth: 1
-                                            )
-                                        )
-                                        .scaleEffect(sentReactionPop == emoji ? 1.18 : 1.0)
-                                        .animation(.spring(response: 0.24, dampingFraction: 0.55), value: sentReactionPop)
+                                        .opacity(burstActive ? 0.0 : 0.95)
+                                        .scaleEffect(burstActive ? 1.35 : 0.75)
+                                        .animation(.easeOut(duration: 0.85).delay(Double(idx) * 0.04), value: burstActive)
+                                        .allowsHitTesting(false)
                                 }
-                                .buttonStyle(.plain)
+                            }
+
+                            HStack(spacing: 10) {
+                                ForEach(quickReactions, id: \.self) { emoji in
+                                    let activeEmoji = localReactions[story.id] ?? story.reaction
+                                    let selected = activeEmoji == emoji
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        localReactions[story.id] = emoji
+                                        sentReactionPop = emoji
+                                        burstEmoji = emoji
+                                        burstActive = false
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) {
+                                            reactionToast = "\(agentName) felt \(emoji)"
+                                        }
+                                        DispatchQueue.main.async {
+                                            burstActive = true
+                                        }
+                                        Task {
+                                            await hub.reactToStory(id: story.id, reaction: emoji)
+                                        }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                            if sentReactionPop == emoji { sentReactionPop = nil }
+                                            if burstEmoji == emoji { burstEmoji = nil }
+                                            withAnimation(.easeOut(duration: 0.25)) {
+                                                if reactionToast == "\(agentName) felt \(emoji)" {
+                                                    reactionToast = nil
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        Text(emoji)
+                                            .font(.system(size: 20))
+                                            .frame(width: 42, height: 40)
+                                            .background(
+                                                selected ? accent.opacity(0.36) : Color.white.opacity(0.08),
+                                                in: Capsule()
+                                            )
+                                            .overlay(
+                                                Capsule().stroke(
+                                                    selected ? accent.opacity(0.92) : Color.white.opacity(0.14),
+                                                    lineWidth: selected ? 1.5 : 1
+                                                )
+                                            )
+                                            .shadow(color: selected ? accent.opacity(0.45) : .clear, radius: 8)
+                                            .scaleEffect(sentReactionPop == emoji ? 1.24 : 1.0)
+                                            .animation(.spring(response: 0.24, dampingFraction: 0.52), value: sentReactionPop)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
 
@@ -2250,32 +2320,50 @@ private struct StoryViewerSheet: View {
             Spacer(minLength: 10)
 
             if let mediaPath = story.mediaPath, let url = hub.resolvedAssetURL(mediaPath) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: 360)
-                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                            .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
-                    default:
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
-                            .frame(height: 240)
-                            .overlay(ProgressView().tint(.white))
+                ZStack(alignment: .bottomLeading) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 380)
+                                .clipped()
+                        default:
+                            Rectangle()
+                                .fill(Color.white.opacity(0.06))
+                                .frame(height: 320)
+                                .overlay(ProgressView().tint(.white))
+                        }
+                    }
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.75)],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+                    if let src = story.source, !src.isEmpty {
+                        Text(prettySource(src))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(14)
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
             }
 
             if let title = story.title, !title.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    if let src = story.source, !src.isEmpty {
-                        Text(src)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let src = story.source, !src.isEmpty, story.mediaPath == nil {
+                        Text(prettySource(src))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(accent)
                     }

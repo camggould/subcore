@@ -167,8 +167,26 @@ pub fn load_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
 }
 
 pub fn save_now_playing(db: &EpisodicDb, state: &NowPlayingState) -> Result<(), String> {
-    let serialized = serde_json::to_string(state).map_err(|e| e.to_string())?;
+    let mut merged = state.clone();
+    if merged.aux_mode.is_none() {
+        merged.aux_mode = load_now_playing(db).and_then(|p| p.aux_mode);
+    }
+    let serialized = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
     db.set_kv(MUSIC_NOW_PLAYING_KV_KEY, &serialized)
+}
+
+/// Resolve the true live playback state across Mac and iPhone:
+/// 1. Check local Mac Apple Music first (live real-time ground truth, ~25ms, 0 tokens).
+///    If Music.app is actively playing on this Mac, it wins immediately (preserving `aux_mode`).
+/// 2. Otherwise fall back to the latest iPhone/cached `now_playing` state in SQLite.
+pub async fn resolve_live_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
+    let cached = load_now_playing(db);
+    if let Some(mut mac_np) = read_mac_apple_music().await {
+        mac_np.aux_mode = cached.as_ref().and_then(|c| c.aux_mode.clone());
+        let _ = save_now_playing(db, &mac_np);
+        return Some(mac_np);
+    }
+    cached
 }
 
 /// Returns true only when the user is actively listening right now (and telemetry is fresh <= 30m).

@@ -22,7 +22,7 @@ use crate::actuators::bluesky::{BlueskyClient, BskyReplyRef, ExternalScreenVerdi
 use crate::actuators::music::{
     add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
     load_playlist_snapshot, read_mac_apple_music, remove_track_from_agent_playlist,
-    save_now_playing, set_playlist_meta,
+    resolve_live_now_playing, save_now_playing, set_playlist_meta,
 };
 use crate::actuators::push_apns::try_send_apns_silent_music_poll;
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
@@ -4326,10 +4326,7 @@ impl AppState {
             &self.settings.sandbox_dir,
         );
         let identity = load_agent_identity(&self.db);
-        let now_playing = match load_now_playing(&self.db) {
-            Some(np) if is_actively_listening(&np) => Some(np),
-            existing => read_mac_apple_music().await.or(existing),
-        };
+        let now_playing = resolve_live_now_playing(&self.db).await;
         let studio = self.studio_status.lock().await.clone();
         let playlist = load_playlist_snapshot(&self.db);
         let insula = self.insula.lock().await.snapshot(Utc::now());
@@ -4447,7 +4444,32 @@ impl AppState {
             let kind = Self::extract_story_xml_attr(attr_slice, "kind")
                 .unwrap_or_else(|| "thought".to_string());
             let title = Self::extract_story_xml_attr(attr_slice, "title");
-            let media = Self::extract_story_xml_attr(attr_slice, "media");
+            let raw_media = Self::extract_story_xml_attr(attr_slice, "media");
+            let mut media = raw_media.clone();
+            let mut source_opt: Option<String> = None;
+            if raw_media
+                .as_deref()
+                .map(|m| m.eq_ignore_ascii_case("camera") || m.eq_ignore_ascii_case("eyes"))
+                .unwrap_or(false)
+                && !self.settings.mock_hardware
+            {
+                let frame_path = vision_latest_frame_path(&self.settings);
+                let mut vis = self.vision.lock().await;
+                if vis.state.enabled && vis.state.allow_llm_glances {
+                    let _ = vis.glance_once(&self.db, Some(&frame_path)).await;
+                    if frame_path.is_file() {
+                        let _ = std::fs::create_dir_all(&self.settings.gallery_dir);
+                        let fname = format!("eyes-{}.jpg", now_utc.timestamp_millis());
+                        let dest = self.settings.gallery_dir.join(&fname);
+                        if std::fs::copy(&frame_path, &dest).is_ok() {
+                            media = Some(format!("/gallery/{fname}"));
+                            source_opt = Some("Through his eyes".to_string());
+                        }
+                    }
+                } else {
+                    media = None;
+                }
+            }
             let url = Self::extract_story_xml_attr(attr_slice, "url");
             let mood_color = {
                 let ins = self.insula.lock().await.snapshot(now_utc);
@@ -4458,7 +4480,7 @@ impl AppState {
                     &kind,
                     &caption,
                     title.as_deref(),
-                    None,
+                    source_opt.as_deref(),
                     url.as_deref(),
                     media.as_deref(),
                     Some(&mood_color),
@@ -4499,9 +4521,35 @@ impl AppState {
         }
     }
 
+    fn humanize_story_source(raw: &str) -> String {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "bandcamp_daily" => "Bandcamp Daily".to_string(),
+            "hacker_news" | "hackernews" => "Hacker News".to_string(),
+            "apple_music" => "Apple Music".to_string(),
+            "ambient_vision" | "camera" | "eyes" => "Through his eyes".to_string(),
+            "bluesky" => "Bluesky".to_string(),
+            "wikipedia" => "Wikipedia".to_string(),
+            "arxiv" => "arXiv".to_string(),
+            "studio" => "Studio".to_string(),
+            other => other
+                .replace('_', " ")
+                .replace('-', " ")
+                .split_whitespace()
+                .map(|w| {
+                    let mut chars = w.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        }
+    }
+
     /// Compose and publish one ephemeral 24h Story from the best live seed (unshared curiosity
-    /// find, recent gallery/studio visual, active music track, or live fabric strand) in Mote's
-    /// real unfiltered voice. Low social cost, zero push interruption!
+    /// find, candid photo from Ambient Vision eyes, recent gallery/studio visual, or live fabric
+    /// strand) in Mote's real unfiltered voice. Low social cost, zero push interruption!
     pub async fn post_autonomous_story(
         &self,
         preferred_exp: Option<&AgentExperience>,
@@ -4519,8 +4567,53 @@ impl AppState {
             .map(|s| s.caption.clone())
             .collect();
 
-        // Pick a fresh seed: preferred experience -> best unshared experience -> recent gallery visual -> active fabric strand
-        let owned_exp = if preferred_exp.is_none() {
+        // Check if Ambient Vision ("his eyes") caught an interesting real-world moment recently
+        // (warm light, motion spike, or fresh scene cue) and hasn't posted an eyes story in 2h
+        let recent_eyes_story = active_stories
+            .iter()
+            .any(|s| s.kind == "media" && (now_utc - s.created_at).num_minutes() < 120);
+        let eyes_seed: Option<(String, String)> = if preferred_exp.is_none()
+            && !recent_eyes_story
+            && !self.settings.mock_hardware
+        {
+            let frame_path = vision_latest_frame_path(&self.settings);
+            let mut vis = self.vision.lock().await;
+            if vis.state.enabled && vis.state.allow_llm_glances {
+                let luma = vis.state.last_luma.unwrap_or(0.0);
+                let motion = vis.state.last_motion.unwrap_or(0.0);
+                let warmth = vis.state.last_warmth.unwrap_or(0.0);
+                let interesting = luma >= 0.16 && (motion >= 0.12 || warmth >= 0.56);
+                if interesting {
+                    let _ = vis.glance_once(&self.db, Some(&frame_path)).await;
+                    if frame_path.is_file() {
+                        let _ = std::fs::create_dir_all(&self.settings.gallery_dir);
+                        let fname = format!("eyes-{}.jpg", now_utc.timestamp_millis());
+                        let dest = self.settings.gallery_dir.join(&fname);
+                        if std::fs::copy(&frame_path, &dest).is_ok() {
+                            let cue = vis
+                                .state
+                                .last_scene_cue
+                                .clone()
+                                .unwrap_or_else(|| "a live glance through the camera".to_string());
+                            Some((format!("/gallery/{fname}"), cue))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Pick a fresh seed: preferred experience -> candid eyes snapshot -> best unshared experience -> recent gallery visual -> active fabric strand
+        let owned_exp = if preferred_exp.is_none() && eyes_seed.is_none() {
             self.db.get_best_unshared_experience(0.45).ok().flatten()
         } else {
             None
@@ -4573,17 +4666,28 @@ impl AppState {
                 } else {
                     "exploration"
                 };
+                let pretty_source = Self::humanize_story_source(&exp.source);
                 (
                     k.to_string(),
                     Some(exp.title.clone()),
-                    Some(exp.source.clone()),
+                    Some(pretty_source.clone()),
                     exp.url.clone(),
                     None,
                     format!(
                         "Title: {}\nSource: {}\nYour raw take: {}",
-                        exp.title, exp.source, exp.reflection
+                        exp.title, pretty_source, exp.reflection
                     ),
                     exp.id,
+                )
+            } else if let Some((cam_path, cue)) = eyes_seed {
+                (
+                    "media".to_string(),
+                    None,
+                    Some("Through his eyes".to_string()),
+                    None,
+                    Some(cam_path),
+                    format!("A candid photo you just snapped through your ambient webcam eyes: {cue}"),
+                    None,
                 )
             } else if let Some(media) = fresh_gallery_media {
                 (
@@ -4810,8 +4914,15 @@ impl AppState {
             }
         }
         let quoted = if let Some(ref s) = story_opt {
-            let snippet: String = s.caption.chars().take(120).collect();
-            format!("(replying to your story: \"{snippet}\")\n{}", reply_text.trim())
+            let payload = serde_json::json!({
+                "id": s.id,
+                "kind": s.kind,
+                "title": s.title,
+                "caption": s.caption,
+                "media_path": s.media_path,
+                "mood_color": s.mood_color,
+            });
+            format!("[[story_reply:{payload}]]\n{}", reply_text.trim())
         } else {
             reply_text.trim().to_string()
         };
@@ -8121,10 +8232,10 @@ impl AppState {
         // Build live HarnessSelfModel (proprioceptive source of truth for identity, senses,
         // actuators, sandbox, Studio, playlist, and real boundaries).
         // In live voice mode, use cached now-playing & skip subprocess probes to cut turn latency.
-        let live_music = match load_now_playing(&self.db) {
-            Some(np) if is_actively_listening(&np) => Some(np),
-            existing if voice_mode => existing,
-            existing => read_mac_apple_music().await.or(existing),
+        let live_music = if voice_mode {
+            load_now_playing(&self.db)
+        } else {
+            resolve_live_now_playing(&self.db).await
         };
         let now_utc_turn = Utc::now();
         let now_local_turn = Local::now();

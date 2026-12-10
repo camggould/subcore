@@ -19,7 +19,7 @@ use tracing::{info, warn};
 
 use crate::actuators::music::{
     add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
-    load_playlist_snapshot, read_mac_apple_music, save_now_playing,
+    load_playlist_snapshot, read_mac_apple_music, resolve_live_now_playing, save_now_playing,
 };
 use crate::actuators::push_apns::{
     is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
@@ -479,13 +479,24 @@ async fn api_ios_music_state(
     let (expected_tok, _) = resolve_ios_ingest_token(&state);
     verify_ios_ingest_auth(&headers, expected_tok.as_deref())?;
     let prev = load_now_playing(&state.db);
+    let aux_mode = payload
+        .aux_mode
+        .or_else(|| prev.as_ref().and_then(|p| p.aux_mode.clone()));
+    // Never let an idle/paused iPhone poll overwrite an actively playing Mac Apple Music track!
+    if !payload.is_playing {
+        if let Some(mut mac_np) = read_mac_apple_music().await {
+            mac_np.aux_mode = aux_mode;
+            let _ = save_now_playing(&state.db, &mac_np);
+            return Ok(Json(mac_np));
+        }
+    }
     let record = crate::schemas::NowPlayingState {
         is_playing: payload.is_playing,
         title: payload.title.filter(|s| !s.trim().is_empty()),
         artist: payload.artist.filter(|s| !s.trim().is_empty()),
         album: payload.album.filter(|s| !s.trim().is_empty()),
         source: "ios".to_string(),
-        aux_mode: payload.aux_mode.or_else(|| prev.as_ref().and_then(|p| p.aux_mode.clone())),
+        aux_mode,
         updated_at: chrono::Utc::now(),
     };
     save_now_playing(&state.db, &record)
@@ -795,10 +806,7 @@ async fn api_sandbox_screenshot(
 async fn api_music_now_playing(
     State(state): State<Arc<AppState>>,
 ) -> Json<serde_json::Value> {
-    let np = match load_now_playing(&state.db) {
-        Some(n) if is_actively_listening(&n) => Some(n),
-        existing => read_mac_apple_music().await.or(existing),
-    };
+    let np = resolve_live_now_playing(&state.db).await;
     Json(serde_json::json!({
         "now_playing": np,
         "actively_listening": np.as_ref().is_some_and(is_actively_listening),

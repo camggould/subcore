@@ -17,6 +17,21 @@ private enum ExtractedChatMedia: Hashable, Identifiable {
     }
 }
 
+private struct StoryReplyCardPayload: Decodable {
+    let id: Int?
+    let kind: String?
+    let title: String?
+    let caption: String
+    let mediaPath: String?
+    let moodColor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, caption
+        case mediaPath = "media_path"
+        case moodColor = "mood_color"
+    }
+}
+
 private struct MediaTarget: Identifiable {
     let id = UUID()
     let url: URL?
@@ -38,6 +53,7 @@ struct ChatView: View {
     @State private var activeSandbox: SandboxTarget?
     @State private var activeMedia: MediaTarget?
     @State private var showVoiceSheet = false
+    @State private var showStoryViewer = false
     @State private var timestampReveal: CGFloat = 0
     @FocusState private var composerFocused: Bool
 
@@ -74,6 +90,16 @@ struct ChatView: View {
             }
             .fullScreenCover(item: $activeMedia) { media in
                 MediaLightboxView(media: media)
+            }
+            .fullScreenCover(isPresented: $showStoryViewer) {
+                StoryViewerSheet(
+                    agentName: agentName,
+                    agentAvatarURL: agentAvatarURL,
+                    onOpenChatAfterReply: {
+                        showStoryViewer = false
+                    }
+                )
+                .environmentObject(hub)
             }
             .sheet(isPresented: $showVoiceSheet) {
                 LocalVoiceSheetView(agentName: agentName)
@@ -275,36 +301,78 @@ struct ChatView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Back to \(agentName)")
 
+            let activeStories = hub.snapshot?.stories?.activeStories ?? []
+            let unseenStories = hub.snapshot?.stories?.unseenCount ?? 0
             HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .stroke(
-                            AngularGradient(
-                                colors: [
-                                    vibeTint.opacity(0.85),
-                                    hub.agentBubbleColor.opacity(0.45),
-                                    Color.white.opacity(0.14),
-                                    vibeTint.opacity(0.85)
-                                ],
-                                center: .center
-                            ),
-                            lineWidth: isAgentThinking ? 1.8 : 1.2
-                        )
-                        .frame(width: 36, height: 36)
-                        .shadow(color: vibeTint.opacity(isAgentThinking ? 0.45 : 0.20), radius: 7)
+                Button {
+                    if !activeStories.isEmpty {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        composerFocused = false
+                        showStoryViewer = true
+                    }
+                } label: {
+                    ZStack {
+                        if !activeStories.isEmpty {
+                            Circle()
+                                .strokeBorder(
+                                    unseenStories > 0
+                                        ? AngularGradient(
+                                            colors: [
+                                                Color(hex: 0x38BDF8),
+                                                Color(hex: 0xA78BFA),
+                                                Color(hex: 0xF472B6),
+                                                Color(hex: 0xF59E0B),
+                                                Color(hex: 0x38BDF8)
+                                            ],
+                                            center: .center
+                                        )
+                                        : AngularGradient(
+                                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.18)],
+                                            center: .center
+                                        ),
+                                    lineWidth: unseenStories > 0 ? 2.2 : 1.4
+                                )
+                                .frame(width: 39, height: 39)
+                                .shadow(color: unseenStories > 0 ? Color(hex: 0xA78BFA).opacity(0.45) : .clear, radius: 7)
+                        } else {
+                            Circle()
+                                .stroke(
+                                    AngularGradient(
+                                        colors: [
+                                            vibeTint.opacity(0.85),
+                                            hub.agentBubbleColor.opacity(0.45),
+                                            Color.white.opacity(0.14),
+                                            vibeTint.opacity(0.85)
+                                        ],
+                                        center: .center
+                                    ),
+                                    lineWidth: isAgentThinking ? 1.8 : 1.2
+                                )
+                                .frame(width: 36, height: 36)
+                                .shadow(color: vibeTint.opacity(isAgentThinking ? 0.45 : 0.20), radius: 7)
+                        }
 
-                    AgentAvatarView(
-                        url: agentAvatarURL,
-                        fallbackTint: vibeTint,
-                        size: 31
-                    )
+                        AgentAvatarView(
+                            url: agentAvatarURL,
+                            fallbackTint: vibeTint,
+                            size: 31
+                        )
+                    }
+                    .frame(width: 40, height: 40)
                 }
+                .buttonStyle(.plain)
+                .disabled(activeStories.isEmpty)
+                .accessibilityLabel(activeStories.isEmpty ? agentName : "Open \(agentName)'s Story")
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(agentName)
                         .font(.system(size: 16.5, weight: .semibold))
                         .foregroundStyle(SubcoreTheme.fg)
-                    if let mood = moodSubtitle, !mood.isEmpty {
+                    if unseenStories > 0 {
+                        Text(unseenStories == 1 ? "New story" : "\(unseenStories) new stories")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(hex: 0xC4B5FD))
+                    } else if let mood = moodSubtitle, !mood.isEmpty {
                         Text(mood.capitalized)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(vibeTint.opacity(0.82))
@@ -597,12 +665,16 @@ struct ChatView: View {
     @ViewBuilder
     private func messageRowBody(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         if msg.role == "user" {
-            let parsedImgs = extractChatImages(from: msg.content)
+            let parsedStory = extractStoryReply(from: msg.content)
+            let parsedImgs = extractChatImages(from: parsedStory.cleaned)
             let userBubbleBg = hub.agentBubbleColor
             let userBubbleFg = userBubbleBg.contrastingForeground
             HStack {
                 Spacer(minLength: 52)
                 VStack(alignment: .trailing, spacing: 6) {
+                    if let storyRef = parsedStory.story {
+                        storyReplyCardView(storyRef)
+                    }
                     ForEach(parsedImgs.images) { mediaItem in
                         chatMediaButton(mediaItem, maxDim: 230)
                     }
@@ -718,6 +790,120 @@ struct ChatView: View {
 
                 Spacer(minLength: 40)
             }
+        }
+    }
+
+    private func extractStoryReply(from raw: String) -> (cleaned: String, story: StoryReplyCardPayload?) {
+        // 1. Structured [[story_reply:{...}]] marker
+        if let regex = try? NSRegularExpression(pattern: #"\[\[story_reply:(\{[^\n]*?\})\]\]"#, options: []) {
+            let ns = raw as NSString
+            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
+                let jsonStr = ns.substring(with: m.range(at: 1))
+                if let data = jsonStr.data(using: .utf8),
+                   let payload = try? JSONDecoder().decode(StoryReplyCardPayload.self, from: data) {
+                    let mutable = NSMutableString(string: raw)
+                    mutable.replaceCharacters(in: m.range, with: "")
+                    return ((mutable as String).trimmingCharacters(in: .whitespacesAndNewlines), payload)
+                }
+            }
+        }
+        // 2. Legacy "(replying to your story: "...")\n..." format
+        if let regex = try? NSRegularExpression(pattern: #"^\(replying to your story:\s*"([\s\S]*?)"\)\s*"#, options: [.caseInsensitive]) {
+            let ns = raw as NSString
+            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
+                let caption = ns.substring(with: m.range(at: 1))
+                let rest = ns.substring(from: m.range.location + m.range.length)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let payload = StoryReplyCardPayload(
+                    id: nil, kind: "story", title: nil, caption: caption, mediaPath: nil, moodColor: "#A78BFA"
+                )
+                return (rest, payload)
+            }
+        }
+        return (raw, nil)
+    }
+
+    @ViewBuilder
+    private func storyReplyCardView(_ story: StoryReplyCardPayload) -> some View {
+        let accent: Color = {
+            switch story.moodColor?.uppercased() {
+            case "#38BDF8": return Color(hex: 0x38BDF8)
+            case "#F59E0B": return Color(hex: 0xF59E0B)
+            case "#FB7185": return Color(hex: 0xFB7185)
+            default: return Color(hex: 0xA78BFA)
+            }
+        }()
+        let hasActiveStories = !(hub.snapshot?.stories?.activeStories.isEmpty ?? true)
+
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("Replied to \(agentName)'s story")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+            .padding(.trailing, 4)
+
+            Button {
+                if hasActiveStories {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    composerFocused = false
+                    showStoryViewer = true
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(accent)
+                        .frame(width: 3)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let title = story.title, !title.isEmpty {
+                            Text(title)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .lineLimit(1)
+                        }
+                        Text(story.caption)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(SubcoreTheme.fg.opacity(0.88))
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    if let mediaPath = story.mediaPath, let url = hub.resolvedAssetURL(mediaPath) {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFill()
+                                    .frame(width: 44, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 260, alignment: .leading)
+                .background {
+                    ZStack(alignment: .topLeading) {
+                        Color(hex: 0x14151F)
+                        RadialGradient(
+                            colors: [accent.opacity(0.18), .clear],
+                            center: .topLeading,
+                            startRadius: 2,
+                            endRadius: 120
+                        )
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(accent.opacity(0.28), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasActiveStories)
         }
     }
 
