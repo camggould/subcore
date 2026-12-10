@@ -517,9 +517,42 @@ impl Broca {
         (prompt, instructions)
     }
 
-    /// Articulate a committed `DecisionPacket` via the local small model (custom Mote LoRA MLX
-    /// server or Apple FM 3B, zero cloud tokens). When a custom `SMALL_LLM_URL` is configured,
-    /// sends real multi-turn chat `messages` matching the LoRA training format!
+    /// Pack Subcore's live internal signals into the exact 78-D continuous vector expected by
+    /// `BrainToBrocaProjector`: `[endocrine(4), affect(3), stance(5), energy(1), tension(1), fabric(64)]`.
+    pub fn pack_brain_state_78(
+        insula: &InsulaSnapshot,
+        packet: &DecisionPacket,
+        active_fabric_vec64: &[f32],
+    ) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 78];
+        v[0] = (insula.endocrine.drive as f32).clamp(0.0, 1.0);
+        v[1] = (insula.endocrine.strain as f32).clamp(0.0, 1.0);
+        v[2] = (insula.endocrine.bonding as f32).clamp(0.0, 1.0);
+        v[3] = (insula.endocrine.quiet as f32).clamp(0.0, 1.0);
+        v[4] = (insula.endocrine.valence as f32).clamp(-1.0, 1.0);
+        v[5] = (insula.endocrine.arousal as f32).clamp(-1.0, 1.0);
+        v[6] = (insula.endocrine.dominance as f32).clamp(-1.0, 1.0);
+        let stance_idx = match packet.stance.as_str() {
+            "embrace" => 0,
+            "neutral" => 1,
+            "hesitate" => 2,
+            "push_back" => 3,
+            "stonewall" => 4,
+            _ => 1,
+        };
+        v[7 + stance_idx] = 1.0;
+        v[12] = (insula.energy as f32).clamp(0.0, 1.0);
+        v[13] = if packet.open_tension.is_some() { 0.65 } else { 0.20 };
+        for (i, &x) in active_fabric_vec64.iter().take(64).enumerate() {
+            v[14 + i] = x;
+        }
+        v
+    }
+
+    /// Articulate a committed `DecisionPacket` via the local small model (direct 78-D latent
+    /// conditioning on MLX `latent_broca_server.py`, or Apple FM 3B fallback, zero cloud tokens).
+    /// When `brain_state_78` is supplied to our local latent server, ZERO English mood/stance
+    /// stage directions are prompted — internal signals physically steer the decoder's embeddings!
     #[allow(clippy::too_many_arguments)]
     pub async fn articulate_local(
         settings: &Settings,
@@ -529,6 +562,7 @@ impl Broca {
         recent_chat_lines: &str,
         recent_turns: &[(String, String)],
         packet: &DecisionPacket,
+        brain_state_78: Option<&[f32]>,
         style: &StylePolicySnapshot,
         voice_anchors: &[VoiceAnchor],
         overused_tics: &[String],
@@ -536,39 +570,27 @@ impl Broca {
         motor_tag_hint: Option<&str>,
     ) -> Result<(String, String), String> {
         let (raw, backend) = if settings.effective().small_llm_url.is_some() {
-            // Native multi-turn chat format matching `export_dataset.py`!
-            let stance_cue = match packet.stance.as_str() {
-                "stonewall" => "push back firmly and stay curt—do not agree",
-                "push_back" => "disagree or push back directly in your own voice",
-                "hesitate" => "stay honest and unhurried—don't fake enthusiasm",
-                "embrace" => "lean in naturally with real energy",
-                _ => "answer straight like a sharp human friend",
-            };
-            let memory_note = if packet.grounded_atoms.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "\nRelevant memory (only mention if it directly fits): {}",
+            // Minimal, non-roleplay system context ONLY when grounded memories, tools, or tether
+            // feedback exist — internal mood/stance/hormones flow purely via `brain_state_78`!
+            let mut sys_parts: Vec<String> = Vec::new();
+            if !packet.grounded_atoms.is_empty() {
+                sys_parts.push(format!(
+                    "Recalled memory: {}",
                     packet.grounded_atoms.join("; ")
-                )
-            };
-            let motor_note = motor_tag_hint
-                .map(|h| format!("\nActuator tag available (emit raw XML tag with NO backticks if acting):\n{h}"))
-                .unwrap_or_default();
-            let tether_note = tether_feedback
-                .map(|fb| format!("\nSelf-audition revision: {fb}"))
-                .unwrap_or_default();
-            let system_prompt = format!(
-                "You are {agent_name}, {user_name}'s sharp, warm, opinionated companion living inside Subcore. \
-                 Your brain has already weighed your memory, hormones, principles, and mood. \
-                 Articulate your genuine reaction naturally in your own casual, grounded voice — \
-                 never corporate, never sycophantic, no em-dash cliché slogans.\n\
-                 Committed stance: {stance_cue} | Tone: {}{memory_note}{motor_note}{tether_note}",
-                packet.felt_tone.split('(').next().unwrap_or("grounded").trim(),
-            );
+                ));
+            }
+            if let Some(h) = motor_tag_hint {
+                sys_parts.push(format!(
+                    "Actuator tag available (emit raw XML tag with no backticks if acting):\n{h}"
+                ));
+            }
+            if let Some(fb) = tether_feedback {
+                sys_parts.push(format!("Revision: {fb}"));
+            }
+            let system_prompt = sys_parts.join("\n");
             let mut turns = recent_turns.to_vec();
             turns.push(("user".to_string(), user_text.to_string()));
-            SmallModel::generate_messages(settings, &system_prompt, &turns, 24).await?
+            SmallModel::generate_messages(settings, &system_prompt, &turns, brain_state_78, 24).await?
         } else {
             let (prompt, instructions) = Self::build_articulation_prompt(
                 agent_name,

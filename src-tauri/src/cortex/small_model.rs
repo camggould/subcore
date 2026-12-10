@@ -13,6 +13,15 @@ use crate::cortex::apple_fm;
 /// headless Linux containers by setting `SMALL_LLM_URL` + `SMALL_LLM_MODEL`.
 pub struct SmallModel;
 
+#[derive(Debug, Clone)]
+pub struct WernickePerception {
+    pub vec64: Vec<f32>,
+    pub valence: f32,
+    pub arousal: f32,
+    pub critique_intensity: f32,
+    pub warmth: f32,
+}
+
 impl SmallModel {
     /// Human-readable active small-model backend name for HarnessSelfModel & diagnostics.
     pub fn backend_label(settings: &Settings) -> String {
@@ -97,13 +106,62 @@ impl SmallModel {
         Ok((text, "apple-fm-3b".to_string()))
     }
 
+    /// Read-only **Wernicke Neural Encoder**: calls `POST /v1/wernicke/encode` on the local
+    /// MLX latent server to project incoming text into Subcore's 64-D PatternFabric geometry
+    /// plus social-subtext affect scores (critique/roast vs warmth). Returns `None` gracefully
+    /// if no local latent server is running.
+    pub async fn wernicke_encode(settings: &Settings, text: &str) -> Option<WernickePerception> {
+        let eff = settings.effective();
+        let base_url = eff.small_llm_url?;
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let root = trimmed
+            .strip_suffix("/chat/completions")
+            .unwrap_or(trimmed)
+            .strip_suffix("/v1")
+            .unwrap_or(trimmed);
+        let endpoint = format!("{root}/v1/wernicke/encode");
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(1800))
+            .build()
+            .ok()?;
+        let resp = client
+            .post(&endpoint)
+            .json(&serde_json::json!({ "text": text }))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let json: Value = resp.json().await.ok()?;
+        let vec64: Vec<f32> = json
+            .get("vec64")?
+            .as_array()?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+        if vec64.len() != 64 {
+            return None;
+        }
+        let aff = json.get("affect");
+        Some(WernickePerception {
+            vec64,
+            valence: aff.and_then(|a| a.get("valence")).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            arousal: aff.and_then(|a| a.get("arousal")).and_then(|v| v.as_f64()).unwrap_or(0.4) as f32,
+            critique_intensity: aff.and_then(|a| a.get("critique_intensity")).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            warmth: aff.and_then(|a| a.get("warmth")).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+        })
+    }
+
     /// Multi-turn OpenAI-compatible chat generation matching Mote's MLX LoRA training format
-    /// (`[{"role": "system"|"user"|"assistant", "content": "..."}]`). Falls back to `generate`
-    /// when no custom `SMALL_LLM_URL` is set.
+    /// (`[{"role": "system"|"user"|"assistant", "content": "..."}]`), WITH optional direct
+    /// 78-D `brain_state` continuous latent conditioning (zero English stage directions!).
     pub async fn generate_messages(
         settings: &Settings,
         system_prompt: &str,
         turns: &[(String, String)],
+        brain_state: Option<&[f32]>,
         timeout_sec: u64,
     ) -> Result<(String, String), String> {
         let eff = settings.effective();
@@ -118,7 +176,9 @@ impl SmallModel {
             };
 
             let mut messages: Vec<Value> = Vec::with_capacity(turns.len() + 1);
-            messages.push(serde_json::json!({ "role": "system", "content": system_prompt }));
+            if !system_prompt.trim().is_empty() {
+                messages.push(serde_json::json!({ "role": "system", "content": system_prompt }));
+            }
             for (role, content) in turns {
                 let r = if role == "assistant" { "assistant" } else { "user" };
                 // Ensure strict alternation for Gemma chat templates
@@ -129,17 +189,14 @@ impl SmallModel {
                         continue;
                     }
                 }
-                if messages.len() == 1 && r == "assistant" {
+                let first_non_sys = if system_prompt.trim().is_empty() { 0 } else { 1 };
+                if messages.len() == first_non_sys && r == "assistant" {
                     continue;
                 }
                 messages.push(serde_json::json!({ "role": r, "content": content }));
             }
 
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(timeout_sec.max(4)))
-                .build()
-                .map_err(|e| format!("small_model http client failed: {e}"))?;
-            let mut req = client.post(&endpoint).json(&serde_json::json!({
+            let mut payload = serde_json::json!({
                 "model": eff.small_llm_model,
                 "messages": messages,
                 "temperature": 0.72,
@@ -147,7 +204,16 @@ impl SmallModel {
                 "repetition_penalty": 1.12,
                 "max_tokens": 420,
                 "stream": false
-            }));
+            });
+            if let Some(bv) = brain_state {
+                payload["brain_state"] = serde_json::json!(bv);
+            }
+
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_sec.max(4)))
+                .build()
+                .map_err(|e| format!("small_model http client failed: {e}"))?;
+            let mut req = client.post(&endpoint).json(&payload);
             if let Some(ref key) = eff.small_llm_api_key {
                 req = req.bearer_auth(key);
             }
@@ -170,10 +236,16 @@ impl SmallModel {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "small_model returned empty content".to_string())?;
-            return Ok((
-                content.to_string(),
-                format!("local-lora:{}", eff.small_llm_model),
-            ));
+            let used_latent = json
+                .get("latent_conditioned")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let backend_tag = if used_latent {
+                format!("latent-broca:{}", eff.small_llm_model)
+            } else {
+                format!("local-lora:{}", eff.small_llm_model)
+            };
+            return Ok((content.to_string(), backend_tag));
         }
 
         let flat_prompt = turns

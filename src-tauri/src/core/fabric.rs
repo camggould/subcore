@@ -2369,6 +2369,27 @@ impl PatternFabric {
         }
     }
 
+    /// Compute the live activation-weighted 64-D centroid of currently firing `PatternFabric`
+    /// cells (fed directly into `BrainToBrocaProjector`'s 78-D continuous latent state vector!).
+    pub fn active_state_centroid(&self) -> Vec<f32> {
+        let mut acc = vec![0.0_f32; CONTEXT_DIM];
+        let mut w_sum = 0.0_f32;
+        for cell in &self.state.cells {
+            if cell.activation < 0.08 || cell.kind == "person" {
+                continue;
+            }
+            let w = cell.activation * (0.4 + 0.6 * cell.vitality);
+            for (i, &q) in cell.centroid_q.iter().take(CONTEXT_DIM).enumerate() {
+                acc[i] += w * (q as f32 / 127.0);
+            }
+            w_sum += w;
+        }
+        if w_sum > 1e-6 {
+            AssociativeMemory::normalize(&mut acc);
+        }
+        acc
+    }
+
     /// Apply short-term refractory adaptation to cells whose atoms were just articulated, so
     /// the Thalamus naturally rotates attention instead of feeding the same stale memory twice.
     pub fn fatigue_articulated_atoms(&mut self, atoms: &[String]) {

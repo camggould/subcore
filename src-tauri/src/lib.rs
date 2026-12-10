@@ -8413,7 +8413,46 @@ impl AppState {
             AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
         // Living Pattern Fabric: Resonate + Spread Activation (shared Working Memory, Theory of Mind,
         // Prospective Intention cues, and Whole-Brain Hebbian Reconsolidation!)
-        let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
+        let mut turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
+        // WERNICKE NEURAL ENCODER: When local latent bridge is running, project real decoder
+        // hidden states into Subcore's 64-D PatternFabric space + detect social critique/warmth
+        // BEFORE appraisal so roasts/pushback genuinely move Endocrine hormones!
+        if let Some(wern) = SmallModel::wernicke_encode(&self.settings, user_text).await {
+            for (dst, &src) in turn_sensory_vec.iter_mut().zip(wern.vec64.iter()) {
+                *dst = *dst * 0.30 + src * 0.70;
+            }
+            AssociativeMemory::normalize(&mut turn_sensory_vec);
+            if wern.critique_intensity >= 0.42 || wern.warmth >= 0.55 {
+                let mut ins = self.insula.lock().await;
+                let end = &mut ins.state.endocrine;
+                if wern.critique_intensity >= 0.42 {
+                    end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
+                        (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
+                            + (wern.critique_intensity as f64) * 0.14)
+                            .clamp(0.0, 1.0);
+                    end.affect[2] = (end.affect[2] + 0.10).clamp(-1.0, 1.0);
+                }
+                if wern.warmth >= 0.55 {
+                    end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING] =
+                        (end.levels[crate::core::substrate::dynamics::EndocrineField::BONDING]
+                            + (wern.warmth as f64) * 0.10)
+                            .clamp(0.0, 1.0);
+                }
+            }
+            self.emit_activation(
+                "wernicke",
+                (0.65 + wern.arousal as f64 * 0.30).clamp(0.65, 0.96),
+                wern.valence as f64,
+                "Wernicke neural perception",
+                format!(
+                    "valence {:+.2} | critique {:.0}% | warmth {:.0}%",
+                    wern.valence,
+                    wern.critique_intensity * 100.0,
+                    wern.warmth * 100.0
+                ),
+            )
+            .await;
+        }
         let (fabric_res, fabric_appraisal) = {
             let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
@@ -9097,6 +9136,9 @@ impl AppState {
                 crate::core::broca::BrocaMode::Legacy => false,
             };
 
+            let active_fabric_vec64 = self.fabric.lock().await.active_state_centroid();
+            let insula_for_latent = insula_for_ctx.clone();
+
             let run_broca_pass = |pkt: &crate::core::fabric::DecisionPacket,
                                   tether_fb: Option<String>| {
                 let settings_c = self.settings.clone();
@@ -9110,6 +9152,11 @@ impl AppState {
                 let tics_c = broca_tics.clone();
                 let pkt_c = pkt.clone();
                 let motor_hint_c = motor_tag_hint_str.clone();
+                let brain_vec_c = Broca::pack_brain_state_78(
+                    &insula_for_latent,
+                    pkt,
+                    &active_fabric_vec64,
+                );
                 async move {
                     if prefer_local {
                         if let Ok((txt, backend)) = Broca::articulate_local(
@@ -9120,6 +9167,7 @@ impl AppState {
                             &recent_c,
                             &turns_c,
                             &pkt_c,
+                            Some(&brain_vec_c),
                             &style_c,
                             &anchors_c,
                             &tics_c,
