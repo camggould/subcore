@@ -20,11 +20,12 @@ pub const BASE_COST_STUDIO_STEP: f64 = 0.011;
 
 pub const POLICY_FEATURE_DIM: usize = 8;
 
-/// The 6 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
+/// The 7 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
 pub const POLICY_ACTIONS: &[&str] = &[
     "rest",
     "monologue",
     "revisit_comfort",
+    "browse_feed",
     "explore_novelty",
     "build_studio",
     "reach_out",
@@ -40,13 +41,13 @@ fn default_comfort() -> f64 {
 
 fn default_muscles() -> BTreeMap<String, f64> {
     let mut m = BTreeMap::new();
-    for k in ["studio", "curiosity", "social", "reflection", "comfort"] {
+    for k in ["studio", "curiosity", "social", "public_social", "reflection", "comfort"] {
         m.insert(k.to_string(), 1.0);
     }
     m
 }
 
-/// Evolutionary priors for the 6x8 linear action-value matrix `Q(a | s)`.
+/// Evolutionary priors for the 7x8 linear action-value matrix `Q(a | s)`.
 /// State feature vector `s`:
 /// `[1.0, energy, boredom, creative_itch, curiosity_debt, social_sat, comfort_warmth, fatigue]`
 /// Starts from lightweight biological priors (fatigue -> rest/comfort; high energy+itch -> build),
@@ -57,6 +58,7 @@ fn default_policy_weights() -> HashMap<String, [f64; POLICY_FEATURE_DIM]> {
     w.insert("rest".into(),            [0.24, -0.35, -0.35, -0.25, -0.20,  0.22,  0.10,  0.95]);
     w.insert("monologue".into(),       [0.18,  0.05,  0.25,  0.12,  0.15,  0.20,  0.15,  0.15]);
     w.insert("revisit_comfort".into(), [0.16, -0.05,  0.10, -0.05,  0.15,  0.12, -0.38,  0.52]);
+    w.insert("browse_feed".into(),     [0.08,  0.14,  0.46, -0.05,  0.34, -0.18,  0.12, -0.10]);
     w.insert("explore_novelty".into(), [0.05,  0.34,  0.38,  0.10,  0.72,  0.05,  0.18, -0.58]);
     w.insert("build_studio".into(),    [-0.14, 0.56,  0.28,  0.84, -0.10,  0.15,  0.10, -0.92]);
     w.insert("reach_out".into(),       [0.06,  0.25,  0.30,  0.12,  0.10, -0.78,  0.22, -0.35]);
@@ -112,6 +114,17 @@ pub struct InsulaState {
     pub domain_rejuvenation: BTreeMap<String, f64>,
     #[serde(default)]
     pub last_active_domain: Option<String>,
+    /// Short-lived cortical intention pulls (0..0.95) planted by conversation or vivid discoveries.
+    /// Competes fairly with `Q(a | s)`, energy, and satiation — never forces blind obedience!
+    #[serde(default)]
+    pub cortical_pull: BTreeMap<String, f64>,
+    /// Optional topic/thread currently pulling attention (e.g. a Bluesky topic or curiosity spark).
+    #[serde(default)]
+    pub pull_topic: Option<String>,
+    /// Fast-adapting per-action acute satiation / habituation (0..1.25): builds during streaks
+    /// (faster on boring batches, slower on fun/rewarding ones) so loops naturally trail off.
+    #[serde(default)]
+    pub acute_satiation: BTreeMap<String, f64>,
     pub boredom: f64,
     pub creative_itch: f64,
     pub curiosity_debt: f64,
@@ -139,6 +152,9 @@ impl Default for InsulaState {
             domain_fatigue: BTreeMap::new(),
             domain_rejuvenation: BTreeMap::new(),
             last_active_domain: None,
+            cortical_pull: BTreeMap::new(),
+            pull_topic: None,
+            acute_satiation: BTreeMap::new(),
             boredom: 0.30,
             creative_itch: 0.36,
             curiosity_debt: 0.38,
@@ -336,7 +352,7 @@ impl Insula {
     }
 
     /// Score every autonomous action via the unified `substrate::policy::ActionValueField` `Q(a | s)`
-    /// plus a smooth practiced-capacity flow bonus.
+    /// plus practiced-capacity flow, soft decaying cortical pulls, minus acute satiation drag.
     pub fn score_actions(&self) -> Vec<(String, f64)> {
         let x = self.policy_features();
         let field = self.as_action_value_field();
@@ -350,6 +366,10 @@ impl Insula {
             (self.muscle_strength("curiosity") - 1.0) * 0.12,
         );
         adjustments.insert(
+            "browse_feed".to_string(),
+            (self.muscle_strength("public_social") - 1.0) * 0.12,
+        );
+        adjustments.insert(
             "reach_out".to_string(),
             (self.muscle_strength("social") - 1.0) * 0.10,
         );
@@ -361,11 +381,147 @@ impl Insula {
             "monologue".to_string(),
             (self.muscle_strength("reflection") - 1.0) * 0.08,
         );
+        for &act in POLICY_ACTIONS {
+            let pull = self.state.cortical_pull.get(act).copied().unwrap_or(0.0);
+            let sat = self.state.acute_satiation.get(act).copied().unwrap_or(0.0);
+            let entry = adjustments.entry(act.to_string()).or_insert(0.0);
+            *entry += pull - sat * 0.72;
+        }
         field
             .score_all(&x, &adjustments)
             .into_iter()
             .map(|(a, q)| (a, (q * 1000.0).round() / 1000.0))
             .collect()
+    }
+
+    /// Plant a soft, decaying cortical pull toward an action (e.g. from a conversation suggestion
+    /// or a vivid spark). Does NOT force execution — competes fairly with energy, `Q(a|s)`, and satiation.
+    pub fn nudge_cortical_pull(&mut self, action: &str, strength: f64, topic: Option<String>) {
+        let norm = match action.trim().to_ascii_lowercase().as_str() {
+            "browse_feed" | "bluesky" | "scroll" | "doomscroll" => "browse_feed",
+            "explore_novelty" | "explore" | "curiosity" | "research" => "explore_novelty",
+            "revisit_comfort" | "comfort" | "revisit" => "revisit_comfort",
+            "build_studio" | "studio" | "build" | "tinker" => "build_studio",
+            "monologue" | "reflect" | "think" => "monologue",
+            "reach_out" | "chat" => "reach_out",
+            _ => return,
+        };
+        let s = strength.clamp(0.05, 0.90);
+        let cur = self.state.cortical_pull.get(norm).copied().unwrap_or(0.0);
+        self.state
+            .cortical_pull
+            .insert(norm.to_string(), (cur + s).clamp(0.0, 0.95));
+        if let Some(t) = topic.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+            self.state.pull_topic = Some(t);
+        }
+        // Slight relief of stale satiation if the user or a vivid spark genuinely rekindled interest
+        if let Some(sat) = self.state.acute_satiation.get_mut(norm) {
+            *sat = (*sat - s * 0.35).max(0.0);
+        }
+    }
+
+    /// Closed-loop post-action feedback:
+    /// - Decays active cortical pulls smoothly each step
+    /// - Rewards fun/vivid outcomes with modest momentum (positive reinforcement cycle!)
+    /// - Builds acute satiation faster on boring/flat outcomes and slower on rewarding ones
+    /// - Gently refreshes satiation on OTHER arms so cross-domain pivoting feels crisp!
+    pub fn apply_closed_loop_feedback(&mut self, executed_action: &str, reward: f64) {
+        let r = reward.clamp(-1.0, 1.0);
+        // 1. Decay all cortical pulls smoothly
+        let mut to_remove = Vec::new();
+        for (k, v) in self.state.cortical_pull.iter_mut() {
+            *v *= 0.72;
+            if *v < 0.04 {
+                to_remove.push(k.clone());
+            }
+        }
+        for k in to_remove {
+            self.state.cortical_pull.remove(&k);
+        }
+        // 2. Positive reinforcement momentum if the step genuinely resonated
+        if r >= 0.40 {
+            let boost = ((r - 0.32) * 0.30).clamp(0.0, 0.20);
+            let cur = self
+                .state
+                .cortical_pull
+                .get(executed_action)
+                .copied()
+                .unwrap_or(0.0);
+            self.state
+                .cortical_pull
+                .insert(executed_action.to_string(), (cur + boost).clamp(0.0, 0.90));
+        }
+        // 3. Acute satiation: exciting rounds build satiation gently; flat/boring rounds satiate fast!
+        let sat_gain = if r >= 0.55 {
+            0.14
+        } else if r >= 0.20 {
+            0.22
+        } else {
+            0.36
+        };
+        let cur_sat = self
+            .state
+            .acute_satiation
+            .get(executed_action)
+            .copied()
+            .unwrap_or(0.0);
+        self.state
+            .acute_satiation
+            .insert(executed_action.to_string(), (cur_sat + sat_gain).clamp(0.0, 1.25));
+
+        // 4. Switching/doing one domain gently refreshes satiation on rival domains
+        for (k, v) in self.state.acute_satiation.iter_mut() {
+            if k != executed_action {
+                *v = (*v * 0.78).max(0.0);
+            }
+        }
+        if self.state.cortical_pull.is_empty() {
+            self.state.pull_topic = None;
+        }
+    }
+
+    /// Whether there is still a live cortical pull or high-drive impulse worth running in the closed loop.
+    pub fn has_active_pull(&self) -> bool {
+        self.state.cortical_pull.values().any(|&v| v >= 0.14)
+    }
+
+    /// Affective + learned outcome feedback from one feed-scrolling batch (e.g. Bluesky).
+    /// Returns the computed reward (`-0.45..+0.90`) after updating drives, `Q(browse_feed|s)`,
+    /// rejuvenation learning, and acute satiation!
+    pub fn on_feed_browse_outcome(
+        &mut self,
+        scrolled: usize,
+        engagement_score: f64,
+        novelty_ratio: f64,
+        now_utc: DateTime<Utc>,
+    ) -> f64 {
+        self.state.last_novel_event_at = Some(now_utc);
+        self.train_muscle("public_social", 0.025, now_utc);
+        self.spend_domain_energy("public_social", 0.008);
+
+        let reward = if scrolled == 0 {
+            -0.35
+        } else {
+            ((engagement_score.clamp(0.0, 1.0) * 0.72 + novelty_ratio.clamp(0.0, 1.0) * 0.42) - 0.26)
+                .clamp(-0.45, 0.90)
+        };
+
+        if reward >= 0.25 {
+            // Fun, resonant scrolling genuinely refreshes mood and scratches boredom
+            self.state.boredom = Self::clamp01(self.state.boredom - (0.08 + 0.12 * reward));
+            self.state.curiosity_debt =
+                Self::clamp01(self.state.curiosity_debt - 0.05 * novelty_ratio);
+            self.state.comfort_warmth =
+                Self::clamp01(self.state.comfort_warmth + 0.05 * reward);
+            self.restore_energy(0.025 * reward);
+        } else {
+            // Stale/empty doomscrolling stops scratching boredom and starts feeling dull
+            self.state.boredom = Self::clamp01(self.state.boredom + 0.06);
+        }
+
+        self.observe_action_outcome("browse_feed", reward, false);
+        self.apply_closed_loop_feedback("browse_feed", reward);
+        reward
     }
 
     /// Choose the highest-value autonomous action right now using Mote's learned reward curves.
@@ -405,6 +561,7 @@ impl Insula {
         let domain_for_action = match action {
             "build_studio" => Some("studio"),
             "explore_novelty" => Some("curiosity"),
+            "browse_feed" => Some("public_social"),
             "revisit_comfort" => Some("comfort"),
             "reach_out" => Some("social"),
             "monologue" => Some("reflection"),
@@ -441,9 +598,20 @@ impl Insula {
         let dt_hours = dt_secs / 3600.0;
         let stamina = self.stamina();
 
-        // Recover per-domain local fatigue continuously over elapsed time
+        // Recover per-domain local fatigue, acute satiation, and decay cortical pulls over wall-clock time
         for v in self.state.domain_fatigue.values_mut() {
             *v = (*v - dt_hours * 0.42).max(0.0);
+        }
+        for v in self.state.acute_satiation.values_mut() {
+            *v = (*v - dt_hours * 0.70).max(0.0);
+        }
+        let pull_decay = (-dt_hours * 2.2).exp();
+        self.state.cortical_pull.retain(|_, v| {
+            *v *= pull_decay;
+            *v >= 0.04
+        });
+        if self.state.cortical_pull.is_empty() {
+            self.state.pull_topic = None;
         }
 
         // Gentle capacity atrophy via `substrate::dynamics::PlasticCapacity` for ANY domain neglected > 18h
@@ -1018,5 +1186,49 @@ mod tests {
             "switching to a fresh complementary/rejuvenating domain should recharge energy ({after_studio:.3} -> {:.3})",
             ins.state.energy
         );
+    }
+
+    #[test]
+    fn closed_loop_positive_reinforcement_sustains_fun_then_satiates_naturally() {
+        let now = Utc::now();
+        let mut ins = Insula::new(None);
+        ins.state.energy = 0.72;
+        ins.state.boredom = 0.55;
+        ins.state.creative_itch = 0.25;
+        ins.state.curiosity_debt = 0.40;
+        ins.state.social_saturation = 0.20;
+
+        // 1. User suggests scrolling Bluesky -> soft cortical pull wins when energized
+        ins.nudge_cortical_pull("browse_feed", 0.55, Some("modular synths".to_string()));
+        let (first_act, _) = ins.choose_autonomous_action();
+        assert_eq!(first_act, "browse_feed");
+
+        // 2. Fun, resonant batches keep positive reinforcement alive for multiple rounds
+        let r1 = ins.on_feed_browse_outcome(20, 0.85, 0.95, now);
+        assert!(r1 > 0.45, "fun scroll batch should yield positive reward, got {r1}");
+        let (second_act, _) = ins.choose_autonomous_action();
+        assert_eq!(second_act, "browse_feed", "positive reinforcement should keep scrolling going");
+
+        // 3. Eventually boring/stale batches + rising acute satiation naturally wind it down!
+        let mut stopped = false;
+        for _ in 0..8 {
+            ins.on_feed_browse_outcome(15, 0.05, 0.20, now);
+            let (next_act, _) = ins.choose_autonomous_action();
+            if next_act != "browse_feed" {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(stopped, "rising acute satiation + stale feed must naturally stop scrolling");
+
+        // 4. Exhaustion still respects rest even if a soft suggestion arrives (agency, not obedience!)
+        let mut tired = Insula::new(None);
+        tired.state.energy = 0.05;
+        tired.state.boredom = 0.15;
+        tired.state.creative_itch = 0.10;
+        tired.state.curiosity_debt = 0.10;
+        tired.nudge_cortical_pull("browse_feed", 0.40, None);
+        let (tired_act, _) = tired.choose_autonomous_action();
+        assert_eq!(tired_act, "rest", "exhausted agent should still rest over a soft suggestion");
     }
 }

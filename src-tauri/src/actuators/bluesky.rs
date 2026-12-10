@@ -626,26 +626,32 @@ impl BlueskyClient {
     }
 
     /// Fetch Bluesky's live public "What's Hot / Discover" firehose (`app.bsky.feed.getFeed`)
-    /// so Mote can genuinely scroll outside his own small follow list!
-    pub async fn fetch_whats_hot(
+    /// with optional ATProto cursor pagination so multi-batch scrolling always gets fresh posts!
+    pub async fn fetch_whats_hot_paged(
         &mut self,
         settings: &Settings,
         limit: usize,
-    ) -> Result<Vec<BskyPostSummary>, String> {
+        cursor: Option<&str>,
+    ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
         let pds = settings.bsky_pds_url.trim_end_matches('/');
         let url = format!("{pds}/xrpc/app.bsky.feed.getFeed");
+        let limit_s = limit.clamp(1, 30).to_string();
+        let mut params: Vec<(&str, &str)> = vec![
+            (
+                "feed",
+                "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot",
+            ),
+            ("limit", &limit_s),
+        ];
+        if let Some(c) = cursor.filter(|s| !s.trim().is_empty()) {
+            params.push(("cursor", c));
+        }
         let resp = self
             .http
             .get(&url)
             .bearer_auth(&sess.access_jwt)
-            .query(&[
-                (
-                    "feed",
-                    "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot",
-                ),
-                ("limit", &limit.clamp(1, 30).to_string()),
-            ])
+            .query(&params)
             .send()
             .await
             .map_err(|e| format!("Bluesky whats-hot error: {e}"))?;
@@ -653,6 +659,10 @@ impl BlueskyClient {
             return Err(format!("Bluesky whats-hot HTTP {}", resp.status()));
         }
         let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let next_cursor = body
+            .get("cursor")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let mut out = Vec::new();
         if let Some(feed) = body.get("feed").and_then(|v| v.as_array()) {
             for item in feed {
@@ -661,25 +671,39 @@ impl BlueskyClient {
                 }
             }
         }
-        Ok(out)
+        Ok((out, next_cursor))
     }
 
-    /// Fetch posts from Mote's home timeline (people Mote follows).
-    pub async fn fetch_timeline(
+    pub async fn fetch_whats_hot(
         &mut self,
         settings: &Settings,
         limit: usize,
     ) -> Result<Vec<BskyPostSummary>, String> {
+        self.fetch_whats_hot_paged(settings, limit, None)
+            .await
+            .map(|(posts, _)| posts)
+    }
+
+    /// Fetch posts from Mote's home timeline with optional cursor pagination.
+    pub async fn fetch_timeline_paged(
+        &mut self,
+        settings: &Settings,
+        limit: usize,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
         let pds = settings.bsky_pds_url.trim_end_matches('/');
-        let url = format!(
-            "{pds}/xrpc/app.bsky.feed.getTimeline?limit={}",
-            limit.clamp(1, 30)
-        );
+        let url = format!("{pds}/xrpc/app.bsky.feed.getTimeline");
+        let limit_s = limit.clamp(1, 30).to_string();
+        let mut params: Vec<(&str, &str)> = vec![("limit", &limit_s)];
+        if let Some(c) = cursor.filter(|s| !s.trim().is_empty()) {
+            params.push(("cursor", c));
+        }
         let resp = self
             .http
             .get(&url)
             .bearer_auth(&sess.access_jwt)
+            .query(&params)
             .send()
             .await
             .map_err(|e| format!("Bluesky timeline error: {e}"))?;
@@ -687,6 +711,10 @@ impl BlueskyClient {
             return Err(format!("Bluesky timeline HTTP {}", resp.status()));
         }
         let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let next_cursor = body
+            .get("cursor")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let mut out = Vec::new();
         if let Some(feed) = body.get("feed").and_then(|v| v.as_array()) {
             for item in feed {
@@ -695,28 +723,44 @@ impl BlueskyClient {
                 }
             }
         }
-        Ok(out)
+        Ok((out, next_cursor))
     }
 
-    /// Search real-time public Bluesky posts on any live cultural/tech/music/art/world topic.
-    pub async fn search_posts(
+    pub async fn fetch_timeline(
+        &mut self,
+        settings: &Settings,
+        limit: usize,
+    ) -> Result<Vec<BskyPostSummary>, String> {
+        self.fetch_timeline_paged(settings, limit, None)
+            .await
+            .map(|(posts, _)| posts)
+    }
+
+    /// Search real-time public Bluesky posts with optional cursor pagination.
+    pub async fn search_posts_paged(
         &mut self,
         settings: &Settings,
         query: &str,
         limit: usize,
-    ) -> Result<Vec<BskyPostSummary>, String> {
+        cursor: Option<&str>,
+    ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
         let pds = settings.bsky_pds_url.trim_end_matches('/');
         let url = format!("{pds}/xrpc/app.bsky.feed.searchPosts");
+        let limit_s = limit.clamp(1, 25).to_string();
+        let mut params: Vec<(&str, &str)> = vec![
+            ("q", query),
+            ("limit", &limit_s),
+            ("sort", "latest"),
+        ];
+        if let Some(c) = cursor.filter(|s| !s.trim().is_empty()) {
+            params.push(("cursor", c));
+        }
         let resp = self
             .http
             .get(&url)
             .bearer_auth(&sess.access_jwt)
-            .query(&[
-                ("q", query),
-                ("limit", &limit.clamp(1, 25).to_string()),
-                ("sort", "latest"),
-            ])
+            .query(&params)
             .send()
             .await
             .map_err(|e| format!("Bluesky search error: {e}"))?;
@@ -724,6 +768,10 @@ impl BlueskyClient {
             return Err(format!("Bluesky search HTTP {}", resp.status()));
         }
         let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let next_cursor = body
+            .get("cursor")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let mut out = Vec::new();
         if let Some(posts) = body.get("posts").and_then(|v| v.as_array()) {
             for p in posts {
@@ -732,7 +780,18 @@ impl BlueskyClient {
                 }
             }
         }
-        Ok(out)
+        Ok((out, next_cursor))
+    }
+
+    pub async fn search_posts(
+        &mut self,
+        settings: &Settings,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<BskyPostSummary>, String> {
+        self.search_posts_paged(settings, query, limit, None)
+            .await
+            .map(|(posts, _)| posts)
     }
 
     /// Fetch recent Bluesky notifications (mentions, replies, likes, reposts, follows).

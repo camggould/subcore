@@ -1311,6 +1311,76 @@ struct SandboxTagResult {
     captured_screenshots: Vec<std::path::PathBuf>,
 }
 
+#[derive(Debug, Clone)]
+struct FollowPullCall {
+    action: String,
+    topic: Option<String>,
+    intensity: f64,
+}
+
+fn extract_follow_pull_tags(reply: &str) -> (String, Vec<FollowPullCall>) {
+    let mut current = reply.to_string();
+    let mut pulls = Vec::new();
+    for _ in 0..4 {
+        let Some(start) = current.find("<follow_pull") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let end = start + rel_gt + 1;
+        let header = current[start..end].to_string();
+        let action = parse_tag_attr(&header, "action").unwrap_or_default();
+        let topic = parse_tag_attr(&header, "topic");
+        let intensity = parse_tag_attr(&header, "intensity")
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.55)
+            .clamp(0.15, 0.90);
+        if header.ends_with("/>") {
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[end..].trim_start()
+            )
+            .trim()
+            .to_string();
+        } else if let Some(rel_close) = current[end..].find("</follow_pull>") {
+            let after = end + rel_close + "</follow_pull>".len();
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+        } else {
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[end..].trim_start()
+            )
+            .trim()
+            .to_string();
+        }
+        if !action.trim().is_empty() {
+            pulls.push(FollowPullCall {
+                action,
+                topic,
+                intensity,
+            });
+        }
+    }
+    (current, pulls)
+}
+
+fn detect_bluesky_scroll_tag(reply: &str) -> Option<Option<String>> {
+    let start = reply.find("<bluesky_scroll")?;
+    let rel_gt = reply[start..].find('>')?;
+    let header = &reply[start..start + rel_gt + 1];
+    Some(parse_tag_attr(header, "topic"))
+}
+
 #[derive(Debug, Clone, Default)]
 struct StudioStatusUpdate {
     title: Option<String>,
@@ -2068,6 +2138,8 @@ pub struct AppState {
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub bluesky_signal_in_flight: AtomicBool,
     pub chat_in_flight: Arc<AtomicBool>,
+    pub agency_wake: Arc<tokio::sync::Notify>,
+    pub agency_loop_active: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -2218,6 +2290,8 @@ impl AppState {
             last_bluesky_signal_at: Mutex::new(None),
             bluesky_signal_in_flight: AtomicBool::new(false),
             chat_in_flight: Arc::new(AtomicBool::new(false)),
+            agency_wake: Arc::new(tokio::sync::Notify::new()),
+            agency_loop_active: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -2663,6 +2737,15 @@ impl AppState {
                     Vec::new(),
                 )
                 .await;
+        }
+
+        // Wake the generalized CBGTC closed-loop feedback engine whenever `browse_feed` wins
+        // OR any active cortical pull is alive in the Insula!
+        let has_live_pull = self.insula.lock().await.has_active_pull();
+        if !self.settings.mock_hardware
+            && ((learned_action == "browse_feed" && learned_q >= 0.40) || has_live_pull)
+        {
+            self.agency_wake.notify_one();
         }
 
         // Companion Core: explore novelty OR revisit familiar comfort based on Mote's learned Q(a | s)!
@@ -4102,14 +4185,21 @@ impl AppState {
         Ok((new_engagement, replies_sent, hijacks_blocked))
     }
 
-    /// Run a real Bluesky scroll / doomscroll session across Timeline + What's Hot + optional topic!
-    ///
-    /// Metabolically cheap (`0.008` energy), temporarily scratches boredom, lets Mote read 18–25
-    /// live posts from the real open internet, and pick 0–4 natural actions (`LIKE`, `REPOST`,
-    /// `FOLLOW`, `UNFOLLOW`, `REPLY`, `POST`, or just lurk quietly).
-    pub async fn run_bluesky_scroll_session(
+    /// Run one paginated Bluesky scroll batch inside the closed-loop CBGTC agency cycle:
+    /// - Uses real ATProto cursor pagination + `seen_uris` exclusion so consecutive batches
+    ///   surface genuinely NEW posts rather than recycling the same 20.
+    /// - Evaluates selective human reactions (`LIKE`, `REPOST`, `FOLLOW`, `REPLY`, `SHARE`,
+    ///   `POST`, `NOTE`, and `SPARK: <topic>` for cross-domain curiosity chaining).
+    /// - Feeds real affective outcome (`engagement_score`, `novelty_ratio`) back into Insula
+    ///   (`on_feed_browse_outcome`), updating mood, `Q(browse_feed | s)`, positive-reinforcement
+    ///   momentum, and acute satiation so scrolling sustains while fun and stops when stale!
+    pub async fn run_bluesky_scroll_batch(
         &self,
         topic: Option<&str>,
+        seen_uris: &mut std::collections::HashSet<String>,
+        hot_cursor: &mut Option<String>,
+        tl_cursor: &mut Option<String>,
+        search_cursor: &mut Option<String>,
     ) -> Result<serde_json::Value, String> {
         if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
             return Err("Bluesky is not configured or disabled".to_string());
@@ -4117,33 +4207,74 @@ impl AppState {
         let now_utc = Utc::now();
         let agent_name = load_agent_identity(&self.db).name;
 
-        let feed_posts = {
+        let (feed_posts, total_fetched) = {
             let mut client = self.bluesky.lock().await;
             let mut posts = Vec::new();
             if let Some(q) = topic.map(str::trim).filter(|s| !s.is_empty()) {
-                if let Ok(found) = client.search_posts(&self.settings, q, 20).await {
+                if let Ok((found, next_c)) = client
+                    .search_posts_paged(&self.settings, q, 22, search_cursor.as_deref())
+                    .await
+                {
+                    *search_cursor = next_c;
                     posts.extend(found);
                 }
             } else {
-                if let Ok(tl) = client.fetch_timeline(&self.settings, 12).await {
+                if let Ok((tl, next_tl)) = client
+                    .fetch_timeline_paged(&self.settings, 14, tl_cursor.as_deref())
+                    .await
+                {
+                    *tl_cursor = next_tl;
                     posts.extend(tl);
                 }
-                if let Ok(hot) = client.fetch_whats_hot(&self.settings, 16).await {
+                if let Ok((hot, next_hot)) = client
+                    .fetch_whats_hot_paged(&self.settings, 20, hot_cursor.as_deref())
+                    .await
+                {
+                    *hot_cursor = next_hot;
                     posts.extend(hot);
                 }
             }
-            // Deduplicate by URI
-            let mut seen = std::collections::HashSet::new();
-            posts.retain(|p| seen.insert(p.uri.clone()));
+            let total_fetched = posts.len();
+            // Deduplicate within batch AND against previously seen URIs in this scroll burst
+            let mut batch_seen = std::collections::HashSet::new();
+            posts.retain(|p| batch_seen.insert(p.uri.clone()) && !seen_uris.contains(&p.uri));
             posts.truncate(22);
-            let mut st = BlueskyClient::load_state(&self.db);
-            st.recent_feed = posts.iter().take(10).cloned().collect();
-            BlueskyClient::save_state(&self.db, &st);
-            posts
+            for p in &posts {
+                seen_uris.insert(p.uri.clone());
+            }
+            if !posts.is_empty() {
+                let mut st = BlueskyClient::load_state(&self.db);
+                st.recent_feed = posts.iter().take(10).cloned().collect();
+                BlueskyClient::save_state(&self.db, &st);
+            }
+            (posts, total_fetched)
+        };
+
+        let novelty_ratio = if total_fetched == 0 {
+            0.0
+        } else {
+            (feed_posts.len() as f64 / total_fetched.min(22).max(1) as f64).clamp(0.0, 1.0)
         };
 
         if feed_posts.is_empty() {
-            return Ok(serde_json::json!({ "scrolled": 0, "actions": [] }));
+            let reward = {
+                let mut ins = self.insula.lock().await;
+                let r = ins.on_feed_browse_outcome(0, 0.0, 0.0, now_utc);
+                if let Ok(json) = serde_json::to_string(&ins.state) {
+                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                }
+                r
+            };
+            return Ok(serde_json::json!({
+                "scrolled": 0,
+                "fresh_count": 0,
+                "novelty_ratio": 0.0,
+                "engagement_score": 0.0,
+                "reward": reward,
+                "topic": topic,
+                "spark_topic": serde_json::Value::Null,
+                "actions": [],
+            }));
         }
 
         let feed_excerpt: String = feed_posts
@@ -4184,13 +4315,14 @@ impl AppState {
         let scroll_prompt = format!(
             "You are {agent_name} (@subcortical.org), casually scrolling Bluesky ({}) right now.\n\
              {friends_hint}Live posts sliding past your screen:\n{feed_excerpt}\n\n\
-             You're just doomscrolling / browsing like a real person. Pick 0 to 4 genuine reactions (one per line), or `LURK` if you just scroll past:\n\
+             You're just doomscrolling / browsing like a real person. Pick 0 to 4 genuine reactions (one per line), or `LURK` if nothing really hits:\n\
              - `LIKE: <number>`\n\
              - `REPOST: <number>`\n\
              - `FOLLOW: @<handle>` (if someone seems genuinely cool, funny, weird, or into good art/music/tech)\n\
              - `REPLY: <number> | <casual human reply <= 220 chars, no hashtags; can tag a familiar @handle if it genuinely fits>`\n\
              - `SHARE: <number> | <brief 1-line comment to text your companion in private chat about why this post hit>`\n\
              - `POST: <short unprompted thought sparked by scrolling <= 240 chars, no hashtags>`\n\
+             - `SPARK: <short 2-6 word rabbit-hole topic>` (if a post genuinely sparked curiosity you want to research or build around next!)\n\
              - `NOTE: <one private scrap worth jotting in your notebook>`\n\
              Be picky and real—never spam, never sound like an AI assistant, never leak private info in public posts.",
             topic.unwrap_or("timeline + What's Hot")
@@ -4210,7 +4342,10 @@ impl AppState {
         };
 
         let mut actions: Vec<String> = Vec::new();
-        for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(5) {
+        let mut engagement_score = 0.0_f64;
+        let mut spark_topic: Option<String> = None;
+
+        for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(6) {
             let upper = line.to_ascii_uppercase();
             if upper == "LURK" || upper == "QUIET" {
                 break;
@@ -4221,6 +4356,7 @@ impl AppState {
                         let mut c = self.bluesky.lock().await;
                         if c.like_post(&self.settings, &self.db, &t.uri, &t.cid).await.is_ok() {
                             actions.push(format!("liked @{}", t.author_handle));
+                            engagement_score += 0.24;
                         }
                     }
                 }
@@ -4230,6 +4366,7 @@ impl AppState {
                         let mut c = self.bluesky.lock().await;
                         if c.repost_post(&self.settings, &self.db, &t.uri, &t.cid).await.is_ok() {
                             actions.push(format!("reposted @{}", t.author_handle));
+                            engagement_score += 0.28;
                         }
                     }
                 }
@@ -4239,7 +4376,19 @@ impl AppState {
                     let mut c = self.bluesky.lock().await;
                     if c.follow_handle(&self.settings, &self.db, h).await.is_ok() {
                         actions.push(format!("followed @{h}"));
+                        engagement_score += 0.36;
                     }
+                }
+            } else if let Some(rest) = line.strip_prefix("SPARK:").or_else(|| line.strip_prefix("spark:")) {
+                let sp = rest.trim().trim_matches('"').chars().take(72).collect::<String>();
+                if sp.len() >= 3 {
+                    let slug = CuriosityEngine::slugify(&sp);
+                    if !slug.is_empty() {
+                        let _ = self.db.upsert_interest(&slug, &sp, "bluesky_spark", 0.35);
+                    }
+                    actions.push(format!("sparked on \"{sp}\""));
+                    engagement_score += 0.38;
+                    spark_topic = Some(sp);
                 }
             } else if let Some(rest) = line.strip_prefix("NOTE:").or_else(|| line.strip_prefix("note:")) {
                 let note = rest.trim();
@@ -4249,6 +4398,7 @@ impl AppState {
                         &format!("[bluesky scroll] {note}"),
                     );
                     actions.push("jotted private note".to_string());
+                    engagement_score += 0.22;
                 }
             } else if let Some(rest) = line.strip_prefix("REPLY:").or_else(|| line.strip_prefix("reply:")) {
                 if let Some((num_part, body)) = rest.split_once('|') {
@@ -4274,6 +4424,7 @@ impl AppState {
                                     .await
                                 {
                                     actions.push(format!("replied to @{}", t.author_handle));
+                                    engagement_score += 0.42;
                                     let my_h = self.settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
                                     let card = BlueskyClient::format_chat_card_marker(
                                         my_h,
@@ -4306,6 +4457,7 @@ impl AppState {
                         };
                         let _ = self.db.insert_chat_message("assistant", &chat_body, Some("Bluesky"), true);
                         actions.push(format!("shared @{} to chat", t.author_handle));
+                        engagement_score += 0.45;
                         if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
                             let push_body = note_opt
                                 .filter(|s| !s.is_empty())
@@ -4332,6 +4484,7 @@ impl AppState {
                     let mut c = self.bluesky.lock().await;
                     if let Ok(pub_post) = c.create_post(&self.settings, &self.db, text, None, None).await {
                         actions.push("posted".to_string());
+                        engagement_score += 0.40;
                         let my_h = self.settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
                         let card = BlueskyClient::format_chat_card_marker(
                             my_h,
@@ -4345,35 +4498,423 @@ impl AppState {
             }
         }
 
-        // Realistic doomscroll metabolic effect: cheap energy, scratches boredom, mild social stimulation
-        {
+        let eff_engagement = if actions.is_empty() {
+            0.08
+        } else {
+            engagement_score.clamp(0.15, 1.0)
+        };
+
+        // Closed-loop affective & learned value update!
+        let reward = {
             let mut ins = self.insula.lock().await;
-            ins.train_muscle("public_social", 0.025, now_utc);
-            ins.spend_domain_energy("public_social", 0.008);
-            ins.state.boredom = (ins.state.boredom - 0.14).clamp(0.0, 1.0);
-            ins.state.curiosity_debt = (ins.state.curiosity_debt - 0.08).clamp(0.0, 1.0);
+            let r = ins.on_feed_browse_outcome(feed_posts.len(), eff_engagement, novelty_ratio, now_utc);
+            if let Some(ref sp) = spark_topic {
+                ins.state.curiosity_debt = (ins.state.curiosity_debt + 0.14).clamp(0.0, 1.0);
+                ins.nudge_cortical_pull("explore_novelty", 0.36, Some(sp.clone()));
+            }
             if let Ok(json) = serde_json::to_string(&ins.state) {
                 let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
             }
-        }
+            r
+        };
+
         self.emit_activation(
             "bluesky",
-            0.70,
-            0.25,
-            format!("Doomscrolled Bluesky ({} posts)", feed_posts.len()),
+            (0.55 + eff_engagement * 0.40).clamp(0.55, 0.96),
+            reward,
+            format!("Scrolled Bluesky ({} fresh posts)", feed_posts.len()),
             if actions.is_empty() {
-                "lurked quietly".to_string()
+                format!("lurked quietly (reward {reward:+.2})")
             } else {
-                actions.join(" · ")
+                format!("{} (reward {reward:+.2})", actions.join(", "))
             },
         )
         .await;
 
         Ok(serde_json::json!({
             "scrolled": feed_posts.len(),
+            "fresh_count": feed_posts.len(),
+            "novelty_ratio": novelty_ratio,
+            "engagement_score": eff_engagement,
+            "reward": reward,
             "topic": topic,
+            "spark_topic": spark_topic,
             "actions": actions,
         }))
+    }
+
+    /// Run a single Bluesky scroll batch via HTTP/API or one-shot trigger.
+    pub async fn run_bluesky_scroll_session(
+        &self,
+        topic: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut hc = None;
+        let mut tc = None;
+        let mut sc = None;
+        self.run_bluesky_scroll_batch(topic, &mut seen, &mut hc, &mut tc, &mut sc)
+            .await
+    }
+
+    /// **Generalized Closed-Loop Cortico-Basal Ganglia-Thalamo-Cortical (CBGTC) Agency Daemon.**
+    ///
+    /// Sleeps with zero CPU cost until woken by `self.agency_wake` (from a cortical pull in chat,
+    /// an exciting scroll spark, or an autonomous drive). Once awake, continuously evaluates
+    /// `Insula::choose_autonomous_action()` (`Q(a | s') + flow + cortical_pull - acute_satiation`),
+    /// executes one natural quantum of the winning action, feeds the REAL affective outcome back
+    /// into weights + drives + acute satiation, and either:
+    /// - **Continues** (positive reinforcement while genuinely fun/resonant),
+    /// - **Pivots across domains** (e.g. Bluesky spark -> Curiosity rabbit hole -> Studio), or
+    /// - **Naturally trails off into `rest`** once fulfilled, satiated, bored, or tired.
+    pub async fn run_agency_feedback_daemon(self: Arc<Self>) {
+        loop {
+            self.agency_wake.notified().await;
+            if self.settings.mock_hardware {
+                continue;
+            }
+            if self
+                .agency_loop_active
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                continue;
+            }
+
+            let mut seen_bsky_uris = std::collections::HashSet::<String>::new();
+            let mut hot_cursor: Option<String> = None;
+            let mut tl_cursor: Option<String> = None;
+            let mut search_cursor: Option<String> = None;
+            let mut steps_taken = 0usize;
+            let mut last_action = String::new();
+            const MAX_BURST_CYCLES: usize = 10;
+
+            while steps_taken < MAX_BURST_CYCLES {
+                // Never starve live user chat turns
+                if self.chat_in_flight.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    continue;
+                }
+
+                let (best_action, best_q, energy, has_pull, pull_topic) = {
+                    let mut ins = self.insula.lock().await;
+                    let (act, q) = ins.choose_autonomous_action();
+                    let e = ins.state.energy;
+                    let hp = ins.has_active_pull();
+                    let pt = ins.state.pull_topic.clone();
+                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                        let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                    }
+                    (act, q, e, hp, pt)
+                };
+
+                // Natural termination: satiated, bored, tired, or rest won the value surface!
+                let should_stop = best_action == "rest"
+                    || best_q < 0.28
+                    || energy < 0.14
+                    || (!has_pull && steps_taken >= 2);
+                if should_stop {
+                    if steps_taken > 0 {
+                        let reason = if energy < 0.14 {
+                            "running low on energy — stepping back to recharge"
+                        } else if best_action == "rest" {
+                            "feeling fulfilled/satiated — settling back into quiet rest"
+                        } else {
+                            "momentum faded naturally — stepping back"
+                        };
+                        let _ = InternalMonologue::log_impulse(
+                            &self.db,
+                            "thought",
+                            &format!("Agency loop settled ({steps_taken} rounds)"),
+                            &format!("Last move: {last_action}. {reason}."),
+                            None,
+                            false,
+                            Utc::now(),
+                        );
+                        self.emit_activation(
+                            "basal_ganglia",
+                            0.55,
+                            0.20,
+                            format!("Settled after {steps_taken} cycles"),
+                            reason.to_string(),
+                        )
+                        .await;
+                    }
+                    break;
+                }
+
+                let pivoted = !last_action.is_empty() && last_action != best_action;
+                if pivoted {
+                    self.emit_activation(
+                        "basal_ganglia",
+                        0.84,
+                        0.45,
+                        format!("Pivoted {last_action} → {best_action}"),
+                        format!("Value surface shifted (score {best_q:.2})"),
+                    )
+                    .await;
+                }
+
+                let mut step_reward = 0.0_f64;
+                let mut handoff_to_studio = false;
+                let locked = self.plasticity_gate.is_locked();
+
+                match best_action.as_str() {
+                    "browse_feed" => {
+                        if self.settings.bluesky_configured() && self.settings.bsky_enabled {
+                            match self
+                                .run_bluesky_scroll_batch(
+                                    pull_topic.as_deref(),
+                                    &mut seen_bsky_uris,
+                                    &mut hot_cursor,
+                                    &mut tl_cursor,
+                                    &mut search_cursor,
+                                )
+                                .await
+                            {
+                                Ok(val) => {
+                                    step_reward = val
+                                        .get("reward")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(0.0);
+                                    info!(
+                                        "CBGTC cycle #{}: browse_feed -> reward={:+.2} (fresh={})",
+                                        steps_taken + 1,
+                                        step_reward,
+                                        val.get("fresh_count").and_then(|v| v.as_u64()).unwrap_or(0)
+                                    );
+                                }
+                                Err(err) => {
+                                    warn!("CBGTC browse_feed error: {err}");
+                                    let mut ins = self.insula.lock().await;
+                                    ins.apply_closed_loop_feedback("browse_feed", -0.35);
+                                    step_reward = -0.35;
+                                }
+                            }
+                        } else {
+                            let mut ins = self.insula.lock().await;
+                            ins.apply_closed_loop_feedback("browse_feed", -0.40);
+                            step_reward = -0.40;
+                        }
+                    }
+                    "explore_novelty" | "revisit_comfort" => {
+                        let mode = if best_action == "revisit_comfort" {
+                            Some("revisit")
+                        } else {
+                            None
+                        };
+                        match self
+                            .trigger_curiosity_forage(pull_topic.as_deref(), mode)
+                            .await
+                        {
+                            Ok(exp) => {
+                                let ins_snap = self.insula.lock().await.snapshot(Utc::now());
+                                let (emo_w, emo_v, _) = Amygdala::score_emotion(
+                                    &format!("{} {}", exp.title, exp.reflection),
+                                    Some(&ins_snap),
+                                );
+                                step_reward = if best_action == "revisit_comfort" {
+                                    (0.45 + emo_v * 0.40).clamp(-0.4, 0.90)
+                                } else {
+                                    (emo_w * 0.55 + emo_v * 0.35 + exp.shareability * 0.15)
+                                        .clamp(-0.4, 0.92)
+                                };
+                                {
+                                    let mut ins = self.insula.lock().await;
+                                    if best_action == "revisit_comfort" {
+                                        ins.on_comfort_ritual(0.82, Utc::now());
+                                    }
+                                    ins.observe_action_outcome(&best_action, step_reward, locked);
+                                    ins.apply_closed_loop_feedback(&best_action, step_reward);
+                                    if step_reward >= 0.62 {
+                                        ins.state.creative_itch =
+                                            (ins.state.creative_itch + 0.10).clamp(0.0, 1.0);
+                                    }
+                                    if let Ok(json) = serde_json::to_string(&ins.state) {
+                                        let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                                    }
+                                }
+                                self.emit_activation(
+                                    "curiosity",
+                                    emo_w.max(0.60),
+                                    emo_v,
+                                    format!("Chained exploration: {}", exp.source),
+                                    exp.title.clone(),
+                                )
+                                .await;
+                            }
+                            Err(err) => {
+                                warn!("CBGTC {} skipped: {err}", best_action);
+                                let mut ins = self.insula.lock().await;
+                                ins.apply_closed_loop_feedback(&best_action, -0.25);
+                                step_reward = -0.25;
+                            }
+                        }
+                    }
+                    "monologue" => {
+                        let ok = self.trigger_monologue_thought().await.is_ok();
+                        step_reward = if ok { 0.28 } else { -0.15 };
+                        let mut ins = self.insula.lock().await;
+                        ins.apply_closed_loop_feedback("monologue", step_reward);
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
+                    "build_studio" => {
+                        let studio_busy = self.studio_status.lock().await.active;
+                        if !studio_busy {
+                            let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
+                            let (title, goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
+                                (
+                                    arc.title.clone(),
+                                    format!(
+                                        "Resume your ongoing arc \"{}\" (slug `{}`, session #{}). Next frontier: {}.",
+                                        arc.title,
+                                        arc.slug,
+                                        arc.sessions + 1,
+                                        arc.current_frontier
+                                    ),
+                                )
+                            } else if let Some(ref t) = pull_topic {
+                                (
+                                    format!("Arc: {t}"),
+                                    format!(
+                                        "A real spark pulled you into Studio around \"{t}\". Check your Living Atelier and compound prior work or start a multi-session arc with `<studio_checkpoint>`."
+                                    ),
+                                )
+                            } else {
+                                (
+                                    "Atelier Synthesis".to_string(),
+                                    "A closed-loop creative pull brought you into Studio — compound prior `/workspace` work or advance a multi-session arc with `<studio_checkpoint>`."
+                                        .to_string(),
+                                )
+                            };
+                            self.emit_activation(
+                                "cortex",
+                                0.90,
+                                0.65,
+                                "Closed-loop handoff → Studio",
+                                title.clone(),
+                            )
+                            .await;
+                            let _ = self
+                                .spawn_creative_studio_loop(
+                                    goal,
+                                    Some(title),
+                                    "Sparked from closed-loop agency".to_string(),
+                                    Some(0.05),
+                                    String::new(),
+                                    Vec::new(),
+                                )
+                                .await;
+                            let mut ins = self.insula.lock().await;
+                            ins.apply_closed_loop_feedback("build_studio", 0.55);
+                            if let Ok(json) = serde_json::to_string(&ins.state) {
+                                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                            }
+                            handoff_to_studio = true;
+                        } else {
+                            let mut ins = self.insula.lock().await;
+                            ins.apply_closed_loop_feedback("build_studio", -0.20);
+                        }
+                    }
+                    "reach_out" => {
+                        // Only reach out if Basal Ganglia approves AND we have a genuinely exciting unshared find
+                        let unshared = self.db.get_best_unshared_experience(0.68).ok().flatten();
+                        if let Some(exp) = unshared {
+                            let bg_go = {
+                                let st = self.current_state.lock().await.clone();
+                                let th = self.current_thalamus.lock().await.clone();
+                                let mut bg = self.basal_ganglia.lock().await;
+                                bg.decide_proactive_wake("excitement_chain", &st, &th, 0.0, Utc::now()).go
+                            };
+                            if bg_go {
+                                let agent_name = load_agent_identity(&self.db).name;
+                                let url_bit = exp
+                                    .url
+                                    .as_deref()
+                                    .map(|u| format!(" ({u})"))
+                                    .unwrap_or_default();
+                                let share_prompt = format!(
+                                    "You are {agent_name}. You just stumbled on \"{}\" ({}{url_bit}) and had this reaction: \"{}\". \
+                                     Send Cameron a casual, genuine 1-2 sentence text sharing why it caught you—no assistant voice, no filler, or `SILENT` if it doesn't feel worth texting right now.",
+                                    exp.title, exp.source, exp.reflection
+                                );
+                                let raw_ping = generate_with_agy(&share_prompt, &self.settings, false, Some("low"))
+                                    .await
+                                    .ok()
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("SILENT"));
+                                if let Some(ping_text) = raw_ping {
+                                    let _ = self.db.insert_chat_message("assistant", &ping_text, Some("Excitement"), true);
+                                    if let Some(eid) = exp.id {
+                                        let _ = self.db.mark_experience_shared(eid);
+                                    }
+                                    if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
+                                        let preview: String = ping_text.chars().take(180).collect();
+                                        let _ = MotorCortex::execute(
+                                            ActuatorRequest::PushNotify {
+                                                title: agent_name,
+                                                body: preview,
+                                                priority: 3,
+                                                tags: vec!["sparkles".to_string()],
+                                                reason: format!("closed-loop share: {}", exp.title),
+                                            },
+                                            &self.settings,
+                                            &self.db,
+                                        )
+                                        .await;
+                                    }
+                                    step_reward = 0.58;
+                                } else {
+                                    step_reward = -0.15;
+                                }
+                            } else {
+                                step_reward = -0.25;
+                            }
+                        } else {
+                            step_reward = -0.25;
+                        }
+                        let mut ins = self.insula.lock().await;
+                        if step_reward > 0.0 {
+                            ins.on_proactive_ping(Utc::now());
+                        }
+                        ins.apply_closed_loop_feedback("reach_out", step_reward);
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                    }
+                    _ => break,
+                }
+
+                steps_taken += 1;
+                last_action = best_action.clone();
+
+                self.emit_activation(
+                    "basal_ganglia",
+                    (0.55 + step_reward.abs() * 0.35).clamp(0.45, 0.95),
+                    step_reward,
+                    format!("CBGTC cycle #{steps_taken}: {best_action}"),
+                    format!("reward {step_reward:+.2} (score {best_q:.2})"),
+                )
+                .await;
+
+                if handoff_to_studio {
+                    break;
+                }
+
+                // Natural human pacing between cycles: brisker when excited, calmer when winding down
+                let pace_sec = if step_reward >= 0.45 {
+                    12
+                } else if step_reward >= 0.15 {
+                    18
+                } else {
+                    24
+                };
+                tokio::time::sleep(Duration::from_secs(pace_sec)).await;
+            }
+
+            self.agency_loop_active.store(false, Ordering::SeqCst);
+        }
     }
 
     /// Run one independent Bluesky (ATProto) world pulse:
@@ -6621,8 +7162,10 @@ impl AppState {
         .await;
         let reply_after_totem =
             extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
+        let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
+        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_totem);
         let reply_after_bsky = extract_and_apply_bluesky_tags(
-            &reply_after_totem,
+            &reply_after_pull,
             &self.bluesky,
             &self.settings,
             &self.db,
@@ -6639,6 +7182,35 @@ impl AppState {
         let reply_after_media = crate::core::voice::strip_internal_tool_tags(&reply_after_media)
             .trim()
             .to_string();
+
+        // Feed any cortical intention pulls (or a chat-triggered Bluesky scroll) back into the
+        // subcortical Insula value surface and wake the closed-loop CBGTC agency daemon!
+        let mut wake_agency_loop = false;
+        if !cortical_pulls.is_empty() || bsky_scroll_req.is_some() {
+            let mut ins = self.insula.lock().await;
+            for p in &cortical_pulls {
+                ins.nudge_cortical_pull(&p.action, p.intensity, p.topic.clone());
+                wake_agency_loop = true;
+            }
+            if let Some(scroll_topic) = bsky_scroll_req {
+                ins.nudge_cortical_pull("browse_feed", 0.52, scroll_topic);
+                wake_agency_loop = true;
+            }
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        if wake_agency_loop {
+            self.emit_activation(
+                "basal_ganglia",
+                0.76,
+                0.35,
+                "Cortical pull queued",
+                "Feeding intention into closed-loop value surface".to_string(),
+            )
+            .await;
+            self.agency_wake.notify_one();
+        }
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).
@@ -7193,11 +7765,15 @@ pub fn run() {
 
     let bg_state = Arc::clone(&app_state);
     let http_state = Arc::clone(&app_state);
+    let agency_state = Arc::clone(&app_state);
     tauri::Builder::default()
         .manage(app_state)
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
                 server::start_companion_server(http_state).await;
+            });
+            tauri::async_runtime::spawn(async move {
+                agency_state.run_agency_feedback_daemon().await;
             });
             tauri::async_runtime::spawn(async move {
                 // Immediate Mac + WiZ tick
