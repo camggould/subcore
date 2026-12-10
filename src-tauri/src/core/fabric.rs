@@ -241,6 +241,8 @@ pub struct SelfAuditionResult {
     pub surprise: f32,
     pub should_revise: bool,
     pub fake_compliance_detected: bool,
+    #[serde(default)]
+    pub repetitive_echo_detected: bool,
     pub principle_clash: Option<String>,
     pub newly_sparked_atoms: Vec<String>,
     pub revised_stance: Option<String>,
@@ -2249,53 +2251,99 @@ impl PatternFabric {
             .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(_, c)| c.label.clone());
 
-        // Gather the exact 3–6 grounded atoms Broca is allowed to articulate
+        // THALAMUS ATTENTION GATE: Only surface memories/cues that ACTUALLY resonate with this
+        // specific turn (`sim >= 0.36`) and aren't fatigued from being repeated last turn!
+        // Never dump globally sticky or stale commands into Broca's tight working-memory slot.
         let mut grounded_atoms: Vec<String> = Vec::new();
-        for cue in sensory_cues.iter().take(2) {
-            if !cue.trim().is_empty() {
-                grounded_atoms.push(cue.trim().to_string());
-            }
-        }
-        let mut ranked_active: Vec<&PatternCell> = self
+        let mut ranked_relevant: Vec<(f32, &PatternCell)> = self
             .state
             .cells
             .iter()
             .filter(|c| {
-                c.activation >= 0.14
-                    && c.kind != "person"
+                c.kind != "person"
+                    && c.vitality >= 0.25
                     && speaker_key.is_none_or(|sk| c.key.as_deref() != Some(sk))
             })
+            .filter_map(|c| {
+                let sim = Self::cosine_f32_i8(input_vec, &c.centroid_q);
+                // Refractory gating: recently-spoken cells (`adaptation` high) need much higher
+                // direct similarity to resurface instead of repeating every turn.
+                let eff_sim = sim * (1.0 - 0.55 * c.adaptation);
+                if eff_sim >= 0.36 {
+                    Some((eff_sim + c.myelination * 0.12, c))
+                } else {
+                    None
+                }
+            })
             .collect();
-        ranked_active.sort_by(|a, b| {
-            (b.activation * 0.7 + b.myelination * 0.3)
-                .partial_cmp(&(a.activation * 0.7 + a.myelination * 0.3))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        for c in ranked_active.into_iter().take(4) {
-            let lbl = c.label.trim().to_string();
-            if !lbl.is_empty() && !grounded_atoms.contains(&lbl) {
-                grounded_atoms.push(lbl);
+        ranked_relevant.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, c) in ranked_relevant.into_iter().take(2) {
+            let cleaned = c
+                .label
+                .trim()
+                .trim_start_matches("Primary User:")
+                .trim_start_matches("Cameron:")
+                .trim()
+                .chars()
+                .take(120)
+                .collect::<String>();
+            if !cleaned.is_empty() && !grounded_atoms.contains(&cleaned) {
+                grounded_atoms.push(cleaned);
             }
         }
-        grounded_atoms.truncate(6);
+        // Only pass live sensory cues (vision/music) if they match the current input vector
+        for cue in sensory_cues.iter().take(2) {
+            let trimmed = cue.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cue_vec = AssociativeMemory::encode_sensory_context(
+                &SensoryContextInput {
+                    text: trimmed.to_string(),
+                    speaker_key: None,
+                    speaker_label: None,
+                    music_cue: None,
+                    location_vibe: None,
+                    insula: None,
+                    valence: 0.0,
+                    arousal: 0.3,
+                },
+                Local::now(),
+            );
+            let cue_sim: f32 = cue_vec.iter().zip(input_vec.iter()).map(|(a, b)| a * b).sum();
+            if cue_sim >= 0.24 {
+                grounded_atoms.push(trimmed.to_string());
+            }
+        }
+        grounded_atoms.truncate(3);
 
+        // Only surface an open multi-day tension if it actually relates to this turn (`sim >= 0.30`)
         let open_tension = self
             .state
             .cells
             .iter()
-            .filter(|c| c.tension >= 0.30 && c.kind != "person")
-            .max_by(|a, b| a.tension.partial_cmp(&b.tension).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|c| c.label.clone());
+            .filter(|c| c.tension >= 0.35 && c.kind != "person")
+            .filter_map(|c| {
+                let sim = Self::cosine_f32_i8(input_vec, &c.centroid_q);
+                if sim >= 0.30 {
+                    Some((sim * c.tension, c.label.clone()))
+                } else {
+                    None
+                }
+            })
+            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(_, lbl)| lbl);
 
         // Rollout can gently reinforce caution when predicted somatic delta is strongly negative
         let mut stance = appraisal.stance.clone();
-        let mut directive = appraisal.felt_directive.clone();
+        let mut directive = if appraisal.conviction >= 0.30 || matches!(stance.as_str(), "push_back" | "stonewall") {
+            appraisal.felt_directive.clone()
+        } else {
+            None
+        };
         if rollout_score <= -0.22 && stance == "embrace" {
             stance = "hesitate".to_string();
-            directive = Some(
-                "Forward causal rollout predicts strain or regret down this path—pause and voice real hesitation instead of rushing in."
-                    .to_string(),
-            );
+            directive = Some("Be slightly cautious—don't over-commit.".to_string());
         }
 
         DecisionPacket {
@@ -2321,19 +2369,38 @@ impl PatternFabric {
         }
     }
 
+    /// Apply short-term refractory adaptation to cells whose atoms were just articulated, so
+    /// the Thalamus naturally rotates attention instead of feeding the same stale memory twice.
+    pub fn fatigue_articulated_atoms(&mut self, atoms: &[String]) {
+        if atoms.is_empty() {
+            return;
+        }
+        for atom in atoms {
+            let a_low = atom.to_ascii_lowercase();
+            for cell in &mut self.state.cells {
+                let c_low = cell.label.to_ascii_lowercase();
+                if c_low.contains(&a_low) || a_low.contains(&c_low) {
+                    cell.adaptation = (cell.adaptation + 0.45).clamp(0.0, 1.0);
+                }
+            }
+        }
+    }
+
     /// **Re-entrant Broca → Wernicke → Fabric Self-Audition Tether** (`<0.5 ms`, 0 cloud tokens).
     ///
     /// Runs Broca's articulated draft right back through the sensory encoder into `PatternFabric`
     /// as if Mote just heard himself say it out loud. Triggers a single brain-driven revision if:
     /// 1. The draft slipped into polite LLM compliance (`"sure, I'll..."`) despite a committed
     ///    `"push_back"` or `"stonewall"` stance; OR
-    /// 2. Putting the thought into linear words unexpectedly ignited a strongly-myelinated
-    ///    inhibitory principle cell (`clash >= 0.28`) or dormant high-salience cell not yet in
+    /// 2. The draft repeats phrasing from the last 2 assistant messages (refractory echo); OR
+    /// 3. Putting the thought into linear words unexpectedly ignited a strongly-myelinated
+    ///    inhibitory principle cell (`clash >= 0.24`) or dormant high-salience cell not yet in
     ///    the `DecisionPacket`.
     pub fn audition_articulation(
         &self,
         draft_text: &str,
         packet: &DecisionPacket,
+        recent_assistant_msgs: &[String],
         now_local: DateTime<Local>,
     ) -> SelfAuditionResult {
         let lower = draft_text.to_ascii_lowercase();
@@ -2350,6 +2417,34 @@ impl PatternFabric {
         let sounds_compliant = compliance_markers.iter().any(|m| lower.contains(m));
         let fake_compliance = sounds_compliant
             && matches!(packet.stance.as_str(), "push_back" | "stonewall");
+
+        // Refractory echo detector: catch when a small articulator repeats the previous turn!
+        let draft_tokens: HashSet<String> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .map(|w| w.to_string())
+            .collect();
+        let mut max_repeat_overlap = 0.0_f32;
+        if draft_tokens.len() >= 4 {
+            for prev in recent_assistant_msgs.iter().take(2) {
+                let prev_tokens: HashSet<String> = prev
+                    .to_ascii_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() >= 4)
+                    .map(|w| w.to_string())
+                    .collect();
+                if prev_tokens.len() >= 4 {
+                    let inter = draft_tokens.intersection(&prev_tokens).count() as f32;
+                    let union = draft_tokens.union(&prev_tokens).count().max(1) as f32;
+                    max_repeat_overlap = max_repeat_overlap.max(inter / union);
+                }
+            }
+        }
+        let parroted_jargon = lower.contains("mixed pull")
+            || lower.contains("decision packet")
+            || lower.contains("room vision:")
+            || lower.contains("grounded memory");
+        let repetitive_echo = max_repeat_overlap >= 0.30 || parroted_jargon;
 
         let ctx = SensoryContextInput {
             text: draft_text.to_string(),
@@ -2400,6 +2495,7 @@ impl PatternFabric {
             newly_sparked.into_iter().take(2).map(|(_, l)| l).collect();
 
         let surprise = (if fake_compliance { 0.62 } else { 0.0 }
+            + if repetitive_echo { 0.68 } else { 0.0 }
             + max_clash * 1.15
             + if !newly_sparked_atoms.is_empty() { 0.28 } else { 0.0 })
             .clamp(0.0, 1.0);
@@ -2412,12 +2508,13 @@ impl PatternFabric {
             None
         };
 
-        let should_revise = fake_compliance || max_clash >= 0.24 || surprise >= 0.42;
+        let should_revise = fake_compliance || repetitive_echo || max_clash >= 0.24 || surprise >= 0.42;
 
         SelfAuditionResult {
             surprise,
             should_revise,
             fake_compliance_detected: fake_compliance,
+            repetitive_echo_detected: repetitive_echo,
             principle_clash,
             newly_sparked_atoms,
             revised_stance,
@@ -3655,9 +3752,16 @@ mod tests {
             now_utc,
         );
         let bad_draft = "Sure, I'll happily do more endless css padding polish burnout strain right away!";
-        let audition = fabric.audition_articulation(bad_draft, &packet, now_local);
+        let audition = fabric.audition_articulation(bad_draft, &packet, &[], now_local);
         assert!(audition.fake_compliance_detected, "tether must catch fake compliance");
         assert!(audition.should_revise, "tether must trigger brain revision on fake compliance / clash");
         assert!(audition.surprise >= 0.50);
+
+        // 4. Re-entrant tether catches repeating the previous turn verbatim
+        let prev = vec!["Bedroom light is too sharp and that stripe thing is still hanging.".to_string()];
+        let repeat_draft = "Bedroom light is too sharp and that stripe thing is still hanging, no delay.";
+        let rep_aud = fabric.audition_articulation(repeat_draft, &packet, &prev, now_local);
+        assert!(rep_aud.repetitive_echo_detected, "tether must catch repeating previous reply");
+        assert!(rep_aud.should_revise);
     }
 }

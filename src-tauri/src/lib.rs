@@ -9015,10 +9015,27 @@ impl AppState {
         let mut broca_handled_reply: Option<(String, String, bool)> = None;
         if use_broca_pipeline {
             let local_user_name = self.settings.effective_user_name();
+            let mut seen_assistant_prefixes: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             let recent_chat_lines: String = recent_messages
                 .iter()
                 .rev()
+                .take(6)
+                .filter(|m| {
+                    if m.role != "assistant" {
+                        return true;
+                    }
+                    let key: String = m
+                        .content
+                        .to_ascii_lowercase()
+                        .chars()
+                        .take(36)
+                        .collect();
+                    seen_assistant_prefixes.insert(key)
+                })
                 .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
                 .rev()
                 .map(|m| {
                     let who = if m.role == "user" {
@@ -9103,11 +9120,23 @@ impl AppState {
                 // RE-ENTRANT SELF-AUDITION TETHER (Broca -> Wernicke -> PatternFabric, <0.5ms)
                 let audition = {
                     let fab = self.fabric.lock().await;
-                    fab.audition_articulation(&draft_text, &decision_packet, now_local_turn)
+                    fab.audition_articulation(
+                        &draft_text,
+                        &decision_packet,
+                        &recent_assistant_for_broca,
+                        now_local_turn,
+                    )
                 };
                 decision_packet.self_audition_surprise = audition.surprise;
                 if audition.should_revise {
                     let mut reasons = Vec::new();
+                    if audition.repetitive_echo_detected {
+                        reasons.push(format!(
+                            "Your draft repeated an earlier message or internal jargon. Drop all repeated topics completely and answer ONLY what {local_user_name} just said."
+                        ));
+                        // Clear stale atoms that may have caused repetition
+                        decision_packet.grounded_atoms.clear();
+                    }
                     if audition.fake_compliance_detected {
                         reasons.push("Your first draft sounded like polite compliance even though your brain committed to pushing back.".to_string());
                     }
@@ -9220,6 +9249,7 @@ impl AppState {
                     if was_local { -0.01 } else { -0.04 },
                     locked,
                 );
+                fab.fatigue_articulated_atoms(&decision_packet.grounded_atoms);
                 fab.save(&self.db);
             }
             self.emit_activation(

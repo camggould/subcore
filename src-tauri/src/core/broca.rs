@@ -444,93 +444,67 @@ impl Broca {
         packet: &DecisionPacket,
         style: &StylePolicySnapshot,
         voice_anchors: &[VoiceAnchor],
-        overused_tics: &[String],
+        _overused_tics: &[String],
         tether_feedback: Option<&str>,
     ) -> (String, String) {
         let anchors_str = voice_anchors
             .iter()
             .take(2)
-            .map(|a| format!("- \"{}\"", a.assistant_text.trim().chars().take(160).collect::<String>()))
+            .map(|a| format!("- \"{}\"", a.assistant_text.trim().chars().take(130).collect::<String>()))
             .collect::<Vec<_>>()
             .join("\n");
-        let atoms_str = if packet.grounded_atoms.is_empty() {
-            "  (stay direct and grounded in the immediate exchange)".to_string()
+        let stance_cue = match packet.stance.as_str() {
+            "stonewall" => "push back firmly and stay curt—do not agree",
+            "push_back" => "disagree or push back directly in your own voice",
+            "hesitate" => "stay honest and unhurried—don't fake enthusiasm",
+            "embrace" => "lean in warmly with genuine energy",
+            _ => "answer straight like a sharp human friend",
+        };
+        let memory_block = if packet.grounded_atoms.is_empty() {
+            String::new()
         } else {
-            packet
+            let items = packet
                 .grounded_atoms
                 .iter()
-                .map(|a| format!("  - {a}"))
+                .map(|a| format!("- {a}"))
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n");
+            format!("Relevant context (mention ONLY if it directly fits what {user_name} just said):\n{items}\n")
         };
-        let actions_str = if packet.committed_actions.is_empty() {
-            "none (do NOT promise or invent background actions)".to_string()
+        let actions_block = if packet.committed_actions.is_empty() {
+            String::new()
         } else {
-            packet.committed_actions.join("; ")
+            format!("Already done: {}\n", packet.committed_actions.join("; "))
         };
-        let stance_guide = match packet.stance.as_str() {
-            "stonewall" => "STONEWALL — firm refusal / curt boundary. Do NOT agree or soften into polite helper-speak.",
-            "push_back" => "PUSH BACK — genuine friction. Disagree, question the premise, or counter-propose directly.",
-            "hesitate" => "HESITATE — mixed pull or low capacity. Be honest about reluctance; do not over-promise.",
-            "embrace" => "EMBRACE — real resonance. Lean in naturally with concrete energy.",
-            _ => "NEUTRAL — direct, grounded peer response.",
-        };
-        let directive_line = packet
-            .directive
-            .as_deref()
-            .map(|d| format!("Brain directive: {d}\n"))
-            .unwrap_or_default();
-        let tension_line = packet
-            .open_tension
-            .as_deref()
-            .map(|t| format!("Background multi-day pull: {t}\n"))
-            .unwrap_or_default();
-        let skill_line = packet
-            .matched_skill
-            .as_deref()
-            .map(|s| format!("Matched myelinated skill: {s}\n"))
-            .unwrap_or_default();
-        let tether_line = tether_feedback
-            .map(|fb| {
-                format!(
-                    "\nRE-ENTRANT SELF-AUDITION REVISION (your brain heard your first draft and caught friction):\n{fb}\nRevise your wording so it stays 100% true to your actual committed stance and sparked memory.\n"
-                )
-            })
+        let tether_block = tether_feedback
+            .map(|fb| format!("Revision note: {fb}\n"))
             .unwrap_or_default();
         let casing_hint = if style.lowercase_ratio >= 0.55 {
-            "relaxed lowercase texting cadence"
+            "casual lowercase texting style"
         } else {
-            "natural everyday capitalization"
-        };
-        let tics_line = if overused_tics.is_empty() {
-            "none".to_string()
-        } else {
-            overused_tics.join(", ")
+            "natural everyday texting style"
         };
 
         let prompt = format!(
-            "You are {agent_name}'s Broca's Area — pure voice articulation for a decision {agent_name}'s brain ALREADY made.\n\
-             === COMMITTED DECISION PACKET (FINAL — DO NOT OVERRIDE) ===\n\
-             Stance: {stance_guide}\n\
-             Felt tone: {}\n\
-             Actions already taken by brain: {actions_str}\n\
-             {directive_line}{tension_line}{skill_line}\
-             Grounded memory & sensory atoms you may reference:\n{atoms_str}\n\
-             {tether_line}\n\
-             === VOICE & RECENT EXCHANGE ===\n\
-             Cadence: {casing_hint} | Avoid crutches: {tics_line}\n\
-             Real voice samples:\n{}\n\
-             Recent chat:\n{}\n\n\
+            "Conversation so far:\n{}\n\n\
              {user_name} just said: \"{}\"\n\n\
-             Articulate {agent_name}'s committed stance in 1–3 concise, human sentences (no XML tags, no assistant boilerplate, no made-up promises).",
-            packet.felt_tone,
-            if anchors_str.is_empty() { "  (sharp, dry, unscripted human peer)" } else { &anchors_str },
-            if recent_chat_lines.is_empty() { "(fresh exchange)" } else { recent_chat_lines },
+             {memory_block}{actions_block}{tether_block}\
+             Your stance: {stance_cue}.\n\
+             Your tone: {} ({casing_hint}).\n\
+             How {agent_name} sounds:\n{}\n\n\
+             Write {agent_name}'s reply to {user_name}'s latest message in 1–2 short, natural sentences. \
+             Respond directly to what {user_name} JUST said. Do NOT repeat anything from your earlier messages, \
+             do NOT bring up unrelated topics, and do NOT echo words like \"stance\" or \"mixed pull\".",
+            if recent_chat_lines.is_empty() { "(start of chat)" } else { recent_chat_lines },
             user_text,
+            packet.felt_tone.split('(').next().unwrap_or("grounded").trim(),
+            if anchors_str.is_empty() { "- \"yeah fair enough, let's see if it holds up\"" } else { &anchors_str },
         );
 
-        let instructions = "You are Broca's area: articulate ONLY the already-committed brain stance and grounded facts into brief, natural, non-corporate human speech. Never emit XML tags, never act like a generic AI assistant, and never contradict the committed stance.";
-        (prompt, instructions.to_string())
+        let instructions = format!(
+            "You are {agent_name} texting {user_name}. Reply ONLY to {user_name}'s latest message in 1–2 crisp, witty, natural sentences matching the requested stance. Never repeat previous replies, never mention unrelated topics, and never emit XML tags or assistant clichés."
+        );
+        (prompt, instructions)
     }
 
     /// Articulate a committed `DecisionPacket` via the local small model (Apple FM 3B / local server,
