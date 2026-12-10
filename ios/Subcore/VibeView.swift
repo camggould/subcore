@@ -751,17 +751,17 @@ struct InnerLifeDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mind Field")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.textPrimary)
+                        .foregroundStyle(SubcoreTheme.fg)
                     Text(fab?.feltLine ?? "Quiet synaptic baseline")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(SubcoreTheme.textSecondary)
+                        .foregroundStyle(SubcoreTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 if let fab {
                     Text("\(fab.cellCount) cells")
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(SubcoreTheme.textMuted)
+                        .foregroundStyle(SubcoreTheme.faint)
                 }
             }
 
@@ -887,7 +887,7 @@ struct InnerLifeDetailView: View {
                                         .foregroundStyle(Color(hex: 0xFBBF24))
                                     Text(intent.label)
                                         .font(.system(size: 12.5))
-                                        .foregroundStyle(SubcoreTheme.textPrimary)
+                                        .foregroundStyle(SubcoreTheme.fg)
                                         .multilineTextAlignment(.leading)
                                     Spacer()
                                 }
@@ -902,7 +902,7 @@ struct InnerLifeDetailView: View {
                                     .padding(.top, 2)
                                 Text(rem.insight)
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(SubcoreTheme.textSecondary)
+                                    .foregroundStyle(SubcoreTheme.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1533,7 +1533,7 @@ private struct FabricCellInspectorSheet: View {
                         .foregroundStyle(Color(hex: 0x38BDF8))
                     Text(cell.label)
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.textPrimary)
+                        .foregroundStyle(SubcoreTheme.fg)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -1558,17 +1558,17 @@ private struct FabricCellInspectorSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Connected memories")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SubcoreTheme.textMuted)
+                            .foregroundStyle(SubcoreTheme.faint)
                         ForEach(cell.neighbors) { nb in
                             HStack(alignment: .top, spacing: 8) {
                                 Text(nb.label)
                                     .font(.system(size: 13))
-                                    .foregroundStyle(SubcoreTheme.textSecondary)
+                                    .foregroundStyle(SubcoreTheme.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Text("\(Int(nb.weight * 100))%")
                                     .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(SubcoreTheme.textMuted)
+                                    .foregroundStyle(SubcoreTheme.faint)
                             }
                             Divider().overlay(Color.white.opacity(0.06))
                         }
@@ -1578,7 +1578,7 @@ private struct FabricCellInspectorSheet: View {
                 HStack {
                     Text("Fired \(cell.fireCount) times across \(cell.distinctDays) days")
                         .font(.system(size: 12))
-                        .foregroundStyle(SubcoreTheme.textMuted)
+                        .foregroundStyle(SubcoreTheme.faint)
                     Spacer()
                     Button(role: .destructive) {
                         onForget(cell.id)
@@ -1600,11 +1600,11 @@ private struct FabricCellInspectorSheet: View {
             HStack {
                 Text(title)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(SubcoreTheme.textMuted)
+                    .foregroundStyle(SubcoreTheme.faint)
                 Spacer()
                 Text("\(Int(clamped * 100))%")
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(SubcoreTheme.textPrimary)
+                    .foregroundStyle(SubcoreTheme.fg)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
