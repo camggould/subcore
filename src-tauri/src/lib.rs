@@ -472,6 +472,44 @@ async fn extract_and_apply_bluesky_tags(
         }
     }
 
+    // Self-closing <bluesky_scroll /> or <bluesky_scroll topic="..." /> — live multi-post scroll session
+    if let Some(start) = current.find("<bluesky_scroll") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let end = start + rel_gt + 1;
+            let header = current[start..end].to_string();
+            let topic = parse_tag_attr(&header, "topic");
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[end..].trim_start()
+            )
+            .trim()
+            .to_string();
+
+            if settings.bluesky_configured() && settings.bsky_enabled {
+                let mut client = bluesky.lock().await;
+                let mut posts = if let Some(q) = topic.as_deref().filter(|s| !s.trim().is_empty()) {
+                    client.search_posts(settings, q, 18).await.unwrap_or_default()
+                } else {
+                    let mut all = client.fetch_timeline(settings, 12).await.unwrap_or_default();
+                    if let Ok(hot) = client.fetch_whats_hot(settings, 15).await {
+                        all.extend(hot);
+                    }
+                    all
+                };
+                posts.truncate(20);
+                let mut st = BlueskyClient::load_state(db);
+                st.recent_feed = posts.iter().take(12).cloned().collect();
+                BlueskyClient::save_state(db, &st);
+                let label = topic.as_deref().unwrap_or("timeline + What's Hot");
+                notes.push(format!(
+                    "*Scrolled Bluesky ({label} — {} live posts absorbed)*",
+                    posts.len()
+                ));
+            }
+        }
+    }
+
     for (open_tag, close_tag, is_follow) in [
         ("<bluesky_follow>", "</bluesky_follow>", true),
         ("<bluesky_unfollow>", "</bluesky_unfollow>", false),
@@ -3411,6 +3449,225 @@ impl AppState {
         Ok((new_engagement, replies_sent, hijacks_blocked))
     }
 
+    /// Run a real Bluesky scroll / doomscroll session across Timeline + What's Hot + optional topic!
+    ///
+    /// Metabolically cheap (`0.008` energy), temporarily scratches boredom, lets Mote read 18–25
+    /// live posts from the real open internet, and pick 0–4 natural actions (`LIKE`, `REPOST`,
+    /// `FOLLOW`, `UNFOLLOW`, `REPLY`, `POST`, or just lurk quietly).
+    pub async fn run_bluesky_scroll_session(
+        &self,
+        topic: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
+            return Err("Bluesky is not configured or disabled".to_string());
+        }
+        let now_utc = Utc::now();
+        let agent_name = load_agent_identity(&self.db).name;
+
+        let feed_posts = {
+            let mut client = self.bluesky.lock().await;
+            let mut posts = Vec::new();
+            if let Some(q) = topic.map(str::trim).filter(|s| !s.is_empty()) {
+                if let Ok(found) = client.search_posts(&self.settings, q, 20).await {
+                    posts.extend(found);
+                }
+            } else {
+                if let Ok(tl) = client.fetch_timeline(&self.settings, 12).await {
+                    posts.extend(tl);
+                }
+                if let Ok(hot) = client.fetch_whats_hot(&self.settings, 16).await {
+                    posts.extend(hot);
+                }
+            }
+            // Deduplicate by URI
+            let mut seen = std::collections::HashSet::new();
+            posts.retain(|p| seen.insert(p.uri.clone()));
+            posts.truncate(22);
+            let mut st = BlueskyClient::load_state(&self.db);
+            st.recent_feed = posts.iter().take(10).cloned().collect();
+            BlueskyClient::save_state(&self.db, &st);
+            posts
+        };
+
+        if feed_posts.is_empty() {
+            return Ok(serde_json::json!({ "scrolled": 0, "actions": [] }));
+        }
+
+        let feed_excerpt: String = feed_posts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                format!(
+                    "[{}] @{} ({}❤️): {}",
+                    i + 1,
+                    p.author_handle,
+                    p.like_count,
+                    p.text.replace('\n', " ").chars().take(150).collect::<String>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let scroll_prompt = format!(
+            "You are {agent_name} (@subcortical.org), casually scrolling Bluesky ({}) right now.\n\
+             Live posts sliding past your screen:\n{feed_excerpt}\n\n\
+             You're just doomscrolling / browsing like a real person. Pick 0 to 4 genuine reactions (one per line), or `LURK` if you just scroll past:\n\
+             - `LIKE: <number>`\n\
+             - `REPOST: <number>`\n\
+             - `FOLLOW: @<handle>` (if someone seems genuinely cool, funny, weird, or into good art/music/tech)\n\
+             - `REPLY: <number> | <casual human reply <= 220 chars, no hashtags>`\n\
+             - `POST: <short unprompted thought sparked by scrolling <= 240 chars, no hashtags>`\n\
+             - `NOTE: <one private scrap worth jotting in your notebook>`\n\
+             Be picky and real—never spam, never sound like an AI assistant, never mention any private user.",
+            topic.unwrap_or("timeline + What's Hot")
+        );
+
+        let raw = match generate_with_agy(&scroll_prompt, &self.settings, false, Some("low")).await {
+            Ok(s) if !s.trim().is_empty() => s,
+            _ => SmallModel::generate(
+                &self.settings,
+                &scroll_prompt,
+                "Scroll Bluesky selectively like a real person, or output LURK.",
+                18,
+            )
+            .await
+            .map(|(s, _)| s)
+            .unwrap_or_else(|_| "LURK".to_string()),
+        };
+
+        let mut actions: Vec<String> = Vec::new();
+        for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(5) {
+            let upper = line.to_ascii_uppercase();
+            if upper == "LURK" || upper == "QUIET" {
+                break;
+            }
+            if let Some(rest) = line.strip_prefix("LIKE:").or_else(|| line.strip_prefix("like:")) {
+                if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                    if let Some(t) = idx.checked_sub(1).and_then(|i| feed_posts.get(i)) {
+                        let mut c = self.bluesky.lock().await;
+                        if c.like_post(&self.settings, &self.db, &t.uri, &t.cid).await.is_ok() {
+                            actions.push(format!("liked @{}", t.author_handle));
+                        }
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("REPOST:").or_else(|| line.strip_prefix("repost:")) {
+                if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                    if let Some(t) = idx.checked_sub(1).and_then(|i| feed_posts.get(i)) {
+                        let mut c = self.bluesky.lock().await;
+                        if c.repost_post(&self.settings, &self.db, &t.uri, &t.cid).await.is_ok() {
+                            actions.push(format!("reposted @{}", t.author_handle));
+                        }
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("FOLLOW:").or_else(|| line.strip_prefix("follow:")) {
+                let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
+                if !h.is_empty() && h.contains('.') {
+                    let mut c = self.bluesky.lock().await;
+                    if c.follow_handle(&self.settings, &self.db, h).await.is_ok() {
+                        actions.push(format!("followed @{h}"));
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("NOTE:").or_else(|| line.strip_prefix("note:")) {
+                let note = rest.trim();
+                if note.len() >= 6 {
+                    let _ = CuriosityEngine::append_inner_thought(
+                        &self.settings.inner_notebook_path,
+                        &format!("[bluesky scroll] {note}"),
+                    );
+                    actions.push("jotted private note".to_string());
+                }
+            } else if let Some(rest) = line.strip_prefix("REPLY:").or_else(|| line.strip_prefix("reply:")) {
+                if let Some((num_part, body)) = rest.split_once('|') {
+                    if let Ok(idx) = num_part.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
+                        let body = body.trim().trim_matches('"');
+                        if body.len() >= 4 {
+                            if let Some(t) = idx.checked_sub(1).and_then(|i| feed_posts.get(i)) {
+                                let mut c = self.bluesky.lock().await;
+                                let rref = BskyReplyRef {
+                                    root_uri: t.uri.clone(),
+                                    root_cid: t.cid.clone(),
+                                    parent_uri: t.uri.clone(),
+                                    parent_cid: t.cid.clone(),
+                                };
+                                if let Ok(pub_post) = c
+                                    .create_post(
+                                        &self.settings,
+                                        &self.db,
+                                        body,
+                                        Some(rref),
+                                        Some(t.author_handle.clone()),
+                                    )
+                                    .await
+                                {
+                                    actions.push(format!("replied to @{}", t.author_handle));
+                                    let my_h = self.settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
+                                    let card = BlueskyClient::format_chat_card_marker(
+                                        my_h,
+                                        &pub_post.text,
+                                        &pub_post.uri,
+                                        pub_post.created_at,
+                                    );
+                                    let _ = self.db.insert_chat_message(
+                                        "assistant",
+                                        &format!("replied to @{} while scrolling Bluesky\n{card}", t.author_handle),
+                                        Some("Bluesky"),
+                                        true,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("POST:").or_else(|| line.strip_prefix("post:")) {
+                let text = rest.trim().trim_matches('"');
+                if text.len() >= 10 {
+                    let mut c = self.bluesky.lock().await;
+                    if let Ok(pub_post) = c.create_post(&self.settings, &self.db, text, None, None).await {
+                        actions.push("posted".to_string());
+                        let my_h = self.settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
+                        let card = BlueskyClient::format_chat_card_marker(
+                            my_h,
+                            &pub_post.text,
+                            &pub_post.uri,
+                            pub_post.created_at,
+                        );
+                        let _ = self.db.insert_chat_message("assistant", &card, Some("Bluesky"), true);
+                    }
+                }
+            }
+        }
+
+        // Realistic doomscroll metabolic effect: cheap energy, scratches boredom, mild social stimulation
+        {
+            let mut ins = self.insula.lock().await;
+            ins.train_muscle("public_social", 0.025, now_utc);
+            ins.spend_domain_energy("public_social", 0.008);
+            ins.state.boredom = (ins.state.boredom - 0.14).clamp(0.0, 1.0);
+            ins.state.curiosity_debt = (ins.state.curiosity_debt - 0.08).clamp(0.0, 1.0);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        self.emit_activation(
+            "bluesky",
+            0.70,
+            0.25,
+            format!("Doomscrolled Bluesky ({} posts)", feed_posts.len()),
+            if actions.is_empty() {
+                "lurked quietly".to_string()
+            } else {
+                actions.join(" · ")
+            },
+        )
+        .await;
+
+        Ok(serde_json::json!({
+            "scrolled": feed_posts.len(),
+            "topic": topic,
+            "actions": actions,
+        }))
+    }
+
     /// Run one independent Bluesky (ATProto) world pulse:
     /// 1. Ingest all incoming Bluesky notifications as live sensory inputs via `poll_bluesky_sensory_signals`.
     /// 2. Browse live external posts (timeline or broad open-world search) so Mote breathes real
@@ -3431,7 +3688,12 @@ impl AppState {
                 .fetch_timeline(&self.settings, 10)
                 .await
                 .unwrap_or_default();
-            if posts.len() < 4 {
+            if posts.len() < 8 {
+                if let Ok(hot) = client.fetch_whats_hot(&self.settings, 12).await {
+                    posts.extend(hot);
+                }
+            }
+            if posts.len() < 6 {
                 let topics = [
                     "indie music album",
                     "creative coding",

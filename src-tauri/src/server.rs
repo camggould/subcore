@@ -504,6 +504,23 @@ async fn api_bluesky_profile(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct BskyScrollPayload {
+    topic: Option<String>,
+}
+
+async fn api_bluesky_scroll(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<BskyScrollPayload>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let topic = body.and_then(|Json(p)| p.topic);
+    state
+        .run_bluesky_scroll_session(topic.as_deref())
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 async fn api_bluesky_post(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<BskyPostPayload>,
@@ -1148,6 +1165,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/substrate", get(api_substrate))
         .route("/api/bluesky", get(api_bluesky_status))
         .route("/api/bluesky/pulse", post(api_bluesky_pulse))
+        .route("/api/bluesky/scroll", post(api_bluesky_scroll))
         .route("/api/bluesky/post", post(api_bluesky_post))
         .route("/api/bluesky/profile", post(api_bluesky_profile))
         .route("/api/autonomic", get(api_autonomic_status))

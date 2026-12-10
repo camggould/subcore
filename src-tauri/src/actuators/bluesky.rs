@@ -571,6 +571,45 @@ impl BlueskyClient {
         }
     }
 
+    /// Fetch Bluesky's live public "What's Hot / Discover" firehose (`app.bsky.feed.getFeed`)
+    /// so Mote can genuinely scroll outside his own small follow list!
+    pub async fn fetch_whats_hot(
+        &mut self,
+        settings: &Settings,
+        limit: usize,
+    ) -> Result<Vec<BskyPostSummary>, String> {
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/app.bsky.feed.getFeed");
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[
+                (
+                    "feed",
+                    "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot",
+                ),
+                ("limit", &limit.clamp(1, 30).to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky whats-hot error: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Bluesky whats-hot HTTP {}", resp.status()));
+        }
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        if let Some(feed) = body.get("feed").and_then(|v| v.as_array()) {
+            for item in feed {
+                if let Some(post) = item.get("post").and_then(Self::parse_post_view) {
+                    out.push(post);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Fetch posts from Mote's home timeline (people Mote follows).
     pub async fn fetch_timeline(
         &mut self,
