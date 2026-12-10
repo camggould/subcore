@@ -168,6 +168,14 @@ fn mentions_camera_look(text: &str) -> bool {
         "see my room",
         "see me",
         "ambient vision",
+        "your eyes",
+        "take a pic",
+        "take a photo",
+        "snap a pic",
+        "snap a photo",
+        "post a photo",
+        "camera story",
+        "look around",
     ]
     .iter()
     .any(|kw| low.contains(kw))
@@ -4456,7 +4464,17 @@ impl AppState {
                 let frame_path = vision_latest_frame_path(&self.settings);
                 let mut vis = self.vision.lock().await;
                 if vis.state.enabled && vis.state.allow_llm_glances {
-                    let _ = vis.glance_once(&self.db, Some(&frame_path)).await;
+                    // Reuse the exact frame Mote just saw in this turn if it's <= 25s fresh
+                    // (avoids a double camera flash and guarantees the caption matches the photo!).
+                    let fresh_enough = frame_path.is_file()
+                        && vis
+                            .state
+                            .last_glance_at
+                            .map(|t| (now_utc - t).num_seconds() <= 25)
+                            .unwrap_or(false);
+                    if !fresh_enough {
+                        let _ = vis.glance_once(&self.db, Some(&frame_path)).await;
+                    }
                     if frame_path.is_file() {
                         let _ = std::fs::create_dir_all(&self.settings.gallery_dir);
                         let fname = format!("eyes-{}.jpg", now_utc.timestamp_millis());
