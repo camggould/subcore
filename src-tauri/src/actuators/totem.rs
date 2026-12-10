@@ -11,9 +11,44 @@ use crate::config::Settings;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotemDevice {
     pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub room: Option<String>,
     pub state: String,
     pub kind: Option<String>,
+}
+
+const TOTEM_ALIASES_KV_KEY: &str = "totem_device_aliases_v1";
+
+pub fn load_totem_aliases(db: &crate::db::EpisodicDb) -> std::collections::HashMap<String, String> {
+    db.get_kv(TOTEM_ALIASES_KV_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_totem_alias(
+    db: &crate::db::EpisodicDb,
+    device_name: &str,
+    alias: &str,
+) -> Result<(), String> {
+    let mut map = load_totem_aliases(db);
+    let trimmed = alias.trim();
+    if trimmed.is_empty() {
+        map.remove(device_name);
+    } else {
+        map.insert(device_name.to_string(), trimmed.chars().take(48).collect());
+    }
+    let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    db.set_kv(TOTEM_ALIASES_KV_KEY, &json)
+}
+
+pub fn apply_totem_aliases(snap: &mut TotemHubSnapshot, db: &crate::db::EpisodicDb) {
+    let map = load_totem_aliases(db);
+    for dev in &mut snap.devices {
+        dev.display_name = map.get(&dev.name).cloned();
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +216,7 @@ fn parse_devices_json(val: &Value) -> Vec<TotemDevice> {
             .map(|s| s.to_string());
         out.push(TotemDevice {
             name,
+            display_name: None,
             room,
             state,
             kind,
@@ -226,12 +262,14 @@ pub async fn read_totem_snapshot(settings: &Settings) -> TotemHubSnapshot {
             devices: vec![
                 TotemDevice {
                     name: "Desk Lamp".to_string(),
+                    display_name: None,
                     room: Some("Office".to_string()),
                     state: "On".to_string(),
                     kind: Some("light".to_string()),
                 },
                 TotemDevice {
                     name: "Living Room Lamp".to_string(),
+                    display_name: None,
                     room: Some("Living Room".to_string()),
                     state: "Off".to_string(),
                     kind: Some("light".to_string()),

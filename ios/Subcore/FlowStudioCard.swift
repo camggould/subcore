@@ -68,9 +68,9 @@ struct FlowStudioCard: View {
 
             // VStack drives the exact compact height (fits only the text + padding);
             // the gradient, wave Canvas, and smoked-glass veil live in .background so they NEVER stretch height!
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 11) {
-                    // Glass Flow Orb + Mote PFP badge
+            VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    // Glass Flow Orb + Mote PFP badge (compact when peeking, full when expanded)
                     ZStack(alignment: .bottomTrailing) {
                         ZStack {
                             Circle()
@@ -82,62 +82,66 @@ struct FlowStudioCard: View {
                                         ],
                                         center: UnitPoint(x: 0.32, y: 0.26),
                                         startRadius: 1,
-                                        endRadius: 22
+                                        endRadius: expanded ? 22 : 14
                                     )
                                 )
                             UnisonOrbCanvas(t: t, hue: hue)
                         }
-                        .frame(width: 42, height: 42)
+                        .frame(width: expanded ? 40 : 28, height: expanded ? 40 : 28)
                         .clipShape(Circle())
                         .overlay(
                             Circle()
-                                .stroke(hslColor(hue, s: 0.82, b: 0.94, a: 0.30), lineWidth: 1)
+                                .stroke(hslColor(hue, s: 0.82, b: 0.94, a: 0.34), lineWidth: 1)
                         )
-                        .shadow(color: hslColor(hue, s: 0.90, b: 0.86, a: 0.28), radius: 10)
+                        .shadow(color: hslColor(hue, s: 0.90, b: 0.86, a: 0.28), radius: 8)
 
-                        AgentAvatarView(
-                            url: avatarURL,
-                            fallbackTint: accent,
-                            size: 17
-                        )
-                        .overlay(Circle().stroke(Color(hex: 0x080910), lineWidth: 1.5))
-                        .offset(x: 2, y: 2)
+                        if expanded {
+                            AgentAvatarView(
+                                url: avatarURL,
+                                fallbackTint: accent,
+                                size: 16
+                            )
+                            .overlay(Circle().stroke(Color(hex: 0x080910), lineWidth: 1.5))
+                            .offset(x: 2, y: 2)
+                        }
                     }
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
                         HStack(spacing: 6) {
                             Text(titleText)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
                                 .foregroundStyle(Color(hex: 0xF7F8FC))
                                 .lineLimit(1)
                             if let elapsed = compactElapsed(since: studio.startedAt) {
                                 Text(elapsed)
-                                    .font(.system(size: 11.5, weight: .regular))
-                                    .foregroundStyle(Color.white.opacity(0.48))
+                                    .font(.system(size: 11, weight: .regular))
+                                    .foregroundStyle(Color.white.opacity(0.50))
                             }
                         }
 
-                        Text(phaseText)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundStyle(Color(hex: 0xE8EEFC, opacity: 0.84))
-                            .lineLimit(expanded ? 6 : 2)
-                            .shadow(color: Color(hex: 0x05060C, opacity: 0.85), radius: 4, y: 1)
+                        if expanded {
+                            Text(phaseText)
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(Color(hex: 0xE8EEFC, opacity: 0.84))
+                                .lineLimit(6)
+                                .shadow(color: Color(hex: 0x05060C, opacity: 0.85), radius: 4, y: 1)
+                        }
                     }
 
                     Spacer(minLength: 4)
 
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            expanded.toggle()
-                        }
-                    } label: {
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                            .frame(width: 26, height: 26)
-                            .background(Color.white.opacity(0.06), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .frame(width: 24, height: 24)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        expanded.toggle()
                     }
                 }
 
@@ -172,9 +176,9 @@ struct FlowStudioCard: View {
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 onPause()
                             } label: {
-                                Text("Pause")
+                                Text("Halt build")
                                     .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Color(hex: 0xF8AFAF, opacity: 0.84))
+                                    .foregroundStyle(Color(hex: 0xF8AFAF, opacity: 0.88))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 5)
                                     .background(Color.white.opacity(0.05), in: Capsule())
@@ -186,8 +190,8 @@ struct FlowStudioCard: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 12)
+            .padding(.vertical, expanded ? 11 : 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 ZStack {

@@ -70,6 +70,38 @@ struct SettingsView: View {
                             value: hub.checkins.isEmpty ? "None" : "\(enabledCount) on"
                         )
                     }
+
+                    NavigationLink {
+                        ShortcutsGuideSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "bolt.horizontal.circle.fill",
+                            tint: Color(hex: 0x38BDF8),
+                            title: "iPhone Shortcuts",
+                            value: "Setup guide"
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        settingsIcon("brain", tint: Color(hex: 0x10B981))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Adaptive Learning")
+                                .foregroundStyle(SubcoreTheme.fg)
+                            Text((hub.snapshot?.state.plasticityLocked ?? false) ? "Weights frozen" : "\(hub.snapshot?.policy.learnedHours ?? 0)h modeled")
+                                .font(.caption2)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { !(hub.snapshot?.state.plasticityLocked ?? false) },
+                            set: { _ in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task { await hub.togglePlasticity() }
+                            }
+                        ))
+                        .labelsHidden()
+                        .tint(Color(hex: 0x10B981))
+                    }
                 }
 
                 Section {
@@ -185,30 +217,43 @@ private struct AppearanceSettingsView: View {
 
         Form {
             Section("Preview") {
-                HStack(alignment: .bottom, spacing: 8) {
-                    AgentAvatarView(
-                        url: previewAvatar,
-                        fallbackTint: SubcoreTheme.accent,
-                        size: 28
-                    )
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(previewName)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(SubcoreTheme.secondary)
-                            .padding(.leading, 4)
-                        Text("hey — how does this bubble look?")
+                VStack(spacing: 10) {
+                    HStack {
+                        Spacer()
+                        Text("hey — how does this look?")
                             .font(.subheadline)
                             .foregroundStyle(bubbleColor.contrastingForeground)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8)
                             .background(bubbleColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    Spacer()
+
+                    HStack(alignment: .bottom, spacing: 8) {
+                        AgentAvatarView(
+                            url: previewAvatar,
+                            fallbackTint: SubcoreTheme.accent,
+                            size: 26
+                        )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(previewName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .padding(.leading, 4)
+                            Text("clean. way easier on the eyes.")
+                                .font(.subheadline)
+                                .foregroundStyle(SubcoreTheme.fg)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .background(Color(hex: 0x1D1D24), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                        }
+                        Spacer()
+                    }
                 }
                 .padding(.vertical, 4)
             }
 
-            Section("Chat bubble color") {
+            Section("Your Bubble Color") {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(SubcoreTheme.bubblePresets) { preset in
@@ -335,10 +380,6 @@ private struct NotificationsSettingsView: View {
                     pushManager.requestPermissionAndRegister()
                     Task { await pushManager.syncTokenToHubIfPossible(force: true) }
                 }
-                Button("Send Test Notification") {
-                    Task { await hub.sendTestPush() }
-                }
-                .disabled(!hub.isConnected)
             }
         }
         .scrollContentBackground(.hidden)
@@ -445,5 +486,68 @@ private struct ScheduledCheckinsSettingsView: View {
         .background(SubcoreTheme.canvas)
         .navigationTitle("Scheduled Check-ins")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-screen: iPhone Shortcuts Guide
+
+private struct ShortcutsGuideSettingsView: View {
+    private let sampleJSON = """
+    {
+      "event_type": "arrived_home",
+      "location_context": "home",
+      "focus_mode": "none",
+      "is_charging": false
+    }
+    """
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Stream Context from Apple Shortcuts")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                    Text("Trigger arrival, Focus Mode, CarPlay, or bedtime signals automatically without opening the app.")
+                        .font(.footnote)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    stepRow("1", "Open Apple Shortcuts → Automation → + and choose a trigger (Arrive Home, Focus Turns On, Charger Connected).")
+                    stepRow("2", "Add Get Contents of URL pointing to your Mac Hub URL + /api/ingest/ios.")
+                    stepRow("3", "Set Method to POST, add Header X-Subcore-Token with your IOS_INGEST_TOKEN, and send JSON:")
+                }
+                .padding(14)
+                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                Text(sampleJSON)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(Color(hex: 0xBAE6FD))
+                    .textSelection(.enabled)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: 0x0B0C12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+            }
+            .padding(16)
+        }
+        .background(SubcoreTheme.canvas.ignoresSafeArea())
+        .navigationTitle("iPhone Shortcuts")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func stepRow(_ num: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(num)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color(hex: 0x7DD3FC))
+                .frame(width: 20, height: 20)
+                .background(Color(hex: 0x0085FF).opacity(0.20), in: Circle())
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(SubcoreTheme.fg)
+        }
     }
 }

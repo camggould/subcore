@@ -45,6 +45,28 @@ use crate::schemas::{
 use crate::{read_workspace_file_inner, AppState};
 
 #[derive(Deserialize)]
+struct PageQuery {
+    before_id: Option<i64>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    category: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatImagePayload {
+    image_base64: String,
+    mime_type: Option<String>,
+    caption: Option<String>,
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TotemRenamePayload {
+    device_name: String,
+    alias: String,
+}
+
+#[derive(Deserialize)]
 struct TextPayload {
     text: String,
     #[serde(default)]
@@ -795,7 +817,160 @@ async fn api_actuator_wiz(
 }
 
 async fn api_actuator_totem_status(State(state): State<Arc<AppState>>) -> Json<TotemHubSnapshot> {
-    Json(read_totem_snapshot(&state.settings).await)
+    let mut snap = read_totem_snapshot(&state.settings).await;
+    crate::actuators::totem::apply_totem_aliases(&mut snap, &state.db);
+    Json(snap)
+}
+
+async fn api_actuator_totem_rename(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TotemRenamePayload>,
+) -> Result<Json<TotemHubSnapshot>, (StatusCode, String)> {
+    crate::actuators::totem::save_totem_alias(&state.db, &body.device_name, &body.alias)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let mut snap = read_totem_snapshot(&state.settings).await;
+    crate::actuators::totem::apply_totem_aliases(&mut snap, &state.db);
+    Ok(Json(snap))
+}
+
+async fn api_chat_messages_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PageQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let limit = q.limit.unwrap_or(40).clamp(1, 100);
+    let (messages, has_more) = state
+        .db
+        .get_messages_before(q.before_id, limit)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "messages": messages,
+        "has_more": has_more,
+    })))
+}
+
+async fn api_monologue_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PageQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let limit = q.limit.unwrap_or(12).clamp(1, 50);
+    let (entries, has_more) = state
+        .db
+        .get_monologue_before(q.before_id, limit)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "entries": entries,
+        "has_more": has_more,
+    })))
+}
+
+async fn api_actions_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PageQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let limit = q.limit.unwrap_or(15).clamp(1, 50);
+    let (actions, has_more) = state
+        .db
+        .get_actuator_actions_before(q.before_id, limit)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "actions": actions,
+        "has_more": has_more,
+    })))
+}
+
+async fn api_experiences_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PageQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let limit = q.limit.unwrap_or(10).clamp(1, 50);
+    let offset = q.offset.unwrap_or(0);
+    let (items, has_more) = state
+        .db
+        .get_experiences_page(q.category.as_deref(), offset, limit)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "has_more": has_more,
+    })))
+}
+
+async fn api_chat_image(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ChatImagePayload>,
+) -> Result<Json<crate::ChatReply>, (StatusCode, String)> {
+    use base64::Engine as _;
+    let raw_b64 = body
+        .image_base64
+        .split(',')
+        .last()
+        .unwrap_or(&body.image_base64)
+        .trim();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid base64 image: {e}")))?;
+    if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
+        return Err((StatusCode::BAD_REQUEST, "Image must be between 1B and 12MB".to_string()));
+    }
+    let ext = match body.mime_type.as_deref().unwrap_or("image/jpeg").to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "jpg",
+    };
+    let _ = std::fs::create_dir_all(&state.settings.gallery_dir);
+    let fname = format!("chat-{}.{ext}", chrono::Utc::now().timestamp_millis());
+    let dest = state.settings.gallery_dir.join(&fname);
+    std::fs::write(&dest, &bytes).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let caption = body.caption.unwrap_or_default().trim().to_string();
+    let combined = if caption.is_empty() {
+        format!("[[image:/gallery/{fname}]]")
+    } else {
+        format!("[[image:/gallery/{fname}]]\n{caption}")
+    };
+
+    let from_ios = body
+        .source
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case("ios"))
+        .unwrap_or(false);
+    let state_bg = Arc::clone(&state);
+    let handle = tokio::spawn(async move {
+        let res = state_bg.process_user_message(&combined, None).await;
+        if let Ok(ref reply) = res {
+            if from_ios && !reply.silent_closure {
+                let raw_preview = if !reply.bubbles.is_empty() {
+                    reply.bubbles.join("\n")
+                } else {
+                    reply.text.clone()
+                };
+                let preview = raw_preview.trim();
+                if !preview.is_empty() {
+                    let clipped: String = if preview.chars().count() > 220 {
+                        format!("{}…", preview.chars().take(219).collect::<String>())
+                    } else {
+                        preview.to_string()
+                    };
+                    let agent_name = crate::load_agent_identity(&state_bg.db).name;
+                    let _ = try_send_apns_push_with_kind(
+                        &state_bg.settings,
+                        &state_bg.db,
+                        &agent_name,
+                        &clipped,
+                        Some("chat_reply"),
+                    )
+                    .await;
+                }
+            }
+        }
+        res
+    });
+
+    handle
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Image chat join error: {e}")))?
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 async fn api_actuator_totem_exec(
@@ -1250,6 +1425,12 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             "/api/actuators/totem",
             get(api_actuator_totem_status).post(api_actuator_totem_exec),
         )
+        .route("/api/actuators/totem/rename", post(api_actuator_totem_rename))
+        .route("/api/chat/messages", get(api_chat_messages_page))
+        .route("/api/chat/image", post(api_chat_image))
+        .route("/api/monologue/page", get(api_monologue_page))
+        .route("/api/actions/page", get(api_actions_page))
+        .route("/api/experiences/page", get(api_experiences_page))
         .route("/api/energy", get(api_energy))
         .route("/api/memory/search", get(api_memory_search))
         .route("/api/memory/topics", get(api_memory_topics))

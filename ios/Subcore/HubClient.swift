@@ -43,9 +43,24 @@ final class HubClient: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
     @Published var pendingOutgoingMessage: String?
+    @Published var pendingOutgoingImageData: Data?
+    @Published var olderChatMessages: [ChatMessage] = []
+    @Published var hasMoreChatHistory: Bool = true
+    @Published var isLoadingOlderChat: Bool = false
     @Published var isExploring: Bool = false
     @Published var lastError: String?
     @Published var statusBanner: String?
+
+    var combinedChatMessages: [ChatMessage] {
+        let live = snapshot?.chatHistory ?? []
+        if olderChatMessages.isEmpty { return live }
+        let liveIds = Set(live.compactMap(\.id))
+        let filteredOlder = olderChatMessages.filter { msg in
+            if let id = msg.id { return !liveIds.contains(id) }
+            return true
+        }
+        return filteredOlder + live
+    }
 
     private let session: URLSession
 
@@ -777,6 +792,129 @@ final class HubClient: ObservableObject {
         req.httpMethod = "POST"
         _ = try? await session.data(for: req)
         await refreshWorldSenses()
+    }
+
+    func sendImageMessage(imageData: Data, mimeType: String = "image/jpeg", caption: String?) async {
+        guard !isSending else { return }
+        let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSending = true
+        pendingOutgoingImageData = imageData
+        pendingOutgoingMessage = (cleanCaption?.isEmpty == false) ? cleanCaption : nil
+
+        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "SubcoreSendImage") {
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+        defer {
+            isSending = false
+            pendingOutgoingImageData = nil
+            pendingOutgoingMessage = nil
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+
+        do {
+            var req = URLRequest(url: try endpoint("/api/chat/image"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var body: [String: Any] = [
+                "image_base64": imageData.base64EncodedString(),
+                "mime_type": mimeType,
+                "source": "ios",
+            ]
+            if let cleanCaption, !cleanCaption.isEmpty {
+                body["caption"] = cleanCaption
+            }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            _ = try? JSONDecoder().decode(ChatImageUploadResponse.self, from: data)
+            await refreshSnapshot()
+        } catch {
+            let isBackgroundDisconnect = UIApplication.shared.applicationState != .active
+            if !isBackgroundDisconnect {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func loadOlderChatMessages() async {
+        guard !isLoadingOlderChat, hasMoreChatHistory else { return }
+        let all = combinedChatMessages
+        guard let oldestId = all.compactMap(\.id).min(), oldestId > 1 else {
+            hasMoreChatHistory = false
+            return
+        }
+        isLoadingOlderChat = true
+        defer { isLoadingOlderChat = false }
+        do {
+            let url = try endpoint("/api/chat/messages?before_id=\(oldestId)&limit=40")
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let page = try JSONDecoder().decode(ChatMessagesPage.self, from: data)
+            self.hasMoreChatHistory = page.hasMore
+            if !page.messages.isEmpty {
+                let existingIds = Set(olderChatMessages.compactMap(\.id))
+                let fresh = page.messages.filter { msg in
+                    if let id = msg.id { return !existingIds.contains(id) }
+                    return true
+                }
+                self.olderChatMessages = fresh + self.olderChatMessages
+            }
+        } catch {}
+    }
+
+    func renameTotemDevice(deviceName: String, alias: String) async {
+        do {
+            var req = URLRequest(url: try endpoint("/api/actuators/totem/rename"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode([
+                "device_name": deviceName,
+                "alias": alias,
+            ])
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            flashStatus("Light renamed")
+            await refreshTotem()
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func fetchMonologuePage(beforeId: Int?) async -> MonologuePage? {
+        let qs = beforeId.map { "?before_id=\($0)&limit=15" } ?? "?limit=12"
+        guard let url = try? endpoint("/api/monologue/page\(qs)"),
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { return nil }
+        return try? JSONDecoder().decode(MonologuePage.self, from: data)
+    }
+
+    func fetchActionsPage(beforeId: Int?) async -> ActionsPage? {
+        let qs = beforeId.map { "?before_id=\($0)&limit=15" } ?? "?limit=12"
+        guard let url = try? endpoint("/api/actions/page\(qs)"),
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { return nil }
+        return try? JSONDecoder().decode(ActionsPage.self, from: data)
+    }
+
+    func fetchExperiencesPage(category: String, offset: Int, limit: Int = 10) async -> ExperiencesPage? {
+        let qs = "?category=\(category)&offset=\(offset)&limit=\(limit)"
+        guard let url = try? endpoint("/api/experiences/page\(qs)"),
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { return nil }
+        return try? JSONDecoder().decode(ExperiencesPage.self, from: data)
     }
 
     func flashStatus(_ message: String) {

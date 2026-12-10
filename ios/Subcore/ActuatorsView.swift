@@ -5,6 +5,7 @@ import SwiftUI
 struct BlueskyDetailView: View {
     @EnvironmentObject var hub: HubClient
     let agentName: String
+    @State private var visibleCount = 6
 
     var body: some View {
         let bsky = hub.bluesky
@@ -80,8 +81,21 @@ struct BlueskyDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14))
                     } else {
-                        ForEach(recent) { post in
+                        ForEach(recent.prefix(visibleCount)) { post in
+                            let ago = RelativeTimeFormatter.string(from: post.createdAt)
                             VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("@\(handle)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(SubcoreTheme.fg)
+                                    Spacer()
+                                    if !ago.isEmpty {
+                                        Text(ago)
+                                            .font(.caption2)
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                    }
+                                }
+
                                 if let replyTo = post.replyToHandle, !replyTo.isEmpty {
                                     Text("Replying to @\(replyTo)")
                                         .font(.caption)
@@ -98,7 +112,7 @@ struct BlueskyDetailView: View {
                                     if let url = post.webURL(handle: handle) {
                                         Link(destination: url) {
                                             HStack(spacing: 3) {
-                                                Text("Open")
+                                                Text("Open on Bluesky")
                                                 Image(systemName: "arrow.up.right")
                                                     .font(.system(size: 10, weight: .semibold))
                                             }
@@ -112,6 +126,20 @@ struct BlueskyDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                        }
+
+                        if visibleCount < recent.count {
+                            Button {
+                                visibleCount += 6
+                            } label: {
+                                Text("Show older posts")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SubcoreTheme.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            }
                         }
                     }
                 }
@@ -301,10 +329,13 @@ struct MusicDetailView: View {
                                             }
                                         }
                                         Spacer(minLength: 6)
-                                        Image(systemName: track.syncedToIos ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-                                            .font(.caption)
-                                            .foregroundStyle(track.syncedToIos ? Color(hex: 0x6EE7B7) : SubcoreTheme.faint)
-                                            .padding(.top, 4)
+                                        let addedAgo = RelativeTimeFormatter.string(from: track.addedAt)
+                                        if !addedAgo.isEmpty {
+                                            Text(addedAgo)
+                                                .font(.caption2)
+                                                .foregroundStyle(Color(hex: 0xFB7185).opacity(0.65))
+                                                .padding(.top, 3)
+                                        }
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
@@ -314,13 +345,20 @@ struct MusicDetailView: View {
 
                                 if idx < tracks.count - 1 {
                                     Divider()
-                                        .overlay(SubcoreTheme.hairline)
+                                        .overlay(Color(hex: 0xFA2D48).opacity(0.14))
                                         .padding(.leading, 46)
                                 }
                             }
                         }
-                        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                        .background(
+                            LinearGradient(
+                                colors: [Color(hex: 0xFA2D48).opacity(0.14), Color(hex: 0xA855F7).opacity(0.08), SubcoreTheme.card],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color(hex: 0xFB7185).opacity(0.24), lineWidth: 1))
                     }
                 }
             }
@@ -339,16 +377,37 @@ struct ExploreDetailView: View {
     @EnvironmentObject var hub: HubClient
     let agentName: String
     @State private var activeSandbox: SandboxTarget?
+    @State private var selectedCategory: String = "all"
+    @State private var pagedExperiences: [AgentExperience] = []
+    @State private var hasMoreExperiences = false
+    @State private var isLoadingMore = false
 
     private var curiosity: CuriositySnapshot? { hub.snapshot?.curiosity }
-    private var socialRhythm: SocialRhythmSnapshot? { hub.snapshot?.socialRhythm }
+
+    private let categoryOptions: [(id: String, label: String)] = [
+        ("all", "All"),
+        ("news", "Discoveries"),
+        ("building", "Building"),
+        ("music", "Music"),
+    ]
 
     var body: some View {
         let artifacts = (curiosity?.sandboxArtifacts ?? []).filter(\.isPlayable)
-        let exps = curiosity?.recentExperiences ?? []
+        let exps = pagedExperiences.isEmpty ? (curiosity?.recentExperiences ?? []) : pagedExperiences
 
         ScrollView {
             VStack(spacing: 16) {
+                // Segmented Catalogue Filter
+                Picker("Category", selection: $selectedCategory) {
+                    ForEach(categoryOptions, id: \.id) { opt in
+                        Text(opt.label).tag(opt.id)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: selectedCategory) { _, _ in
+                    Task { await loadPage(reset: true) }
+                }
+
                 // Action Bar
                 HStack(spacing: 10) {
                     Button {
@@ -435,6 +494,7 @@ struct ExploreDetailView: View {
                             let modeLabel = (ex.mode ?? ex.source)
                                 .replacingOccurrences(of: "_", with: " ")
                                 .capitalized
+                            let ago = RelativeTimeFormatter.string(from: ex.createdAt)
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
@@ -442,9 +502,11 @@ struct ExploreDetailView: View {
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(SubcoreTheme.secondary)
                                     Spacer()
-                                    Text(ex.sharedAt == nil ? "Pocketed" : "Shared")
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(ex.sharedAt == nil ? Color(hex: 0x6EA2FF) : SubcoreTheme.faint)
+                                    if !ago.isEmpty {
+                                        Text(ago)
+                                            .font(.caption2)
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                    }
                                 }
 
                                 if let imgPath = ex.imageUrl, let imgUrl = hub.resolvedAssetURL(imgPath) {
@@ -481,6 +543,21 @@ struct ExploreDetailView: View {
                             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
                         }
+
+                        if hasMoreExperiences {
+                            Button {
+                                Task { await loadPage(reset: false) }
+                            } label: {
+                                Text(isLoadingMore ? "Loading…" : "Load more")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SubcoreTheme.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            }
+                            .disabled(isLoadingMore)
+                        }
                     }
                 }
             }
@@ -492,7 +569,25 @@ struct ExploreDetailView: View {
         .sheet(item: $activeSandbox) { target in
             SandboxSheetView(title: target.title, url: target.url)
         }
-        .refreshable { await hub.refreshSnapshot() }
+        .task { await loadPage(reset: true) }
+        .refreshable {
+            await hub.refreshSnapshot()
+            await loadPage(reset: true)
+        }
+    }
+
+    private func loadPage(reset: Bool) async {
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        let offset = reset ? 0 : pagedExperiences.count
+        if let page = await hub.fetchExperiencesPage(category: selectedCategory, offset: offset, limit: 10) {
+            hasMoreExperiences = page.hasMore
+            if reset {
+                pagedExperiences = page.experiences
+            } else {
+                pagedExperiences.append(contentsOf: page.experiences)
+            }
+        }
     }
 }
 
@@ -500,6 +595,7 @@ struct ExploreDetailView: View {
 
 struct HomeAndVibeDetailView: View {
     @EnvironmentObject var hub: HubClient
+    @State private var showSmartHomeSettings = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -507,25 +603,27 @@ struct HomeAndVibeDetailView: View {
     ]
 
     private var policy: ModulationPolicy? { hub.snapshot?.policy }
-    private var state: StateVector? { hub.snapshot?.state }
     private var tick: TelemetryTick? { hub.snapshot?.latestTick }
     private var thalamus: ThalamusSnapshot? { hub.snapshot?.thalamus }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                totemLightsCard
                 heroVibeCard
                 vibeMixCard
                 biometricsCard
+                totemLightsCard
                 thalamusCard
-                plasticityCard
             }
             .padding(16)
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
-        .navigationTitle("Home & Vibe")
+        .navigationTitle("Vibe & Space")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showSmartHomeSettings) {
+            SmartHomeSettingsSheet()
+                .environmentObject(hub)
+        }
         .task {
             await hub.refreshTotem()
             await hub.refreshWorldSenses()
@@ -538,19 +636,29 @@ struct HomeAndVibeDetailView: View {
     }
 
     private var totemLightsCard: some View {
-        let auto = hub.autonomic
-
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Room lights")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.fg)
-                Spacer()
                 if let t = hub.totem {
                     Text(t.running ? "\(t.deviceCount) online" : "Offline")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(t.running ? Color(hex: 0x6EE7B7) : .orange)
                 }
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showSmartHomeSettings = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(SubcoreTheme.elevated, in: Circle())
+                        .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                }
+                .accessibilityLabel("Smart home settings")
             }
 
             if let t = hub.totem, !t.devices.isEmpty {
@@ -570,7 +678,7 @@ struct HomeAndVibeDetailView: View {
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(dev.isOn ? Color(hex: 0xFBBF24) : SubcoreTheme.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(dev.name)
+                                    Text(dev.effectiveName)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(SubcoreTheme.fg)
                                         .lineLimit(1)
@@ -596,27 +704,6 @@ struct HomeAndVibeDetailView: View {
                     .font(.footnote)
                     .foregroundStyle(SubcoreTheme.secondary)
             }
-
-            Divider().overlay(SubcoreTheme.hairline)
-
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Autonomic room habits")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(SubcoreTheme.fg)
-                    Text(auto?.lastReflexSummary ?? "Quietly adjusts lighting from circadian rhythm")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { auto?.enabled ?? false },
-                    set: { next in Task { await hub.toggleAutonomic(next) } }
-                ))
-                .labelsHidden()
-                .tint(Color(hex: 0x10B981))
-            }
         }
         .padding(16)
         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -629,22 +716,16 @@ struct HomeAndVibeDetailView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottom) {
-                Color(hex: 0x09090C)
-                Image(SubcoreTheme.vibeAssetName(for: mode))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 168)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-
+                Color(hex: 0x080910)
+                VibeWaveformView(mode: mode)
                 LinearGradient(
                     colors: [.clear, SubcoreTheme.card],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 36)
+                .frame(height: 44)
             }
-            .frame(height: 192)
+            .frame(height: 186)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {
@@ -664,17 +745,18 @@ struct HomeAndVibeDetailView: View {
             .padding(15)
         }
         .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
     private var vibeMixCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Vibe mix")
+                Text("Vibe spectrum")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.fg)
                 Spacer()
-                Text("Tap to correct")
+                Text("Tap to calibrate")
                     .font(.caption)
                     .foregroundStyle(SubcoreTheme.faint)
             }
@@ -687,17 +769,16 @@ struct HomeAndVibeDetailView: View {
             } else {
                 ForEach(Array(vibes.enumerated()), id: \.element.id) { idx, vibe in
                     let isTop = idx == 0
+                    let color = SubcoreTheme.vibeColor(for: vibe.name)
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         Task { await hub.correctVibe(vibe.name) }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(SubcoreTheme.vibeAssetName(for: vibe.name))
-                                .resizable()
-                                .scaledToFill()
+                            Image(systemName: vibeSymbolName(for: vibe.name))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(color.opacity(isTop ? 1.0 : 0.6))
                                 .frame(width: 24, height: 24)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .opacity(isTop ? 1.0 : 0.65)
 
                             VStack(spacing: 4) {
                                 HStack {
@@ -713,8 +794,8 @@ struct HomeAndVibeDetailView: View {
                                     ZStack(alignment: .leading) {
                                         Capsule().fill(Color.white.opacity(0.06))
                                         Capsule()
-                                            .fill(isTop ? SubcoreTheme.vibeColor(for: vibe.name) : Color.white.opacity(0.22))
-                                            .frame(width: geo.size.width * CGFloat(vibe.pct) / 100.0)
+                                            .fill(isTop ? color : Color.white.opacity(0.22))
+                                            .frame(width: max(4, geo.size.width * CGFloat(vibe.pct) / 100.0))
                                     }
                                 }
                                 .frame(height: 4)
@@ -730,11 +811,37 @@ struct HomeAndVibeDetailView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
+    private func vibeSymbolName(for mode: String) -> String {
+        switch mode {
+        case "Locked In": return "waveform.path.ecg"
+        case "Worn Thin": return "wind"
+        case "Scattered": return "sparkles"
+        case "Off-Beat": return "dot.radiowaves.left.and.right"
+        default: return "waveform"
+        }
+    }
+
     private var biometricsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Live physiology")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(SubcoreTheme.fg)
+            HStack {
+                Text("Live physiology")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Spacer()
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.syncCorosNow() }
+                } label: {
+                    Text(hub.isSyncing ? "Syncing…" : "Sync COROS")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(SubcoreTheme.elevated, in: Capsule())
+                        .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                }
+                .disabled(hub.isSyncing)
+            }
 
             signalRow("Heart rate", tick?.hrBpm.map { "\(Int($0.rounded())) bpm" } ?? "--")
             signalRow("HRV", hrvDisplay)
@@ -821,32 +928,6 @@ struct HomeAndVibeDetailView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
-    private var plasticityCard: some View {
-        let open = !(state?.plasticityLocked ?? false)
-        return HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Adaptive learning")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(SubcoreTheme.fg)
-                Text(open ? "\(policy?.learnedHours ?? 0)h circadian rhythm modeled" : "Weights frozen")
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.secondary)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(
-                get: { open },
-                set: { _ in
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { await hub.togglePlasticity() }
-                }
-            ))
-            .labelsHidden()
-        }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
-    }
-
     private func signalRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
@@ -880,5 +961,131 @@ struct HomeAndVibeDetailView: View {
         guard let cat = tick?.macAppCategory else { return "--" }
         let mins = Int((policy?.focusStreakMin ?? 0).rounded())
         return "\(cat.capitalized) · \(mins)m"
+    }
+}
+
+// MARK: - Borderless Animated Techno-Sci-Fi Vibe Waveform
+
+private struct VibeWaveformView: View {
+    let mode: String
+
+    private var params: (hue: Double, freq: Double, amp: Double) {
+        switch mode {
+        case "Locked In": return (202, 4.8, 0.78)
+        case "Worn Thin": return (36, 2.2, 0.44)
+        case "Scattered": return (348, 6.8, 0.84)
+        case "Off-Beat": return (266, 3.8, 0.68)
+        default: return (188, 3.1, 0.56)
+        }
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let p = params
+            let hue = ((p.hue + sin(t * 0.35) * 14).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360.0
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let cy = h * 0.50
+                ctx.blendMode = .plusLighter
+
+                let bloomRect = CGRect(x: w * 0.08, y: cy - h * 0.42, width: w * 0.84, height: h * 0.84)
+                ctx.fill(
+                    Path(ellipseIn: bloomRect),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            Color(hue: hue, saturation: 0.92, brightness: 0.9, opacity: 0.28),
+                            Color(hue: hue, saturation: 0.85, brightness: 0.5, opacity: 0.0),
+                        ]),
+                        center: CGPoint(x: w * 0.5, y: cy),
+                        startRadius: 4,
+                        endRadius: w * 0.45
+                    )
+                )
+
+                for (idx, phase) in [0.0, 1.15, 2.3].enumerated() {
+                    var path = Path()
+                    let steps = 72
+                    for i in 0...steps {
+                        let u = Double(i) / Double(steps)
+                        let env = pow(sin(u * .pi), 1.4)
+                        let y = cy + sin(u * p.freq * 2.1 - t * 1.4 + phase) * (h * 0.28 * p.amp) * env
+                        let pt = CGPoint(x: u * w, y: y)
+                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                    ctx.stroke(
+                        path,
+                        with: .color(Color(hue: hue, saturation: 0.92, brightness: idx == 0 ? 0.98 : 0.78, opacity: idx == 0 ? 0.88 : 0.42)),
+                        lineWidth: idx == 0 ? 2.2 : 1.3
+                    )
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Dedicated Smart Home Settings Sheet (Rename Lights + Autonomic Habits)
+
+private struct SmartHomeSettingsSheet: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftAliases: [String: String] = [:]
+
+    var body: some View {
+        let auto = hub.autonomic
+        NavigationStack {
+            Form {
+                Section("Autonomic Room Habits") {
+                    Toggle("Enable 0-token reflexes", isOn: Binding(
+                        get: { auto?.enabled ?? false },
+                        set: { next in Task { await hub.toggleAutonomic(next) } }
+                    ))
+                    .tint(Color(hex: 0x10B981))
+                    if let summary = auto?.lastReflexSummary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                }
+
+                Section("Custom Light Names") {
+                    if let devices = hub.totem?.devices, !devices.isEmpty {
+                        ForEach(devices) { dev in
+                            HStack(spacing: 10) {
+                                TextField(
+                                    dev.name,
+                                    text: Binding(
+                                        get: { draftAliases[dev.name] ?? dev.effectiveName },
+                                        set: { draftAliases[dev.name] = $0 }
+                                    )
+                                )
+                                Button("Save") {
+                                    let alias = (draftAliases[dev.name] ?? dev.effectiveName)
+                                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Task { await hub.renameTotemDevice(deviceName: dev.name, alias: alias) }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    } else {
+                        Text("No smart lights discovered.")
+                            .font(.footnote)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(SubcoreTheme.canvas)
+            .navigationTitle("Smart Home")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 import AVFoundation
+import PhotosUI
 import Speech
 import SwiftUI
 
@@ -7,6 +8,8 @@ struct ChatView: View {
     let onOpenSettings: () -> Void
 
     @State private var draft = ""
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pendingImageData: Data?
     @State private var activeSandbox: SandboxTarget?
     @State private var showVoiceSheet = false
     @State private var timestampReveal: CGFloat = 0
@@ -39,8 +42,11 @@ struct ChatView: View {
                             }
                         )
                         .padding(.horizontal, 14)
-                        .padding(.top, 6)
+                        .padding(.top, 4)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
+                        pendingImagePreviewBar(uiImg)
                     }
                     composerBar
                 }
@@ -54,7 +60,71 @@ struct ChatView: View {
                 LocalVoiceSheetView(agentName: agentName)
                     .environmentObject(hub)
             }
+            .onChange(of: selectedPhotoItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let raw = try? await item.loadTransferable(type: Data.self),
+                       let uiImg = UIImage(data: raw) {
+                        let resized = Self.downscaleImage(uiImg, maxDim: 1600)
+                        if let jpeg = resized.jpegData(compressionQuality: 0.82) {
+                            await MainActor.run {
+                                pendingImageData = jpeg
+                            }
+                        }
+                    }
+                    await MainActor.run {
+                        selectedPhotoItem = nil
+                    }
+                }
+            }
         }
+    }
+
+    private static func downscaleImage(_ image: UIImage, maxDim: CGFloat) -> UIImage {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDim else { return image }
+        let scale = maxDim / longest
+        let target = CGSize(width: size.width * scale, height: size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
+    private func pendingImagePreviewBar(_ image: UIImage) -> some View {
+        HStack(spacing: 10) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Photo attached")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Text("\(agentName) will view this image")
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+            Spacer()
+            Button {
+                pendingImageData = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(SubcoreTheme.elevated, in: Circle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
     }
 
     private var agentName: String {
@@ -86,7 +156,7 @@ struct ChatView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 AgentAvatarView(
                     url: agentAvatarURL,
                     fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
@@ -113,32 +183,6 @@ struct ChatView: View {
                 }
                 .accessibilityLabel("Local Voice Mode")
             }
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                Task { await hub.syncCorosNow() }
-            } label: {
-                HStack(spacing: 6) {
-                    if hub.isSyncing {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(SubcoreTheme.accent)
-                    } else {
-                        Circle()
-                            .fill(hub.isConnected ? SubcoreTheme.vibeColor(for: activeMode) : SubcoreTheme.faint)
-                            .frame(width: 7, height: 7)
-                    }
-                    Text(hrLabel.map { "\(activeMode) · \($0)" } ?? activeMode)
-                        .font(.system(size: 12, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(SubcoreTheme.fg)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(SubcoreTheme.card, in: Capsule())
-                .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
-            }
-            .disabled(!hub.isConfigured || hub.isSyncing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -218,7 +262,33 @@ struct ChatView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(SubcoreTheme.hairline, lineWidth: 1))
                     }
 
-                    let messages = hub.snapshot?.chatHistory ?? []
+                    let messages = hub.combinedChatMessages
+
+                    if hub.hasMoreChatHistory, let minId = messages.compactMap(\.id).min(), minId > 1 {
+                        HStack {
+                            Spacer()
+                            Button {
+                                Task { await hub.loadOlderChatMessages() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if hub.isLoadingOlderChat {
+                                        ProgressView().controlSize(.mini)
+                                    }
+                                    Text(hub.isLoadingOlderChat ? "Loading…" : "Load older messages")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(SubcoreTheme.card, in: Capsule())
+                                .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            }
+                            .disabled(hub.isLoadingOlderChat)
+                            Spacer()
+                        }
+                        .padding(.bottom, 6)
+                    }
+
                     ForEach(Array(messages.enumerated()), id: \.element.stableId) { idx, msg in
                         let prevMsg = idx > 0 ? messages[idx - 1] : nil
                         let nextMsg = idx + 1 < messages.count ? messages[idx + 1] : nil
@@ -245,19 +315,28 @@ struct ChatView: View {
                         .id(msg.stableId)
                     }
 
-                    if shouldShowPendingOutgoing, let pending = hub.pendingOutgoingMessage {
+                    if shouldShowPendingOutgoing || hub.pendingOutgoingImageData != nil {
+                        let userBubbleBg = hub.agentBubbleColor
+                        let userBubbleFg = userBubbleBg.contrastingForeground
                         HStack {
                             Spacer(minLength: 48)
-                            Text(pending)
-                                .font(.system(size: 15))
-                                .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(Color(hex: 0x22222A), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(SubcoreTheme.hairline, lineWidth: 1)
-                                )
+                            VStack(alignment: .trailing, spacing: 6) {
+                                if let data = hub.pendingOutgoingImageData, let img = UIImage(data: data) {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(maxWidth: 220, maxHeight: 220)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                }
+                                if let pending = hub.pendingOutgoingMessage, !pending.isEmpty {
+                                    Text(pending)
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(userBubbleFg)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .background(userBubbleBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                }
+                            }
                         }
                         .id("pending-outgoing")
                     }
@@ -266,15 +345,16 @@ struct ChatView: View {
                         ImessageTypingIndicator(
                             avatarURL: agentAvatarURL,
                             fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
-                            bubbleTint: hub.agentBubbleColor
+                            bubbleTint: Color(hex: 0x22222A)
                         )
                         .id("sending-indicator")
                     }
 
-                    Color.clear.frame(height: 14).id("bottom-anchor")
+                    Color.clear.frame(height: 2).id("bottom-anchor")
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16, coordinateSpace: .local)
@@ -298,19 +378,17 @@ struct ChatView: View {
             .refreshable {
                 await hub.refreshSnapshot()
             }
-            .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                }
-            }
-            .onChange(of: hub.snapshot?.chatInFlight) { _, inFlight in
-                if inFlight == true {
-                    withAnimation { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
+            .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { _, newLastId in
+                guard let newLastId else { return }
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(newLastId, anchor: .bottom)
                 }
             }
             .onChange(of: hub.isSending) { _, sending in
                 if sending {
-                    withAnimation { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("sending-indicator", anchor: .bottom)
+                    }
                 }
             }
         }
@@ -358,28 +436,51 @@ struct ChatView: View {
     @ViewBuilder
     private func messageRowBody(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         if msg.role == "user" {
+            let parsedImgs = extractChatImages(from: msg.content)
+            let userBubbleBg = hub.agentBubbleColor
+            let userBubbleFg = userBubbleBg.contrastingForeground
             HStack {
                 Spacer(minLength: 52)
-                Text(msg.content)
-                    .font(.system(size: 15))
-                    .foregroundStyle(SubcoreTheme.fg)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(hex: 0x22222A), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(SubcoreTheme.hairline, lineWidth: 1)
-                    )
+                VStack(alignment: .trailing, spacing: 6) {
+                    ForEach(parsedImgs.images, id: \.self) { imgPath in
+                        if let imgURL = hub.resolvedAssetURL(imgPath) {
+                            AsyncImage(url: imgURL) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(maxWidth: 230, maxHeight: 230)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                                default:
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(SubcoreTheme.card)
+                                        .frame(width: 180, height: 140)
+                                }
+                            }
+                        }
+                    }
+                    if !parsedImgs.cleaned.isEmpty {
+                        Text(parsedImgs.cleaned)
+                            .font(.system(size: 15))
+                            .foregroundStyle(userBubbleFg)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(userBubbleBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                }
             }
         } else {
-            let parsedBsky = extractBskyCards(from: sanitizedDisplayText(msg.content))
+            let parsedImgs = extractChatImages(from: sanitizedDisplayText(msg.content))
+            let parsedBsky = extractBskyCards(from: parsedImgs.cleaned)
             let parsedActions = extractActionCards(from: parsedBsky.cleaned)
             let cleaned = parsedActions.cleaned
             let bskyCards = parsedBsky.cards
             let actionCards = parsedActions.actions
             let sandboxPaths = extractSandboxPaths(from: msg.content)
-            let bubbleBg = hub.agentBubbleColor
-            let bubbleFg = bubbleBg.contrastingForeground
+            let bubbleBg = Color(hex: 0x1D1D24)
+            let bubbleFg = SubcoreTheme.fg
 
             HStack(alignment: .bottom, spacing: 8) {
                 if showAvatar {
@@ -393,11 +494,30 @@ struct ChatView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if showSenderLabel || msg.proactive {
-                        Text(msg.proactive ? "\(agentName) · Check-in" : agentName)
+                    if showSenderLabel {
+                        Text(agentName)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(SubcoreTheme.secondary)
                             .padding(.leading, 4)
+                    }
+
+                    ForEach(parsedImgs.images, id: \.self) { imgPath in
+                        if let imgURL = hub.resolvedAssetURL(imgPath) {
+                            AsyncImage(url: imgURL) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(maxWidth: 240, maxHeight: 240)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                default:
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(SubcoreTheme.card)
+                                        .frame(width: 180, height: 140)
+                                }
+                            }
+                        }
                     }
 
                     if !cleaned.isEmpty {
@@ -414,13 +534,17 @@ struct ChatView: View {
                         .font(.system(size: 15.5))
                         .lineSpacing(2.5)
                         .foregroundStyle(bubbleFg)
-                        .tint(bubbleFg.opacity(0.9))
+                        .tint(Color(hex: 0x7DD3FC))
                         .textSelection(.enabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(bubbleBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
                         )
                     }
 
@@ -465,6 +589,26 @@ struct ChatView: View {
                 Spacer(minLength: 40)
             }
         }
+    }
+
+    private func extractChatImages(from raw: String) -> (cleaned: String, images: [String]) {
+        let pattern = #"\[\[image:(/gallery/[A-Za-z0-9._\-]+)\]\]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return (raw, [])
+        }
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty { return (raw, []) }
+        var images: [String] = []
+        let mutable = NSMutableString(string: raw)
+        for m in matches.reversed() {
+            if m.numberOfRanges >= 2 {
+                images.insert(ns.substring(with: m.range(at: 1)), at: 0)
+            }
+            mutable.replaceCharacters(in: m.range, with: "")
+        }
+        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned, images)
     }
 
     private func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
@@ -530,6 +674,8 @@ struct ChatView: View {
         case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
         case "totem_home": return ("house.fill", Color(hex: 0xFBBF24))
         case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
+        case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
+        case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
         default: return ("bolt.fill", Color(hex: 0x93C5FD))
         }
     }
@@ -719,35 +865,16 @@ struct ChatView: View {
             }
 
             HStack(alignment: .bottom, spacing: 10) {
-                Menu {
-                    Button("/tinker Build a sandbox toy") {
-                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "sandbox_tinker") }
-                    }
-                    Button("/art Look at artwork") {
-                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "visual_art") }
-                    }
-                    Button("/explore Follow curiosity") {
-                        Task { await hub.triggerCuriosityForage(topic: nil, mode: nil) }
-                    }
-                    Button("/note Log episodic context") {
-                        draft = "/note "
-                        composerFocused = true
-                    }
-                    Button("/sync Sync COROS now") {
-                        Task { await hub.syncCorosNow() }
-                    }
-                    Button("/dream Run sleep consolidation") {
-                        Task { await hub.triggerDreamCycle() }
-                    }
-                } label: {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Image(systemName: "plus")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.secondary)
+                        .foregroundStyle(pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary)
                         .frame(width: 32, height: 32)
                         .background(SubcoreTheme.elevated, in: Circle())
                 }
+                .accessibilityLabel("Share a photo")
 
-                TextField("Message \(agentName) or /note…", text: $draft, axis: .vertical)
+                TextField("Message \(agentName)…", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: 15))
                     .foregroundStyle(SubcoreTheme.fg)
@@ -755,23 +882,24 @@ struct ChatView: View {
                     .submitLabel(.send)
                     .onSubmit(submit)
 
+                let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil) && !hub.isSending
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(
-                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending
-                                ? Color.white
-                                : hub.agentBubbleColor.contrastingForeground
+                            canSend
+                                ? hub.agentBubbleColor.contrastingForeground
+                                : Color.white
                         )
                         .frame(width: 32, height: 32)
                         .background(
-                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending
-                                ? SubcoreTheme.elevated
-                                : hub.agentBubbleColor,
+                            canSend
+                                ? hub.agentBubbleColor
+                                : SubcoreTheme.elevated,
                             in: Circle()
                         )
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hub.isSending)
+                .disabled(!canSend)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -825,6 +953,13 @@ struct ChatView: View {
 
     private func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let imgData = pendingImageData {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            draft = ""
+            pendingImageData = nil
+            Task { await hub.sendImageMessage(imageData: imgData, mimeType: "image/jpeg", caption: text.isEmpty ? nil : text) }
+            return
+        }
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         draft = ""

@@ -4433,7 +4433,11 @@ impl AppState {
         let studio_cancel = Arc::clone(&self.studio_cancel);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let insula_arc = Arc::clone(&self.insula);
+        let brain_tx = self.brain_tx.clone();
 
+        let mut halted_by_user = false;
+        let mut completed_cleanly = false;
+        let mut final_summary: Option<String> = None;
         tokio::spawn(async move {
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
                 warn!("Creative studio loop failed to open SQLite DB");
@@ -4459,10 +4463,7 @@ impl AppState {
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
                     info!("Creative studio loop cancelled before step {step}");
-                    final_message = Some(format!(
-                        "Paused the studio session at step {} — everything so far is saved in `/workspace`.",
-                        step.saturating_sub(1)
-                    ));
+                    halted_by_user = true;
                     break;
                 }
 
@@ -4741,6 +4742,8 @@ impl AppState {
 
                 // Explicit terminal tool call ends the studio session cleanly
                 if let Some(fin) = parsed_studio.finish {
+                    completed_cleanly = true;
+                    final_summary = fin.summary.clone();
                     let msg = if !fin.message.trim().is_empty() {
                         fin.message
                     } else if !sb_res.cleaned_reply.trim().is_empty() {
@@ -4786,13 +4789,17 @@ impl AppState {
                 }
             }
 
-            {
+            let (finished_title, finished_steps, primary_artifact) = {
                 let mut st = studio_status.lock().await;
+                let t = st.title.clone().unwrap_or_else(|| "Creative Studio".to_string());
+                let s = st.step;
+                let art = st.artifacts.last().cloned();
                 st.active = false;
-                st.progress = Some(1.0);
-                st.phase = Some("Finished".to_string());
-                st.last_note = Some("Finished".to_string());
-            }
+                st.progress = Some(if halted_by_user { st.progress.unwrap_or(0.5) } else { 1.0 });
+                st.phase = Some(if halted_by_user { "Halted" } else { "Finished" }.to_string());
+                st.last_note = Some(if halted_by_user { "Halted" } else { "Finished" }.to_string());
+                (t, s, art)
+            };
             {
                 let mut ins = insula_arc.lock().await;
                 ins.on_studio_finished(wrote_any_files, Utc::now());
@@ -4806,17 +4813,42 @@ impl AppState {
                 }
             }
 
+            let studio_card_kind = if halted_by_user { "studio_halt" } else { "studio_complete" };
+            let studio_sub = final_summary
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if halted_by_user {
+                        format!("Halted at step {finished_steps}")
+                    } else if completed_cleanly {
+                        format!("Completed in {finished_steps} steps")
+                    } else {
+                        format!("Paused after {finished_steps} steps")
+                    }
+                });
+            let studio_card = format_action_card(
+                studio_card_kind,
+                &finished_title,
+                Some(&studio_sub),
+                primary_artifact.as_deref(),
+            );
+
             if let Some(msg) = final_message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
-                let bubbles = {
+                let mut bubbles = {
                     let parsed = StyleLearner::split_chat_bubbles(&msg);
                     if parsed.is_empty() { vec![msg.clone()] } else { parsed }
                 };
+                if let Some(last) = bubbles.last_mut() {
+                    last.push_str("\n\n");
+                    last.push_str(&studio_card);
+                } else {
+                    bubbles.push(studio_card.clone());
+                }
                 for b in &bubbles {
                     let _ = db.insert_chat_message("assistant", b, Some("Creative Studio"), true);
                 }
                 if crate::actuators::has_iphone_push_channel(&settings, &db) {
                     let agent_name = load_agent_identity(&db).name;
-                    let preview_raw = bubbles.join("\n");
+                    let preview_raw = msg.clone();
                     let preview: String = if preview_raw.chars().count() > 220 {
                         format!("{}…", preview_raw.chars().take(219).collect::<String>())
                     } else {
@@ -4835,7 +4867,17 @@ impl AppState {
                     )
                     .await;
                 }
+            } else {
+                let _ = db.insert_chat_message("assistant", &studio_card, Some("Creative Studio"), true);
             }
+            let _ = brain_tx.send(BrainActivationEvent {
+                timestamp: Utc::now(),
+                organ: "chat_sync".to_string(),
+                intensity: 0.95,
+                valence: 0.0,
+                label: if halted_by_user { "studio_halt" } else { "studio_complete" }.to_string(),
+                detail: finished_title,
+            });
         });
 
         true
@@ -5233,21 +5275,33 @@ impl AppState {
             let state = self.current_state.lock().await.clone();
             let policy = self.current_policy.lock().await.clone();
             let stopped = self.stop_creative_studio_loop().await;
+            let studio_title = self
+                .studio_status
+                .lock()
+                .await
+                .title
+                .clone()
+                .unwrap_or_else(|| "Creative Studio".to_string());
             let msg = if stopped {
-                "Stopping the creative studio loop after its current step."
+                format_action_card(
+                    "studio_halt",
+                    &studio_title,
+                    Some("Halted studio build session"),
+                    None,
+                )
             } else {
-                "No creative studio loop is currently running."
+                "No creative studio loop is currently running.".to_string()
             };
             let _ = self.db.insert_chat_message("user", user_text, None, false);
             let _ = self
                 .db
-                .insert_chat_message("assistant", msg, Some("Creative Studio"), false);
+                .insert_chat_message("assistant", &msg, Some("Creative Studio"), false);
             let _ = self
                 .emit_activation("chat_sync", 0.9, 0.0, "stop_studio", "synced")
                 .await;
             return Ok(ChatReply {
-                text: msg.to_string(),
-                bubbles: vec![msg.to_string()],
+                text: msg.clone(),
+                bubbles: vec![msg],
                 state,
                 policy,
                 silent_closure: false,
@@ -5719,7 +5773,22 @@ impl AppState {
         } else {
             None
         };
-        let allow_tools = matches!(routed_tier, ComputeTier::Tier3FullCortex);
+        let allow_tools = matches!(routed_tier, ComputeTier::Tier3FullCortex)
+            || user_text.contains("[[image:/gallery/");
+        let mut prompt = prompt;
+        if let Some(start) = user_text.find("[[image:/gallery/") {
+            let rest = &user_text[start + "[[image:/gallery/".len()..];
+            if let Some(end) = rest.find("]]") {
+                let fname = &rest[..end];
+                if !fname.contains("..") && !fname.contains('/') {
+                    let img_path = self.settings.gallery_dir.join(fname);
+                    prompt.push_str(&format!(
+                        "\n\n[USER SHARED AN IMAGE]\nThe user just sent you an image saved locally at `{}`. Use `read_file` to look at it directly before replying so you react to what you actually see.",
+                        img_path.display()
+                    ));
+                }
+            }
+        }
 
         let llm_start = Instant::now();
         let raw_reply = match generate_with_agy_streaming_custom(
@@ -6227,7 +6296,9 @@ async fn get_social_rhythm(
 
 #[tauri::command]
 async fn get_totem_status(app_state: State<'_, Arc<AppState>>) -> Result<TotemHubSnapshot, String> {
-    Ok(read_totem_snapshot(&app_state.settings).await)
+    let mut snap = read_totem_snapshot(&app_state.settings).await;
+    crate::actuators::totem::apply_totem_aliases(&mut snap, &app_state.db);
+    Ok(snap)
 }
 
 #[tauri::command]

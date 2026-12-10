@@ -154,11 +154,16 @@ cargo run --manifest-path src-tauri/Cargo.toml
 | `GET /` | Serves the dark-mode companion UI (`web/index.html`) |
 | `GET /api/snapshot` | Full `LiveSnapshot` (vibe, biometrics, Insula, DMN, Working Memory, Associative, Monologue, Studio, Playlist, Energy) |
 | `POST /api/message` | Sends a chat message (`{"text": "...", "source": "web|ios"}`) through the full modulated brain |
+| `GET /api/chat/messages` | Scroll-up paginated chat history (`?before_id=&limit=40`) |
+| `POST /api/chat/image` | Uploads a base64 image (`image_base64`, `mime_type`, optional `caption`) so the agent can view it with vision tools and renders it inline |
 | `POST /api/voice/turn` | 100% local voice turn (`transcript`, optional 16kHz `pcm16_base64` voiceprint) → returns reply text, base64 M4A audio, speaker match & activations |
 | `POST /api/voice/speaker/rename` | Binds a human name to an enrolled acoustic voiceprint cluster |
 | `GET /api/brain/stream` | Real-time SSE stream of live `BrainActivationEvent` pulses across all brain organs |
 | `GET /api/brain/activations` | Recent neural activation ring buffer |
-| `GET /api/monologue` / `POST /api/monologue/think` | Read-only peek into the Private Internal Monologue & impulses, or trigger an on-demand low-power Apple 3B thought |
+| `GET /api/monologue` / `GET /api/monologue/page` / `POST /api/monologue/think` | Read-only peek (and cursor-paginated history) into the Private Internal Monologue & impulses, or trigger an on-demand low-power Apple 3B thought |
+| `GET /api/actions/page` | Cursor-paginated chronological Actions Audit (`?before_id=&limit=15`) |
+| `GET /api/experiences/page` | Category-filtered paginated World Catalogue (`?category=all\|news\|building\|music&offset=&limit=`) |
+| `POST /api/actuators/totem/rename` | Assigns a persistent custom display name to a Totem smart-home light |
 | `GET /api/working-memory` / `GET /api/associative` | Inspect active Prefrontal Working Memory scratchpad, Sensory Engrams, Voiceprint speakers & Epistemic Trust |
 | `GET /api/reframe/last` | Inspect the most recent Perceptual Worldview Reframing appraisal |
 | `GET /api/self-model` | Inspect the agent's live proprioceptive `HarnessSelfModel` |

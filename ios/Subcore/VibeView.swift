@@ -126,19 +126,25 @@ struct VibeView: View {
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(energyColor)
-                            .frame(width: 7, height: 7)
-                        Text("\(energyPct)%")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(SubcoreTheme.fg)
+                HStack(spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 2.5) {
+                        ForEach(0..<5, id: \.self) { i in
+                            let heights: [CGFloat] = [6, 10, 14, 11, 7]
+                            let lit = Double(energyPct) / 100.0 >= (Double(i + 1) / 5.0 - 0.14)
+                            Capsule()
+                                .fill(lit ? energyColor : Color.white.opacity(0.16))
+                                .frame(width: 3, height: lit ? heights[i] : heights[i] * 0.5)
+                                .shadow(color: lit ? energyColor.opacity(0.65) : .clear, radius: 4)
+                        }
                     }
                     Text(energyState)
-                        .font(.caption2)
-                        .foregroundStyle(SubcoreTheme.secondary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
                 }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(SubcoreTheme.elevated, in: Capsule())
+                .overlay(Capsule().stroke(energyColor.opacity(0.28), lineWidth: 1))
             }
 
             if let texture = insula?.feltTexture, !texture.isEmpty {
@@ -610,6 +616,14 @@ struct InnerLifeDetailView: View {
     @EnvironmentObject var hub: HubClient
     let agentName: String
 
+    @State private var pagedThoughts: [MonologueEntry] = []
+    @State private var thoughtsHasMore = false
+    @State private var thoughtsLoaded = false
+
+    @State private var pagedActions: [ActuatorActionLog] = []
+    @State private var actionsHasMore = false
+    @State private var actionsLoaded = false
+
     private var insula: InsulaSnapshot? { hub.snapshot?.insula }
     private var dmn: DmnSnapshot? { hub.snapshot?.dmn }
     private var memoryVitality: MemoryVitalitySnapshot? { hub.snapshot?.memoryVitality }
@@ -621,8 +635,9 @@ struct InnerLifeDetailView: View {
         ScrollView {
             VStack(spacing: 16) {
                 drivesCard
-                monologueCard
                 dmnAndMemoryCard
+                monologueCard
+                actionsAuditCard
                 neuralPulseCard
             }
             .padding(16)
@@ -630,7 +645,49 @@ struct InnerLifeDetailView: View {
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Inner Life")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await hub.refreshSnapshot() }
+        .task {
+            if !thoughtsLoaded { await loadThoughts(reset: true) }
+            if !actionsLoaded { await loadActions(reset: true) }
+        }
+        .refreshable {
+            await hub.refreshSnapshot()
+            await loadThoughts(reset: true)
+            await loadActions(reset: true)
+        }
+    }
+
+    private func loadThoughts(reset: Bool) async {
+        let beforeId = reset ? nil : pagedThoughts.compactMap(\.id).min()
+        if let page = await hub.fetchMonologuePage(beforeId: beforeId) {
+            thoughtsHasMore = page.hasMore
+            thoughtsLoaded = true
+            if reset {
+                pagedThoughts = page.entries
+            } else {
+                let seen = Set(pagedThoughts.compactMap(\.id))
+                pagedThoughts.append(contentsOf: page.entries.filter { e in
+                    guard let id = e.id else { return true }
+                    return !seen.contains(id)
+                })
+            }
+        }
+    }
+
+    private func loadActions(reset: Bool) async {
+        let beforeId = reset ? nil : pagedActions.compactMap(\.id).min()
+        if let page = await hub.fetchActionsPage(beforeId: beforeId) {
+            actionsHasMore = page.hasMore
+            actionsLoaded = true
+            if reset {
+                pagedActions = page.actions
+            } else {
+                let seen = Set(pagedActions.compactMap(\.id))
+                pagedActions.append(contentsOf: page.actions.filter { a in
+                    guard let id = a.id else { return true }
+                    return !seen.contains(id)
+                })
+            }
+        }
     }
 
     private var drivesCard: some View {
@@ -698,7 +755,7 @@ struct InnerLifeDetailView: View {
     }
 
     private var monologueCard: some View {
-        let entries = monologue?.recentEntries ?? []
+        let entries = thoughtsLoaded ? pagedThoughts : (monologue?.recentEntries ?? [])
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -708,7 +765,10 @@ struct InnerLifeDetailView: View {
                 Spacer()
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { await hub.triggerMonologueThink() }
+                    Task {
+                        await hub.triggerMonologueThink()
+                        await loadThoughts(reset: true)
+                    }
                 } label: {
                     Text(hub.isExploring ? "Thinking…" : "Think")
                         .font(.caption.weight(.semibold))
@@ -726,26 +786,110 @@ struct InnerLifeDetailView: View {
                     .foregroundStyle(SubcoreTheme.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(entries.prefix(6), id: \.stableId) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
+                    ForEach(entries, id: \.stableId) { entry in
+                        let ago = RelativeTimeFormatter.string(from: entry.timestamp)
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text(entry.actedOn ? "Acted · \(entry.impulseAction ?? "yes")" : (entry.impulseAction.map { "Held · \($0)" } ?? entry.kind.capitalized))
+                                Text(entry.actedOn ? "Acted · \((entry.impulseAction ?? "yes").replacingOccurrences(of: "_", with: " "))" : (entry.impulseAction.map { "Held · \($0.replacingOccurrences(of: "_", with: " "))" } ?? entry.kind.capitalized))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(entry.actedOn ? Color(hex: 0x34D399) : Color(hex: 0x5EEAD4))
                                 Spacer()
-                                Text(entry.driveContext)
-                                    .font(.caption2)
-                                    .foregroundStyle(SubcoreTheme.faint)
-                                    .lineLimit(1)
+                                if !ago.isEmpty {
+                                    Text(ago)
+                                        .font(.caption2)
+                                        .foregroundStyle(SubcoreTheme.faint)
+                                }
                             }
                             Text(entry.content)
                                 .font(.footnote)
-                                .italic()
                                 .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
                         }
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    if thoughtsHasMore {
+                        Button {
+                            Task { await loadThoughts(reset: false) }
+                        } label: {
+                            Text("Load older thoughts")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+
+    private var actionsAuditCard: some View {
+        let items = actionsLoaded ? pagedActions : hub.actuatorActions
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Actions audit")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Spacer()
+                if !items.isEmpty {
+                    Text("\(items.count) shown")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
+            }
+
+            if items.isEmpty {
+                Text("No autonomous actions recorded yet.")
+                    .font(.footnote)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(items, id: \.stableId) { act in
+                        let ago = RelativeTimeFormatter.string(from: act.timestamp)
+                        let ok = act.status.lowercased() == "executed" || act.status.lowercased() == "ok"
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(ok ? Color(hex: 0x34D399) : Color(hex: 0xFBBF24))
+                                    .frame(width: 6, height: 6)
+                                Text(act.actuator.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SubcoreTheme.fg)
+                                    .lineLimit(1)
+                                Spacer()
+                                if !ago.isEmpty {
+                                    Text(ago)
+                                        .font(.caption2)
+                                        .foregroundStyle(SubcoreTheme.faint)
+                                }
+                            }
+                            Text(act.summary)
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .lineLimit(2)
+                        }
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    if actionsHasMore {
+                        Button {
+                            Task { await loadActions(reset: false) }
+                        } label: {
+                            Text("Load older actions")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
                     }
                 }
             }
@@ -760,9 +904,9 @@ struct InnerLifeDetailView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Obsessions & memory")
+                Text("Obsessions & mind shifts")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
+                    .foregroundStyle(Color(hex: 0xF5F3FF))
                 Spacer()
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -770,25 +914,20 @@ struct InnerLifeDetailView: View {
                 } label: {
                     Text(hub.isExploring ? "…" : "Drift")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(hex: 0xC4B5FD))
+                        .foregroundStyle(Color(hex: 0xDDD6FE))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
-                        .background(Color(hex: 0x8B5CF6).opacity(0.16), in: Capsule())
+                        .background(Color(hex: 0x8B5CF6).opacity(0.24), in: Capsule())
+                        .overlay(Capsule().stroke(Color(hex: 0xA78BFA).opacity(0.35), lineWidth: 1))
                 }
                 .disabled(hub.isExploring)
             }
 
             if let mv = memoryVitality, mv.totalTraces > 0 {
-                HStack(spacing: 10) {
-                    Text("\(mv.vividCount) vivid · \(mv.blurredCount) fading · \(mv.fadedCount) forgotten")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                    Spacer()
-                    if mv.reconsolidationsTotal > 0 {
-                        Text("\(mv.reconsolidationsTotal) recalled")
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.faint)
-                    }
+                HStack(spacing: 8) {
+                    vitalityPill("Vivid", "\(mv.vividCount)", Color(hex: 0xC4B5FD))
+                    vitalityPill("Fading", "\(mv.blurredCount)", Color(hex: 0x7DD3FC))
+                    vitalityPill("Forgotten", "\(mv.fadedCount)", SubcoreTheme.secondary)
                 }
             }
 
@@ -799,30 +938,67 @@ struct InnerLifeDetailView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(threads.prefix(4)) { thread in
+                        let ago = RelativeTimeFormatter.string(from: thread.updatedAt)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(thread.slug.replacingOccurrences(of: "-", with: " ").capitalized)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(SubcoreTheme.fg)
                                 Spacer()
-                                Text(thread.status == "evolved" ? "Changed mind" : "\(Int((thread.conviction * 100).rounded()))%")
+                                if !ago.isEmpty {
+                                    Text(ago)
+                                        .font(.caption2)
+                                        .foregroundStyle(Color(hex: 0xC4B5FD).opacity(0.75))
+                                }
+                                Text(thread.status == "evolved" ? "Shifted" : "\(Int((thread.conviction * 100).rounded()))%")
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(thread.status == "evolved" ? Color(hex: 0xC4B5FD) : SubcoreTheme.faint)
+                                    .foregroundStyle(Color(hex: 0xDDD6FE))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color(hex: 0x8B5CF6).opacity(0.20), in: Capsule())
                             }
                             Text(thread.thesis)
                                 .font(.caption)
-                                .foregroundStyle(SubcoreTheme.secondary)
+                                .foregroundStyle(Color(hex: 0xD4D4E4))
                         }
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(hex: 0xA78BFA).opacity(0.20), lineWidth: 1))
                     }
                 }
             }
         }
         .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(hex: 0x8B5CF6).opacity(0.22),
+                    Color(hex: 0x0EA5E9).opacity(0.10),
+                    SubcoreTheme.card,
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(hex: 0xA78BFA).opacity(0.28), lineWidth: 1))
+    }
+
+    private func vitalityPill(_ label: String, _ val: String, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(SubcoreTheme.secondary)
+            Text(val)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 
     private var neuralPulseCard: some View {
@@ -841,13 +1017,16 @@ struct InnerLifeDetailView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Brain activity")
+                Text("Neural constellation")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.fg)
                 Spacer()
-                Text("\(associative?.totalEngrams ?? 0) engrams · \(associative?.knownSpeakers.count ?? 0) voices")
-                    .font(.caption2)
-                    .foregroundStyle(SubcoreTheme.faint)
+            }
+
+            HStack(spacing: 8) {
+                vitalityPill("Engrams", "\(associative?.totalEngrams ?? 0)", SubcoreTheme.fg)
+                vitalityPill("Voices", "\(associative?.knownSpeakers.count ?? 0)", Color(hex: 0x38BDF8))
+                vitalityPill("Thread", workingMemory?.activeTopic ?? "Idle", Color(hex: 0xC4B5FD))
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {

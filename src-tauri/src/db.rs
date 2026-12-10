@@ -642,6 +642,239 @@ impl EpisodicDb {
         Ok(out)
     }
 
+    pub fn get_messages_before(
+        &self,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<ChatMessage>, bool), String> {
+        let fetch_n = limit.clamp(1, 100) + 1;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ChatMessage> {
+            let ts_str: String = row.get(1)?;
+            let ts = DateTime::parse_from_rfc3339(&ts_str)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let proactive: i64 = row.get(5)?;
+            Ok(ChatMessage {
+                id: Some(row.get(0)?),
+                timestamp: ts,
+                role: row.get(2)?,
+                content: row.get(3)?,
+                mode: row.get(4)?,
+                proactive: proactive != 0,
+            })
+        };
+        if let Some(bid) = before_id {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, role, content, mode, proactive
+                     FROM chat_messages WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bid, fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, role, content, mode, proactive
+                     FROM chat_messages ORDER BY id DESC LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        }
+        let has_more = out.len() > limit;
+        if has_more {
+            out.truncate(limit);
+        }
+        out.reverse();
+        Ok((out, has_more))
+    }
+
+    pub fn get_monologue_before(
+        &self,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<crate::schemas::MonologueEntry>, bool), String> {
+        let fetch_n = limit.clamp(1, 50) + 1;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<crate::schemas::MonologueEntry> {
+            let ts_str: String = row.get(1)?;
+            let ts = DateTime::parse_from_rfc3339(&ts_str)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let acted: i64 = row.get(6)?;
+            Ok(crate::schemas::MonologueEntry {
+                id: Some(row.get(0)?),
+                timestamp: ts,
+                kind: row.get(2)?,
+                drive_context: row.get(3)?,
+                content: row.get(4)?,
+                impulse_action: row.get(5)?,
+                acted_on: acted != 0,
+            })
+        };
+        if let Some(bid) = before_id {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, kind, drive_context, content, impulse_action, acted_on
+                     FROM inner_monologue WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bid, fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, kind, drive_context, content, impulse_action, acted_on
+                     FROM inner_monologue ORDER BY id DESC LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        }
+        let has_more = out.len() > limit;
+        if has_more {
+            out.truncate(limit);
+        }
+        Ok((out, has_more))
+    }
+
+    pub fn get_actuator_actions_before(
+        &self,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<ActuatorActionLog>, bool), String> {
+        let fetch_n = limit.clamp(1, 50) + 1;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ActuatorActionLog> {
+            let ts_str: String = row.get(1)?;
+            let ts = DateTime::parse_from_rfc3339(&ts_str)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let rev: i64 = row.get(7)?;
+            Ok(ActuatorActionLog {
+                id: Some(row.get(0)?),
+                timestamp: ts,
+                actuator: row.get(2)?,
+                tier: row.get(3)?,
+                summary: row.get(4)?,
+                status: row.get(5)?,
+                payload_json: row.get(6)?,
+                reversible: rev != 0,
+            })
+        };
+        if let Some(bid) = before_id {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, actuator, tier, summary, status, payload_json, reversible
+                     FROM actuator_actions WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bid, fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, timestamp, actuator, tier, summary, status, payload_json, reversible
+                     FROM actuator_actions ORDER BY id DESC LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![fetch_n as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        }
+        let has_more = out.len() > limit;
+        if has_more {
+            out.truncate(limit);
+        }
+        Ok((out, has_more))
+    }
+
+    pub fn get_experiences_page(
+        &self,
+        category: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<crate::schemas::AgentExperience>, bool), String> {
+        let fetch_n = limit.clamp(1, 50) + 1;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let where_clause = match category.unwrap_or("all") {
+            "building" => "WHERE mode = 'sandbox_tinker' OR source LIKE '%sandbox%'",
+            "music" => "WHERE mode = 'music_dig' OR source LIKE '%music%' OR source LIKE '%itunes%' OR source LIKE '%bandcamp%'",
+            "news" | "discoveries" => "WHERE mode != 'sandbox_tinker' AND mode != 'music_dig' AND source NOT LIKE '%sandbox%' AND source NOT LIKE '%music%' AND source NOT LIKE '%itunes%'",
+            _ => "",
+        };
+        let sql = format!(
+            "SELECT id, created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at
+             FROM agent_experiences {where_clause} ORDER BY id DESC LIMIT ?1 OFFSET ?2"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![fetch_n as i64, offset as i64], |row| {
+                let ts_str: String = row.get(1)?;
+                let created_at = DateTime::parse_from_rfc3339(&ts_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                let shared_str: Option<String> = row.get(11)?;
+                let shared_at = shared_str.and_then(|s| {
+                    DateTime::parse_from_rfc3339(&s)
+                        .ok()
+                        .map(|dt| dt.with_timezone(&Utc))
+                });
+                Ok(crate::schemas::AgentExperience {
+                    id: Some(row.get(0)?),
+                    created_at,
+                    topic_slug: row.get(2)?,
+                    source: row.get(3)?,
+                    mode: row.get(4)?,
+                    title: row.get(5)?,
+                    url: row.get(6)?,
+                    image_url: row.get(7)?,
+                    excerpt: row.get(8)?,
+                    reflection: row.get(9)?,
+                    shareability: row.get(10)?,
+                    shared_at,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        let has_more = out.len() > limit;
+        if has_more {
+            out.truncate(limit);
+        }
+        Ok((out, has_more))
+    }
+
     pub fn adjust_latest_assistant_engagement(&self, delta: f64) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(

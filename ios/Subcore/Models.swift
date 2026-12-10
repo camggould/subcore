@@ -358,16 +358,28 @@ struct CuriositySnapshot: Codable {
 
 struct TotemDevice: Codable, Identifiable {
     let name: String
+    let displayName: String?
     let room: String?
     let state: String
     let kind: String?
 
     var id: String { "\(room ?? "")/\(name)" }
+    var effectiveName: String {
+        if let dn = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !dn.isEmpty {
+            return dn
+        }
+        return name
+    }
     var targetName: String {
         if let room, !room.isEmpty { return "\(room)/\(name)" }
         return name
     }
     var isOn: Bool { state.lowercased().hasPrefix("on") }
+
+    enum CodingKeys: String, CodingKey {
+        case name, room, state, kind
+        case displayName = "display_name"
+    }
 }
 
 struct TotemHubSnapshot: Codable {
@@ -989,5 +1001,111 @@ struct ScreenTimeSnapshot: Codable {
         case totalActions = "total_actions"
         case topCategory = "top_category"
         case recentActivity = "recent_activity"
+    }
+}
+
+struct ChatMessagesPage: Codable {
+    let messages: [ChatMessage]
+    let hasMore: Bool
+    let oldestId: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case messages
+        case hasMore = "has_more"
+        case oldestId = "oldest_id"
+    }
+}
+
+struct MonologuePage: Codable {
+    let entries: [MonologueEntry]
+    let hasMore: Bool
+    let oldestId: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case entries
+        case hasMore = "has_more"
+        case oldestId = "oldest_id"
+    }
+}
+
+struct ActionsPage: Codable {
+    let actions: [ActuatorActionLog]
+    let hasMore: Bool
+    let oldestId: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case actions
+        case hasMore = "has_more"
+        case oldestId = "oldest_id"
+    }
+}
+
+struct ExperiencesPage: Codable {
+    let items: [AgentExperience]
+    let hasMore: Bool
+
+    var experiences: [AgentExperience] { items }
+
+    enum CodingKeys: String, CodingKey {
+        case items
+        case hasMore = "has_more"
+    }
+}
+
+struct ChatImageUploadResponse: Codable {
+    let imageUrl: String
+    let reply: ChatReply
+
+    enum CodingKeys: String, CodingKey {
+        case reply
+        case imageUrl = "image_url"
+    }
+}
+
+enum RelativeTimeFormatter {
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let sameYearDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        return f
+    }()
+
+    private static let otherYearDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d, yyyy"
+        return f
+    }()
+
+    static func string(from iso: String?) -> String {
+        guard let raw = iso?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return ""
+        }
+        guard let date = isoFractional.date(from: raw) ?? isoPlain.date(from: raw) else {
+            return ""
+        }
+        let sec = Int(Date().timeIntervalSince(date))
+        if sec < 45 { return "Just now" }
+        let min = sec / 60
+        if min < 60 { return "\(min)m ago" }
+        let hr = min / 60
+        if hr < 24 { return "\(hr)h ago" }
+        let day = hr / 24
+        if day < 7 { return "\(day)d ago" }
+        let cal = Calendar.current
+        if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+            return sameYearDate.string(from: date)
+        }
+        return otherYearDate.string(from: date)
     }
 }
