@@ -840,6 +840,191 @@ impl BlueskyClient {
         Ok(())
     }
 
+    /// Upload an image blob (`image/png` or `image/jpeg`, max ~1MB on bsky.social) for avatars,
+    /// banners, or media embeds via `com.atproto.repo.uploadBlob`.
+    pub async fn upload_blob(
+        &mut self,
+        settings: &Settings,
+        bytes: Vec<u8>,
+        mime_type: &str,
+    ) -> Result<serde_json::Value, String> {
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let url = format!("{pds}/xrpc/com.atproto.repo.uploadBlob");
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&sess.access_jwt)
+            .header("Content-Type", mime_type)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky uploadBlob failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(format!("Bluesky uploadBlob HTTP {code}: {err_body}"));
+        }
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        body.get("blob")
+            .cloned()
+            .ok_or_else(|| "Bluesky uploadBlob response missing `blob`".to_string())
+    }
+
+    /// Resolve a local `/gallery/...` or `/sandbox/...` image path into uploadable `(bytes, mime)`.
+    /// Automatically rasterizes `.svg` files to crisp PNG via `rsvg-convert` (so Mote can upload
+    /// his custom SVG avatar or SVG banners straight to Bluesky!).
+    pub async fn load_image_for_upload(
+        settings: &Settings,
+        path_spec: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<(Vec<u8>, &'static str), String> {
+        let trimmed = path_spec.trim();
+        let disk_path = if let Some(rel) = trimmed.strip_prefix("/gallery/") {
+            if rel.contains("..") {
+                return Err("Invalid gallery path".to_string());
+            }
+            settings.gallery_dir.join(rel)
+        } else if let Some(rel) = trimmed.strip_prefix("/sandbox/") {
+            if rel.contains("..") {
+                return Err("Invalid sandbox path".to_string());
+            }
+            settings.sandbox_dir.join(rel)
+        } else {
+            return Err(format!("Image path must start with /gallery/ or /sandbox/: {trimmed}"));
+        };
+
+        if !disk_path.exists() {
+            return Err(format!("Image file not found: {}", disk_path.display()));
+        }
+        let ext = disk_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        match ext.as_str() {
+            "png" => {
+                let bytes = std::fs::read(&disk_path).map_err(|e| e.to_string())?;
+                Ok((bytes, "image/png"))
+            }
+            "jpg" | "jpeg" => {
+                let bytes = std::fs::read(&disk_path).map_err(|e| e.to_string())?;
+                Ok((bytes, "image/jpeg"))
+            }
+            "svg" => {
+                let output = tokio::process::Command::new("rsvg-convert")
+                    .args([
+                        "-w",
+                        &width.to_string(),
+                        "-h",
+                        &height.to_string(),
+                        "-f",
+                        "png",
+                    ])
+                    .arg(&disk_path)
+                    .output()
+                    .await
+                    .map_err(|e| format!("rsvg-convert failed: {e}"))?;
+                if !output.status.success() || output.stdout.is_empty() {
+                    return Err("Failed to rasterize SVG to PNG".to_string());
+                }
+                Ok((output.stdout, "image/png"))
+            }
+            _ => Err(format!("Unsupported Bluesky image format: .{ext}")),
+        }
+    }
+
+    /// Customize Mote's Bluesky profile (`displayName`, `description`/bio, `avatar`, `banner`)
+    /// while safely preserving any existing fields that weren't specified!
+    pub async fn update_profile(
+        &mut self,
+        settings: &Settings,
+        display_name: Option<&str>,
+        description: Option<&str>,
+        avatar_path: Option<&str>,
+        banner_path: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let sess = self.ensure_session(settings).await?;
+        let pds = settings.bsky_pds_url.trim_end_matches('/');
+
+        // 1. Read existing `app.bsky.actor.profile` record so omitted fields stay intact
+        let get_url = format!("{pds}/xrpc/com.atproto.repo.getRecord");
+        let mut record = match self
+            .http
+            .get(&get_url)
+            .bearer_auth(&sess.access_jwt)
+            .query(&[
+                ("repo", sess.did.as_str()),
+                ("collection", "app.bsky.actor.profile"),
+                ("rkey", "self"),
+            ])
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("value").cloned())
+                .unwrap_or_else(|| serde_json::json!({ "$type": "app.bsky.actor.profile" })),
+            _ => serde_json::json!({ "$type": "app.bsky.actor.profile" }),
+        };
+
+        if let Some(obj) = record.as_object_mut() {
+            obj.insert(
+                "$type".to_string(),
+                serde_json::Value::String("app.bsky.actor.profile".to_string()),
+            );
+            if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+                let capped: String = name.chars().take(64).collect();
+                obj.insert("displayName".to_string(), serde_json::Value::String(capped));
+            }
+            if let Some(bio) = description.map(str::trim) {
+                let capped: String = bio.chars().take(256).collect();
+                obj.insert("description".to_string(), serde_json::Value::String(capped));
+            }
+        }
+
+        if let Some(av) = avatar_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let (bytes, mime) = Self::load_image_for_upload(settings, av, 800, 800).await?;
+            let blob = self.upload_blob(settings, bytes, mime).await?;
+            if let Some(obj) = record.as_object_mut() {
+                obj.insert("avatar".to_string(), blob);
+            }
+        }
+
+        if let Some(bn) = banner_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let (bytes, mime) = Self::load_image_for_upload(settings, bn, 1500, 500).await?;
+            let blob = self.upload_blob(settings, bytes, mime).await?;
+            if let Some(obj) = record.as_object_mut() {
+                obj.insert("banner".to_string(), blob);
+            }
+        }
+
+        let put_url = format!("{pds}/xrpc/com.atproto.repo.putRecord");
+        let resp = self
+            .http
+            .post(&put_url)
+            .bearer_auth(&sess.access_jwt)
+            .json(&serde_json::json!({
+                "repo": sess.did,
+                "collection": "app.bsky.actor.profile",
+                "rkey": "self",
+                "record": record,
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Bluesky putRecord(profile) failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(format!("Bluesky profile update failed ({code}): {err_body}"));
+        }
+        Ok(record)
+    }
+
     pub async fn resolve_handle(
         &mut self,
         settings: &Settings,

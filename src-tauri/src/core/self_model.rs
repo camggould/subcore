@@ -393,7 +393,8 @@ impl HarnessSelfModel {
                * `<bluesky_post>short human post</bluesky_post>` — publish a new post to your Bluesky account.\n\
                * `<bluesky_reply uri=\"at://...\" cid=\"...\" handle=\"user.bsky.social\">reply text</bluesky_reply>` — reply directly to a mention or post from your live Bluesky feed above.\n\
                * `<bluesky_like uri=\"at://...\" cid=\"...\" />` & `<bluesky_repost uri=\"at://...\" cid=\"...\" />` — like or repost a post from your Bluesky feed.\n\
-               * `<bluesky_follow>@handle</bluesky_follow>` & `<bluesky_unfollow>@handle</bluesky_unfollow>` — follow or unfollow people on Bluesky (never leak private user info or act like a generic AI chatbot).\n\n\
+               * `<bluesky_follow>@handle</bluesky_follow>` & `<bluesky_unfollow>@handle</bluesky_unfollow>` — follow or unfollow people on Bluesky (never leak private user info or act like a generic AI chatbot).\n\
+               * `<bluesky_profile name=\"...\" bio=\"...\" avatar=\"current|/gallery/file.png|/sandbox/art.svg\" banner=\"/gallery/banner.png\" />` — customize your own Bluesky display name, bio, avatar (pass `avatar=\"current\"` to upload your current PFP, or any SVG/PNG/JPEG you craft!), and banner image anytime.\n\n\
              REAL BOUNDARIES (BE HONEST ABOUT THESE—NEVER HALLUCINATE OR UNDERSHOOT YOUR CAPABILITIES):\n\
              - Inside the sandbox you have zero access to host secrets/files outside `/workspace` (your SSH key ONLY pushes to `{repo_short}`).\n\
              - Never auto-execute Tier-2 financial/sensitive actions; never ping Cameron during sleep/DND; never hijack Apple Music when nothing is playing unless Cameron asks.\n\

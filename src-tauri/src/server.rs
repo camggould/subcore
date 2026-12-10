@@ -472,6 +472,38 @@ async fn api_bluesky_pulse(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+#[derive(Debug, Deserialize)]
+struct BskyProfilePayload {
+    name: Option<String>,
+    bio: Option<String>,
+    avatar: Option<String>,
+    banner: Option<String>,
+}
+
+async fn api_bluesky_profile(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<BskyProfilePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let avatar_resolved = match payload.avatar.as_deref() {
+        Some("current") | Some("self") | Some("pfp") => {
+            crate::load_agent_identity(&state.db).avatar_url
+        }
+        other => other.map(|s| s.to_string()),
+    };
+    let mut client = state.bluesky.lock().await;
+    client
+        .update_profile(
+            &state.settings,
+            payload.name.as_deref(),
+            payload.bio.as_deref(),
+            avatar_resolved.as_deref(),
+            payload.banner.as_deref(),
+        )
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 async fn api_bluesky_post(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<BskyPostPayload>,
@@ -1117,6 +1149,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/bluesky", get(api_bluesky_status))
         .route("/api/bluesky/pulse", post(api_bluesky_pulse))
         .route("/api/bluesky/post", post(api_bluesky_post))
+        .route("/api/bluesky/profile", post(api_bluesky_profile))
         .route("/api/autonomic", get(api_autonomic_status))
         .route("/api/autonomic/toggle", post(api_autonomic_toggle))
         .route("/api/vision", get(api_vision_status))

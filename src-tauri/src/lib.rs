@@ -426,6 +426,52 @@ async fn extract_and_apply_bluesky_tags(
         }
     }
 
+    // Self-closing <bluesky_profile name="..." bio="..." avatar="current|/gallery/..." banner="/gallery/..." />
+    if let Some(start) = current.find("<bluesky_profile") {
+        if let Some(rel_gt) = current[start..].find('>') {
+            let end = start + rel_gt + 1;
+            let header = current[start..end].to_string();
+            let name = parse_tag_attr(&header, "name");
+            let bio = parse_tag_attr(&header, "bio");
+            let avatar_raw = parse_tag_attr(&header, "avatar");
+            let banner = parse_tag_attr(&header, "banner");
+            current = format!(
+                "{}{}",
+                current[..start].trim_end(),
+                current[end..].trim_start()
+            )
+            .trim()
+            .to_string();
+
+            if settings.bluesky_configured() && settings.bsky_enabled {
+                let avatar_resolved = match avatar_raw.as_deref() {
+                    Some("current") | Some("self") | Some("pfp") => load_agent_identity(db).avatar_url,
+                    other => other.map(|s| s.to_string()),
+                };
+                let mut client = bluesky.lock().await;
+                match client
+                    .update_profile(
+                        settings,
+                        name.as_deref(),
+                        bio.as_deref(),
+                        avatar_resolved.as_deref(),
+                        banner.as_deref(),
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        let handle = settings.bsky_handle.as_deref().unwrap_or("subcortical.org");
+                        notes.push(format!("*Updated Bluesky profile (@{handle})*"));
+                    }
+                    Err(err) => {
+                        warn!("Bluesky profile update tag failed: {err}");
+                        notes.push(format!("*Bluesky profile update failed: {err}*"));
+                    }
+                }
+            }
+        }
+    }
+
     for (open_tag, close_tag, is_follow) in [
         ("<bluesky_follow>", "</bluesky_follow>", true),
         ("<bluesky_unfollow>", "</bluesky_unfollow>", false),
