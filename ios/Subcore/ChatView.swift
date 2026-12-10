@@ -72,14 +72,13 @@ struct ChatView: View {
     }
 
     private var isAgentThinking: Bool {
-        hub.isSending || hub.isExploring || isStudioActive
+        hub.isSending || hub.isExploring || (hub.snapshot?.chatInFlight == true) || isStudioActive
     }
 
     private var shouldShowPendingOutgoing: Bool {
         guard let pending = hub.pendingOutgoingMessage else { return false }
-        if let last = hub.snapshot?.chatHistory.last,
-           last.role == "user",
-           last.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending {
+        let tail = (hub.snapshot?.chatHistory ?? []).suffix(6)
+        if tail.contains(where: { $0.role == "user" && $0.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending }) {
             return false
         }
         return true
@@ -263,7 +262,7 @@ struct ChatView: View {
                         .id("pending-outgoing")
                     }
 
-                    if hub.isSending || hub.isExploring {
+                    if hub.isSending || hub.isExploring || (hub.snapshot?.chatInFlight == true) {
                         ImessageTypingIndicator(
                             avatarURL: agentAvatarURL,
                             fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
@@ -299,9 +298,14 @@ struct ChatView: View {
             .refreshable {
                 await hub.refreshSnapshot()
             }
-            .onChange(of: hub.snapshot?.chatHistory.count) { _, _ in
+            .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+            }
+            .onChange(of: hub.snapshot?.chatInFlight) { _, inFlight in
+                if inFlight == true {
+                    withAnimation { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
                 }
             }
             .onChange(of: hub.isSending) { _, sending in
@@ -708,8 +712,8 @@ struct ChatView: View {
             if hub.isConnected && !isStudioActive {
                 peekingAgentAvatar
                     .padding(.leading, 22)
-                    .offset(y: (hub.isSending || hub.isExploring) ? -27 : -18)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.68), value: hub.isSending || hub.isExploring)
+                    .offset(y: isAgentThinking ? -27 : -18)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.68), value: isAgentThinking)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(0)
             }

@@ -1682,6 +1682,7 @@ pub struct AppState {
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub bluesky_signal_in_flight: AtomicBool,
+    pub chat_in_flight: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -1831,6 +1832,7 @@ impl AppState {
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
             bluesky_signal_in_flight: AtomicBool::new(false),
+            chat_in_flight: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -3137,7 +3139,7 @@ impl AppState {
             });
         let latest_tick = self.db.get_latest_telemetry_tick().unwrap_or(None);
         let recent_events = self.db.get_recent_events(8).unwrap_or_default();
-        let chat_history = self.db.get_recent_messages(30).unwrap_or_default();
+        let chat_history = self.db.get_recent_messages(60).unwrap_or_default();
         let recent_actions = self.db.get_recent_actuator_actions(8).unwrap_or_default();
         let coros_status = self.coros_status.lock().await.clone();
         let style = self
@@ -3192,6 +3194,7 @@ impl AppState {
             working_memory,
             associative,
             monologue,
+            chat_in_flight: self.chat_in_flight.load(Ordering::SeqCst),
         })
     }
 
@@ -5239,6 +5242,9 @@ impl AppState {
             let _ = self
                 .db
                 .insert_chat_message("assistant", msg, Some("Creative Studio"), false);
+            let _ = self
+                .emit_activation("chat_sync", 0.9, 0.0, "stop_studio", "synced")
+                .await;
             return Ok(ChatReply {
                 text: msg.to_string(),
                 bubbles: vec![msg.to_string()],
@@ -5302,6 +5308,9 @@ impl AppState {
         let closure_start = Instant::now();
         if StyleLearner::is_terminal_closure(user_text, had_recent_assistant) {
             let _ = self.db.insert_chat_message("user", user_text, None, false);
+            let _ = self
+                .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
+                .await;
             EnergyMeter::record_blocked_wakeup(
                 &self.db,
                 &self.settings,
@@ -5361,6 +5370,31 @@ impl AppState {
         }
 
         let _ = self.db.insert_chat_message("user", user_text, None, false);
+        self.chat_in_flight.store(true, Ordering::SeqCst);
+        let _ = self
+            .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
+            .await;
+        struct ChatInFlightGuard {
+            flag: Arc<AtomicBool>,
+            tx: tokio::sync::broadcast::Sender<BrainActivationEvent>,
+        }
+        impl Drop for ChatInFlightGuard {
+            fn drop(&mut self) {
+                self.flag.store(false, Ordering::SeqCst);
+                let _ = self.tx.send(BrainActivationEvent {
+                    timestamp: Utc::now(),
+                    organ: "chat_sync".to_string(),
+                    intensity: 0.9,
+                    valence: 0.0,
+                    label: "turn_complete".to_string(),
+                    detail: "synced".to_string(),
+                });
+            }
+        }
+        let _chat_guard = ChatInFlightGuard {
+            flag: self.chat_in_flight.clone(),
+            tx: self.brain_tx.clone(),
+        };
 
         // Zero-token selective retrieval (persona_memory + <=2 Topic Dossiers + <=1 Skill + <=3 FTS5 hits)
         let mem_start = Instant::now();
@@ -5900,6 +5934,9 @@ impl AppState {
                 .db
                 .insert_chat_message("assistant", b, Some(&policy.mode), false);
         }
+        let _ = self
+            .emit_activation("chat_sync", 0.95, 0.0, "assistant_reply", "synced")
+            .await;
 
         // If we surfaced a relevant Curiosity Find and the assistant actually wove it in, mark shared
         if let Some(exp) = relevant_experience {

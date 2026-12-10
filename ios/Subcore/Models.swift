@@ -732,9 +732,11 @@ struct LiveSnapshot: Codable {
     let workingMemory: WorkingMemorySnapshot?
     let associative: AssociativeSnapshot?
     let monologue: MonologueSnapshot?
+    let chatInFlight: Bool?
 
     enum CodingKeys: String, CodingKey {
         case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn, associative, monologue
+        case chatInFlight = "chat_in_flight"
         case workingMemory = "working_memory"
         case memoryVitality = "memory_vitality"
         case latestTick = "latest_tick"

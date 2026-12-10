@@ -419,17 +419,16 @@
       </button>
     </div>
 
-    <!-- Right: Settings + Chat Panel Toggle -->
+    <!-- Right: Mobile Hub/Chat toggle + Settings on small screens -->
     <div data-tauri-drag-region class="flex items-center justify-end gap-2">
-      <button id="settingsBtn" type="button" title="Hub settings" class="h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
+      <button id="settingsBtn" type="button" title="Hub settings" class="sm:hidden h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="8" cy="8" r="2.2" />
           <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
         </svg>
-        <span class="max-sm:hidden">Settings</span>
-        <span id="checkinCountBadge" class="text-[10.5px] text-[#7a7a85] tabular max-md:hidden">--</span>
+        <span id="checkinCountBadge" class="hidden">--</span>
       </button>
-      <button id="sidebarToggleBtn" type="button" title="Toggle chat panel (⌘B)" aria-label="Toggle chat panel" class="h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
+      <button id="sidebarToggleBtn" type="button" title="Toggle chat panel (⌘B)" aria-label="Toggle chat panel" class="sm:hidden h-7 px-2.5 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[11.5px] text-[#c4c4cc] flex items-center gap-1.5 transition-colors cursor-pointer">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="2.5" width="12" height="11" rx="2" />
           <path d="M10.2 2.5v11" />
@@ -439,14 +438,83 @@
     </div>
   </header>
 
-  <!-- Main 2-Pane Desktop Workspace: Hub Canvas (Main) + Docked Chat (Side) -->
+  <!-- Main Workspace: Slack-Style Left Icon Rail + Hub Canvas + Docked Right Chat -->
   <div class="flex-1 min-h-0 w-full flex overflow-hidden">
+
+    <!-- SLACK-STYLE LEFT ICON RAIL (Desktop) -->
+    <nav id="iconRail" aria-label="Hub navigation" class="max-sm:hidden w-[64px] shrink-0 h-full bg-[#0b0b0f] border-r border-white/[0.06] flex flex-col items-center justify-between py-3.5 select-none">
+      <div class="flex flex-col items-center gap-3 w-full">
+        <!-- Agent Avatar Anchor with Live Energy Status Dot -->
+        <button type="button" data-hub-tab="overview" title="Mote · Overview" class="relative group cursor-pointer mb-1">
+          <img id="railAvatarImg" src="" alt="" class="hidden w-9 h-9 rounded-xl object-cover border border-white/[0.14] bg-[#14141a] group-hover:border-white/[0.3] transition-colors" />
+          <div id="railAvatarFallback" class="w-9 h-9 rounded-xl bg-[#181822] border border-white/[0.12] flex items-center justify-center text-[13px] font-semibold text-[#e4e4e7]">M</div>
+          <span id="railEnergyDot" class="absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0b0b0f]"></span>
+        </button>
+
+        <div class="w-6 h-px bg-white/[0.07]"></div>
+
+        <!-- 4 Primary Hub Rail Icons -->
+        <div class="flex flex-col items-center gap-1.5 w-full px-2">
+          <button type="button" data-hub-tab="overview" title="Overview" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.8" />
+              <rect x="14" y="3" width="7" height="7" rx="1.8" />
+              <rect x="3" y="14" width="7" height="7" rx="1.8" />
+              <rect x="14" y="14" width="7" height="7" rx="1.8" />
+            </svg>
+            <span class="text-[9.5px] font-medium leading-none">Hub</span>
+          </button>
+
+          <button type="button" data-hub-tab="inner" title="Inner Life" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 4a3.5 3.5 0 0 0-3.3 4.6A3.2 3.2 0 0 0 4 11.7a3.2 3.2 0 0 0 1.6 2.8A3.2 3.2 0 0 0 8.5 19H11V4H9.5Z" />
+              <path d="M14.5 4a3.5 3.5 0 0 1 3.3 4.6A3.2 3.2 0 0 1 20 11.7a3.2 3.2 0 0 1-1.6 2.8A3.2 3.2 0 0 1 15.5 19H13V4h1.5Z" />
+            </svg>
+            <span class="text-[9.5px] font-medium leading-none">Mind</span>
+          </button>
+
+          <button type="button" data-hub-tab="world" title="World & Media" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 0 0 18M12 3a13 13 0 0 1 0 18" />
+            </svg>
+            <span class="text-[9.5px] font-medium leading-none">World</span>
+          </button>
+
+          <button type="button" data-hub-tab="home" title="Home & Vibe" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5" />
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+            </svg>
+            <span class="text-[9.5px] font-medium leading-none">Vibe</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bottom Utility Icons: Chat Rail Toggle + Settings -->
+      <div class="flex flex-col items-center gap-1.5 w-full px-2">
+        <button id="railChatToggleBtn" type="button" title="Toggle chat panel (⌘B)" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#93c5fd] hover:bg-[#232332] cursor-pointer transition-colors">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span class="text-[9.5px] font-medium leading-none">Chat</span>
+        </button>
+
+        <button id="railSettingsBtn" type="button" title="Hub settings" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77" />
+          </svg>
+          <span class="text-[9.5px] font-medium leading-none">Prefs</span>
+        </button>
+      </div>
+    </nav>
 
     <!-- MAIN STAGE: Mote's Organized Hub Dashboard -->
     <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 py-5 max-sm:px-4">
       <div class="max-w-[1040px] mx-auto space-y-5">
 
-        <!-- Compact Identity & Navigation Header -->
+        <!-- Compact Identity Header (Mobile tabs only shown on narrow viewports) -->
         <div class="flex flex-wrap items-center justify-between gap-4 pb-1">
           <div class="flex items-center gap-3.5 min-w-0">
             <img id="agentAvatarImg" src="" alt="" class="hidden w-12 h-12 rounded-full object-cover border border-white/[0.12] bg-[#14141a] shrink-0" />
@@ -461,12 +529,12 @@
             </div>
           </div>
 
-          <!-- Hub Section Switcher (4 clean focused hubs, zero clutter) -->
-          <nav id="hubNav" class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
-            <button type="button" data-hub-tab="overview" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Overview</button>
-            <button type="button" data-hub-tab="inner" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Inner Life</button>
-            <button type="button" data-hub-tab="world" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">World &amp; Media</button>
-            <button type="button" data-hub-tab="home" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Home &amp; Vibe</button>
+          <!-- Compact Section Switcher (Mobile-only; desktop uses the left Slack icon rail) -->
+          <nav id="hubNav" class="hidden max-sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07]">
+            <button type="button" data-hub-tab="overview" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Hub</button>
+            <button type="button" data-hub-tab="inner" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Mind</button>
+            <button type="button" data-hub-tab="world" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">World</button>
+            <button type="button" data-hub-tab="home" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Vibe</button>
           </nav>
         </div>
 
@@ -688,13 +756,13 @@
         <!-- HUB TAB 4: HOME & VIBE (Totem Smart Home, Vibe Mix, Live Physiology) -->
         <section data-hub-panel="home" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="space-y-4">
-            <!-- Current Vibe Hero -->
+            <!-- Current Vibe Hero (unclipped sculptural emblem) -->
             <div class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
-              <div class="relative w-full h-[180px] bg-[#131318] overflow-hidden">
-                <img id="heroArt" src="./assets/vibes/clear.jpg" alt="Current vibe emblem" class="w-full h-full object-cover transition-opacity duration-300" />
-                <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#121217] to-transparent"></div>
+              <div class="relative w-full h-[212px] bg-[#09090c] flex items-center justify-center p-4">
+                <img id="heroArt" src="./assets/vibes/clear.jpg" alt="Current vibe emblem" class="max-h-full max-w-full w-auto h-full object-contain transition-opacity duration-300" />
+                <div class="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#121217] to-transparent"></div>
               </div>
-              <div class="px-5 pb-5 pt-1 space-y-1.5">
+              <div class="px-5 pb-5 pt-2 space-y-1.5">
                 <div class="flex items-baseline justify-between gap-2">
                   <h2 id="heroVibe" class="text-[19px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
                   <span id="heroTone" class="text-[11.5px] font-medium text-[#5c94ff]">low effort</span>
@@ -1161,6 +1229,8 @@
     const hubWorkspace = document.getElementById("hubWorkspace");
     const leftSidebar = document.getElementById("leftSidebar");
     const sidebarToggleBtn = document.getElementById("sidebarToggleBtn");
+    const railChatToggleBtn = document.getElementById("railChatToggleBtn");
+    const railSettingsBtn = document.getElementById("railSettingsBtn");
     const chatToggleLabel = document.getElementById("chatToggleLabel");
     const island = document.getElementById("statusIsland");
     const islandRestText = document.getElementById("islandRestText");
@@ -1175,15 +1245,29 @@
       document.querySelectorAll(".hub-tab-btn").forEach((btn) => {
         const active = btn.dataset.hubTab === tabName;
         btn.className = active
-          ? "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors"
-          : "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors";
+          ? "hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors";
+      });
+      document.querySelectorAll(".hub-rail-btn").forEach((btn) => {
+        const active = btn.dataset.hubTab === tabName;
+        btn.className = active
+          ? "hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
       });
       if (tabName === "home") loadHubTotemDevices();
       if (tabName === "world" || tabName === "overview") refreshWorldSenses(true);
     }
-    document.querySelectorAll(".hub-tab-btn").forEach((btn) => {
+    document.querySelectorAll("[data-hub-tab]").forEach((btn) => {
       btn.addEventListener("click", () => setHubTab(btn.dataset.hubTab));
     });
+
+    function syncChatRailButtonStyle() {
+      if (!railChatToggleBtn) return;
+      const open = !leftSidebar.classList.contains("hidden");
+      railChatToggleBtn.className = open
+        ? "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#93c5fd] hover:bg-[#232332] cursor-pointer transition-colors"
+        : "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
+    }
 
     // Responsive behavior: on mobile (<768px) toggle between Hub and Chat; on desktop toggle Chat rail
     const isNarrowViewport = () => window.innerWidth < 768;
@@ -1199,9 +1283,16 @@
         if (chatToggleLabel) chatToggleLabel.textContent = showingChat ? "Chat" : "Hub";
       } else {
         leftSidebar.classList.toggle("hidden");
+        syncChatRailButtonStyle();
       }
     };
-    sidebarToggleBtn.addEventListener("click", toggleSidebar);
+    sidebarToggleBtn?.addEventListener("click", toggleSidebar);
+    railChatToggleBtn?.addEventListener("click", toggleSidebar);
+    railSettingsBtn?.addEventListener("click", () => {
+      settingsModal.classList.remove("hidden");
+      loadCheckins();
+      loadModalActions();
+    });
     window.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
@@ -1220,8 +1311,10 @@
     const plasticitySub = document.getElementById("plasticitySub");
 
     let islandResetTimer = null;
-    let lastRenderedMsgCount = 0;
+    let lastRenderedMsgId = 0;
+    const renderedMsgIds = new Set();
     let activeWorkingEl = null;
+    let remoteWorkingEl = null;
     let isAnimatingBurst = false;
 
     if (window.__TAURI__?.event?.listen) {
@@ -1739,11 +1832,18 @@
       return chip;
     }
 
-    function appendMessage(role, text, mode, proactive = false, timestamp = null) {
+    function appendMessage(role, text, mode, proactive = false, timestamp = null, opts = {}) {
       const msgDate = timestamp ? new Date(timestamp) : new Date();
       maybeInsertTimeDivider(msgDate);
       const clockText = Number.isNaN(msgDate.getTime()) ? "" : formatShortClock(msgDate);
       const el = document.createElement("div");
+      if (opts.optimistic) {
+        el.dataset.optimistic = role;
+        el.dataset.optimisticText = (text || "").trim();
+      }
+      if (opts.msgId != null) {
+        el.dataset.msgId = String(opts.msgId);
+      }
       if (role === "user") {
         el.className = "group flex justify-end items-end gap-2";
         if (clockText) {
@@ -1824,7 +1924,13 @@
         }
         el.appendChild(col);
       }
-      chatList.appendChild(el);
+      if (remoteWorkingEl && remoteWorkingEl.parentNode === chatList) {
+        chatList.insertBefore(el, remoteWorkingEl);
+      } else if (activeWorkingEl && activeWorkingEl.parentNode === chatList) {
+        chatList.insertBefore(el, activeWorkingEl);
+      } else {
+        chatList.appendChild(el);
+      }
       chatScroll.scrollTop = chatScroll.scrollHeight;
     }
 
@@ -1867,7 +1973,19 @@
           tagEl.textContent = ident.tagline;
         }
         const avEl = document.getElementById("agentAvatarImg");
+        const railAvEl = document.getElementById("railAvatarImg");
+        const railFbEl = document.getElementById("railAvatarFallback");
         const peekEl = document.getElementById("composerPeekAvatar");
+        if (ident.avatar_url) {
+          const resolvedAv = resolveHubAssetUrl(ident.avatar_url);
+          if (railAvEl) {
+            railAvEl.src = resolvedAv;
+            railAvEl.classList.remove("hidden");
+          }
+          if (railFbEl) railFbEl.classList.add("hidden");
+        } else if (railFbEl && ident.name) {
+          railFbEl.textContent = ident.name.slice(0, 1).toUpperCase();
+        }
         if (ident.avatar_url) {
           const avSrc = resolveHubAssetUrl(ident.avatar_url);
           currentAgentAvatarUrl = avSrc;
@@ -2112,6 +2230,12 @@
           polEl.title = `Learned Q(a|s) top lean: ${lean} (${ins.policy_updates || 0} lived updates)${muscles ? ` · ${muscles}` : ""}`;
         }
         const pillEl = document.getElementById("hubEnergyPill");
+        const railDot = document.getElementById("railEnergyDot");
+        if (railDot) {
+          railDot.className = ePct <= 25
+            ? "absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full bg-rose-400 border-2 border-[#0b0b0f]"
+            : "absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0b0b0f]";
+        }
         if (pillEl) {
           const stLabel = (ins.energy_state || "charged").replace(/^./, (c) => c.toUpperCase());
           pillEl.textContent = `${ePct}% · ${stLabel}`;
@@ -2338,13 +2462,51 @@
       }
 
       const msgs = snap.chat_history || [];
-      if (!isAnimatingBurst && msgs.length > lastRenderedMsgCount) {
-        const newMsgs = msgs.slice(lastRenderedMsgCount);
-        for (const m of newMsgs) {
-          appendMessage(m.role, m.content, m.mode, m.proactive, m.timestamp);
-          if (m.proactive) speak(m.content);
+      if (!isAnimatingBurst && msgs.length > 0) {
+        let addedAny = false;
+        for (const m of msgs) {
+          const id = m.id != null ? Number(m.id) : null;
+          if (id != null && (renderedMsgIds.has(id) || id <= lastRenderedMsgId)) {
+            continue;
+          }
+          // Reconcile optimistic local bubble if this server message matches it
+          const trimmed = (m.content || "").trim();
+          const optMatch = Array.from(chatList.querySelectorAll(`[data-optimistic="${m.role}"]`))
+            .find((node) => (node.dataset.optimisticText || "") === trimmed);
+          if (optMatch) {
+            optMatch.removeAttribute("data-optimistic");
+            optMatch.removeAttribute("data-optimistic-text");
+            if (id != null) {
+              optMatch.dataset.msgId = String(id);
+              renderedMsgIds.add(id);
+              if (id > lastRenderedMsgId) lastRenderedMsgId = id;
+            }
+            continue;
+          }
+          appendMessage(m.role, m.content, m.mode, m.proactive, m.timestamp, { msgId: id });
+          if (id != null) {
+            renderedMsgIds.add(id);
+            if (id > lastRenderedMsgId) lastRenderedMsgId = id;
+          }
+          if (m.proactive && lastRenderedMsgId > 0 && addedAny) speak(m.content);
+          addedAny = true;
         }
-        lastRenderedMsgCount = msgs.length;
+      }
+
+      // Cross-device live typing indicator when iPhone (or another client) has a turn in flight
+      const remoteThinking = !!snap.chat_in_flight && !activeWorkingEl;
+      const remotePeekWrap = document.getElementById("composerPeekWrap");
+      if (remoteThinking) {
+        if (!remoteWorkingEl) {
+          remoteWorkingEl = createImessageTypingRow();
+          chatList.appendChild(remoteWorkingEl);
+          chatScroll.scrollTop = chatScroll.scrollHeight;
+        }
+        if (remotePeekWrap) remotePeekWrap.classList.add("is-thinking");
+      } else if (remoteWorkingEl) {
+        remoteWorkingEl.remove();
+        remoteWorkingEl = null;
+        if (remotePeekWrap && !activeWorkingEl) remotePeekWrap.classList.remove("is-thinking");
       }
     }
 
@@ -2675,8 +2837,7 @@
         return;
       }
 
-      appendMessage("user", text);
-      lastRenderedMsgCount += 1;
+      appendMessage("user", text, null, false, null, { optimistic: true });
       textForm.classList.add("is-busy");
       const peekWrap = document.getElementById("composerPeekWrap");
       if (peekWrap) peekWrap.classList.add("is-thinking");
@@ -2700,16 +2861,14 @@
         if (reply.silent_closure || bubbles.length === 0) {
           showIsland("done", "Seen · 0 tokens");
         } else if (bubbles.length === 1) {
-          appendMessage("assistant", bubbles[0], reply.policy?.mode);
-          lastRenderedMsgCount += 1;
+          appendMessage("assistant", bubbles[0], reply.policy?.mode, false, null, { optimistic: true });
           speak(bubbles[0]);
           showIsland("done", reply.policy?.mode || "Replied");
         } else {
           // Staggered human-cadence multi-bubble playback (1-2s breathing room, not instant API bricks)
           isAnimatingBurst = true;
           try {
-            appendMessage("assistant", bubbles[0], reply.policy?.mode);
-            lastRenderedMsgCount += 1;
+            appendMessage("assistant", bubbles[0], reply.policy?.mode, false, null, { optimistic: true });
             for (let i = 1; i < bubbles.length; i++) {
               const typingEl = createImessageTypingRow();
               chatList.appendChild(typingEl);
@@ -2718,8 +2877,7 @@
               const delayMs = Math.min(2100, Math.max(950, 800 + bubbles[i].length * 14));
               await new Promise((r) => setTimeout(r, delayMs));
               typingEl.remove();
-              appendMessage("assistant", bubbles[i], null);
-              lastRenderedMsgCount += 1;
+              appendMessage("assistant", bubbles[i], null, false, null, { optimistic: true });
             }
             speak(bubbles.join(" "));
             showIsland("done", reply.policy?.mode || "Replied");
@@ -2997,7 +3155,7 @@
       const btn = document.getElementById("btnDmnDrift");
       if (btn) btn.textContent = "…";
       try {
-        await fetch("/api/dmn/wander", { method: "POST" });
+        await fetch(resolveHubAssetUrl("/api/dmn/wander"), { method: "POST" });
         await refreshSnapshot();
       } catch (_) {}
       if (btn) btn.textContent = "Drift";
@@ -3063,7 +3221,7 @@
 
     function connectBrainStream() {
       const badge = document.getElementById("brainStreamBadge");
-      fetch("/api/brain/activations")
+      fetch(resolveHubAssetUrl("/api/brain/activations"))
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => {
           if (Array.isArray(list) && list.length > 0) pulseBrainNode(list[0]);
@@ -3071,14 +3229,19 @@
         .catch(() => {});
       if (typeof EventSource === "undefined") return;
       try {
-        const es = new EventSource("/api/brain/stream");
+        const es = new EventSource(resolveHubAssetUrl("/api/brain/stream"));
         es.addEventListener("activation", (msg) => {
           try {
-            pulseBrainNode(JSON.parse(msg.data));
+            const ev = JSON.parse(msg.data);
+            if (ev && ev.organ === "chat_sync") {
+              refreshSnapshot();
+              return;
+            }
+            pulseBrainNode(ev);
           } catch {}
         });
         es.onopen = () => {
-          if (badge) badge.textContent = "live";
+          if (badge) badge.textContent = "Live";
         };
         es.onerror = () => {
           if (badge) badge.textContent = "reconnecting";
@@ -3310,9 +3473,9 @@
       lastWorldFetchAt = now;
       try {
         const [bsky, auto, st] = await Promise.all([
-          fetch("/api/bluesky").then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/autonomic").then((r) => r.ok ? r.json() : null).catch(() => null),
-          fetch("/api/screen-time").then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(resolveHubAssetUrl("/api/bluesky")).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(resolveHubAssetUrl("/api/autonomic")).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(resolveHubAssetUrl("/api/screen-time")).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (bsky) {
           const link = document.getElementById("bskyHandleLink");
@@ -3437,7 +3600,7 @@
       const btn = document.getElementById("btnBskyPulse");
       if (btn) btn.textContent = "…";
       try {
-        await fetch("/api/bluesky/pulse", { method: "POST" });
+        await fetch(resolveHubAssetUrl("/api/bluesky/pulse"), { method: "POST" });
         await refreshWorldSenses(true);
         await refreshSnapshot();
       } catch (_) {}
@@ -3445,7 +3608,7 @@
     });
 
     document.getElementById("btnToggleAutonomic")?.addEventListener("click", async () => {
-      await fetch("/api/autonomic/toggle", {
+      await fetch(resolveHubAssetUrl("/api/autonomic/toggle"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !lastAutonomicEnabled }),
@@ -3458,7 +3621,7 @@
     refreshSnapshot();
     loadHubTotemDevices();
     loadCheckins();
-    setInterval(refreshSnapshot, 5000);
+    setInterval(refreshSnapshot, 2500);
   </script>
 </body>
 </html>

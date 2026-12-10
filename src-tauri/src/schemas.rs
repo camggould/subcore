@@ -868,4 +868,6 @@ pub struct LiveSnapshot {
     pub associative: AssociativeSnapshot,
     #[serde(default)]
     pub monologue: MonologueSnapshot,
+    #[serde(default)]
+    pub chat_in_flight: bool,
 }

@@ -86,8 +86,8 @@ struct RootTabView: View {
             PushNotificationManager.shared.requestPermissionAndRegister()
             await hub.refreshAll()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(8))
-                if hub.isConfigured {
+                try? await Task.sleep(for: .seconds(2))
+                if hub.isConfigured && scenePhase == .active {
                     await hub.refreshSnapshot()
                 }
             }

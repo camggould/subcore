@@ -140,11 +140,11 @@ final class HubClient: ObservableObject {
             }
             let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
             self.snapshot = decoded
-            // Clear optimistic pending bubble as soon as the server history already contains it.
+            // Clear optimistic pending bubble as soon as the server history contains it in the recent tail.
             if let pending = self.pendingOutgoingMessage,
-               let lastMsg = decoded.chatHistory.last,
-               lastMsg.role == "user",
-               lastMsg.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending {
+               decoded.chatHistory.suffix(6).contains(where: {
+                   $0.role == "user" && $0.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending
+               }) {
                 self.pendingOutgoingMessage = nil
             }
             self.actuatorActions = decoded.recentActions

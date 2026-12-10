@@ -629,19 +629,22 @@ struct HomeAndVibeDetailView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottom) {
+                Color(hex: 0x09090C)
                 Image(SubcoreTheme.vibeAssetName(for: mode))
                     .resizable()
-                    .scaledToFill()
-                    .frame(height: 150)
-                    .clipped()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 168)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
 
                 LinearGradient(
                     colors: [.clear, SubcoreTheme.card],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 60)
+                .frame(height: 36)
             }
+            .frame(height: 192)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {

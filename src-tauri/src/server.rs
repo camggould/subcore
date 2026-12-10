@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -1141,6 +1142,49 @@ async fn api_voice_speaker_rename(
     .map_err(|e| (StatusCode::NOT_FOUND, e))
 }
 
+async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let allow_origin = origin
+        .as_deref()
+        .filter(|o| {
+            o.starts_with("tauri://")
+                || o.starts_with("http://tauri.")
+                || o.starts_with("https://tauri.")
+                || o.starts_with("http://127.0.0.1")
+                || o.starts_with("http://localhost")
+        })
+        .map(str::to_string);
+
+    if req.method() == Method::OPTIONS {
+        let mut resp = StatusCode::NO_CONTENT.into_response();
+        let headers = resp.headers_mut();
+        if let Some(o) = allow_origin.and_then(|s| HeaderValue::from_str(&s).ok()) {
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        }
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Content-Type, Authorization, X-Subcore-Token"),
+        );
+        return resp;
+    }
+
+    let mut resp = next.run(req).await;
+    if let Some(o) = allow_origin.and_then(|s| HeaderValue::from_str(&s).ok()) {
+        let headers = resp.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    resp
+}
+
 pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
     let sandbox_dir = app_state.settings.sandbox_dir.clone();
     let gallery_dir = app_state.settings.gallery_dir.clone();
@@ -1226,6 +1270,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .nest_service("/sandbox", ServeDir::new(sandbox_dir))
         .nest_service("/gallery", ServeDir::new(gallery_dir))
         .fallback_service(ServeDir::new("./web"))
+        .layer(middleware::from_fn(tauri_cors_middleware))
         .with_state(app_state)
 }
 
