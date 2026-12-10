@@ -76,6 +76,7 @@ use crate::schemas::{
 };
 use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
+use crate::sensors::soundscape::AmbientSoundscape;
 use crate::sensors::vision::AmbientVision;
 use crate::sensors::wiz_udp::{read_wiz_state, set_wiz_scene, WizSceneResult};
 
@@ -1312,6 +1313,187 @@ struct SandboxTagResult {
     captured_screenshots: Vec<std::path::PathBuf>,
 }
 
+/// Extract `<promote_skill name="slug" path="/workspace/tools/foo.py" desc="..." />` tags from Studio
+/// so Mote can graduate verified scripts into fast 1-step myelinated skills inside `PatternFabric`.
+fn extract_promote_skill_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
+    let mut current = reply.to_string();
+    let mut out = Vec::new();
+    for _ in 0..4 {
+        let Some(start) = current.find("<promote_skill") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let open_end = start + rel_gt + 1;
+        let header = current[start..open_end].to_string();
+        let name = parse_tag_attr(&header, "name")
+            .or_else(|| parse_tag_attr(&header, "slug"))
+            .unwrap_or_default();
+        let path = parse_tag_attr(&header, "path").unwrap_or_default();
+        let mut desc = parse_tag_attr(&header, "desc")
+            .or_else(|| parse_tag_attr(&header, "description"))
+            .unwrap_or_default();
+        let after_idx = if header.ends_with("/>") {
+            open_end
+        } else if let Some(rel_close) = current[open_end..].find("</promote_skill>") {
+            let body = current[open_end..open_end + rel_close].trim();
+            if desc.is_empty() && !body.is_empty() {
+                desc = body.to_string();
+            }
+            open_end + rel_close + "</promote_skill>".len()
+        } else {
+            open_end
+        };
+        let clean_slug = CuriosityEngine::slugify(&name);
+        let clean_path = path.trim();
+        if !clean_slug.is_empty()
+            && clean_path.starts_with("/workspace/")
+            && !clean_path.contains("..")
+            && !clean_path.contains(';')
+            && !clean_path.contains('|')
+            && !clean_path.contains('&')
+        {
+            out.push((
+                clean_slug,
+                clean_path.to_string(),
+                if desc.trim().is_empty() {
+                    format!("Myelinated Studio tool at {clean_path}")
+                } else {
+                    desc.trim().to_string()
+                },
+            ));
+        }
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after_idx..].trim_start()
+        )
+        .trim()
+        .to_string();
+    }
+    (current, out)
+}
+
+/// Extract and execute `<run_skill name="slug" args="..." />` calls against Mote's myelinated
+/// procedural tools inside the isolated Docker sandbox (zero host secrets, 1 fast step!).
+async fn extract_and_run_skill_tags(
+    reply: &str,
+    fabric: &Arc<Mutex<PatternFabric>>,
+    settings: &Settings,
+    db: &EpisodicDb,
+) -> (String, Vec<(String, bool, String)>) {
+    let mut current = reply.to_string();
+    let mut ran = Vec::new();
+    for _ in 0..3 {
+        let Some(start) = current.find("<run_skill") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let open_end = start + rel_gt + 1;
+        let header = current[start..open_end].to_string();
+        let name = parse_tag_attr(&header, "name").unwrap_or_default();
+        let args = parse_tag_attr(&header, "args").unwrap_or_default();
+        let after_idx = if header.ends_with("/>") {
+            open_end
+        } else if let Some(rel_close) = current[open_end..].find("</run_skill>") {
+            open_end + rel_close + "</run_skill>".len()
+        } else {
+            open_end
+        };
+        let slug = CuriosityEngine::slugify(&name);
+        let skill_lookup = {
+            let fab = fabric.lock().await;
+            fab.state
+                .cells
+                .iter()
+                .find(|c| c.key.as_deref() == Some(&format!("skill:{slug}")))
+                .and_then(|c| c.motor.as_ref().map(|m| (c.id, m.payload.clone(), c.label.clone())))
+        };
+        let card = if let Some((cell_id, script_path, _lbl)) = skill_lookup {
+            let safe_args = args.replace('\'', "'\\''");
+            let runner = if script_path.ends_with(".py") {
+                "python3"
+            } else if script_path.ends_with(".js") || script_path.ends_with(".mjs") {
+                "node"
+            } else {
+                "sh"
+            };
+            let cmd = if safe_args.trim().is_empty() {
+                format!("{runner} '{script_path}'")
+            } else {
+                format!("{runner} '{script_path}' '{safe_args}'")
+            };
+            let exec_res = exec_in_sandbox(&settings.sandbox_dir, &cmd, &slug, "sh", 15).await;
+            let (ok, out_snippet) = match exec_res {
+                Ok(r) if r.exit_code == Some(0) => {
+                    let s = r.stdout.trim();
+                    (
+                        true,
+                        if s.is_empty() {
+                            "Completed cleanly".to_string()
+                        } else {
+                            s.chars().take(160).collect()
+                        },
+                    )
+                }
+                Ok(r) => (
+                    false,
+                    format!(
+                        "Exit {}: {}",
+                        r.exit_code.unwrap_or(-1),
+                        r.stderr.trim().chars().take(120).collect::<String>()
+                    ),
+                ),
+                Err(e) => (false, e.chars().take(120).collect()),
+            };
+            {
+                let mut fab = fabric.lock().await;
+                if let Some(cell) = fab.state.cells.iter_mut().find(|c| c.id == cell_id) {
+                    cell.fire_count = cell.fire_count.saturating_add(1);
+                    cell.last_fired_at = Utc::now();
+                    if ok {
+                        cell.myelination = (cell.myelination + 0.08).clamp(0.0, 1.0);
+                        cell.vitality = (cell.vitality + 0.06).clamp(0.0, 1.0);
+                    } else {
+                        cell.myelination = (cell.myelination - 0.06).clamp(0.0, 1.0);
+                    }
+                    if let Some(ref mut m) = cell.motor {
+                        m.fires_count = m.fires_count.saturating_add(1);
+                    }
+                }
+                fab.save(db);
+            }
+            ran.push((slug.clone(), ok, out_snippet.clone()));
+            format_action_card(
+                "skill",
+                &format!("Skill: {slug}"),
+                Some(&out_snippet),
+                None,
+            )
+        } else {
+            String::new()
+        };
+        current = format!(
+            "{}{}{}",
+            current[..start].trim_end(),
+            if card.is_empty() {
+                String::new()
+            } else {
+                format!("\n{card}\n")
+            },
+            current[after_idx..].trim_start()
+        )
+        .trim()
+        .to_string();
+    }
+    (current, ran)
+}
+
 #[derive(Debug, Clone)]
 struct FollowPullCall {
     action: String,
@@ -2178,6 +2360,7 @@ pub struct AppState {
     pub bluesky: Mutex<BlueskyClient>,
     pub autonomic: Mutex<AutonomicMotorCortex>,
     pub vision: Mutex<AmbientVision>,
+    pub soundscape: Mutex<AmbientSoundscape>,
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub bluesky_signal_in_flight: AtomicBool,
@@ -2256,6 +2439,7 @@ impl AppState {
         let monologue = InternalMonologue::new(persisted_mono);
         let autonomic = AutonomicMotorCortex::new(&db);
         let vision = AmbientVision::new(&db);
+        let soundscape = AmbientSoundscape::new(&db);
         let (brain_tx, _) = broadcast::channel(128);
 
         let initial_tick = db.get_latest_telemetry_tick().unwrap_or(None);
@@ -2333,6 +2517,7 @@ impl AppState {
             bluesky: Mutex::new(BlueskyClient::new()),
             autonomic: Mutex::new(autonomic),
             vision: Mutex::new(vision),
+            soundscape: Mutex::new(soundscape),
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
             bluesky_signal_in_flight: AtomicBool::new(false),
@@ -3123,6 +3308,54 @@ impl AppState {
             if should_silent_poll {
                 *self.last_music_poll_at.lock().await = Some(now_utc);
                 let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
+            }
+
+            // Opt-in Zero-Word Ambient Soundscape FFT (strictly spectral texture in RAM, zero speech capture)
+            {
+                let due_sound = self.soundscape.lock().await.should_auto_sample(now_utc);
+                if due_sound {
+                    let sample_res = {
+                        let mut ss = self.soundscape.lock().await;
+                        let r = ss.sample_once(now_utc).await;
+                        ss.save(&self.db);
+                        r
+                    };
+                    if let Ok(sample) = sample_res {
+                        let s_ctx = SensoryContextInput {
+                            text: format!("room soundscape {}", sample.texture_cue),
+                            location_vibe: Some(sample.texture_cue.clone()),
+                            valence: if sample.texture_cue.contains("musical") || sample.texture_cue.contains("rain") {
+                                0.30
+                            } else {
+                                0.05
+                            },
+                            arousal: sample.energy_norm,
+                            ..Default::default()
+                        };
+                        let s_vec = AssociativeMemory::encode_sensory_context(&s_ctx, Local::now());
+                        {
+                            let mut fab = self.fabric.lock().await;
+                            let _ = fab.resonate_and_spread(
+                                &s_vec,
+                                None,
+                                s_ctx.valence as f32,
+                                sample.energy_norm as f32,
+                                Local::now(),
+                                now_utc,
+                                self.plasticity_gate.is_locked(),
+                            );
+                            fab.save(&self.db);
+                        }
+                        self.emit_activation(
+                            "soundscape",
+                            (0.35 + sample.energy_norm * 0.55).clamp(0.35, 0.90),
+                            s_ctx.valence,
+                            "Room soundscape",
+                            sample.texture_cue,
+                        )
+                        .await;
+                    }
+                }
             }
 
             // Opt-in 100% local ambient webcam eyes (warmed-up capture, honors user cadence / on-demand mode)
@@ -5915,6 +6148,7 @@ impl AppState {
                      - `<sandbox_bg>command</sandbox_bg>` — launch detached daemon/server on `0.0.0.0:9000..9009`.\n\
                      - `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome desktop/mobile PNG screenshots of your live Vercel deploy or local preview (`http://127.0.0.1:9000`) so you can visually inspect your own pixels with `read_file` on the next step!\n\
                      - `<craft_note>Reusable architectural insight, technique, or discovery worth remembering in future sessions</craft_note>` — crystallize a lasting lesson onto your Atelier bench.\n\
+                     - `<promote_skill name=\"slug\" path=\"/workspace/tools/slug.py\" desc=\"1-line description\" />` — graduate a verified reusable script into a 1-step myelinated tool you can invoke directly from Chat with `<run_skill>`!\n\
                      - `<studio_checkpoint arc=\"slug\" title=\"Arc Title\" vision=\"Big-picture ambition\" dir=\"/workspace/...\" next=\"Exact next frontier for future self\" summary=\"1-line milestone\" draws_from=\"prior-piece-1,prior-piece-2\">Optional note to Cameron (or leave empty to pause quietly without spamming chat!)</studio_checkpoint>` — PAUSE an ambitious multi-session arc cleanly so future Studio runs pick up right where you left off!\n\
                      - `<studio_finish arc=\"optional-slug\" summary=\"1-line summary\">Your clean, natural final message to Cameron</studio_finish>` — TERMINAL TOOL CALL: invoke this ONLY when the build/arc is genuinely finished & verified (build + push + visual check if deploying) to close the Studio Card, post your final message, and push-notify Cameron's iPhone.\n\n\
                      RECENT STUDIO OUTPUT LOG:\n\
@@ -6072,6 +6306,29 @@ impl AppState {
                     }
                 );
                 history_log.push(step_summary);
+
+                let (after_promote_clean, promoted_skills) =
+                    extract_promote_skill_tags(&parsed_studio.cleaned_reply);
+                if !promoted_skills.is_empty() {
+                    let now_p = Utc::now();
+                    let now_loc = Local::now();
+                    for (slug, script_path, desc) in &promoted_skills {
+                        {
+                            let mut fab = fabric_arc.lock().await;
+                            fab.register_myelinated_skill(slug, desc, script_path, now_loc, now_p);
+                            fab.save(&db);
+                        }
+                        let _ = brain_tx.send(BrainActivationEvent {
+                            timestamp: now_p,
+                            organ: "fabric".to_string(),
+                            intensity: 0.90,
+                            valence: 0.60,
+                            label: format!("Myelinated tool graduated: {slug}"),
+                            detail: desc.clone(),
+                        });
+                    }
+                }
+                let _ = after_promote_clean;
 
                 if !parsed_studio.craft_notes.is_empty() {
                     let cur_title = studio_status.lock().await.title.clone();
@@ -7659,6 +7916,19 @@ impl AppState {
         }
         let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
         let (reply_after_intend, armed_intentions) = extract_intend_tags(&reply_after_totem);
+        let (reply_after_skills, ran_skills) =
+            extract_and_run_skill_tags(&reply_after_intend, &self.fabric, &self.settings, &self.db)
+                .await;
+        for (slug, ok, snippet) in ran_skills {
+            self.emit_activation(
+                "fabric",
+                if ok { 0.84 } else { 0.62 },
+                if ok { 0.45 } else { -0.25 },
+                format!("Myelinated skill: {slug}"),
+                snippet,
+            )
+            .await;
+        }
         if !armed_intentions.is_empty() {
             let now_int = Utc::now();
             let now_loc = Local::now();
@@ -7680,7 +7950,7 @@ impl AppState {
                 .await;
             }
         }
-        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_intend);
+        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_skills);
         let reply_after_bsky = extract_and_apply_bluesky_tags(
             &reply_after_pull,
             &self.bluesky,

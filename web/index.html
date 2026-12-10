@@ -1216,6 +1216,33 @@
               </div>
             </div>
 
+            <!-- Ambient Soundscape (Opt-In Zero-Word Spectral Room Texture) -->
+            <div id="ambientSoundscapeCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-violet-500/14 border border-violet-400/25 text-violet-300 flex items-center justify-center shrink-0">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4"/><path d="M6 6v12"/><path d="M10 3v18"/><path d="M14 8v8"/><path d="M18 5v14"/><path d="M22 10v4"/></svg>
+                  </span>
+                  <div class="min-w-0 leading-tight">
+                    <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Ambient Soundscape</h2>
+                    <div id="soundscapeCueText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Spectral texture only — zero speech capture</div>
+                  </div>
+                </div>
+                <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input id="toggleAmbientSoundscape" type="checkbox" class="accent-violet-400 w-4 h-4 cursor-pointer" />
+                  <span id="soundscapeToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
+                </label>
+              </div>
+              <div id="soundscapeControlsBody" class="hidden pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-3">
+                <div class="grid grid-cols-3 gap-3 flex-1 text-[11px] text-[#8a8e9c]">
+                  <div>Low <span id="ssLowVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                  <div>Mid <span id="ssMidVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                  <div>High <span id="ssHighVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                </div>
+                <button id="btnSoundscapeSample" type="button" class="ui-btn ui-btn-accent shrink-0">Listen once</button>
+              </div>
+            </div>
+
             <div id="eventsList" class="hidden"></div>
           </div>
         </section>
@@ -4432,6 +4459,55 @@
         await fetchFabricSnapshot();
       } catch {}
     };
+
+    function renderSoundscapeState(ss) {
+      if (!ss) return;
+      const tog = document.getElementById("toggleAmbientSoundscape");
+      const lbl = document.getElementById("soundscapeToggleLabel");
+      const cue = document.getElementById("soundscapeCueText");
+      const body = document.getElementById("soundscapeControlsBody");
+      if (tog) tog.checked = Boolean(ss.enabled);
+      if (lbl) lbl.textContent = ss.enabled ? "On" : "Off";
+      if (cue) cue.textContent = ss.last_error ? ss.last_error : (ss.enabled ? (ss.texture_cue || "Listening for room texture") : "Spectral texture only — zero speech capture");
+      if (body) body.classList.toggle("hidden", !ss.enabled);
+      const low = document.getElementById("ssLowVal");
+      const mid = document.getElementById("ssMidVal");
+      const high = document.getElementById("ssHighVal");
+      if (low) low.textContent = `${Math.round((ss.band_low || 0) * 100)}%`;
+      if (mid) mid.textContent = `${Math.round((ss.band_mid || 0) * 100)}%`;
+      if (high) high.textContent = `${Math.round((ss.band_high || 0) * 100)}%`;
+    }
+
+    async function fetchSoundscapeState() {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/soundscape"));
+        if (r.ok) renderSoundscapeState(await r.json());
+      } catch {}
+    }
+
+    document.getElementById("toggleAmbientSoundscape")?.addEventListener("change", async (e) => {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/soundscape/toggle"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(e.target.checked) }),
+        });
+        if (r.ok) renderSoundscapeState(await r.json());
+      } catch {}
+    });
+
+    document.getElementById("btnSoundscapeSample")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Listening…";
+      try {
+        await fetch(resolveHubAssetUrl("/api/soundscape/sample"), { method: "POST" });
+        await fetchSoundscapeState();
+      } catch {}
+      btn.disabled = false;
+      btn.textContent = "Listen once";
+    });
+    fetchSoundscapeState();
 
     window.openFabricCellModal = function(cellId) {
       const fab = liveVisualState.fabric;

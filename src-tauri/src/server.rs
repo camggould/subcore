@@ -1386,6 +1386,43 @@ async fn api_fabric_forget(
     Json(serde_json::json!({ "ok": removed, "cell_id": body.cell_id }))
 }
 
+async fn api_soundscape(
+    State(state): State<Arc<AppState>>,
+) -> Json<crate::sensors::soundscape::SoundscapeState> {
+    Json(state.soundscape.lock().await.state.clone())
+}
+
+#[derive(Deserialize)]
+struct SoundscapeToggleBody {
+    enabled: bool,
+    interval_sec: Option<u64>,
+    device_index: Option<String>,
+}
+
+async fn api_soundscape_toggle(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SoundscapeToggleBody>,
+) -> Json<crate::sensors::soundscape::SoundscapeState> {
+    let mut ss = state.soundscape.lock().await;
+    ss.set_config(body.enabled, body.interval_sec, body.device_index);
+    ss.save(&state.db);
+    Json(ss.state.clone())
+}
+
+async fn api_soundscape_sample(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<crate::sensors::soundscape::SoundscapeSample>, (StatusCode, String)> {
+    let now = chrono::Utc::now();
+    let res = {
+        let mut ss = state.soundscape.lock().await;
+        let r = ss.sample_once(now).await;
+        ss.save(&state.db);
+        r
+    };
+    res.map(Json)
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
 async fn api_fabric_rem(
     State(state): State<Arc<AppState>>,
 ) -> Json<serde_json::Value> {
@@ -1624,6 +1661,9 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/fabric", get(api_fabric))
         .route("/api/fabric/forget", post(api_fabric_forget))
         .route("/api/fabric/rem", post(api_fabric_rem))
+        .route("/api/soundscape", get(api_soundscape))
+        .route("/api/soundscape/toggle", post(api_soundscape_toggle))
+        .route("/api/soundscape/sample", post(api_soundscape_sample))
         .route("/api/reframe/last", get(api_reframe_last))
         .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
         .route("/api/voice/turn", post(api_voice_turn))
