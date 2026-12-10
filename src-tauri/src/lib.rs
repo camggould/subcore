@@ -8850,7 +8850,7 @@ impl AppState {
                 + (post_ins.endocrine.quiet - 0.55).max(0.0) * 0.35;
             let initial_urge = (short_boost + emotional_momentum - drag).clamp(0.0, 1.0);
 
-            if initial_urge >= 0.42 {
+            if initial_urge >= 0.56 {
                 let settings_fu = self.settings.clone();
                 let insula_fu = Arc::clone(&self.insula);
                 let gen_fu = Arc::clone(&self.followup_generation);
@@ -8860,6 +8860,21 @@ impl AppState {
                 let user_msg_fu = user_text.to_string();
                 let first_reply_fu = joined_reply.clone();
                 let agent_name_fu = agent_name_for_reframe.clone();
+                let fu_recent_context: String = recent_messages
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .rev()
+                    .map(|m| {
+                        let who = if m.role == "user" {
+                            settings_fu.effective_user_name()
+                        } else {
+                            agent_name_for_reframe.clone()
+                        };
+                        format!("{who}: {}", m.content.chars().take(160).collect::<String>())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 tokio::spawn(async move {
                     let Ok(db_fu) = EpisodicDb::open(&settings_fu.db_path) else {
                         return;
@@ -8867,7 +8882,7 @@ impl AppState {
                     let mut urge = initial_urge;
                     let mut last_sent = first_reply_fu;
                     for round in 1..=2usize {
-                        if urge < 0.38 {
+                        if urge < 0.48 {
                             break;
                         }
                         // Natural human thinking/typing beat (4..10s, faster when fired up)
@@ -8891,34 +8906,27 @@ impl AppState {
                         let ins_snap = insula_fu.lock().await.snapshot(Utc::now());
                         let fu_user = settings_fu.effective_user_name();
                         let fu_prompt = format!(
-                            "You are {agent_name_fu}. A few seconds ago {fu_user} said: \"{}\"\n\
+                            "You are {agent_name_fu}. Keep the EXACT same voice, tone, and cadence as the reply you just sent.\n\
+                             Recent chat:\n{fu_recent_context}\n\
+                             {fu_user}: \"{}\"\n\
                              You just texted back: \"{}\"\n\
-                             Your inner feel right now: {} (emotional tone: {})\n\n\
-                             This is a REAL post-message beat—NOT a forced second bubble. \
-                             Only if a genuine, distinct afterthought, sharper angle, real emotional follow-up, \
-                             or quick addendum actually just popped into your head, write ONE short casual text \
-                             (4-22 words, zero repetition, zero assistant fluff, no XML tags). \
-                             Otherwise reply with the exact single word DONE.",
+                             Current mood: {} (energy {:.0}%)\n\n\
+                             This is an optional post-message beat — NOT a forced second bubble and NEVER a re-answer to what you already answered.\n\
+                             If a genuinely NEW afterthought, concrete detail, or real continuation just popped into your head, write ONE short casual text \
+                             (4-22 words, same lowercase-natural voice, zero repetition, zero poetic fluff, no XML tags).\n\
+                             In most cases when your first reply already said enough, reply with the exact single word: DONE",
                             user_msg_fu.chars().take(240).collect::<String>(),
                             last_sent.chars().take(260).collect::<String>(),
-                            ins_snap.felt_texture,
                             ins_snap.endocrine.emotion_label,
+                            ins_snap.energy * 100.0,
                         );
 
-                        // Prefer 0-cloud-token local small model; fall back to low-effort agy only if unavailable
-                        let candidate = match SmallModel::generate(
-                            &settings_fu,
-                            &fu_prompt,
-                            "Decide genuinely whether to send one brief human follow-up text, or output DONE.",
-                            10,
-                        )
-                        .await
-                        {
-                            Ok((txt, _)) if !txt.trim().is_empty() => Some(txt),
-                            _ => generate_with_agy(&fu_prompt, &settings_fu, false, Some("low"))
-                                .await
-                                .ok(),
-                        };
+                        // Always use the cortical model (low effort) for chat follow-ups so voice continuity
+                        // matches the main reply and DONE is respected cleanly (never let the 3B model double-text
+                        // in a different personality right after the frontier model spoke).
+                        let candidate = generate_with_agy(&fu_prompt, &settings_fu, false, Some("low"))
+                            .await
+                            .ok();
 
                         // Re-check cancellation right before committing the follow-up!
                         if gen_fu.load(Ordering::SeqCst) != my_followup_gen
@@ -8932,11 +8940,29 @@ impl AppState {
                             .map(|s| s.trim().trim_matches('"').to_string())
                             .unwrap_or_default();
                         let upper = cleaned.to_ascii_uppercase();
+                        let first_word_a = last_sent
+                            .split(|c: char| !c.is_alphanumeric())
+                            .find(|w| !w.is_empty())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let first_word_b = cleaned
+                            .split(|c: char| !c.is_alphanumeric())
+                            .find(|w| !w.is_empty())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let redundant_reanswer = !first_word_a.is_empty()
+                            && first_word_a == first_word_b
+                            && matches!(
+                                first_word_a.as_str(),
+                                "nah" | "no" | "nope" | "yeah" | "yes" | "yep" | "honestly" | "actually"
+                            );
                         if cleaned.len() < 3
                             || upper == "DONE"
                             || upper == "SILENT"
                             || upper.starts_with("DONE")
                             || cleaned.eq_ignore_ascii_case(&last_sent)
+                            || redundant_reanswer
+                            || InternalMonologue::is_too_repetitive(&cleaned, &[last_sent.clone()])
                         {
                             break;
                         }
