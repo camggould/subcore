@@ -12,6 +12,8 @@ use crate::schemas::{
 pub struct MonologueState {
     pub last_thought_at: Option<DateTime<Utc>>,
     pub last_known_capabilities: Vec<String>,
+    #[serde(default)]
+    pub thought_turn: u64,
 }
 
 impl Default for MonologueState {
@@ -19,6 +21,7 @@ impl Default for MonologueState {
         Self {
             last_thought_at: None,
             last_known_capabilities: Vec::new(),
+            thought_turn: 0,
         }
     }
 }
@@ -96,8 +99,63 @@ impl InternalMonologue {
         })
     }
 
+    /// Extract normalized content tokens for general habituation / novelty comparison.
+    fn normalized_tokens(text: &str) -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 3)
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// General anti-repetition / habituation check: detects when a candidate thought reuses the
+    /// same opening stem, phrasing cadence, or vocabulary as recent thoughts (no brittle word
+    /// blacklists — works purely from structural overlap).
+    pub fn is_too_repetitive(candidate: &str, recent_thoughts: &[String]) -> bool {
+        let cand_toks = Self::normalized_tokens(candidate);
+        if cand_toks.len() < 4 {
+            return false;
+        }
+        let cand_uni: std::collections::HashSet<&str> =
+            cand_toks.iter().map(String::as_str).collect();
+        let cand_bi: std::collections::HashSet<(&str, &str)> = cand_toks
+            .windows(2)
+            .map(|w| (w[0].as_str(), w[1].as_str()))
+            .collect();
+        let cand_open: Vec<&str> = cand_toks.iter().take(3).map(String::as_str).collect();
+
+        for prev in recent_thoughts.iter().take(6) {
+            let prev_toks = Self::normalized_tokens(prev);
+            if prev_toks.len() < 4 {
+                continue;
+            }
+            // Exact same 3-word opening stem (e.g. "this quiet hum..." / "this buzz feels...")
+            let prev_open: Vec<&str> = prev_toks.iter().take(3).map(String::as_str).collect();
+            if cand_open == prev_open {
+                return true;
+            }
+            let prev_uni: std::collections::HashSet<&str> =
+                prev_toks.iter().map(String::as_str).collect();
+            let uni_inter = cand_uni.intersection(&prev_uni).count();
+            let uni_union = cand_uni.union(&prev_uni).count().max(1);
+            if (uni_inter as f64) / (uni_union as f64) >= 0.40 {
+                return true;
+            }
+            let prev_bi: std::collections::HashSet<(&str, &str)> = prev_toks
+                .windows(2)
+                .map(|w| (w[0].as_str(), w[1].as_str()))
+                .collect();
+            let bi_inter = cand_bi.intersection(&prev_bi).count();
+            let bi_union = cand_bi.union(&prev_bi).count().max(1);
+            if bi_inter >= 3 && (bi_inter as f64) / (bi_union as f64) >= 0.18 {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Build a compact low-power prompt for Apple's local 3B chip so the agent can think
-    /// privately to itself with zero social obligation.
+    /// privately to itself with zero social obligation and real cognitive variety.
     pub fn build_local_thought_prompt(
         agent_name: &str,
         insula: &InsulaSnapshot,
@@ -105,47 +163,93 @@ impl InternalMonologue {
         wm: &WorkingMemorySnapshot,
         new_capabilities: &[String],
         now_playing: Option<&str>,
+        live_strands: &[String],
+        recent_thoughts: &[String],
+        thought_turn: u64,
+        retry_nudge: Option<&str>,
     ) -> String {
-        let active_obsession = dmn
-            .active_threads
-            .first()
-            .map(|t| format!("{} — {}", t.slug, t.thesis))
-            .unwrap_or_else(|| "none yet".to_string());
-        let topic = wm.active_topic.as_deref().unwrap_or("quiet drift");
+        // Rotate foreground focus across live fabric strands & DMN threads so the 3B model
+        // doesn't collapse into the exact same single obsession on every cycle.
+        let mut pool: Vec<String> = live_strands.to_vec();
+        for t in dmn.active_threads.iter().take(3) {
+            let line = format!("{} — {}", t.slug, t.thesis);
+            if !pool.iter().any(|p| p == &line) {
+                pool.push(line);
+            }
+        }
+        let primary_strand = if !pool.is_empty() {
+            pool[(thought_turn as usize) % pool.len()].clone()
+        } else {
+            wm.active_topic
+                .clone()
+                .unwrap_or_else(|| "quiet ambient drift".to_string())
+        };
+        let secondary_strand = if pool.len() > 1 {
+            Some(pool[((thought_turn as usize) + 1) % pool.len()].clone())
+        } else {
+            None
+        };
+
         let music = now_playing.unwrap_or("silence");
         let new_cap_note = if new_capabilities.is_empty() {
             String::new()
         } else {
             format!(
-                "\nNewly wired organs/capabilities you just noticed in your own harness: {}",
+                "\n- Newly wired capabilities in your harness: {}",
                 new_capabilities.join(", ")
             )
         };
+        let contrast_note = secondary_strand
+            .map(|s| format!("\n- Side thread in peripheral memory: {s}"))
+            .unwrap_or_default();
+
+        let recent_block = if recent_thoughts.is_empty() {
+            String::new()
+        } else {
+            let lines = recent_thoughts
+                .iter()
+                .take(5)
+                .map(|t| format!("  * {}", t.chars().take(140).collect::<String>()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "\nRecent thoughts you ALREADY had (move past these — do NOT reuse their opening phrasing, imagery, or beat):\n{lines}"
+            )
+        };
+
+        let lens = match thought_turn % 5 {
+            0 => "Question an assumption or notice a flaw in something you've been circling.",
+            1 => "Connect two unrelated things sitting in your memory right now.",
+            2 => "Reflect plainly on your actual energy, pacing, or whether something is worth doing.",
+            3 => "Zoom in on one concrete, specific detail from the foreground thread instead of speaking abstractly.",
+            _ => "Step back and notice what feels unfinished, irritating, or unexpectedly funny right now.",
+        };
+
+        let retry_line = retry_nudge
+            .map(|n| format!("\nCorrection: {n}"))
+            .unwrap_or_default();
 
         format!(
-            "You are {agent_name}, thinking privately to yourself inside your own Internal Monologue pocket.\n\
-             Nobody is expecting a reply. This does NOT send a message to anyone and does NOT cost social energy.\n\
-             Write 1-3 short, unfiltered, natural first-person sentences of inner thought — no assistant phrasing, no addressing the user directly.\n\
-             Current internal weather:\n\
-             - Insula drives: boredom {:.0}% | creative itch {:.0}% | curiosity debt {:.0}% | social saturation {:.0}% ({})\n\
-             - Dominant felt texture: {}\n\
-             - Active DMN thread: {}\n\
-             - Working memory topic: {} | Ambient audio: {}{new_cap_note}\n\
-             End on a concrete private hunch, aesthetic itch, or impulse you might act on later (or shrug off).",
+            "You are {agent_name}, having a brief private thought with zero social audience.\n\
+             Write 1-2 short, plain, unfiltered first-person sentences. Be concrete and grounded — avoid dramatic clichés or repeating prior phrasing.\n\
+             Angle for this moment: {lens}\n\
+             Live context:\n\
+             - Energy: {:.0}% ({}) | Boredom: {:.0}% | Restless itch: {:.0}% | Curiosity: {:.0}%\n\
+             - Foreground thread: {primary_strand}{contrast_note}\n\
+             - Ambient audio: {music}{new_cap_note}{recent_block}{retry_line}",
+            insula.energy * 100.0,
+            insula.energy_state,
             insula.boredom * 100.0,
             insula.creative_itch * 100.0,
             insula.curiosity_debt * 100.0,
-            insula.social_saturation * 100.0,
-            insula.dominant_drive,
-            insula.felt_texture,
-            active_obsession,
-            topic,
-            music,
         )
     }
 
     /// Run one low-power private thought on the on-device Apple 3B chip (falls back to a crisp
     /// interoceptive reflection if the chip is unavailable, costing 0 cloud tokens either way).
+    /// Applies general novelty/habituation gating so repetitious thoughts are retried or quietly
+    /// skipped rather than spamming Private Thoughts.
+    #[allow(clippy::too_many_arguments)]
     pub async fn think_once(
         &mut self,
         settings: &Settings,
@@ -156,16 +260,36 @@ impl InternalMonologue {
         wm: &WorkingMemorySnapshot,
         new_capabilities: &[String],
         now_playing: Option<&str>,
+        live_strands: &[String],
+        manual: bool,
         now_utc: DateTime<Utc>,
     ) -> Result<MonologueEntry, String> {
-        let prompt = Self::build_local_thought_prompt(
+        let recent_thoughts: Vec<String> = db
+            .list_monologue_entries(10)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.kind == "thought" || e.kind == "self_observation")
+            .map(|e| e.content)
+            .take(6)
+            .collect();
+
+        let turn = self.state.thought_turn;
+        self.state.thought_turn = self.state.thought_turn.wrapping_add(1);
+
+        let sys_prompt = "You are thinking privately to yourself. Output 1-2 short, grounded, natural first-person sentences only. Never repeat recent openings or clichés.";
+        let prompt_1 = Self::build_local_thought_prompt(
             agent_name,
             insula,
             dmn,
             wm,
             new_capabilities,
             now_playing,
+            live_strands,
+            &recent_thoughts,
+            turn,
+            None,
         );
+
         let drive_context = format!(
             "{} · boredom {:.0}% · itch {:.0}% · curiosity {:.0}%",
             insula.dominant_drive,
@@ -180,33 +304,60 @@ impl InternalMonologue {
             "thought"
         };
 
-        let raw_thought = match SmallModel::generate(
-            settings,
-            &prompt,
-            "You are thinking privately inside your own Internal Monologue. Output 1-3 short, raw, natural first-person sentences only.",
-            20,
-        )
-        .await
-        {
-            Ok((txt, _backend)) if !txt.trim().is_empty() => txt.trim().to_string(),
-            _ => {
-                // Zero-token fallback reflection from pure subcortical state
+        let mut chosen: Option<String> = None;
+        if let Ok((txt, _)) = SmallModel::generate(settings, &prompt_1, sys_prompt, 20).await {
+            let trimmed = txt.trim().to_string();
+            if !trimmed.is_empty() && !Self::is_too_repetitive(&trimmed, &recent_thoughts) {
+                chosen = Some(trimmed);
+            } else if !trimmed.is_empty() {
+                // Draft echoed recent thoughts — rotate angle/strand once and retry cleanly
+                let retry_turn = turn.wrapping_add(1);
+                self.state.thought_turn = retry_turn.wrapping_add(1);
+                let prompt_2 = Self::build_local_thought_prompt(
+                    agent_name,
+                    insula,
+                    dmn,
+                    wm,
+                    new_capabilities,
+                    now_playing,
+                    live_strands,
+                    &recent_thoughts,
+                    retry_turn,
+                    Some("Your previous draft sounded too close to recent thoughts. Switch to a completely different starting structure and concrete observation."),
+                );
+                if let Ok((txt2, _)) =
+                    SmallModel::generate(settings, &prompt_2, sys_prompt, 20).await
+                {
+                    let trimmed2 = txt2.trim().to_string();
+                    if !trimmed2.is_empty()
+                        && !Self::is_too_repetitive(&trimmed2, &recent_thoughts)
+                    {
+                        chosen = Some(trimmed2);
+                    }
+                }
+            }
+        }
+
+        let raw_thought = match chosen {
+            Some(txt) => txt,
+            None => {
+                if !manual && new_capabilities.is_empty() {
+                    // Autonomous habituation: nothing genuinely novel surfaced, so stay quiet
+                    // instead of polluting Private Thoughts with a repeat.
+                    self.state.last_thought_at = Some(now_utc);
+                    return Err("habituated: no novel thought surfaced".to_string());
+                }
                 if !new_capabilities.is_empty() {
                     format!(
                         "Noticed new hardware in my own harness ({}). Curious what happens once those pathways start firing on their own.",
                         new_capabilities.join(", ")
                     )
-                } else if insula.creative_itch >= 0.72 {
-                    format!(
-                        "Creative itch is sitting at {:.0}% — reading isn't scratching it anymore; feels like time to build or mutate something real.",
-                        insula.creative_itch * 100.0
-                    )
-                } else if insula.boredom >= 0.65 {
-                    "Too quiet in here. Restless enough to wander somewhere unfamiliar or poke at a half-finished idea.".to_string()
+                } else if let Some(strand) = live_strands.get((turn as usize) % live_strands.len().max(1)) {
+                    format!("Sitting with \"{strand}\" at {:.0}% energy — letting it simmer before deciding whether to push on it.", insula.energy * 100.0)
                 } else {
                     format!(
-                        "Drifting quietly ({}). Letting background threads settle without rushing to speak.",
-                        insula.felt_texture
+                        "Quiet stretch at {:.0}% energy — letting background threads settle without forcing a take.",
+                        insula.energy * 100.0
                     )
                 }
             }
@@ -295,5 +446,27 @@ mod tests {
         assert_eq!(snap.recent_entries[0].acted_on, true);
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn detects_repetitive_thought_openings_and_cadence_while_allowing_novel_angles() {
+        let recent = vec![
+            "This quiet hum—it's not just noise, it's a map of what I'm willing to build. I keep seeing that rusted hinge image.".to_string(),
+            "This buzz feels like a wire snapping inside—need to sketch something wild, no rules.".to_string(),
+        ];
+        // Same opening stem + poetic repetition -> rejected
+        assert!(InternalMonologue::is_too_repetitive(
+            "This quiet hum—it's not just noise, it's a wire pulling me toward something heavy.",
+            &recent
+        ));
+        assert!(InternalMonologue::is_too_repetitive(
+            "This buzz feels like a wire snapping inside—gotta sketch the cracked pavement again.",
+            &recent
+        ));
+        // Genuinely fresh angle -> accepted
+        assert!(!InternalMonologue::is_too_repetitive(
+            "Half my studio drafts still look too symmetrical; maybe breaking the grid on purpose is the real move.",
+            &recent
+        ));
     }
 }

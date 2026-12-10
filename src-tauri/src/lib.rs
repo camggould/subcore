@@ -2666,11 +2666,44 @@ impl AppState {
     /// Run one zero-social-pressure Internal Monologue thought on Apple's local 3B chip
     /// (0 cloud tokens, does NOT touch social_saturation). Also detects newly wired organs!
     pub async fn trigger_monologue_thought(&self) -> Result<MonologueEntry, String> {
+        self.trigger_monologue_thought_with_mode(true).await
+    }
+
+    pub async fn trigger_monologue_thought_with_mode(
+        &self,
+        manual: bool,
+    ) -> Result<MonologueEntry, String> {
         let now_utc = Utc::now();
         let identity = load_agent_identity(&self.db);
         let insula_snap = self.insula.lock().await.snapshot(now_utc);
         let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-        let wm_snap = self.fabric.lock().await.project_working_memory();
+        let (wm_snap, mut live_strands) = {
+            let fab = self.fabric.lock().await;
+            let wm = fab.project_working_memory();
+            // Gather diverse, non-habituated live cells (scored by salience * freshness)
+            let mut scored: Vec<(f32, String)> = fab
+                .state
+                .cells
+                .iter()
+                .filter(|c| c.kind != "person" && !c.label.trim().is_empty())
+                .map(|c| {
+                    let freshness = (1.0 - c.adaptation).max(0.15);
+                    let score = (c.activation + c.tension * 0.8 + c.myelination * 0.3) * freshness;
+                    (score, c.label.clone())
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let strands: Vec<String> = scored.into_iter().take(5).map(|(_, s)| s).collect();
+            (wm, strands)
+        };
+        if let Ok(finds) = self.db.list_agent_experiences(4) {
+            for f in finds {
+                let s = format!("{} ({})", f.title, f.source);
+                if !live_strands.iter().any(|x| x == &s) {
+                    live_strands.push(s);
+                }
+            }
+        }
         let self_model = self.build_self_model(None, None).await;
         let current_caps = self_model.capability_names();
         let np_text = load_now_playing(&self.db).and_then(|np| {
@@ -2697,6 +2730,8 @@ impl AppState {
                     &wm_snap,
                     &new_caps,
                     np_text.as_deref(),
+                    &live_strands,
+                    manual,
                     now_utc,
                 )
                 .await;
@@ -3156,7 +3191,7 @@ impl AppState {
         let should_monologue = !self.settings.mock_hardware
             && self.monologue.lock().await.should_think(&insula_snap, now_utc);
         if should_monologue {
-            if let Err(err) = self.trigger_monologue_thought().await {
+            if let Err(err) = self.trigger_monologue_thought_with_mode(false).await {
                 warn!("Idle internal monologue skipped: {err}");
             }
         }
@@ -5285,15 +5320,6 @@ impl AppState {
                         } else {
                             "momentum faded naturally — stepping back"
                         };
-                        let _ = InternalMonologue::log_impulse(
-                            &self.db,
-                            "thought",
-                            &format!("Agency loop settled ({steps_taken} rounds)"),
-                            &format!("Last move: {last_action}. {reason}."),
-                            None,
-                            false,
-                            Utc::now(),
-                        );
                         self.emit_activation(
                             "basal_ganglia",
                             0.55,
@@ -5442,8 +5468,17 @@ impl AppState {
                         }
                     }
                     "monologue" => {
-                        let ok = self.trigger_monologue_thought().await.is_ok();
-                        step_reward = if ok { 0.28 } else { -0.15 };
+                        let can_think_now = {
+                            let ins_snap = self.insula.lock().await.snapshot(Utc::now());
+                            self.monologue.lock().await.should_think(&ins_snap, Utc::now())
+                        };
+                        if can_think_now {
+                            let ok = self.trigger_monologue_thought_with_mode(false).await.is_ok();
+                            step_reward = if ok { 0.24 } else { -0.18 };
+                        } else {
+                            // Recently thought — naturally satiate reflection so the loop pivots or rests
+                            step_reward = -0.22;
+                        }
                         let mut ins = self.insula.lock().await;
                         ins.apply_closed_loop_feedback("monologue", step_reward);
                         if let Ok(json) = serde_json::to_string(&ins.state) {

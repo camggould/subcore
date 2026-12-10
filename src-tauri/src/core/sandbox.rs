@@ -410,23 +410,59 @@ pub async fn exec_in_sandbox(
             }
         }
         SandboxBackend::MacSeatbelt => {
+            // Resolve host runtime prefixes (e.g. nvm, fnm, volta, GitHub hostedtoolcache) so
+            // read-only runtime execution works without granting access to the user's home dir.
+            let mut extra_bin_dirs: Vec<String> = Vec::new();
+            let mut extra_read_prefixes: Vec<String> = Vec::new();
+            for bin in ["node", "python3"] {
+                if let Ok(found) = which::which(bin) {
+                    let resolved = fs::canonicalize(&found).unwrap_or(found);
+                    if let Some(bin_dir) = resolved.parent() {
+                        let bin_s = bin_dir.to_string_lossy().to_string();
+                        if !extra_bin_dirs.contains(&bin_s) {
+                            extra_bin_dirs.push(bin_s);
+                        }
+                        let prefix = bin_dir.parent().unwrap_or(bin_dir);
+                        let p_s = prefix.to_string_lossy().to_string();
+                        // Never allow reading root or directly granting all of /Users/<name>
+                        let depth = prefix.components().count();
+                        if depth >= 4 && !extra_read_prefixes.contains(&p_s) {
+                            extra_read_prefixes.push(p_s);
+                        }
+                    }
+                }
+            }
+            let extra_read_rules = extra_read_prefixes
+                .iter()
+                .map(|p| format!(" (subpath \"{}\")", p.replace('"', "\\\"")))
+                .collect::<String>();
+            let path_env = if extra_bin_dirs.is_empty() {
+                "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_string()
+            } else {
+                format!(
+                    "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                    extra_bin_dirs.join(":")
+                )
+            };
             let profile = format!(
                 "(version 1)\n\
                  (deny default)\n\
                  (allow process*)\n\
                  (allow sysctl-read)\n\
                  (allow mach-lookup)\n\
-                 (allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/opt/homebrew\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/private/var\") (subpath \"/dev\") (subpath \"{}\"))\n\
+                 (allow file-read-metadata)\n\
+                 (allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/opt/homebrew\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/private/var\") (subpath \"/private/tmp\") (subpath \"/tmp\") (subpath \"/dev\") (subpath \"{}\"){})\n\
                  (allow file-write* (subpath \"{}\") (literal \"/dev/null\"))\n\
                  (deny network*)\n",
                 abs_dir.display(),
+                extra_read_rules,
                 abs_dir.display()
             );
             let mut c = Command::new("/usr/bin/sandbox-exec");
             c.args(["-p", &profile, "/bin/sh", "-lc", shell_command])
                 .current_dir(&abs_dir)
                 .env_clear()
-                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+                .env("PATH", &path_env)
                 .env("PYTHONDONTWRITEBYTECODE", "1");
             c
         }

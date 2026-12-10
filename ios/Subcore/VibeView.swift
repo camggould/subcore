@@ -744,6 +744,46 @@ struct InnerLifeDetailView: View {
         }
     }
 
+    private static func autoZoomedFabricCoords(_ cells: [FabricCellView]) -> [Int: CGPoint] {
+        guard !cells.isEmpty else { return [:] }
+        var minX = Double.infinity, maxX = -Double.infinity
+        var minY = Double.infinity, maxY = -Double.infinity
+        for c in cells {
+            if c.x < minX { minX = c.x }
+            if c.x > maxX { maxX = c.x }
+            if c.y < minY { minY = c.y }
+            if c.y > maxY { maxY = c.y }
+        }
+        let spanX = max(0.02, maxX - minX)
+        let spanY = max(0.02, maxY - minY)
+        let padMinX = minX - spanX * 0.03
+        let padSpanX = spanX * 1.06
+        let padMinY = minY - spanY * 0.03
+        let padSpanY = spanY * 1.06
+
+        var rankX: [Int: Double] = [:]
+        var rankY: [Int: Double] = [:]
+        if cells.count > 1 {
+            let denom = Double(cells.count - 1)
+            for (idx, c) in cells.sorted(by: { $0.x < $1.x }).enumerated() {
+                rankX[c.id] = Double(idx) / denom
+            }
+            for (idx, c) in cells.sorted(by: { $0.y < $1.y }).enumerated() {
+                rankY[c.id] = Double(idx) / denom
+            }
+        }
+
+        var out: [Int: CGPoint] = [:]
+        for c in cells {
+            let lx = min(1.0, max(0.0, (c.x - padMinX) / padSpanX))
+            let ly = min(1.0, max(0.0, (c.y - padMinY) / padSpanY))
+            let nx = cells.count > 2 ? lx * 0.72 + (rankX[c.id] ?? lx) * 0.28 : lx
+            let ny = cells.count > 2 ? ly * 0.72 + (rankY[c.id] ?? ly) * 0.28 : ly
+            out[c.id] = CGPoint(x: nx, y: ny)
+        }
+        return out
+    }
+
     private var mindFieldCard: some View {
         let fab = hub.fabric
         return VStack(alignment: .leading, spacing: 12) {
@@ -756,6 +796,8 @@ struct InnerLifeDetailView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(SubcoreTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.24), value: fab?.feltLine ?? "")
                 }
                 Spacer(minLength: 8)
                 if let fab {
@@ -804,22 +846,37 @@ struct InnerLifeDetailView: View {
                                 }
 
                                 var posMap: [Int: CGPoint] = [:]
-                                let padX = size.width * 0.08
-                                let padY: CGFloat = 16
+                                let padX: CGFloat = 16
+                                let padY: CGFloat = 14
                                 let uw = max(60, size.width - padX * 2)
                                 let uh = max(60, size.height - padY * 2)
+                                let normPos = Self.autoZoomedFabricCoords(fab.cells)
                                 for c in fab.cells {
-                                    let dx = sin(t * 0.6 + Double(c.id) * 1.7) * (2.0 + c.activation * 3.0)
-                                    let dy = cos(t * 0.5 + Double(c.id) * 2.1) * (1.8 + c.activation * 2.5)
-                                    posMap[c.id] = CGPoint(x: padX + c.x * uw + dx, y: padY + c.y * uh + dy)
+                                    let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
+                                    let dx = sin(t * 0.55 + Double(c.id) * 1.7) * (1.4 + c.activation * 2.0)
+                                    let dy = cos(t * 0.45 + Double(c.id) * 2.1) * (1.2 + c.activation * 1.8)
+                                    posMap[c.id] = CGPoint(
+                                        x: min(max(padX - 4, padX + base.x * uw + dx), size.width - padX + 4),
+                                        y: min(max(padY - 4, padY + base.y * uh + dy), size.height - padY + 4)
+                                    )
                                 }
 
-                                for e in fab.edges {
+                                // Thin edges to top 2 strongest links per node (max 90) so the field stays crisp
+                                var deg: [Int: Int] = [:]
+                                var drawnEdges = 0
+                                for e in fab.edges.sorted(by: { $0.weight > $1.weight }) {
+                                    let da = deg[e.source, default: 0]
+                                    let db = deg[e.target, default: 0]
+                                    guard da < 2 || db < 2 else { continue }
                                     guard let pa = posMap[e.source], let pb = posMap[e.target] else { continue }
+                                    deg[e.source] = da + 1
+                                    deg[e.target] = db + 1
                                     var path = Path()
                                     path.move(to: pa)
                                     path.addLine(to: pb)
-                                    ctx.stroke(path, with: .color(Color(hex: 0x94A3D6).opacity(0.08 + e.weight * 0.26)), lineWidth: 0.7 + e.weight * 1.0)
+                                    ctx.stroke(path, with: .color(Color(hex: 0x94A3D6).opacity(0.06 + e.weight * 0.20)), lineWidth: 0.6 + e.weight * 0.8)
+                                    drawnEdges += 1
+                                    if drawnEdges >= 90 { break }
                                 }
 
                                 for c in fab.cells {
@@ -868,15 +925,17 @@ struct InnerLifeDetailView: View {
                             .contentShape(Rectangle())
                             .gesture(
                                 SpatialTapGesture().onEnded { value in
-                                    let padX = w * 0.08
-                                    let padY: CGFloat = 16
+                                    let padX: CGFloat = 16
+                                    let padY: CGFloat = 14
                                     let uw = max(60, w - padX * 2)
                                     let uh = max(60, h - padY * 2)
+                                    let normPos = Self.autoZoomedFabricCoords(fab.cells)
                                     var best: FabricCellView?
                                     var bestD2: CGFloat = 28 * 28
                                     for c in fab.cells {
-                                        let px = padX + c.x * uw
-                                        let py = padY + c.y * uh
+                                        let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
+                                        let px = padX + base.x * uw
+                                        let py = padY + base.y * uh
                                         let d2 = pow(px - value.location.x, 2) + pow(py - value.location.y, 2)
                                         if d2 < bestD2 {
                                             bestD2 = d2
