@@ -13,6 +13,7 @@ pushback, wit, and everyday room/music/story reactions.
 """
 
 import argparse
+from datetime import datetime
 import json
 import os
 import random
@@ -56,10 +57,12 @@ def clean_text(text: str) -> str:
     return s.strip()
 
 
-def is_good_mote_reply(msg_id: int, raw: str, max_id: int | None) -> bool:
+def is_good_mote_reply(msg_id: int, mode: str | None, raw: str, max_id: int | None) -> bool:
     if max_id is not None and msg_id > max_id:
         return False
-    if "[[action_card:" in raw:
+    if (mode or "").lower() == "bluesky":
+        return False
+    if "[[action_card:" in raw or "[[bsky_post:" in raw:
         return False
     cleaned = clean_text(raw)
     if len(cleaned) < 18 or len(cleaned) > 1200:
@@ -67,7 +70,14 @@ def is_good_mote_reply(msg_id: int, raw: str, max_id: int | None) -> bool:
     low = cleaned.lower()
     if any(m in low for m in CORP_MARKERS):
         return False
-    if low.startswith(("paused the studio session", "hit the ", "no active studio session")):
+    if low.startswith((
+        "paused the studio session",
+        "hit the ",
+        "no active studio session",
+        "replied to @",
+        "posted to bluesky",
+        "posted on bluesky",
+    )):
         return False
     # Skip heavy bold-bullet essay walls or raw code dumps (coding stays on Frontier)
     if "```" in cleaned:
@@ -82,39 +92,57 @@ def is_good_mote_reply(msg_id: int, raw: str, max_id: int | None) -> bool:
     return True
 
 
+def parse_iso(ts: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
 def export_dataset(db_path: Path, out_dir: Path, max_id: int | None) -> None:
     conn = sqlite3.connect(str(db_path))
     rows = conn.execute(
-        "SELECT id, role, content FROM chat_messages ORDER BY id ASC"
+        "SELECT id, timestamp, role, mode, content FROM chat_messages ORDER BY id ASC"
     ).fetchall()
     conn.close()
 
     examples = []
-    for i, (msg_id, role, content) in enumerate(rows):
+    for i, (msg_id, ts_str, role, mode, content) in enumerate(rows):
         if role != "assistant":
             continue
-        if not is_good_mote_reply(msg_id, content, max_id):
+        if not is_good_mote_reply(msg_id, mode, content, max_id):
             continue
+        a_dt = parse_iso(ts_str or "")
 
         reply = clean_text(content)
-        # Collect up to 4 preceding non-empty turns (ending on a user turn)
+        # Collect up to 4 preceding non-empty turns (ending on a user turn within 3 min so
+        # autonomous proactive check-ins aren't mis-paired with unrelated old user prompts!)
         history = []
+        last_user_dt = None
         for j in range(max(0, i - 6), i):
-            _, h_role, h_content = rows[j]
+            _, h_ts, h_role, h_mode, h_content = rows[j]
             if h_role not in ("user", "assistant"):
                 continue
-            if "[[action_card:" in (h_content or ""):
+            if (h_mode or "").lower() == "bluesky":
+                continue
+            if "[[action_card:" in (h_content or "") or "[[bsky_post:" in (h_content or ""):
                 continue
             hc = clean_text(h_content)
             if not hc or len(hc) > 700:
                 continue
+            if h_role == "user":
+                last_user_dt = parse_iso(h_ts or "")
             history.append({"role": h_role, "content": hc})
 
-        # Ensure history ends with a user message and alternates cleanly
+        # Ensure history ends with a recent direct user message (<= 240s gap)
         while history and history[-1]["role"] != "user":
             history.pop()
         if not history:
             continue
+        if a_dt and last_user_dt:
+            gap = (a_dt - last_user_dt).total_seconds()
+            if gap < -5 or gap > 240:
+                continue
 
         # Collapse consecutive same-role messages so chat template stays strictly alternating
         merged = []
