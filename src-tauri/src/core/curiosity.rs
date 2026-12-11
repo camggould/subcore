@@ -25,8 +25,8 @@ use crate::schemas::{
 /// Soft daily display reference (arbitrary rigid forage walls are lifted; curiosity runs organically).
 pub const DAILY_FORAGE_CAP: u32 = 24;
 const MAX_NOTEBOOK_ENTRIES: usize = 24;
-/// Generous anti-infinite-loop safety net for multi-hop rabbit holes (not a rigid 2-hop cap).
-const MAX_RABBIT_HOLE_HOPS: usize = 12;
+/// Keep multi-hop digs focused and deep (max 3 hops) instead of drifting into obscure trivia.
+const MAX_RABBIT_HOLE_HOPS: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuriosityState {
@@ -315,26 +315,20 @@ impl CuriosityEngine {
             }
         }
 
-        // 2. Organic domain hooks mentioned in conversation
+        // 2. Organic domain hooks mentioned in conversation (broad/real topics, no forced hipster-art bias)
         let domain_hooks: &[(&str, &str, &str)] = &[
-            ("brutalism", "brutalist architecture", "art"),
-            ("architecture", "contemporary architecture", "art"),
-            ("ambient", "ambient music and tape loops", "art"),
-            ("synth", "modular synthesizer design", "art"),
-            ("photography", "street and film photography", "art"),
-            ("typography", "experimental typography", "art"),
-            ("smart home", "local-first smart home interfaces", "tech"),
-            ("post training", "small model post-training and LoRA", "tech"),
-            ("post-training", "small model post-training and LoRA", "tech"),
-            ("lora", "local LoRA fine-tuning", "tech"),
-            ("circadian", "circadian neurobiology and habits", "science"),
+            ("continual learning", "continual learning and online adaptation", "science"),
+            ("predictive coding", "predictive coding and active inference", "science"),
+            ("dynamical systems", "adaptive dynamical systems", "science"),
+            ("smart home", "local-first smart home systems", "tech"),
+            ("systems", "systems engineering and architecture", "tech"),
+            ("circadian", "circadian biology and sleep", "science"),
             ("neuroscience", "computational neuroscience", "science"),
-            ("dopamine", "curiosity and reward circuits", "science"),
-            ("trail run", "ultrarunning and mountain trails", "culture"),
+            ("trail run", "running and endurance training", "culture"),
             ("marathon", "distance running physiology", "culture"),
-            ("coffee", "specialty espresso and roasting", "culture"),
-            ("cinema", "independent cinema and visual storytelling", "art"),
-            ("petri dish", "artificial life and digital ecosystems", "science"),
+            ("coffee", "coffee and espresso", "culture"),
+            ("music", "music and production", "music"),
+            ("organism", "artificial life and continual learning", "science"),
         ];
         for (needle, topic, cat) in domain_hooks {
             if lower.contains(needle) {
@@ -1661,12 +1655,8 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 if lead_clean.is_empty() || !visited_queries.insert(lead_key) {
                     break;
                 }
-                // Feed the organic tangent back into the Interest Graph too!
+                // Do NOT auto-pollute the durable Interest Graph with every transient hop tangent
                 let lead_cat = Self::categorize_topic(lead_clean);
-                let lead_slug = Self::slugify(lead_clean);
-                if !lead_slug.is_empty() && !lead_clean.starts_with("http") {
-                    let _ = db.upsert_interest(&lead_slug, lead_clean, lead_cat, 0.16);
-                }
 
                 match Self::fetch_web_artifact(
                     lead_clean,
@@ -1845,20 +1835,23 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             }
         }
 
-        // Open-ended art/music/essay dig using cortex (fast/low effort) with Apple FM fallback
+        // Grounded reading/research digest (fast/low effort) with Apple FM fallback — anti-bullshit, anti-obscurity-for-its-own-sake
         let body = hit.full_page_text.as_deref().unwrap_or(&hit.excerpt);
         let time_line = TemporalCortex::snapshot(db, Local::now(), Utc::now(), settings.latitude, None)
             .to_compact_line();
         let prompt = format!(
-            "You are {agent_name} (Cortical Core of Subcore) going down an unprompted art/music/culture rabbit hole on your own (hop {hop}, seed: \"{root_topic}\").\n\
+            "You are {agent_name}, reading something on your own around \"{root_topic}\" (step {hop}/3).\n\
              {time_line}{trail_ctx}\n\
-             Found via {source}: \"{title}\"\n\
+             Source ({source}): \"{title}\"\n\
              Content:\n{body}\n\n\
-             Write 1-2 sharp, opinionated sentences with a REAL take (what hits, what's overrated, what connects to your taste—no generic praise).\n\
-             Optional live harness actions (use only when genuinely earned):\n\
-             - Follow a tangent deeper (an influence, label, collaborator, movement, or URL): `<dig_deeper>query or url</dig_deeper>`\n\
-             - Quietly add a killer track you discovered here to your own Apple Music playlist (synced straight to your human's iPhone): `<playlist_add note=\"brief honest liner note\">Artist - Track Title</playlist_add>`\n\
-             If you've reached a satisfying take, simply omit `<dig_deeper>` and finish.",
+             Write 1-3 plain, honest sentences capturing the ACTUAL substance, mechanism, or argument in what you just read.\n\
+             Rules:\n\
+             - No performative hipster snark, no pretending obscure trivia is profound, and no claiming things not supported by the text above.\n\
+             - If the source is thin, shallow, or irrelevant, just say so plainly and stop.\n\
+             Optional actions (ONLY when genuinely warranted):\n\
+             - Follow ONE concrete substantive question deeper (a mechanism, paper, or real follow-up—not random obscure trivia): `<dig_deeper>query or url</dig_deeper>`\n\
+             - Add a genuinely great track discovered here to your Apple Music playlist: `<playlist_add note=\"brief honest note\">Artist - Track Title</playlist_add>`\n\
+             Otherwise omit `<dig_deeper>` and finish.",
             source = hit.source,
             title = hit.title,
         );

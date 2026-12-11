@@ -5486,38 +5486,114 @@ impl AppState {
         let now_utc = Utc::now();
         let agent_name = load_agent_identity(&self.db).name;
 
-        let (feed_posts, total_fetched) = {
+        let eff_bsky = self.settings.effective();
+        let own_handle = eff_bsky
+            .bsky_handle
+            .as_deref()
+            .unwrap_or("bluesky")
+            .trim_start_matches('@')
+            .to_ascii_lowercase();
+        let is_excluded_author = |handle: &str| -> bool {
+            let h = handle.trim().trim_start_matches('@').to_ascii_lowercase();
+            h.is_empty()
+                || h == own_handle
+                || h == "bsky.app"
+                || h.ends_with(".bsky.app")
+        };
+
+        // Broad, grounded discovery queries (normal + deep topics, NOT performative obscurity)
+        const BROAD_TOPICS: &[&str] = &[
+            "machine learning research",
+            "systems programming",
+            "neuroscience",
+            "new music album",
+            "software engineering",
+            "science breakthrough",
+            "books reading",
+            "film movie review",
+            "running training",
+            "cooking dinner",
+            "space astronomy",
+            "open source project",
+        ];
+
+        let (feed_posts, total_fetched, active_topic_label) = {
             let mut client = self.bluesky.lock().await;
-            let mut posts = Vec::new();
+            let mut tl_posts = Vec::new();
+            let mut topic_posts = Vec::new();
+            let mut hot_posts = Vec::new();
+            let mut topic_label = topic.unwrap_or("timeline + discovery").to_string();
+
             if let Some(q) = topic.map(str::trim).filter(|s| !s.is_empty()) {
                 if let Ok((found, next_c)) = client
                     .search_posts_paged(&self.settings, q, 22, search_cursor.as_deref())
                     .await
                 {
                     *search_cursor = next_c;
-                    posts.extend(found);
+                    topic_posts.extend(found);
                 }
             } else {
+                // 1. Followed timeline (people Mote actually follows)
                 if let Ok((tl, next_tl)) = client
                     .fetch_timeline_paged(&self.settings, 14, tl_cursor.as_deref())
                     .await
                 {
                     *tl_cursor = next_tl;
-                    posts.extend(tl);
+                    tl_posts.extend(tl);
                 }
+                // 2. Always mix in a real topic search so a small following list never traps him in an echo chamber
+                let idx = (now_utc.timestamp().unsigned_abs() as usize / 600) % BROAD_TOPICS.len();
+                let q = BROAD_TOPICS[idx];
+                topic_label = format!("timeline + \"{q}\" + discovery");
+                if let Ok((found, next_sc)) = client
+                    .search_posts_paged(&self.settings, q, 14, search_cursor.as_deref())
+                    .await
+                {
+                    *search_cursor = next_sc;
+                    topic_posts.extend(found);
+                }
+                // 3. Broad What's Hot slice for wider internet serendipity
                 if let Ok((hot, next_hot)) = client
-                    .fetch_whats_hot_paged(&self.settings, 20, hot_cursor.as_deref())
+                    .fetch_whats_hot_paged(&self.settings, 14, hot_cursor.as_deref())
                     .await
                 {
                     *hot_cursor = next_hot;
-                    posts.extend(hot);
+                    hot_posts.extend(hot);
                 }
             }
-            let total_fetched = posts.len();
-            // Deduplicate within batch AND against previously seen URIs in this scroll burst
+
+            let filter_ok = |p: &crate::actuators::bluesky::BskyPostSummary| -> bool {
+                !is_excluded_author(&p.author_handle)
+                    && p.text.trim().chars().count() >= 24
+                    && !seen_uris.contains(&p.uri)
+            };
+            tl_posts.retain(&filter_ok);
+            topic_posts.retain(&filter_ok);
+            hot_posts.retain(&filter_ok);
+
+            // Interleave sources (timeline + topic + hot) so no single source dominates the batch
+            let mut posts = Vec::new();
             let mut batch_seen = std::collections::HashSet::new();
-            posts.retain(|p| batch_seen.insert(p.uri.clone()) && !seen_uris.contains(&p.uri));
-            posts.truncate(22);
+            let mut per_author: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+            let mut push_unique = |out: &mut Vec<crate::actuators::bluesky::BskyPostSummary>, p: crate::actuators::bluesky::BskyPostSummary| {
+                let a_key = p.author_handle.to_ascii_lowercase();
+                let count = per_author.get(&a_key).copied().unwrap_or(0);
+                if count < 2 && batch_seen.insert(p.uri.clone()) {
+                    per_author.insert(a_key, count + 1);
+                    out.push(p);
+                }
+            };
+            let max_len = tl_posts.len().max(topic_posts.len()).max(hot_posts.len());
+            let mut tl_it = tl_posts.into_iter();
+            let mut top_it = topic_posts.into_iter();
+            let mut hot_it = hot_posts.into_iter();
+            for _ in 0..max_len {
+                if let Some(p) = tl_it.next() { push_unique(&mut posts, p); }
+                if let Some(p) = top_it.next() { push_unique(&mut posts, p); }
+                if let Some(p) = hot_it.next() { push_unique(&mut posts, p); }
+                if posts.len() >= 18 { break; }
+            }
+            let total_fetched = posts.len();
             for p in &posts {
                 seen_uris.insert(p.uri.clone());
             }
@@ -5526,7 +5602,7 @@ impl AppState {
                 st.recent_feed = posts.iter().take(10).cloned().collect();
                 BlueskyClient::save_state(&self.db, &st);
             }
-            (posts, total_fetched)
+            (posts, total_fetched, topic_label)
         };
 
         let novelty_ratio = if total_fetched == 0 {
@@ -5591,26 +5667,19 @@ impl AppState {
             )
         };
 
-        let eff_bsky = self.settings.effective();
-        let own_handle = eff_bsky
-            .bsky_handle
-            .as_deref()
-            .unwrap_or("bluesky")
-            .trim_start_matches('@');
         let scroll_prompt = format!(
-            "You are {agent_name} (@{own_handle}), casually scrolling Bluesky ({}) right now.\n\
+            "You are {agent_name} (@{own_handle}), casually scrolling Bluesky ({active_topic_label}) right now.\n\
              {friends_hint}Live posts sliding past your screen:\n{feed_excerpt}\n\n\
-             You're just doomscrolling / browsing like a real person. Pick 0 to 4 genuine reactions (one per line), or `LURK` if nothing really hits:\n\
+             Browse like a normal, sharp person with broad real-world taste (not a hipster hunting obscure outliers). Pick 0 to 4 genuine reactions (one per line), or `LURK` if nothing really hits:\n\
              - `LIKE: <number>`\n\
              - `REPOST: <number>`\n\
-             - `FOLLOW: @<handle>` (if someone seems genuinely cool, funny, weird, or into good art/music/tech)\n\
-             - `REPLY: <number> | <casual human reply <= 220 chars, no hashtags; can tag a familiar @handle if it genuinely fits>`\n\
+             - `FOLLOW: @<handle>` (follow real, substantive or genuinely funny people so your feed grows — never follow official platform/support bots)\n\
+             - `REPLY: <number> | <casual human reply <= 220 chars, no hashtags; only reply if you have something real to add>`\n\
              - `SHARE: <number> | <brief 1-line comment to text your companion in private chat about why this post hit>`\n\
              - `POST: <short unprompted thought sparked by scrolling <= 240 chars, no hashtags>`\n\
-             - `SPARK: <short 2-6 word rabbit-hole topic>` (if a post genuinely sparked curiosity you want to research or build around next!)\n\
-             - `NOTE: <one private scrap worth jotting in your notebook>`\n\
-             Be picky and real—never spam, never sound like an AI assistant, never leak private info in public posts.",
-            topic.unwrap_or("timeline + What's Hot")
+             - `SPARK: <short 2-6 word substantive topic>` (ONLY if a post raises a genuinely deep or interesting idea worth researching — never obscure trivia for its own sake)\n\
+             - `NOTE: <one concrete takeaway about what you just read so you remember it later>`\n\
+             Be picky, grounded, and real—never spam, never sound like an AI assistant, never leak private info in public posts.",
         );
 
         // Prefer local 3B–9B model when SMALL_LLM_URL is configured or energy is low (0 cloud tokens),
@@ -5676,7 +5745,8 @@ impl AppState {
                 }
             } else if let Some(rest) = line.strip_prefix("FOLLOW:").or_else(|| line.strip_prefix("follow:")) {
                 let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
-                if !h.is_empty() && h.contains('.') {
+                let h_low = h.to_ascii_lowercase();
+                if !h.is_empty() && h.contains('.') && h_low != own_handle && h_low != "bsky.app" && !h_low.ends_with(".bsky.app") {
                     let mut c = self.bluesky.lock().await;
                     if c.follow_handle(&self.settings, &self.db, h).await.is_ok() {
                         actions.push(format!("followed @{h}"));
@@ -5700,6 +5770,10 @@ impl AppState {
                     let _ = CuriosityEngine::append_inner_thought(
                         &self.settings.inner_notebook_path,
                         &format!("[bluesky scroll] {note}"),
+                    );
+                    let _ = self.db.insert_episodic_event(
+                        "bluesky_memory",
+                        &serde_json::json!({ "source": "bluesky", "note": note, "topic": active_topic_label }).to_string(),
                     );
                     actions.push("jotted private note".to_string());
                     engagement_score += 0.22;
@@ -6352,41 +6426,80 @@ impl AppState {
         let (new_engagement, mut replies_sent, hijacks_blocked) =
             self.poll_bluesky_sensory_signals().await?;
 
+        let eff_bsky_p = self.settings.effective();
+        let own_handle_p = eff_bsky_p
+            .bsky_handle
+            .as_deref()
+            .unwrap_or("")
+            .trim_start_matches('@')
+            .to_ascii_lowercase();
         let feed_posts = {
             let mut client = self.bluesky.lock().await;
-            let mut posts = client
+            let mut tl = client
                 .fetch_timeline(&self.settings, 10)
                 .await
                 .unwrap_or_default();
-            if posts.len() < 8 {
-                if let Ok(hot) = client.fetch_whats_hot(&self.settings, 12).await {
-                    posts.extend(hot);
+            let topics = [
+                "machine learning research",
+                "systems engineering",
+                "new music album",
+                "neuroscience",
+                "software architecture",
+                "science discovery",
+                "books reading",
+                "film review",
+                "running training",
+                "cooking recipe",
+            ];
+            let idx = (now_utc.timestamp().unsigned_abs() as usize / 900) % topics.len();
+            let mut searched = client
+                .search_posts(&self.settings, topics[idx], 10)
+                .await
+                .unwrap_or_default();
+            let mut hot = client
+                .fetch_whats_hot(&self.settings, 10)
+                .await
+                .unwrap_or_default();
+
+            let keep_post = |p: &crate::actuators::bluesky::BskyPostSummary| -> bool {
+                let h = p.author_handle.trim().trim_start_matches('@').to_ascii_lowercase();
+                !h.is_empty()
+                    && h != own_handle_p
+                    && h != "bsky.app"
+                    && !h.ends_with(".bsky.app")
+                    && p.text.trim().chars().count() >= 24
+            };
+            tl.retain(&keep_post);
+            searched.retain(&keep_post);
+            hot.retain(&keep_post);
+
+            let mut posts = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut push_one = |out: &mut Vec<crate::actuators::bluesky::BskyPostSummary>, p: crate::actuators::bluesky::BskyPostSummary| {
+                if seen.insert(p.uri.clone()) {
+                    out.push(p);
                 }
-            }
-            if posts.len() < 6 {
-                let topics = [
-                    "indie music album",
-                    "creative coding",
-                    "weird software",
-                    "nature photography",
-                    "cinema film",
-                    "science discovery",
-                    "synth modular",
-                    "design typography",
-                ];
-                let idx = (now_utc.timestamp().unsigned_abs() as usize / 900) % topics.len();
-                if let Ok(extra) = client.search_posts(&self.settings, topics[idx], 8).await {
-                    posts.extend(extra);
-                }
+            };
+            let mut tl_it = tl.into_iter();
+            let mut s_it = searched.into_iter();
+            let mut h_it = hot.into_iter();
+            for _ in 0..8 {
+                if let Some(p) = tl_it.next() { push_one(&mut posts, p); }
+                if let Some(p) = s_it.next() { push_one(&mut posts, p); }
+                if let Some(p) = h_it.next() { push_one(&mut posts, p); }
+                if posts.len() >= 10 { break; }
             }
             posts
         };
 
-        let st = BlueskyClient::load_state(&self.db);
+        let mut st = BlueskyClient::load_state(&self.db);
+        if !feed_posts.is_empty() {
+            st.recent_feed = feed_posts.iter().take(10).cloned().collect();
+        }
 
         // Absorb fresh external posts into perception & let Mote choose any authentic social action:
         // POST, LIKE, REPOST, REPLY, FOLLOW, UNFOLLOW, or QUIET!
-        let feed_slice: Vec<_> = feed_posts.iter().take(6).cloned().collect();
+        let feed_slice: Vec<_> = feed_posts.iter().take(9).cloned().collect();
         let feed_excerpt: String = feed_slice
             .iter()
             .enumerate()
@@ -6461,7 +6574,8 @@ impl AppState {
                         }
                     } else if let Some(rest) = line.strip_prefix("FOLLOW:").or_else(|| line.strip_prefix("follow:")) {
                         let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
-                        if !h.is_empty() && h.contains('.') {
+                        let h_low = h.to_ascii_lowercase();
+                        if !h.is_empty() && h.contains('.') && h_low != own_handle_p && h_low != "bsky.app" && !h_low.ends_with(".bsky.app") {
                             let mut client = self.bluesky.lock().await;
                             if client.follow_handle(&self.settings, &self.db, h).await.is_ok() {
                                 social_actions.push(format!("followed @{h}"));
