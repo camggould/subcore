@@ -57,7 +57,8 @@ use crate::core::voice::{
     decode_pcm16_base64, synthesize_local_speech_m4a, VoiceTurnRequest, VoiceTurnResponse,
 };
 use crate::cortex::agy::{
-    generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
+    cleanup_agy_conversation, generate_with_agy, generate_with_agy_custom,
+    generate_with_agy_session, generate_with_agy_streaming_custom,
 };
 use crate::cortex::modulation::{
     build_modulated_prompt_with_self_model, compute_modulation_policy,
@@ -1317,6 +1318,8 @@ struct SandboxTagResult {
     execution_log: String,
     had_actions: bool,
     wrote_files: bool,
+    ran_scripts: bool,
+    executed_commands: Vec<String>,
     playable_urls: Vec<String>,
     captured_screenshots: Vec<std::path::PathBuf>,
 }
@@ -2223,6 +2226,8 @@ async fn extract_and_apply_sandbox_tags_with_log(
     let mut captured_screenshots: Vec<std::path::PathBuf> = Vec::new();
     let mut had_actions = false;
     let mut wrote_files = false;
+    let mut ran_scripts = false;
+    let mut executed_commands: Vec<String> = Vec::new();
 
     // 1. <sandbox_write path="project/file.ext">...</sandbox_write> and <sandbox_create filename="...">...</sandbox_create>
     for (open_prefix, close_tag) in [
@@ -2321,6 +2326,8 @@ async fn extract_and_apply_sandbox_tags_with_log(
 
         if !body.is_empty() {
             had_actions = true;
+            ran_scripts = true;
+            executed_commands.push(format!("run:{lang}:{fname}"));
             match run_sandbox_script(sandbox_dir, &lang, &fname, &body).await {
                 Ok(run) => {
                     exec_logs.push(format!(
@@ -2364,18 +2371,38 @@ async fn extract_and_apply_sandbox_tags_with_log(
 
         if !shell_cmd.is_empty() {
             had_actions = true;
+            executed_commands.push(shell_cmd.split_whitespace().collect::<Vec<_>>().join(" "));
             let cmd_low = shell_cmd.to_ascii_lowercase();
-            if cmd_low.contains(" > ")
+            let looks_like_script_run = cmd_low.contains("node ")
+                || cmd_low.contains("python")
+                || cmd_low.contains("npm ")
+                || cmd_low.contains("cargo ")
+                || cmd_low.contains("pytest");
+            if looks_like_script_run {
+                ran_scripts = true;
+            }
+            let looks_like_file_write = cmd_low.contains(" > ")
                 || cmd_low.contains(">>")
                 || cmd_low.contains("tee ")
                 || cmd_low.contains("sed -i")
+                || cmd_low.contains("perl -i")
+                || cmd_low.contains("cat <<")
                 || cmd_low.contains("git commit")
                 || cmd_low.contains("git push")
+                || cmd_low.contains("git add")
+                || cmd_low.contains("mv ")
+                || cmd_low.contains("cp ")
                 || cmd_low.contains("npm run build")
                 || cmd_low.contains("vite build")
-                || cmd_low.contains("python")
-                || cmd_low.contains("node ")
-            {
+                || cmd_low.contains("writefilesync")
+                || cmd_low.contains("fs.write")
+                || cmd_low.contains("write_text(")
+                || (cmd_low.contains("open(")
+                    && (cmd_low.contains("'w'")
+                        || cmd_low.contains("\"w\"")
+                        || cmd_low.contains("'a'")
+                        || cmd_low.contains("\"a\"")));
+            if looks_like_file_write {
                 wrote_files = true;
             }
             match exec_in_sandbox(sandbox_dir, &shell_cmd, "exec", "sh", 45).await {
@@ -2506,6 +2533,8 @@ async fn extract_and_apply_sandbox_tags_with_log(
         execution_log: exec_logs.join("\n---\n"),
         had_actions,
         wrote_files,
+        ran_scripts,
+        executed_commands,
         playable_urls,
         captured_screenshots,
     }
@@ -7030,6 +7059,11 @@ impl AppState {
             let effort = settings.creative_effort.clone();
             let timeout_sec = settings.creative_timeout_sec;
             let mut history_log = Vec::<String>::new();
+            let mut step_ledger = Vec::<String>::new();
+            let mut pinned_steers = Vec::<String>::new();
+            let mut studio_conv_id: Option<String> = None;
+            let mut recent_cmd_sigs: VecDeque<String> = VecDeque::with_capacity(8);
+            let mut repeated_cmd_spin = false;
             if !initial_exec_log.trim().is_empty() {
                 history_log.push(format!("=== STEP 0 (INITIAL TURN) OUTPUT ===\n{initial_exec_log}"));
             }
@@ -7055,17 +7089,28 @@ impl AppState {
                     let mut inbox = studio_inbox.lock().await;
                     std::mem::take(&mut *inbox)
                 };
-                if !pending_steers.is_empty() {
+                let fresh_steer_block = if !pending_steers.is_empty() {
+                    for s in &pending_steers {
+                        pinned_steers.push(s.clone());
+                    }
+                    if pinned_steers.len() > 8 {
+                        let excess = pinned_steers.len() - 8;
+                        pinned_steers.drain(0..excess);
+                    }
                     let joined = pending_steers
                         .iter()
                         .map(|s| format!("- {s}"))
                         .collect::<Vec<_>>()
                         .join("\n");
                     let uname_upper = settings.effective_user_name().to_ascii_uppercase();
-                    history_log.push(format!(
-                        "=== LIVE STEERING NOTES FROM {uname_upper} / MAIN CHAT ===\n{joined}"
-                    ));
-                }
+                    let block = format!(
+                        "\n=== LIVE STEERING NOTES FROM {uname_upper} / MAIN CHAT (FOLLOW IMMEDIATELY) ===\n{joined}\n"
+                    );
+                    history_log.push(block.trim().to_string());
+                    block
+                } else {
+                    String::new()
+                };
 
                 {
                     let mut st = studio_status.lock().await;
@@ -7129,16 +7174,38 @@ impl AppState {
                     }
                 };
 
-                // Brain-in-the-loop stateless Studio: keep only the last 2 concrete step outputs
-                // while all deeper continuity, craft lessons, frustration & satiation live in PatternFabric!
+                // Fallback rolling trace (used on step 1 or if a provider lacks persistent --resume sessions):
+                // keep last 6 concrete step outputs + compact ledger of earlier steps + all pinned steers
+                // so the worker NEVER loses working memory of files it just read!
                 let recent_trace = history_log
                     .iter()
                     .rev()
-                    .take(2)
+                    .take(6)
                     .rev()
                     .cloned()
                     .collect::<Vec<_>>()
                     .join("\n\n");
+                let ledger_block = if step_ledger.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\nPRIOR STEPS THIS SESSION:\n{}\n",
+                        step_ledger.join("\n")
+                    )
+                };
+                let pinned_steers_block = if pinned_steers.is_empty() {
+                    String::new()
+                } else {
+                    let uname_upper = settings.effective_user_name().to_ascii_uppercase();
+                    let list = pinned_steers
+                        .iter()
+                        .map(|s| format!("- {s}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    format!(
+                        "\nACTIVE STEERING DIRECTIVES FROM {uname_upper} / MAIN CHAT:\n{list}\n"
+                    )
+                };
                 let brain_feedback_block = if last_studio_brain_cue.is_empty() {
                     String::new()
                 } else {
@@ -7209,20 +7276,22 @@ impl AppState {
                     )
                 };
 
-                let anti_spin_nudge = if consecutive_readonly_steps >= 4 {
-                    "\nNUDGE: You have spent 4+ consecutive steps reading without running an experiment, test, or write. Formulate a concrete hypothesis, run a benchmark/script, write code, or checkpoint your research findings with `<studio_checkpoint>` now.\n"
+                let anti_spin_nudge = if consecutive_readonly_steps >= 5 {
+                    "\nHARD STOP ON RE-READING: You have gone 5+ consecutive steps without editing or writing any file. All files you inspected earlier are ALREADY in your conversation history above. On THIS step you MUST write/patch code or run a concrete gate/benchmark after editing, OR call `<studio_checkpoint>` / `<studio_finish>` now.\n"
+                } else if consecutive_readonly_steps >= 3 || repeated_cmd_spin {
+                    "\nANTI-SPIN WARNING: You have been reading/re-running inspection commands without modifying any files (or repeating a command you already ran). Stop re-auditing files already in your context — write the experiment/patch, run the verification gate, or checkpoint now.\n"
                 } else {
                     ""
                 };
 
                 let studio_user = settings.effective_user_name();
-                let step_prompt = format!(
+                let full_step_prompt = format!(
                     "{studio_self_block}\n\n\
                      {atelier_block}{fabric_mind_block}\n\n\
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}\n\
+                     {pinned_steers_block}{brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -7237,8 +7306,9 @@ impl AppState {
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
-                     - This workbench supports BOTH heavy research (reading code/data, designing falsifiable experiments, running ablations/benchmarks, logging findings) AND engineering/building. Never rush out superficial code just to look busy.\n\
-                     - Keep each step concrete and falsifiable: inspect -> hypothesize -> run experiment/benchmark -> measure -> keep what actually improves metrics, revert what doesn't.\n\
+                     - This session keeps full multi-turn memory across steps — do NOT re-read files or re-run inspections whose outputs you already saw earlier in this session.\n\
+                     - This workbench supports BOTH heavy research (reading code/data, designing falsifiable experiments, running ablations/benchmarks, logging findings) AND engineering/building. Never rush out superficial code just to look busy, and never spin in endless read-only audits.\n\
+                     - Keep each step concrete and falsifiable: inspect once -> hypothesize -> write & run experiment/patch -> measure against gates -> keep what improves metrics, revert what doesn't.\n\
                      - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the loop automatically until you call `<studio_checkpoint>` or `<studio_finish>`.\n\
                      - Do NOT shrink hard research problems into throwaway toys to finish in one sitting — use `<studio_checkpoint>` to hand concrete numbers, dead ends, and the next experiment to your future self, and log reusable findings with `<craft_note>`.\n\
                      - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
@@ -7250,21 +7320,91 @@ impl AppState {
                     },
                 );
 
+                // When resuming a live `agy` session, send only the concise step delta so the model
+                // keeps 100% continuous working memory of all prior reads/edits with fast prompt caching.
+                let last_output_only = history_log
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| "(no previous output)".to_string());
+                let delta_step_prompt = format!(
+                    "STEP: {step}/{max_steps}\n\
+                     CURRENT PHASE: {next_note}\n\
+                     {fresh_steer_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{brain_feedback_block}\n\
+                     PREVIOUS STEP OUTPUT:\n\
+                     {last_output_only}\n\n\
+                     Continue directly from your working memory above (do NOT re-read files you already have in this conversation). Emit `<studio_status .../>` + your sandbox tool tags, or `<studio_checkpoint>` / `<studio_finish>` when ready."
+                );
+
                 // Enable multimodal `read_file` tool access when screenshots are waiting to be visually inspected!
                 let needs_vision_tools = !pending_screenshots.is_empty();
                 pending_screenshots.clear();
 
                 let llm_start = Instant::now();
-                let raw_step = match generate_with_agy_custom(
-                    &step_prompt,
-                    &settings,
-                    needs_vision_tools,
-                    Some(&effort),
-                    Some(timeout_sec),
-                )
-                .await
-                {
-                    Ok(out) => {
+                let mut used_prompt_len = if studio_conv_id.is_some() {
+                    delta_step_prompt.len()
+                } else {
+                    full_step_prompt.len()
+                };
+                let step_call_res = if let Some(ref cid) = studio_conv_id {
+                    match generate_with_agy_session(
+                        &delta_step_prompt,
+                        &settings,
+                        needs_vision_tools,
+                        Some(&effort),
+                        Some(timeout_sec),
+                        Some(cid),
+                        false,
+                    )
+                    .await
+                    {
+                        Ok(res) => Ok(res),
+                        Err(err) => {
+                            let is_timeout = err.contains("DEADLINE_EXCEEDED")
+                                || err.contains("print_timeout")
+                                || err.contains("timed out");
+                            if is_timeout {
+                                Err(err)
+                            } else {
+                                warn!(
+                                    "Creative studio --resume failed on step {step} ({err}); falling back to fresh session with full rolling trace"
+                                );
+                                cleanup_agy_conversation(&settings, cid);
+                                studio_conv_id = None;
+                                used_prompt_len = full_step_prompt.len();
+                                generate_with_agy_session(
+                                    &full_step_prompt,
+                                    &settings,
+                                    needs_vision_tools,
+                                    Some(&effort),
+                                    Some(timeout_sec),
+                                    None,
+                                    false,
+                                )
+                                .await
+                            }
+                        }
+                    }
+                } else {
+                    generate_with_agy_session(
+                        &full_step_prompt,
+                        &settings,
+                        needs_vision_tools,
+                        Some(&effort),
+                        Some(timeout_sec),
+                        None,
+                        false,
+                    )
+                    .await
+                };
+
+                let raw_step = match step_call_res {
+                    Ok((out, returned_cid)) => {
+                        if studio_conv_id.is_none() {
+                            if let Some(cid) = returned_cid {
+                                info!("Creative studio opened persistent agy session {cid}");
+                                studio_conv_id = Some(cid);
+                            }
+                        }
                         consecutive_timeouts = 0;
                         EnergyMeter::record_cortical_call(
                             &db,
@@ -7272,7 +7412,7 @@ impl AppState {
                             "creative_studio",
                             "tier3_full_cortex",
                             llm_start.elapsed().as_micros() as u64,
-                            step_prompt.len(),
+                            used_prompt_len,
                             out.len(),
                             &effort,
                         );
@@ -7316,6 +7456,17 @@ impl AppState {
                 )
                 .await;
 
+                repeated_cmd_spin = false;
+                if !sb_res.wrote_files && !sb_res.executed_commands.is_empty() {
+                    let sig = sb_res.executed_commands.join(" && ");
+                    if recent_cmd_sigs.iter().any(|prev| prev == &sig) {
+                        repeated_cmd_spin = true;
+                    }
+                    if recent_cmd_sigs.len() >= 6 {
+                        recent_cmd_sigs.pop_front();
+                    }
+                    recent_cmd_sigs.push_back(sig);
+                }
                 if sb_res.wrote_files {
                     wrote_any_files = true;
                     consecutive_readonly_steps = 0;
@@ -7438,19 +7589,28 @@ impl AppState {
                         .or_else(|| parsed_studio.continue_note.clone())
                         .or_else(|| parsed_studio.finish.as_ref().and_then(|f| f.summary.clone()))
                         .unwrap_or_else(|| format!("Step {step}"));
+                    let step_action_kind = if sb_res.wrote_files {
+                        "Edited / wrote files"
+                    } else if sb_res.ran_scripts {
+                        "Ran script / benchmark"
+                    } else if sb_res.had_actions {
+                        "Read / inspected workspace"
+                    } else {
+                        "Planning / reviewing"
+                    };
                     st.recent_steps.push(StudioStepLog {
                         step,
                         phase: phase_label.clone(),
-                        summary: if sb_res.had_actions {
-                            "Updated sandbox".to_string()
-                        } else {
-                            "Planning / reviewing".to_string()
-                        },
+                        summary: step_action_kind.to_string(),
                         timestamp: Utc::now(),
                     });
                     if st.recent_steps.len() > 8 {
                         let excess = st.recent_steps.len() - 8;
                         st.recent_steps.drain(0..excess);
+                    }
+                    step_ledger.push(format!("- step {step}: {phase_label} [{step_action_kind}]"));
+                    if step_ledger.len() > 24 {
+                        step_ledger.remove(0);
                     }
                 }
 
@@ -7647,6 +7807,10 @@ impl AppState {
                             .unwrap_or_else(|| goal.chars().take(60).collect())
                     ));
                 }
+            }
+
+            if let Some(ref cid) = studio_conv_id {
+                cleanup_agy_conversation(&settings, cid);
             }
 
             let (finished_title, finished_steps, primary_artifact) = {
@@ -9213,6 +9377,8 @@ impl AppState {
                 execution_log: String::new(),
                 had_actions: false,
                 wrote_files: false,
+                ran_scripts: false,
+                executed_commands: Vec::new(),
                 playable_urls: Vec::new(),
                 captured_screenshots: Vec::new(),
             }

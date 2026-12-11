@@ -55,7 +55,7 @@ pub async fn generate_with_agy(
     generate_with_agy_custom(prompt, settings, allow_mcp_tools, effort_override, None).await
 }
 
-/// Fire-and-forget cleanup of the exact one-shot `agy` conversation UUID that Subcore just spawned
+/// Fire-and-forget cleanup of the exact `agy` conversation UUID that Subcore spawned
 /// (Subcore persists all real history in SQLite + PatternFabric, so keeping duplicate `agy` session
 /// archives on disk only wastes gigabytes of SSD space). Never touches user interactive sessions.
 fn spawn_cleanup_agy_conversation(agy_path: std::path::PathBuf, conversation_id: String) {
@@ -74,6 +74,14 @@ fn spawn_cleanup_agy_conversation(agy_path: std::path::PathBuf, conversation_id:
         )
         .await;
     });
+}
+
+/// Clean up a long-lived `agy` conversation (e.g. a Creative Studio worker session) once finished.
+pub fn cleanup_agy_conversation(settings: &Settings, conversation_id: &str) {
+    let eff = settings.effective();
+    if let Some(agy_path) = resolve_agy_binary(&eff.agy_bin) {
+        spawn_cleanup_agy_conversation(agy_path, conversation_id.to_string());
+    }
 }
 
 pub fn resolve_cortex_provider(settings: &Settings) -> String {
@@ -242,11 +250,46 @@ pub async fn generate_with_agy_custom(
     effort_override: Option<&str>,
     timeout_override_sec: Option<u64>,
 ) -> Result<String, String> {
+    let (reply, _) = generate_with_agy_session(
+        prompt,
+        settings,
+        allow_mcp_tools,
+        effort_override,
+        timeout_override_sec,
+        None,
+        true,
+    )
+    .await?;
+    Ok(reply)
+}
+
+/// Multi-turn `agy` session helper:
+/// - When `resume_conversation_id` is `Some(cid)`, resumes that live conversation with `--resume <cid>`
+///   so the worker retains full working memory of files read, edits made, and commands run.
+/// - When `auto_cleanup` is `false`, keeps the conversation alive and returns `Some(conversation_id)`
+///   so the caller can resume it across turns and call `cleanup_agy_conversation` once finished.
+pub async fn generate_with_agy_session(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    timeout_override_sec: Option<u64>,
+    resume_conversation_id: Option<&str>,
+    auto_cleanup: bool,
+) -> Result<(String, Option<String>), String> {
     let eff = settings.effective();
     let timeout_sec = timeout_override_sec.unwrap_or(eff.agy_timeout_sec);
     match resolve_cortex_provider(&eff).as_str() {
-        "openai_compat" => return generate_with_openai_compat(prompt, &eff, timeout_sec).await,
-        "anthropic" => return generate_with_anthropic(prompt, &eff, timeout_sec).await,
+        "openai_compat" => {
+            return generate_with_openai_compat(prompt, &eff, timeout_sec)
+                .await
+                .map(|r| (r, None));
+        }
+        "anthropic" => {
+            return generate_with_anthropic(prompt, &eff, timeout_sec)
+                .await
+                .map(|r| (r, None));
+        }
         _ => {}
     }
 
@@ -265,6 +308,13 @@ pub async fn generate_with_agy_custom(
         .arg("json")
         .arg("--print-timeout")
         .arg(format!("{timeout_sec}s"));
+
+    if let Some(cid) = resume_conversation_id
+        .map(str::trim)
+        .filter(|s| s.len() >= 16 && !s.contains(char::is_whitespace))
+    {
+        cmd.arg("--resume").arg(cid);
+    }
 
     if !eff.agy_model.trim().is_empty() {
         cmd.arg("--model").arg(eff.agy_model.trim());
@@ -291,7 +341,7 @@ pub async fn generate_with_agy_custom(
     let raw_stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
-    // Parse JSON payload so we extract both the clean reply AND the exact `conversation_id` to prune
+    // Parse JSON payload so we extract both the clean reply AND the exact `conversation_id`
     let (stdout, conv_id) = if let Ok(val) = serde_json::from_str::<Value>(&raw_stdout) {
         let cid = val
             .get("conversation_id")
@@ -307,8 +357,10 @@ pub async fn generate_with_agy_custom(
         (raw_stdout, None)
     };
 
-    if let Some(cid) = conv_id {
-        spawn_cleanup_agy_conversation(agy_path, cid);
+    if auto_cleanup {
+        if let Some(ref cid) = conv_id {
+            spawn_cleanup_agy_conversation(agy_path, cid.clone());
+        }
     }
 
     if !output.status.success() {
@@ -321,7 +373,7 @@ pub async fn generate_with_agy_custom(
     if stdout.is_empty() {
         return Err(format!("agy returned empty output (stderr={stderr:?})"));
     }
-    Ok(stdout)
+    Ok((stdout, conv_id))
 }
 
 pub async fn generate_with_agy_streaming<F>(

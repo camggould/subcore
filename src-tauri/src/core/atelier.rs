@@ -295,7 +295,7 @@ impl Atelier {
         {
             return None;
         }
-        Some(trimmed.chars().take(280).collect())
+        Some(trimmed.chars().take(600).collect())
     }
 
     /// Create or advance a multi-session arc, tracking consecutive fatigue/stall aborts so stuck
@@ -356,10 +356,10 @@ impl Atelier {
             }
             a.status = "active".to_string();
             if !next_frontier.trim().is_empty() {
-                a.current_frontier = next_frontier.trim().chars().take(220).collect();
+                a.current_frontier = next_frontier.trim().chars().take(600).collect();
             }
             if !milestone.trim().is_empty() {
-                a.milestones.push(milestone.trim().chars().take(220).collect());
+                a.milestones.push(milestone.trim().chars().take(360).collect());
                 if a.milestones.len() > 10 {
                     let drop_n = a.milestones.len() - 10;
                     a.milestones.drain(0..drop_n);
@@ -384,7 +384,7 @@ impl Atelier {
                 .unwrap_or_else(|| clean_title.clone());
             let mut milestones = Vec::new();
             if !milestone.trim().is_empty() {
-                milestones.push(milestone.trim().chars().take(220).collect());
+                milestones.push(milestone.trim().chars().take(360).collect());
             }
             let created = CreativeArc {
                 slug: slug.clone(),
@@ -400,7 +400,7 @@ impl Atelier {
                 current_frontier: if next_frontier.trim().is_empty() {
                     "Push the next structural milestone forward.".to_string()
                 } else {
-                    next_frontier.trim().chars().take(220).collect()
+                    next_frontier.trim().chars().take(600).collect()
                 },
                 milestones,
                 draws_from,
@@ -493,7 +493,7 @@ impl Atelier {
                 a.handoff_steps = trail;
             }
             if let Some(note) = handoff_note {
-                let clean: String = note.trim().chars().take(700).collect();
+                let clean: String = note.trim().chars().take(1200).collect();
                 if !clean.is_empty() {
                     a.handoff_note = Some(clean);
                 }
