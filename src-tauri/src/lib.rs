@@ -3076,18 +3076,20 @@ impl AppState {
             )
         };
         if should_dmn_wander && insula_snap.energy >= 0.12 {
-            let dmn_res = {
-                let mut dmn = self.dmn.lock().await;
-                let res = dmn
-                    .wander_once(&self.db, &self.settings, Some(&insula_snap))
-                    .await;
-                if res.is_ok() {
-                    if let Ok(json) = serde_json::to_string(&dmn.state) {
-                        let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
-                    }
-                }
-                res
+            let mut dmn_work = {
+                let dmn = self.dmn.lock().await;
+                DefaultModeNetwork::new(Some(dmn.state.clone()))
             };
+            let dmn_res = dmn_work
+                .wander_once(&self.db, &self.settings, Some(&insula_snap))
+                .await;
+            if dmn_res.is_ok() {
+                let mut dmn = self.dmn.lock().await;
+                dmn.state = dmn_work.state;
+                if let Ok(json) = serde_json::to_string(&dmn.state) {
+                    let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
+                }
+            }
             match dmn_res {
                 Ok(decision) => {
                     {
@@ -3873,23 +3875,27 @@ impl AppState {
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
                 .unwrap_or(6.0);
             let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
-            let outcome = {
+            let mut cur_work = {
+                let cur = self.curiosity.lock().await;
+                CuriosityEngine::new(Some(cur.state.clone()))
+            };
+            let outcome = cur_work
+                .evaluate_inner_impulse(
+                    &self.db,
+                    &self.settings,
+                    &policy.mode,
+                    hours_since_chat,
+                    allow_ping,
+                    Some(&insula_snap),
+                )
+                .await;
+            {
                 let mut cur = self.curiosity.lock().await;
-                let res = cur
-                    .evaluate_inner_impulse(
-                        &self.db,
-                        &self.settings,
-                        &policy.mode,
-                        hours_since_chat,
-                        allow_ping,
-                        Some(&insula_snap),
-                    )
-                    .await;
+                cur.state = cur_work.state;
                 if let Ok(json) = serde_json::to_string(&cur.state) {
                     let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
                 }
-                res
-            };
+            }
             match outcome {
                 InnerImpulseOutcome::StayQuiet { private_note } => {
                     EnergyMeter::record_blocked_wakeup(
@@ -5036,16 +5042,22 @@ impl AppState {
         {
             return Err("A curiosity dive is already running".to_string());
         }
-        let result = {
+        // Clone tiny CuriosityState so we NEVER hold `self.curiosity` mutex across network/LLM `.await`
+        // (holding it previously froze `/api/snapshot` & `/api/curiosity` for up to 5 minutes!).
+        let mut cur_work = {
+            let cur = self.curiosity.lock().await;
+            CuriosityEngine::new(Some(cur.state.clone()))
+        };
+        let result = cur_work
+            .forage_with_mode(&self.db, &self.settings, topic, mode)
+            .await;
+        {
             let mut cur = self.curiosity.lock().await;
-            let res = cur
-                .forage_with_mode(&self.db, &self.settings, topic, mode)
-                .await;
+            cur.state = cur_work.state;
             if let Ok(json) = serde_json::to_string(&cur.state) {
                 let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
             }
-            res
-        };
+        }
         self.foraging_in_progress.store(false, Ordering::SeqCst);
         if result.is_ok() {
             let mut ins = self.insula.lock().await;
@@ -6542,14 +6554,21 @@ impl AppState {
 
     pub async fn trigger_dmn_wander(&self) -> Result<(String, crate::schemas::DmnSnapshot), String> {
         let insula_snap = self.insula.lock().await.snapshot(Utc::now());
-        let mut dmn = self.dmn.lock().await;
-        let dec = dmn
+        let mut dmn_work = {
+            let dmn = self.dmn.lock().await;
+            DefaultModeNetwork::new(Some(dmn.state.clone()))
+        };
+        let dec = dmn_work
             .wander_once(&self.db, &self.settings, Some(&insula_snap))
             .await?;
-        if let Ok(json) = serde_json::to_string(&dmn.state) {
-            let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
-        }
-        let snap = dmn.snapshot(&self.db);
+        let snap = {
+            let mut dmn = self.dmn.lock().await;
+            dmn.state = dmn_work.state;
+            if let Ok(json) = serde_json::to_string(&dmn.state) {
+                let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
+            }
+            dmn.snapshot(&self.db)
+        };
         Ok((format!("{dec:?}"), snap))
     }
 

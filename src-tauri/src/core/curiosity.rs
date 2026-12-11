@@ -1463,14 +1463,22 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         let today = now_local.format("%Y-%m-%d").to_string();
         self.sync_day_window(&today);
 
-        // Choose organic curiosity mode when not forced
+        // Enforce daily cap on autonomous background dives so curiosity never burns 100+ LLM calls/day
+        if forced_topic.is_none()
+            && mode_override.is_none()
+            && self.state.forages_today >= DAILY_FORAGE_CAP
+        {
+            return Err(format!(
+                "Daily autonomous curiosity cap reached ({}/{})",
+                self.state.forages_today, DAILY_FORAGE_CAP
+            ));
+        }
+
+        // Only run single-file `sandbox_tinker` when explicitly requested (never auto-spawn
+        // throwaway art HTML sketches on background ticks).
         let chosen_mode = mode_override.map(|s| s.trim().to_ascii_lowercase());
         if chosen_mode.as_deref() == Some("sandbox_tinker")
             || chosen_mode.as_deref() == Some("tinker")
-            || (chosen_mode.is_none()
-                && forced_topic.is_none()
-                && self.state.total_forages > 0
-                && self.state.total_forages % 4 == 3)
         {
             return self.tinker_in_sandbox(db, settings, forced_topic).await;
         }
