@@ -10229,15 +10229,13 @@ pub fn run() {
                             })
                             .to_string();
                             let mut cmd = tokio::process::Command::new("node");
-                            cmd.arg(&stepper)
+                            cmd.arg("step_headless.mjs")
                                 .arg(&sig_json)
                                 .arg("4")
                                 .current_dir(&org_dir)
                                 .kill_on_drop(true);
-                            if let Ok(Ok(out)) =
-                                tokio::time::timeout(Duration::from_secs(5), cmd.output()).await
-                            {
-                                if out.status.success() {
+                            match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+                                Ok(Ok(out)) if out.status.success() => {
                                     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
                                         if let Some(tel) = v.get("telemetry") {
                                             if let Ok(s) = serde_json::to_string(tel) {
@@ -10246,6 +10244,14 @@ pub fn run() {
                                         }
                                     }
                                 }
+                                Ok(Ok(out)) => {
+                                    warn!(
+                                        "Organism headless step failed: {}",
+                                        String::from_utf8_lossy(&out.stderr).trim()
+                                    );
+                                }
+                                Ok(Err(e)) => warn!("Organism headless step spawn failed: {e}"),
+                                Err(_) => warn!("Organism headless step timed out"),
                             }
                         }
                     }

@@ -1330,7 +1330,7 @@ async fn api_organism_bench(
         ));
     }
     let mut cmd = tokio::process::Command::new("node");
-    cmd.arg(&bench_path).current_dir(&dir).kill_on_drop(true);
+    cmd.arg("bench.mjs").current_dir(&dir).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "bench.mjs timed out".to_string()))?
