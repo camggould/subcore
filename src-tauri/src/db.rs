@@ -660,6 +660,42 @@ impl EpisodicDb {
         Ok(out)
     }
 
+    pub fn get_chat_messages_after(
+        &self,
+        after_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ChatMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, role, content, mode, proactive
+                 FROM chat_messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![after_id, limit as i64], |row| {
+                let ts_str: String = row.get(1)?;
+                let ts = DateTime::parse_from_rfc3339(&ts_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                let proactive: i64 = row.get(5)?;
+                Ok(ChatMessage {
+                    id: Some(row.get(0)?),
+                    timestamp: ts,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    mode: row.get(4)?,
+                    proactive: proactive != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
     pub fn get_messages_before(
         &self,
         before_id: Option<i64>,

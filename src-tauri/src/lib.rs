@@ -2540,6 +2540,16 @@ async fn extract_and_apply_sandbox_tags_with_log(
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct StudioWorkingNote {
+    pub step: usize,
+    pub phase: String,
+    pub action_kind: String,
+    pub thought: String,
+    pub output_excerpt: String,
+    pub timestamp: chrono::DateTime<Utc>,
+}
+
 pub struct AppState {
     pub settings: Settings,
     pub db: EpisodicDb,
@@ -2571,6 +2581,7 @@ pub struct AppState {
     pub studio_status: Arc<Mutex<StudioLoopStatus>>,
     pub studio_cancel: Arc<AtomicBool>,
     pub studio_inbox: Arc<Mutex<Vec<String>>>,
+    pub studio_notes: Arc<Mutex<VecDeque<StudioWorkingNote>>>,
     pub last_music_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub music_reaction_in_flight: Arc<AtomicBool>,
     pub bluesky: Mutex<BlueskyClient>,
@@ -2722,6 +2733,7 @@ impl AppState {
             studio_status: Arc::new(Mutex::new(initial_studio)),
             studio_cancel: Arc::new(AtomicBool::new(false)),
             studio_inbox: Arc::new(Mutex::new(Vec::new())),
+            studio_notes: Arc::new(Mutex::new(VecDeque::with_capacity(8))),
             last_music_poll_at: Mutex::new(None),
             music_reaction_in_flight: Arc::new(AtomicBool::new(false)),
             bluesky: Mutex::new(BlueskyClient::new()),
@@ -7001,6 +7013,7 @@ impl AppState {
             }
             self.studio_cancel.store(false, Ordering::SeqCst);
             self.studio_inbox.lock().await.clear();
+            self.studio_notes.lock().await.clear();
             *st = StudioLoopStatus {
                 active: true,
                 title: initial_title.or_else(|| Some("Creative Studio".to_string())),
@@ -7036,6 +7049,7 @@ impl AppState {
         let studio_status = Arc::clone(&self.studio_status);
         let studio_cancel = Arc::clone(&self.studio_cancel);
         let studio_inbox = Arc::clone(&self.studio_inbox);
+        let studio_notes = Arc::clone(&self.studio_notes);
         let insula_arc = Arc::clone(&self.insula);
         let fabric_arc = Arc::clone(&self.fabric);
         let brain_tx = self.brain_tx.clone();
@@ -7064,6 +7078,30 @@ impl AppState {
             let mut studio_conv_id: Option<String> = None;
             let mut recent_cmd_sigs: VecDeque<String> = VecDeque::with_capacity(8);
             let mut repeated_cmd_spin = false;
+            let initial_chat_msgs = db.get_recent_messages(6).unwrap_or_default();
+            let mut last_seen_chat_id: i64 = initial_chat_msgs
+                .last()
+                .and_then(|m| m.id)
+                .unwrap_or(0);
+            let initial_chat_block = if initial_chat_msgs.is_empty() {
+                String::new()
+            } else {
+                let uname = settings.effective_user_name();
+                let formatted = initial_chat_msgs
+                    .iter()
+                    .map(|m| {
+                        let speaker = if m.role == "user" { uname.as_str() } else { "You" };
+                        let snippet: String = m.content.trim().chars().take(280).collect();
+                        format!("- {speaker}: {snippet}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!(
+                    "\n=== RECENT CONVERSATION WITH {} (SHARED CONTEXT) ===\n{}\n",
+                    uname.to_ascii_uppercase(),
+                    formatted
+                )
+            };
             if !initial_exec_log.trim().is_empty() {
                 history_log.push(format!("=== STEP 0 (INITIAL TURN) OUTPUT ===\n{initial_exec_log}"));
             }
@@ -7110,6 +7148,31 @@ impl AppState {
                     block
                 } else {
                     String::new()
+                };
+
+                // Pull any live chat messages exchanged while this studio session was running
+                // so Mote's hands immediately stay synced with his live conversation!
+                let live_chat_delta_block = match db.get_chat_messages_after(last_seen_chat_id, 8) {
+                    Ok(new_msgs) if !new_msgs.is_empty() => {
+                        if let Some(max_id) = new_msgs.iter().filter_map(|m| m.id).max() {
+                            last_seen_chat_id = max_id;
+                        }
+                        let uname = settings.effective_user_name();
+                        let lines = new_msgs
+                            .iter()
+                            .map(|m| {
+                                let speaker = if m.role == "user" { uname.as_str() } else { "You" };
+                                let snippet: String = m.content.trim().chars().take(320).collect();
+                                format!("- {speaker}: {snippet}")
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        format!(
+                            "\n=== LIVE CONVERSATION WITH {} (JUST HAPPENED WHILE YOU WERE WORKING) ===\n{lines}\n",
+                            uname.to_ascii_uppercase()
+                        )
+                    }
+                    _ => String::new(),
                 };
 
                 {
@@ -7291,7 +7354,7 @@ impl AppState {
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {pinned_steers_block}{brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
+                     {initial_chat_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -7326,10 +7389,12 @@ impl AppState {
                     .last()
                     .cloned()
                     .unwrap_or_else(|| "(no previous output)".to_string());
+                let live_body_line = Insula::format_compact_line(&insula_snap);
                 let delta_step_prompt = format!(
                     "STEP: {step}/{max_steps}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {fresh_steer_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{brain_feedback_block}\n\
+                     BODY STATE: {live_body_line}\n\
+                     {live_chat_delta_block}{fresh_steer_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{brain_feedback_block}\n\
                      PREVIOUS STEP OUTPUT:\n\
                      {last_output_only}\n\n\
                      Continue directly from your working memory above (do NOT re-read files you already have in this conversation). Emit `<studio_status .../>` + your sandbox tool tags, or `<studio_checkpoint>` / `<studio_finish>` when ready."
@@ -7611,6 +7676,55 @@ impl AppState {
                     step_ledger.push(format!("- step {step}: {phase_label} [{step_action_kind}]"));
                     if step_ledger.len() > 24 {
                         step_ledger.remove(0);
+                    }
+
+                    // Publish concrete working-memory note so Main Chat Mote knows exact findings,
+                    // numbers, and files touched in first person (never just a 5-word phase label).
+                    let thought_clean: String = sb_res
+                        .cleaned_reply
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(260)
+                        .collect();
+                    let out_tail: String = {
+                        let raw = sb_res.execution_log.trim();
+                        let len = raw.chars().count();
+                        if len <= 380 {
+                            raw.to_string()
+                        } else {
+                            let head: String = raw.chars().take(160).collect();
+                            let tail: String = raw.chars().skip(len.saturating_sub(200)).collect();
+                            format!("{head} … {tail}")
+                        }
+                    };
+                    {
+                        let mut notes = studio_notes.lock().await;
+                        if notes.len() >= 6 {
+                            notes.pop_front();
+                        }
+                        notes.push_back(StudioWorkingNote {
+                            step,
+                            phase: phase_label.clone(),
+                            action_kind: step_action_kind.to_string(),
+                            thought: thought_clean.clone(),
+                            output_excerpt: out_tail.clone(),
+                            timestamp: Utc::now(),
+                        });
+                    }
+                    if sb_res.wrote_files || sb_res.ran_scripts {
+                        let _ = db.insert_episodic_event(
+                            "studio_step",
+                            &serde_json::json!({
+                                "step": step,
+                                "phase": phase_label,
+                                "action": step_action_kind,
+                                "note": thought_clean,
+                                "output": out_tail,
+                            })
+                            .to_string(),
+                        );
                     }
                 }
 
@@ -9054,12 +9168,34 @@ impl AppState {
             ));
         }
 
-        // Inject live side-channel Studio Worker status so Main Chat Mote knows what's running
-        // without ever interrupting or colliding with the background worker!
+        // Inject unified live Studio working memory so Chat Mote knows in first person
+        // what he is actively doing, finding, and changing in the lab (and remembers it right after!).
         let active_studio = self.studio_status.lock().await.clone();
+        let recent_studio_notes: Vec<StudioWorkingNote> = {
+            let notes = self.studio_notes.lock().await;
+            notes.iter().rev().take(4).rev().cloned().collect()
+        };
+        let format_working_notes = |notes: &[StudioWorkingNote]| -> String {
+            notes
+                .iter()
+                .map(|n| {
+                    let mut line = format!("  - Step {} ({} · {})", n.step, n.phase, n.action_kind);
+                    if !n.thought.is_empty() {
+                        line.push_str(&format!("\n    thought: {}", n.thought));
+                    }
+                    if !n.output_excerpt.is_empty() {
+                        line.push_str(&format!("\n    result: {}", n.output_excerpt));
+                    }
+                    line
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         if active_studio.active {
-            let steps_summary = if active_studio.recent_steps.is_empty() {
-                "  (in progress)".to_string()
+            let steps_detail = if !recent_studio_notes.is_empty() {
+                format_working_notes(&recent_studio_notes)
+            } else if active_studio.recent_steps.is_empty() {
+                "  (just started)".to_string()
             } else {
                 active_studio
                     .recent_steps
@@ -9073,16 +9209,15 @@ impl AppState {
             };
             let studio_chat_user = self.settings.effective_user_name();
             prompt.push_str(&format!(
-                "\n\n=== ACTIVE STUDIO WORKER (RUNNING IN SIDE CHANNEL — NON-BLOCKING) ===\n\
+                "\n\n=== YOUR ACTIVE STUDIO / LAB SESSION (YOUR OWN HANDS-ON WORK RUNNING IN PARALLEL) ===\n\
                  Project: {} | Step {}/{} ({} effort)\n\
                  Goal: {}\n\
-                 Current Phase: {}\n\
-                 Recent Steps:\n{}\n\
-                 SIDE-CHANNEL RULES:\n\
-                 - Your Studio Worker is executing autonomously in a separate background channel; chatting with {studio_chat_user} right now does NOT interrupt or pause it.\n\
-                 - Do NOT run `<sandbox_write>` or `<sandbox_exec>` from this chat turn while the worker is active (avoid clobbering files).\n\
-                 - To answer status questions, speak naturally from the live readout above.\n\
-                 - If {studio_chat_user} asks for a tweak or direction change mid-build, emit `<studio_steer>clear note for the worker</studio_steer>` and it will pick it up on its next step without restarting!",
+                 Current Focus: {}\n\
+                 Your Live Working Memory (last {} steps):\n{}\n\
+                 UNIFIED MIND RULES:\n\
+                 - This is YOUR own hands-on session running in parallel while you talk with {studio_chat_user} — NOT a separate contractor or third-party worker. Speak naturally in first person (\"I'm testing...\", \"I just saw...\") using the concrete results above.\n\
+                 - What you and {studio_chat_user} say here flows automatically into your next studio step; emit `<studio_steer>explicit priority pivot</studio_steer>` only if you want to pin a hard direction change.\n\
+                 - Do NOT run `<sandbox_write>` or `<sandbox_exec>` directly from this chat reply while your studio loop is mid-step (avoid clobbering your own files).",
                 active_studio.title.as_deref().unwrap_or("Creative Studio"),
                 active_studio.step.max(1),
                 active_studio.max_steps,
@@ -9093,8 +9228,27 @@ impl AppState {
                     .as_deref()
                     .or(active_studio.last_note.as_deref())
                     .unwrap_or("Working in studio…"),
-                steps_summary,
+                recent_studio_notes.len().max(1),
+                steps_detail,
             ));
+        } else if let Some(last_note) = recent_studio_notes.last() {
+            if Utc::now().signed_duration_since(last_note.timestamp).num_minutes() <= 45 {
+                let tail_notes: Vec<StudioWorkingNote> = recent_studio_notes
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .rev()
+                    .cloned()
+                    .collect();
+                prompt.push_str(&format!(
+                    "\n\n=== YOUR MOST RECENT STUDIO / LAB SESSION (JUST COMPLETED/CHECKPOINTED) ===\n\
+                     Project: {} | Last status: {}\n\
+                     Your Concrete Findings & Edits:\n{}",
+                    active_studio.title.as_deref().unwrap_or("Creative Studio"),
+                    active_studio.phase.as_deref().unwrap_or("Idle"),
+                    format_working_notes(&tail_notes),
+                ));
+            }
         }
 
         // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts

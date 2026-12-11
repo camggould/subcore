@@ -374,7 +374,7 @@ impl HarnessSelfModel {
             .unwrap_or_default();
         let studio_line = if self.sandbox.studio_active {
             format!(
-                "ACTIVE right now: \"{}\" (step {}/{}, effort={}). Main chat stays completely free — steer via `<studio_steer>` instead of colliding on sandbox files.",
+                "ACTIVE right now: \"{}\" (step {}/{}, effort={}). This is YOUR own active lab/studio focus running in parallel while you chat — speak in first person about it, and use `<studio_steer>` only to pin an explicit pivot instead of clobbering sandbox files directly from chat.",
                 self.sandbox.studio_title.as_deref().unwrap_or("Studio Build"),
                 self.sandbox.studio_step,
                 self.sandbox.studio_max_steps,
@@ -485,7 +485,7 @@ impl HarnessSelfModel {
                * `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome PNGs into `/gallery/` so you can visually inspect your own rendered pixels via `read_file`!\n\
              - Side-Channel Creative Studio (non-blocking, high-effort worker — supports multi-session ambitions!):\n\
                * `<studio_delegate title=\"Short Title\" goal=\"Complete build goal\">initial focus</studio_delegate>` — spin off ambitious multi-file builds/deploys so chat stays uninterrupted.\n\
-               * `<studio_steer>adjustment</studio_steer>` — gently steer a running Studio worker mid-flight.\n\
+               * `<studio_steer>adjustment</studio_steer>` — pin a high-priority pivot onto your own active Studio session mid-flight.\n\
                * `<studio_status title=\"...\" phase=\"...\" progress=\"0.5\" />`, `<studio_checkpoint arc=\"slug\" title=\"...\" next=\"next frontier\" summary=\"milestone\">optional note</studio_checkpoint>` (pause a big multi-session project cleanly for future sittings), `<craft_note>reusable insight</craft_note>`, & `<studio_finish arc=\"optional-slug\" summary=\"1-line\">final message</studio_finish>`.\n\
 {atelier_line}
              - Smart Home & Public World:\n\
@@ -532,7 +532,7 @@ impl HarnessSelfModel {
         )
     }
 
-    /// Studio-oriented self-model block for the side-channel Creative Studio Worker.
+    /// Studio-oriented self-model block when Mote is actively working hands-on in the Studio/Lab.
     pub fn to_studio_prompt_block(&self) -> String {
         let user_name = crate::config::current_user_name();
         let repo_line = match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
@@ -545,10 +545,10 @@ impl HarnessSelfModel {
             _ => "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live app tab `/sandbox/organism/index.html` (must pass `node /workspace/organism/bench.mjs`).".to_string(),
         };
         format!(
-            "=== HARNESS SELF-MODEL (CREATIVE STUDIO WORKER) ===\n\
+            "=== HARNESS SELF-MODEL (YOUR ACTIVE STUDIO / LAB SESSION) ===\n\
              {time_line}\n\
              {insula_line}\n\
-             You are {name}'s dedicated high-effort SIDE-CHANNEL Studio Worker (separate from main chat so {user_name} can keep texting freely without interrupting you; steering notes arrive automatically).\n\
+             You ARE {name} — this is your own hands-on focus thread in the lab/studio running in parallel with your live conversation with {user_name}. You are one unified mind: live chat messages with {user_name}, your shared memory, and your body state flow directly into each step here, and your findings here flow straight back into your chat working memory.\n\
              Environment: persistent Linux container `{ctr}` at `{mnt}` (Python 3.12, Node 22, git, sqlite3; HTTP servers bind `0.0.0.0:9000..9009` -> `/sandbox-api/<port>/...`).\n\
              {repo_line}\n\
              You also own playlist \"{pl}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), your private notebook (`<private_note>...</private_note>`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to {user_name}'s iPhone ({push_ready}).",
