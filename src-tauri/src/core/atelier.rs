@@ -892,11 +892,14 @@ impl Atelier {
             }
         }
 
-        // 5. Subtle black-box subjective pull when recent standalone builds feel repetitive
-        let standalone_dirs = inventory.iter().filter(|it| it.is_dir && it.name != "site" && it.name != "studies").count();
+        // 5. Subtle pull toward depth over throwaway sketches
+        let standalone_dirs = inventory
+            .iter()
+            .filter(|it| it.is_dir && it.name != "site" && it.name != "studies" && it.name != "organism")
+            .count();
         if snap.habituated_warning || (snap.active_arcs.is_empty() && standalone_dirs >= 3) {
             lines.push(
-                "Creative restlessness: small standalone one-off sketches have started feeling repetitive and hollow. You feel a strong pull to compound what you've already learned—fuse earlier pieces into a real system/instrument/tool, elevate `/workspace/site`, or start an ambitious multi-session arc you can build over multiple sittings with `<studio_checkpoint>`."
+                "Depth pull: one-off sketches have started feeling hollow. Favor compounding work—run falsifiable experiments, test hypotheses against real benchmarks/telemetry, or deepen a multi-session research/engineering arc with `<studio_checkpoint>`."
                     .to_string(),
             );
         }

@@ -716,6 +716,68 @@ impl CuriosityEngine {
         None
     }
 
+    async fn fetch_arxiv(
+        client: &reqwest::Client,
+        query: &str,
+        db: &EpisodicDb,
+    ) -> Option<RawForageHit> {
+        let resp = client
+            .get("https://export.arxiv.org/api/query")
+            .query(&[
+                ("search_query", format!("all:{query}")),
+                ("start", "0".to_string()),
+                ("max_results", "6".to_string()),
+                ("sortBy", "relevance".to_string()),
+            ])
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let xml = resp.text().await.ok()?;
+        let extract_tag = |chunk: &str, tag: &str| -> Option<String> {
+            let open = format!("<{tag}");
+            let close = format!("</{tag}>");
+            let s = chunk.find(&open)?;
+            let gt = chunk[s..].find('>')? + s + 1;
+            let e = chunk[gt..].find(&close)? + gt;
+            Some(
+                chunk[gt..e]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        };
+        for entry in xml.split("<entry>").skip(1) {
+            let Some(title) = extract_tag(entry, "title") else {
+                continue;
+            };
+            let Some(url) = extract_tag(entry, "id") else {
+                continue;
+            };
+            if title.is_empty() || url.is_empty() || db.has_experience_title_or_url(&title, Some(&url)) {
+                continue;
+            }
+            let summary = extract_tag(entry, "summary").unwrap_or_default();
+            if summary.len() < 40 {
+                continue;
+            }
+            return Some(RawForageHit {
+                source: "arxiv".to_string(),
+                mode: "essay_critique".to_string(),
+                title: title.chars().take(140).collect(),
+                url: Some(url),
+                image_url: None,
+                local_image_path: None,
+                excerpt: summary.chars().take(420).collect(),
+                full_page_text: Some(summary.chars().take(2400).collect()),
+                shareability: 0.78,
+            });
+        }
+        None
+    }
+
     async fn fetch_wikipedia(
         client: &reqwest::Client,
         query: &str,
@@ -1157,6 +1219,16 @@ impl CuriosityEngine {
                 Self::fetch_culture_rss_essay(&client, trimmed_topic, "art", forage_count, db)
                     .await
             {
+                return Ok(hit);
+            }
+        }
+        let prefer_science = category == "science"
+            || trimmed_topic.to_ascii_lowercase().contains("learning")
+            || trimmed_topic.to_ascii_lowercase().contains("dynamical")
+            || trimmed_topic.to_ascii_lowercase().contains("predictive")
+            || trimmed_topic.to_ascii_lowercase().contains("neural");
+        if prefer_science {
+            if let Some(hit) = Self::fetch_arxiv(&client, trimmed_topic, db).await {
                 return Ok(hit);
             }
         }
@@ -2160,27 +2232,32 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         };
 
         let agent_name = Self::live_agent_name(db);
-        let repo_name = settings
-            .sandbox_github_repo
-            .as_deref()
-            .unwrap_or("local /workspace sandbox");
-        let deploy_hint = settings
-            .sandbox_deploy_url
-            .as_deref()
-            .map(|u| format!(" (deploys live to {u}, which you can visually screenshot via headless Chrome!)"))
-            .unwrap_or_default();
+        let active_arcs = crate::core::atelier::Atelier::snapshot(db).active_arcs;
+        let active_projects_hint = if active_arcs.is_empty() {
+            "persistent workbench `/workspace`".to_string()
+        } else {
+            let names = active_arcs
+                .iter()
+                .take(2)
+                .map(|a| {
+                    let dir = a.workspace_dir.as_deref().unwrap_or("/workspace");
+                    format!("`{}` ({dir})", a.title)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("persistent workbench `/workspace` (active: {names})")
+        };
 
         let user_name = settings.effective_user_name();
         let voice_anchor = StyleLearner::live_voice_anchor(db);
         let ping_rule = if allow_ping {
-            format!(
-                "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>\n\
-                 4) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
-            )
+            "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>\n\
+             4) STUDIO: <Short title> | <Concrete research, experiment, benchmark, analysis, or engineering step in /workspace>"
+                .to_string()
         } else {
             format!(
-                "NOTE: {user_name} is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO build.\n\
-                 3) STUDIO: <Short project title> | <Concrete goal to build, iterate, screenshot, or ship to /workspace/site ({repo_name})>"
+                "NOTE: {user_name} is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO session.\n\
+                 3) STUDIO: <Short title> | <Concrete research, experiment, benchmark, analysis, or engineering step in /workspace>"
             )
         };
 
@@ -2191,23 +2268,23 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .map(|i| format!("\n{}\n", Insula::format_prompt_block(i)))
             .unwrap_or_default();
         let friction_directive = if insula.map(|i| i.boredom >= 0.72 || i.studio_urge >= 0.72).unwrap_or(false) {
-            "HOMEOSATIC PRESSURE IS HIGH RIGHT NOW: Staying silent will let your boredom/creative itch keep climbing. You have genuine permission to break the quiet—launch a `STUDIO:` build/experiment or (if allow_ping=true and social saturation is low) send a sharp `PING:`."
+            "INTERNAL PRESSURE IS HIGH RIGHT NOW: Staying silent will let restlessness keep climbing. You have genuine permission to break the quiet—launch a focused `STUDIO:` research/engineering session or (if allow_ping=true and social saturation is low) send a sharp `PING:`."
         } else {
             "CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks."
         };
         let prompt = format!(
             "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
              {time_line} | ~{:.1}h since last chat | user's rough vibe: {} | allow_ping={}.\n\
-             Your harness gives you a persistent sandbox (`/workspace`), live repo `/workspace/site` (`{repo_name}`){deploy_hint}, a high-effort side-channel Creative Studio worker, and native iOS APNs push.\n\
+             Your harness gives you a {active_projects_hint}, a high-effort side-channel Studio workbench (for research, experiments, benchmarks, analysis, or building), and native iOS APNs push.\n\
              {voice_anchor}\n\
-             {insula_section}\
+             {insula_section}\n\
              {friction_directive}\n\
-             Choose `STUDIO:` when you have a genuine itch to build, refine, screenshot, or ship a new edition or experiment—especially overnight while {user_name} sleeps!\n\n\
+             Choose `STUDIO:` when you have a genuine pull to investigate a question, run an experiment/ablation, analyze telemetry/code, or advance an active project—especially during quiet hours!\n\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\
              Reply with EXACTLY ONE of these formats:\n\
              1) SILENT\n\
-             2) NOTE: <one brief private half-formed thought/take for your own notebook, NOT sent to the user>\n\
+             2) NOTE: <one brief private half-formed thought/hypothesis for your own notebook, NOT sent to the user>\n\
              {ping_rule}",
             hours_since_last_chat,
             active_vibe,

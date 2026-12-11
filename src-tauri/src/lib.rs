@@ -2201,6 +2201,11 @@ fn is_creative_work_request(text: &str) -> bool {
         "organism",
         "creature",
         "learning rule",
+        "research",
+        "experiment",
+        "ablation",
+        "benchmark",
+        "hypothesis",
         "keep iterating",
         "go ham",
     ];
@@ -3308,14 +3313,14 @@ impl AppState {
                 (
                     format!("Arc: {}", th.slug),
                     format!(
-                        "You're feeling a real pull and steady energy to build something ambitious and lasting around a theme you've been chewing on: {}. Look at your Living Atelier below — fuse prior `/workspace` prototypes, weave in what you've absorbed from music/curiosity/Bluesky, or start a real multi-session arc in `/workspace` (or `/workspace/site`). You do NOT have to shrink this into one sitting: use `<studio_checkpoint>` to hand the next frontier to your future self.",
+                        "You have energy and focus to investigate or build around a question you've been chewing on: {}. Check your Living Atelier below — run a concrete experiment, test a hypothesis with measurements, or start a multi-session research/engineering arc in `/workspace`. Use `<studio_checkpoint>` to hand clear findings and next steps to your future self.",
                         th.thesis
                     ),
                 )
             } else {
                 (
-                    "Atelier Synthesis".to_string(),
-                    "You have creative energy and a workbench full of prior experiments, craft lessons, and world discoveries (see Living Atelier below). Skip throwaway one-off sketches — compound what you've already learned by fusing earlier `/workspace` builds into a unified system/instrument/tool, meaningfully elevating `/workspace/site`, or kicking off an ambitious multi-session arc that you can advance across sittings with `<studio_checkpoint>`.".to_string(),
+                    "Workbench Session".to_string(),
+                    "You have focused energy and a persistent `/workspace` workbench (see Living Atelier below). Skip throwaway sketches — pick a real question, experiment, benchmark, or engineering problem and advance it across sittings with `<studio_checkpoint>`.".to_string(),
                 )
             };
             let _ = InternalMonologue::log_impulse(
@@ -6160,8 +6165,8 @@ impl AppState {
                                 )
                             } else {
                                 (
-                                    "Atelier Synthesis".to_string(),
-                                    "A closed-loop creative pull brought you into Studio — compound prior `/workspace` work or advance a multi-session arc with `<studio_checkpoint>`."
+                                    "Workbench Session".to_string(),
+                                    "An internal pull brought you to the workbench — run an experiment, analyze results, or advance an active multi-session arc in `/workspace` with `<studio_checkpoint>`."
                                         .to_string(),
                                 )
                             };
@@ -7064,8 +7069,11 @@ impl AppState {
                             })
                             .unwrap_or_else(|| "not run".to_string());
                         format!(
-                            "\nLIVE ORGANISM LAB (`/workspace/organism` · `camggould/subcore-organism`):\n\
-                             - Bench status: {bench_line} (MUST run `node /workspace/organism/bench.mjs` after any engine edit and exit 0 before pushing/finishing!)\n\
+                            "\nLIVE ORGANISM RESEARCH LAB (`/workspace/organism` · `camggould/subcore-organism`):\n\
+                             - RESEARCH PROTOCOL: This is a careful, serious academic research project — NOT a quick tinker sketch. Read `/workspace/organism/README.md` and `/workspace/organism/EXPERIMENTS.md` first.\n\
+                             - Ground hypotheses in real continual-learning / computational-neuroscience / dynamical-systems literature (e-prop, predictive coding, RLS, eligibility traces, local Hebbian/Oja/BCM plasticity, active inference).\n\
+                             - Prototype & ablate candidates in `/workspace/organism/experiments/` across multiple seeds BEFORE modifying `engine.js`. Log every hypothesis + baseline vs. candidate metrics + keep/reject verdict in `/workspace/organism/EXPERIMENTS.md`.\n\
+                             - Bench gate: {bench_line} (MUST run `node /workspace/organism/bench.mjs` and exit 0 before committing/pushing any `engine.js` change; zero LLM and zero hardcoded emotion/mode strings).\n\
                              - Latest live telemetry: {}\n",
                             tel_line.chars().take(360).collect::<String>()
                         )
@@ -7087,8 +7095,8 @@ impl AppState {
                     )
                 };
 
-                let anti_spin_nudge = if consecutive_readonly_steps >= 3 {
-                    "\nNUDGE: You have inspected files for 3+ consecutive steps without writing or building. Stop auditing and actually write code, run a build, capture a `<sandbox_screenshot>`, or commit & push now.\n"
+                let anti_spin_nudge = if consecutive_readonly_steps >= 4 {
+                    "\nNUDGE: You have spent 4+ consecutive steps reading without running an experiment, test, or write. Formulate a concrete hypothesis, run a benchmark/script, write code, or checkpoint your research findings with `<studio_checkpoint>` now.\n"
                 } else {
                     ""
                 };
@@ -7115,17 +7123,17 @@ impl AppState {
                      RECENT STUDIO OUTPUT LOG:\n\
                      {trace}\n\n\
                      LOOP CONTRACT:\n\
-                     - Keep individual steps focused and decisive (write files, run builds, screenshot deploys, fix visual flaws, commit & push).\n\
-                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the studio loop automatically until you call `<studio_checkpoint>` or `<studio_finish>`.\n\
-                     - Do NOT shrink ambitious ideas into throwaway toys just to finish in one sitting — use `<studio_checkpoint>` to compound real projects across multiple sessions, and record reusable learnings with `<craft_note>`.\n\
+                     - This workbench supports BOTH heavy research (reading code/data, designing falsifiable experiments, running ablations/benchmarks, logging findings) AND engineering/building. Never rush out superficial code just to look busy.\n\
+                     - Keep each step concrete and falsifiable: inspect -> hypothesize -> run experiment/benchmark -> measure -> keep what actually improves metrics, revert what doesn't.\n\
+                     - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the loop automatically until you call `<studio_checkpoint>` or `<studio_finish>`.\n\
+                     - Do NOT shrink hard research problems into throwaway toys to finish in one sitting — use `<studio_checkpoint>` to hand concrete numbers, dead ends, and the next experiment to your future self, and log reusable findings with `<craft_note>`.\n\
                      - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
-                     - When completely done, call `<studio_finish summary=\"...\">...</studio_finish>` with a clean human message (include `/sandbox/...` links or what you pushed to `{repo_name}` — zero raw terminal dumps).",
+                     - When a milestone is genuinely complete & verified (tests/benchmarks green), call `<studio_finish summary=\"...\">...</studio_finish>` with a clear, honest summary of real numbers and changes (zero raw terminal dumps).",
                     trace = if recent_trace.is_empty() {
                         "(first studio step — inspect `/workspace` or start building)".to_string()
                     } else {
                         recent_trace
                     },
-                    repo_name = settings.sandbox_github_repo.as_deref().unwrap_or("your sandbox"),
                 );
 
                 // Enable multimodal `read_file` tool access when screenshots are waiting to be visually inspected!
