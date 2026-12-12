@@ -739,18 +739,9 @@ impl Atelier {
                 }
             }
         }
-        let persona_md = crate::core::memory::read_persona_memory(&settings.persona_memory_path);
-        let persona_excerpt: Vec<String> = persona_md
-            .lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with("- ") || l.starts_with("* "))
-            .take(5)
-            .map(|l| format!("  {l}"))
-            .collect();
-        if !convictions.is_empty() || !persona_excerpt.is_empty() {
+        if !convictions.is_empty() {
             lines.push("Your enduring convictions & aesthetic principles:".to_string());
             lines.extend(convictions);
-            lines.extend(persona_excerpt);
         }
 
         // 0C. Associative Pattern-Completion Recall (surfaces emotionally reconsolidated memories!)

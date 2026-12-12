@@ -1,0 +1,693 @@
+mod fetchers;
+mod forage;
+mod impulse;
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::actuators::music::add_track_to_agent_playlist;
+use crate::config::Settings;
+use crate::core::chronos::TemporalCortex;
+use crate::core::energy::EnergyMeter;
+use crate::core::insula::Insula;
+use crate::core::sandbox::{
+    ensure_dir, extract_readable_text_from_html, list_sandbox_artifacts, write_sandbox_file,
+};
+use crate::core::style_learner::StyleLearner;
+use crate::cortex::agy::{generate_with_agy, generate_with_agy_custom};
+use crate::cortex::small_model::SmallModel;
+use crate::db::EpisodicDb;
+use crate::schemas::{
+    AgentExperience, CuriositySnapshot, InsulaSnapshot, InterestRecord, ThalamusSnapshot,
+};
+
+/// Soft daily display reference (arbitrary rigid forage walls are lifted; curiosity runs organically).
+pub const DAILY_FORAGE_CAP: u32 = 24;
+const MAX_NOTEBOOK_ENTRIES: usize = 24;
+/// Keep multi-hop digs focused and deep (max 3 hops) instead of drifting into obscure trivia.
+const MAX_RABBIT_HOLE_HOPS: usize = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuriosityState {
+    /// Agent-owned internal curiosity drive (0.0..1.0), completely separate from user biometrics.
+    pub curiosity_pressure: f64,
+    pub forages_today: u32,
+    pub forage_day: Option<String>,
+    pub last_forage_at: Option<DateTime<Utc>>,
+    pub last_forage_topic: Option<String>,
+    pub total_forages: u64,
+    /// Decoupled non-cron inner impulse tracking (most wake-ups end in silence).
+    #[serde(default)]
+    pub last_impulse_check_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub impulse_checks_total: u64,
+    #[serde(default)]
+    pub quiet_decisions_total: u64,
+    #[serde(default)]
+    pub pings_sent_total: u64,
+    #[serde(default)]
+    pub last_impulse_outcome: Option<String>,
+}
+
+impl Default for CuriosityState {
+    fn default() -> Self {
+        Self {
+            curiosity_pressure: 0.25,
+            forages_today: 0,
+            forage_day: None,
+            last_forage_at: None,
+            last_forage_topic: None,
+            total_forages: 0,
+            last_impulse_check_at: None,
+            impulse_checks_total: 0,
+            quiet_decisions_total: 0,
+            pings_sent_total: 0,
+            last_impulse_outcome: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InnerImpulseOutcome {
+    /// Default (~8/10 wake-ups): chew on it quietly, optionally jot a private notebook line.
+    StayQuiet { private_note: Option<String> },
+    /// Rare (~1/10 wake-ups): something genuinely cleared the bar to text the user.
+    PingUser {
+        bubbles: Vec<String>,
+        used_experience_id: Option<i64>,
+        reason: String,
+    },
+    /// Autonomous Creative Studio trigger: ship code/art to `/workspace/site` (`subcore-art`)
+    /// or build in the sandbox — works anytime, especially overnight while Cameron sleeps.
+    StartStudio {
+        title: String,
+        goal: String,
+        phase: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RawForageHit {
+    source: String,
+    mode: String,
+    title: String,
+    url: Option<String>,
+    image_url: Option<String>,
+    local_image_path: Option<std::path::PathBuf>,
+    excerpt: String,
+    full_page_text: Option<String>,
+    shareability: f64,
+}
+
+/// Companion Core Curiosity Engine & Bounded Idle Web Forager.
+///
+/// Gives Subcore its own internal curiosity drive and independent experiences on the open web
+/// (Hacker News essays/projects, Art Institute of Chicago artworks, Wikipedia deep dives),
+/// digested on-device via Apple's 3B FoundationModel (0 cloud tokens) and held silently until
+/// a natural social rhythm window or related conversation opens.
+pub struct CuriosityEngine {
+    pub state: CuriosityState,
+}
+
+impl CuriosityEngine {
+    pub fn new(persisted: Option<CuriosityState>) -> Self {
+        Self {
+            state: persisted.unwrap_or_default(),
+        }
+    }
+
+    pub fn slugify(topic: &str) -> String {
+        let mut out = String::new();
+        let mut prev_dash = false;
+        for ch in topic.trim().to_ascii_lowercase().chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch);
+                prev_dash = false;
+            } else if !prev_dash && !out.is_empty() {
+                out.push('-');
+                prev_dash = true;
+            }
+        }
+        out.trim_matches('-').chars().take(48).collect()
+    }
+
+    pub fn categorize_topic(topic: &str) -> &'static str {
+        let l = topic.to_ascii_lowercase();
+        if [
+            "music",
+            "song",
+            "album",
+            "track",
+            "playlist",
+            "vinyl",
+            "record",
+            "synth",
+            "ambient",
+            "jazz",
+            "techno",
+            "shoegaze",
+            "indie",
+            "bandcamp",
+            "electronic",
+            "soundtrack",
+            "composer",
+            "guitar",
+            "hip hop",
+            "dub",
+            "krautrock",
+            "post-punk",
+            "tape loop",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "music"
+        } else if [
+            "art",
+            "paint",
+            "sculpt",
+            "museum",
+            "photograph",
+            "film",
+            "cinema",
+            "architect",
+            "brutalis",
+            "design",
+            "typography",
+            "aesthetic",
+            "printmaking",
+            "etching",
+            "charcoal",
+            "lithograph",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "art"
+        } else if [
+            "neuro",
+            "brain",
+            "circadian",
+            "sleep",
+            "biolog",
+            "physics",
+            "space",
+            "ocean",
+            "psycholog",
+            "memory",
+            "evolution",
+            "math",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "science"
+        } else if [
+            "rust",
+            "code",
+            "software",
+            "model",
+            "llm",
+            "lora",
+            "smart home",
+            "cli",
+            "hardware",
+            "robot",
+            "linux",
+            "apple",
+            "agent",
+            "compiler",
+            "local ai",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "tech"
+        } else if [
+            "run",
+            "trail",
+            "marathon",
+            "coffee",
+            "cook",
+            "food",
+            "travel",
+            "book",
+            "history",
+            "city",
+            "chess",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
+        {
+            "culture"
+        } else {
+            "ideas"
+        }
+    }
+
+    /// Seed a small, tasteful starter set of curiosity domains only if the Interest Graph is empty.
+    pub fn seed_defaults_if_empty(db: &EpisodicDb) {
+        let existing = db.list_interests(1).unwrap_or_default();
+        if !existing.is_empty() {
+            return;
+        }
+        let starters = [
+            ("continual learning and adaptive systems", "science", 0.58),
+            ("ambient electronic and experimental music", "music", 0.56),
+            ("artificial life and dynamical systems", "science", 0.56),
+            ("local-first software and systems engineering", "tech", 0.55),
+        ];
+        for (topic, cat, sal) in starters {
+            let slug = Self::slugify(topic);
+            let _ = db.upsert_interest(&slug, topic, cat, sal);
+        }
+    }
+
+    /// Zero-token interest extraction from real user messages.
+    /// Picks up explicit curiosity phrases ("getting into X", "curious about X", "obsessed with X")
+    /// as well as organic domain threads so Subcore's curiosity naturally co-evolves with your chats.
+    pub fn extract_seeds_from_text(user_text: &str) -> Vec<(String, &'static str, f64)> {
+        let trimmed = user_text.trim();
+        if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.split_whitespace().count() < 4 {
+            return Vec::new();
+        }
+        let lower = trimmed.to_ascii_lowercase().replace('’', "'");
+        let mut seeds: Vec<(String, &'static str, f64)> = Vec::new();
+
+        // 1. Explicit curiosity / interest phrases
+        let cue_prefixes = [
+            "curious about ",
+            "obsessed with ",
+            "getting into ",
+            "really into ",
+            "fascinated by ",
+            "reading about ",
+            "listening to ",
+            "rabbit hole on ",
+            "rabbit hole about ",
+            "exploring ",
+            "look into ",
+        ];
+        for prefix in cue_prefixes {
+            if let Some(pos) = lower.find(prefix) {
+                let tail = &lower[pos + prefix.len()..];
+                let clause: String = tail
+                    .split(|c: char| matches!(c, '.' | ',' | '?' | '!' | ';' | '\n'))
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let clean = clause
+                    .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                    .trim();
+                let word_cnt = clean.split_whitespace().count();
+                // Skip pronouns/filler fragments like "who it is you're talking"
+                let starts_filler = ["who ", "what ", "that ", "this ", "it ", "you ", "i ", "we "]
+                    .iter()
+                    .any(|f| clean.starts_with(f));
+                if (1..=5).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
+                    let cat = Self::categorize_topic(clean);
+                    seeds.push((clean.to_string(), cat, 0.24));
+                }
+            }
+        }
+
+        // 2. Organic domain hooks mentioned in conversation (broad/real topics, no forced hipster-art bias)
+        let domain_hooks: &[(&str, &str, &str)] = &[
+            ("continual learning", "continual learning and online adaptation", "science"),
+            ("predictive coding", "predictive coding and active inference", "science"),
+            ("dynamical systems", "adaptive dynamical systems", "science"),
+            ("smart home", "local-first smart home systems", "tech"),
+            ("systems", "systems engineering and architecture", "tech"),
+            ("circadian", "circadian biology and sleep", "science"),
+            ("neuroscience", "computational neuroscience", "science"),
+            ("trail run", "running and endurance training", "culture"),
+            ("marathon", "distance running physiology", "culture"),
+            ("coffee", "coffee and espresso", "culture"),
+            ("music", "music and production", "music"),
+            ("organism", "artificial life and continual learning", "science"),
+        ];
+        for (needle, topic, cat) in domain_hooks {
+            if lower.contains(needle) {
+                seeds.push(((*topic).to_string(), *cat, 0.18));
+            }
+        }
+
+        // Deduplicate by slug
+        let mut seen = std::collections::HashSet::new();
+        seeds.retain(|(t, _, _)| seen.insert(Self::slugify(t)));
+        seeds.truncate(3);
+        seeds
+    }
+
+    pub fn absorb_chat_seeds(
+        &mut self,
+        db: &EpisodicDb,
+        user_text: &str,
+        plasticity_locked: bool,
+    ) -> usize {
+        if plasticity_locked {
+            return 0;
+        }
+        let seeds = Self::extract_seeds_from_text(user_text);
+        let mut added = 0;
+        for (topic, cat, boost) in seeds {
+            let slug = Self::slugify(&topic);
+            if !slug.is_empty() && db.upsert_interest(&slug, &topic, cat, boost).is_ok() {
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.state.curiosity_pressure =
+                (self.state.curiosity_pressure + 0.08 * (added as f64)).clamp(0.0, 1.0);
+        }
+        added
+    }
+
+    /// Seed Mote's Interest Graph directly from Apple Music track changes so listening
+    /// sessions organically spark music rabbit holes and playlist curation.
+    pub fn absorb_music_seed(
+        &mut self,
+        db: &EpisodicDb,
+        artist: &str,
+        title: &str,
+        plasticity_locked: bool,
+    ) -> usize {
+        if plasticity_locked {
+            return 0;
+        }
+        let clean_artist = artist.trim();
+        let clean_title = title.trim();
+        if clean_artist.is_empty() && clean_title.is_empty() {
+            return 0;
+        }
+        let mut added = 0usize;
+        if !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("unknown") {
+            let topic = format!("{clean_artist} music");
+            let slug = Self::slugify(&topic);
+            if !slug.is_empty() && db.upsert_interest(&slug, &topic, "music", 0.24).is_ok() {
+                added += 1;
+            }
+        }
+        if !clean_artist.is_empty() && !clean_title.is_empty() {
+            let pair = format!("{clean_artist} {clean_title}");
+            let slug = Self::slugify(&pair);
+            if !slug.is_empty() && db.upsert_interest(&slug, &pair, "music", 0.14).is_ok() {
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.state.curiosity_pressure =
+                (self.state.curiosity_pressure + 0.06).clamp(0.0, 1.0);
+        }
+        added
+    }
+
+    pub(super) fn sync_day_window(&mut self, today_key: &str) {
+        if self.state.forage_day.as_deref() != Some(today_key) {
+            self.state.forage_day = Some(today_key.to_string());
+            self.state.forages_today = 0;
+        }
+    }
+
+    /// Accumulate internal curiosity pressure over quiet/idle time (0 tokens).
+    pub fn step_pressure(
+        &mut self,
+        dt_sec: u64,
+        mac_idle_sec: Option<f64>,
+        now_local: DateTime<Local>,
+    ) {
+        let today = now_local.format("%Y-%m-%d").to_string();
+        self.sync_day_window(&today);
+
+        let dt_min = (dt_sec as f64) / 60.0;
+        let idle = mac_idle_sec.unwrap_or(0.0);
+        let rate_per_min = if idle >= 90.0 { 0.0085 } else { 0.0022 };
+        self.state.curiosity_pressure =
+            (self.state.curiosity_pressure + dt_min * rate_per_min).clamp(0.0, 1.0);
+    }
+
+    /// Organic curiosity gate: no rigid 2/day wall or 3-hour lockouts — runs whenever
+    /// curiosity pressure + Insula boredom/curiosity_debt crosses threshold and Mac isn't mid-keystroke.
+    pub fn should_autonomous_forage(
+        &self,
+        mac_idle_sec: Option<f64>,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        mock_hardware: bool,
+    ) -> bool {
+        self.should_autonomous_forage_with_insula(mac_idle_sec, now_local, now_utc, mock_hardware, None)
+    }
+
+    pub fn should_autonomous_forage_with_insula(
+        &self,
+        mac_idle_sec: Option<f64>,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        mock_hardware: bool,
+        insula: Option<&InsulaSnapshot>,
+    ) -> bool {
+        if mock_hardware {
+            return false;
+        }
+        let _ = now_local;
+        let insula_boost = insula
+            .map(|ins| {
+                let b = (ins.boredom - 0.50).max(0.0) * 0.34;
+                let d = (ins.curiosity_debt - 0.50).max(0.0) * 0.40;
+                (b + d).clamp(0.0, 0.38)
+            })
+            .unwrap_or(0.0);
+        if self.state.curiosity_pressure + insula_boost < 0.48 {
+            return false;
+        }
+        // Only avoid competing with active keystrokes on the Mac
+        if mac_idle_sec.unwrap_or(0.0) < 45.0 {
+            return false;
+        }
+        let cooldown_mins = if insula.map(|i| i.boredom >= 0.78).unwrap_or(false) {
+            10
+        } else {
+            18
+        };
+        if let Some(last) = self.state.last_forage_at {
+            if (now_utc - last).num_minutes() < cooldown_mins {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(super) fn pick_next_interest(&self, db: &EpisodicDb, now_utc: DateTime<Utc>) -> Option<InterestRecord> {
+        let interests = db.list_interests(24).ok()?;
+        let mut best: Option<(f64, InterestRecord)> = None;
+        for item in interests {
+            let hours_since_explored = item
+                .last_explored_at
+                .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
+                .unwrap_or(72.0);
+            // Avoid re-foraging the exact same topic within 12 hours unless it's the only one
+            let recency_mult = if hours_since_explored < 12.0 {
+                0.25
+            } else if hours_since_explored < 36.0 {
+                0.85
+            } else {
+                1.25
+            };
+            let score = item.salience * recency_mult;
+            if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best = Some((score, item));
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
+
+    pub fn snapshot(&self, db: &EpisodicDb, notebook_path: &Path, sandbox_dir: &Path) -> CuriositySnapshot {
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        let forages_today = if self.state.forage_day.as_deref() == Some(today.as_str()) {
+            self.state.forages_today
+        } else {
+            0
+        };
+        CuriositySnapshot {
+            curiosity_pressure: (self.state.curiosity_pressure * 100.0).round() / 100.0,
+            forages_today,
+            daily_cap: DAILY_FORAGE_CAP,
+            unshared_finds: db.count_unshared_experiences(),
+            top_interests: db.list_interests(8).unwrap_or_default(),
+            recent_experiences: db.list_agent_experiences(6).unwrap_or_default(),
+            last_forage_topic: self.state.last_forage_topic.clone(),
+            impulse_checks_total: self.state.impulse_checks_total,
+            quiet_decisions_total: self.state.quiet_decisions_total,
+            notebook_entries: Self::count_notebook_entries(notebook_path),
+            last_impulse_outcome: self.state.last_impulse_outcome.clone(),
+            sandbox_artifacts: list_sandbox_artifacts(sandbox_dir, 8),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_db(name: &str) -> (EpisodicDb, PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_curiosity_{}_{}.db",
+            name,
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        (db, path)
+    }
+
+    #[test]
+    fn extracts_interest_seeds_and_accumulates_curiosity_pressure() {
+        let (db, path) = temp_db("seeds");
+        let mut engine = CuriosityEngine::new(None);
+        let added = engine.absorb_chat_seeds(
+            &db,
+            "I've been really into brutalist architecture and ambient music lately",
+            false,
+        );
+        assert!(added >= 2, "expected >=2 extracted seeds, got {added}");
+        assert!(engine.state.curiosity_pressure > 0.35);
+
+        let interests = db.list_interests(10).unwrap();
+        assert!(interests
+            .iter()
+            .any(|i| i.topic.to_ascii_lowercase().contains("brutalist")));
+
+        // Idle pressure accumulation reaches forage readiness
+        for _ in 0..200 {
+            engine.step_pressure(60, Some(300.0), Local::now());
+        }
+        assert!(engine.should_autonomous_forage(Some(300.0), Local::now(), Utc::now(), false));
+        // Never autonomously forages while user is actively typing on Mac
+        assert!(!engine.should_autonomous_forage(Some(10.0), Local::now(), Utc::now(), false));
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn forage_once_stores_experience_and_matches_organically_in_chat() {
+        let (db, path) = temp_db("forage");
+        let mut settings = Settings::load();
+        settings.mock_hardware = true;
+
+        let mut engine = CuriosityEngine::new(None);
+        let exp = engine
+            .forage_once(&db, &settings, Some("bioluminescent deep sea"))
+            .await
+            .unwrap();
+        assert!(exp.id.is_some());
+        assert!(exp.shared_at.is_none());
+        assert_eq!(db.count_unshared_experiences(), 1);
+        assert!(engine.state.curiosity_pressure < 0.20);
+
+        // Organic lexical match in a later related chat
+        let matched = db
+            .find_relevant_unshared_experience("thinking about bioluminescent creatures tonight")
+            .unwrap();
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().id, exp.id);
+
+        // Marking shared removes it from unshared queue
+        db.mark_experience_shared(exp.id.unwrap()).unwrap();
+        assert_eq!(db.count_unshared_experiences(), 0);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn inner_notebook_prunes_and_impulse_parser_defaults_to_silence() {
+        let nb_path = std::env::temp_dir().join(format!(
+            "subcore_nb_{}.md",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        for i in 0..(MAX_NOTEBOOK_ENTRIES + 6) {
+            CuriosityEngine::append_inner_thought(&nb_path, &format!("half-formed take #{i}"))
+                .unwrap();
+        }
+        assert_eq!(CuriosityEngine::count_notebook_entries(&nb_path), MAX_NOTEBOOK_ENTRIES);
+        let text = CuriosityEngine::read_inner_notebook(&nb_path);
+        assert!(text.contains(&format!("half-formed take #{}", MAX_NOTEBOOK_ENTRIES + 5)));
+        assert!(!text.contains("half-formed take #0"));
+
+        // Quiet-default impulse parsing
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("SILENT", Some(42)),
+            InnerImpulseOutcome::StayQuiet { private_note: None }
+        );
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("NOTE: brutalist concrete ages better than glass", Some(42)),
+            InnerImpulseOutcome::StayQuiet {
+                private_note: Some("brutalist concrete ages better than glass".to_string())
+            }
+        );
+        match CuriosityEngine::parse_impulse_response(
+            "PING: random thought<next/>that 1945 stencil is kinda haunting",
+            Some(42),
+        ) {
+            InnerImpulseOutcome::PingUser {
+                bubbles,
+                used_experience_id,
+                ..
+            } => {
+                assert_eq!(bubbles.len(), 2);
+                assert_eq!(used_experience_id, Some(42));
+            }
+            other => panic!("expected PingUser, got {other:?}"),
+        }
+        // Autonomous Studio trigger parsing (both STUDIO: and <studio_delegate>)
+        match CuriosityEngine::parse_impulse_response(
+            "STUDIO: Edition 002 | Build a halftone grain synthesizer and deploy to /workspace/site",
+            None,
+        ) {
+            InnerImpulseOutcome::StartStudio { title, goal, .. } => {
+                assert_eq!(title, "Edition 002");
+                assert!(goal.contains("halftone"));
+            }
+            other => panic!("expected StartStudio, got {other:?}"),
+        }
+        match CuriosityEngine::parse_impulse_response(
+            "<studio_delegate title=\"Night Polish\" goal=\"Screenshot desktop & mobile and fix spacing\">Inspecting live site</studio_delegate>",
+            None,
+        ) {
+            InnerImpulseOutcome::StartStudio { title, goal, phase } => {
+                assert_eq!(title, "Night Polish");
+                assert!(goal.contains("Screenshot"));
+                assert_eq!(phase, "Inspecting live site");
+            }
+            other => panic!("expected StartStudio from tag, got {other:?}"),
+        }
+        // Ambiguous output stays silent
+        assert_eq!(
+            CuriosityEngine::parse_impulse_response("hmm idk maybe later", None),
+            InnerImpulseOutcome::StayQuiet { private_note: None }
+        );
+
+        let _ = std::fs::remove_file(nb_path);
+    }
+
+    #[test]
+    fn music_seed_populates_music_interests() {
+        let (db, path) = temp_db("music_seed");
+        let mut engine = CuriosityEngine::new(None);
+        let added = engine.absorb_music_seed(&db, "Boards of Canada", "Dayvan Cowboy", false);
+        assert_eq!(added, 2);
+        let interests = db.list_interests(10).unwrap();
+        assert!(interests
+            .iter()
+            .any(|i| i.category == "music" && i.topic.contains("Boards of Canada")));
+        let _ = std::fs::remove_file(path);
+    }
+}

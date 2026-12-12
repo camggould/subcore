@@ -1490,6 +1490,8 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
     let lastModified: String?
     let apps: [SandboxAppEntry]?
     let lastBench: SandboxBenchSnapshot?
+    let sharedAgents: [BackchannelParticipant]?
+    let isShared: Bool?
 
     var resolvedApps: [SandboxAppEntry] {
         if let apps, !apps.isEmpty { return apps }
@@ -1504,6 +1506,8 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
         case fileCount = "file_count"
         case lastModified = "last_modified"
         case lastBench = "last_bench"
+        case sharedAgents = "shared_agents"
+        case isShared = "is_shared"
     }
 }
 
@@ -1514,5 +1518,88 @@ struct SandboxesListResponse: Codable {
     enum CodingKeys: String, CodingKey {
         case sandboxes
         case livePorts = "live_ports"
+    }
+}
+
+struct AgentProfileItem: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let tagline: String?
+    let accent: String?
+    let avatarUrl: String?
+    let isPrimary: Bool?
+    let active: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, tagline, accent, active
+        case avatarUrl = "avatar_url"
+        case isPrimary = "is_primary"
+    }
+}
+
+struct AgentsListResponse: Codable {
+    let activeId: String?
+    let agents: [AgentProfileItem]
+
+    enum CodingKeys: String, CodingKey {
+        case agents
+        case activeId = "active_id"
+    }
+}
+
+struct BackchannelParticipant: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let accent: String?
+    let avatarUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, accent
+        case avatarUrl = "avatar_url"
+    }
+}
+
+struct BackchannelMessageItem: Codable, Identifiable, Equatable {
+    let id: Int
+    let senderId: String
+    let senderName: String
+    let senderAccent: String?
+    let senderAvatarUrl: String?
+    let content: String
+    let timestamp: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, content, timestamp
+        case senderId = "sender_id"
+        case senderName = "sender_name"
+        case senderAccent = "sender_accent"
+        case senderAvatarUrl = "sender_avatar_url"
+    }
+}
+
+struct BackchannelStateResponse: Codable {
+    let autoReply: Bool?
+    let messages: [BackchannelMessageItem]
+    let participants: [BackchannelParticipant]?
+
+    enum CodingKeys: String, CodingKey {
+        case messages, participants
+        case autoReply = "auto_reply"
+    }
+}
+
+struct PeerDmMetadata: Codable, Equatable {
+    let direction: String?
+    let peerId: String?
+    let peerName: String?
+    let peerAccent: String?
+    let peerAvatarUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case direction
+        case peerId = "peer_id"
+        case peerName = "peer_name"
+        case peerAccent = "peer_accent"
+        case peerAvatarUrl = "peer_avatar_url"
     }
 }

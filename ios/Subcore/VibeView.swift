@@ -5,6 +5,7 @@ struct VibeView: View {
     @ObservedObject private var music = MusicController.shared
     @State private var showStoryViewer = false
     var onOpenChat: () -> Void = {}
+    var onOpenBackchannel: () -> Void = {}
     var onOpenSettings: () -> Void = {}
 
     private let gridColumns = [
@@ -96,7 +97,51 @@ struct VibeView: View {
         .navigationTitle(agentName)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if hub.agents.count > 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        ForEach(hub.agents) { ag in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task { await hub.switchActiveAgent(to: ag.id) }
+                            } label: {
+                                if ag.id == hub.activeAgentId {
+                                    Label(ag.name, systemImage: "checkmark")
+                                } else {
+                                    Text(ag.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color(hexString: hub.agents.first(where: { $0.id == hub.activeAgentId })?.accent ?? "#38bdf8"))
+                                .frame(width: 7, height: 7)
+                            Text(agentName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.fg)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(SubcoreTheme.card, in: Capsule())
+                        .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    }
+                }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onOpenBackchannel()
+                } label: {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                }
+                .accessibilityLabel("Backchannel Room")
+
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onOpenSettings()

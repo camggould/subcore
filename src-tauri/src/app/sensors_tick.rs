@@ -1556,7 +1556,6 @@ impl AppState {
                     "You",
                 )
             };
-            let persona_str = crate::core::memory::read_persona_memory(&self.settings.persona_memory_path);
             let wake_self_model = self.build_self_model(None, None).await;
             let wake_compact = wake_self_model.to_compact_prompt_block();
             let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
@@ -1571,13 +1570,11 @@ impl AppState {
                  ANTI-PARROT RULE: Review your recent conversation below. NEVER repeat or paraphrase \
                  something you already brought up, and NEVER open with a stock template phrase. \
                  If nothing meaningfully new is worth saying, reply with the exact single word SILENT.\n\n\
-                 === IN-CONTEXT BEHAVIORAL CORE ===\n{}\n\n\
                  === RECENT CONVERSATION ===\n{}\n\n\
                  === TRIGGER ===\n{}",
                 policy.mode,
                 policy.tone,
                 next_state.to_prompt_tag(),
-                persona_str,
                 history_str,
                 proactive_instruction
             );

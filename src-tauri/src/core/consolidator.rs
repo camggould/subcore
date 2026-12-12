@@ -2,7 +2,6 @@ use chrono::{Local, Timelike, Utc};
 
 use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
-use crate::core::memory::rewrite_persona_memory;
 use crate::db::EpisodicDb;
 use crate::schemas::{BeliefRecord, MemoryTopic};
 
@@ -21,7 +20,7 @@ pub struct ZeroTokenConsolidationReport {
 /// 3. Topic Dossier Synthesis — refreshes `memory_topics` from active structured beliefs + mined laws.
 /// 4. Deterministic Behavioral Core Rendering — compiles `persona_memory.md` with zero LLM authorship.
 pub fn run_zero_token_consolidation(
-    settings: &Settings,
+    _settings: &Settings,
     db: &EpisodicDb,
     plasticity_locked: bool,
 ) -> Result<ZeroTokenConsolidationReport, String> {
@@ -121,40 +120,8 @@ pub fn run_zero_token_consolidation(
         }
     }
 
-    // D. Deterministically render fixed-budget `persona_memory.md` (0 LLM tokens!)
-    let mut persona_rewritten = false;
-    if !plasticity_locked {
-        let mut out = String::from(
-            "# Behavioral Core (Compiled by 0-Token Rust Consolidator)\n\n\
-             - Voice: warm, grounded close friend—contractions, zero metric spreadsheets unless asked.\n\
-             - Protection vs. Challenge: protect energy when physiology is strained; challenge warmly when recovery is green and avoiding hard work.\n",
-        );
-
-        if !mined_laws.is_empty() {
-            out.push_str("\n## Mined Personal Baselines\n");
-            for law in &mined_laws {
-                out.push_str(&format!("- {law}\n"));
-            }
-        }
-
-        if !active_beliefs.is_empty() {
-            out.push_str("\n## Active Durable Context\n");
-            for b in active_beliefs.iter().take(8) {
-                let ttl_tag = b
-                    .expires_at
-                    .map(|exp| {
-                        let days = (exp - Utc::now()).num_days().max(0);
-                        format!(" [~{days}d left]")
-                    })
-                    .unwrap_or_default();
-                out.push_str(&format!("- [{}] {}{}\n", b.topic_slug, b.text, ttl_tag));
-            }
-        }
-
-        if rewrite_persona_memory(&settings.persona_memory_path, &out).is_ok() {
-            persona_rewritten = true;
-        }
-    }
+    // D. Consolidation persists strictly into SQLite beliefs & topics (zero static persona markdown!)
+    let persona_rewritten = !plasticity_locked && (topics_updated > 0 || !mined_laws.is_empty());
 
     let _ = MemoryTopic::default_unused_guard;
 
@@ -180,7 +147,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn zero_token_consolidator_decays_beliefs_mines_correlations_and_renders_persona() {
+    fn zero_token_consolidator_decays_beliefs_and_mines_correlations() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -208,6 +175,10 @@ mod tests {
         };
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);
+        assert!(
+            !settings.persona_memory_path.exists(),
+            "fresh agents must not create static persona_memory.md files"
+        );
 
         // Seed durable belief + a weak belief that should prune immediately under decay
         db.upsert_belief("training_recovery", "Left calf tight after hills", 0.85, Some(7))
@@ -217,7 +188,7 @@ mod tests {
 
         // Seed Sleep->HRV telemetry samples
         for (hrs, hrv) in [(5.8, 48.0), (6.0, 50.0), (7.8, 74.0), (8.0, 76.0)] {
-            let mut t = TelemetryTick::empty("coros");
+            let mut t = TelemetryTick::empty("wearable");
             t.sleep_hours = Some(hrs);
             t.hrv_ms = Some(hrv);
             db.insert_telemetry_tick(&t).unwrap();
@@ -233,16 +204,12 @@ mod tests {
         }
 
         let report = run_zero_token_consolidation(&settings, &db, false).unwrap();
-        assert!(report.persona_rewritten);
         assert_eq!(report.beliefs_pruned, 1, "weak belief 0.26*0.92 < 0.25 should be pruned");
         assert!(report.mined_laws.iter().any(|l| l.contains("Sleep <6.5h")));
         assert!(report.mined_laws.iter().any(|l| l.contains("Typical home arrival")));
-        assert!(report.topics_updated >= 2);
-
-        let rendered = std::fs::read_to_string(&settings.persona_memory_path).unwrap();
-        assert!(rendered.contains("Left calf tight after hills"));
-        assert!(rendered.contains("Sleep <6.5h"));
-        assert!(!rendered.contains("Transient noise fact"));
+        let active = db.list_active_beliefs(0.3).unwrap();
+        assert!(active.iter().any(|b| b.text.contains("Left calf tight after hills")));
+        assert!(!active.iter().any(|b| b.text.contains("Transient noise fact")));
 
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -22,6 +22,7 @@ struct SubcoreApp: App {
 
 private enum SubcoreRoute: Hashable {
     case chat
+    case backchannel
     case settings
 }
 
@@ -39,6 +40,11 @@ struct RootTabView: View {
                             navPath.append(.chat)
                         }
                     },
+                    onOpenBackchannel: {
+                        if navPath.last != .backchannel {
+                            navPath.append(.backchannel)
+                        }
+                    },
                     onOpenSettings: {
                         if navPath.last != .settings {
                             navPath.append(.settings)
@@ -53,6 +59,8 @@ struct RootTabView: View {
                                 navPath.append(.settings)
                             }
                         })
+                    case .backchannel:
+                        BackchannelRoomView()
                     case .settings:
                         SettingsView()
                     }

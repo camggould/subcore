@@ -135,9 +135,24 @@ struct SandboxesView: View {
         let apps = sb.resolvedApps
 
         return VStack(alignment: .leading, spacing: 10) {
-            Text(sb.name)
-                .font(.headline)
-                .foregroundStyle(SubcoreTheme.fg)
+            HStack(alignment: .center, spacing: 8) {
+                Text(sb.name)
+                    .font(.headline)
+                    .foregroundStyle(SubcoreTheme.fg)
+                Spacer()
+                if let shared = sb.sharedAgents, shared.count > 1 {
+                    HStack(spacing: -6) {
+                        ForEach(shared.prefix(4)) { peer in
+                            AgentAvatarView(
+                                url: peer.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: peer.id) },
+                                fallbackTint: Color(hexString: peer.accent ?? "#38bdf8"),
+                                size: 22
+                            )
+                            .overlay(Circle().stroke(SubcoreTheme.card, lineWidth: 1.5))
+                        }
+                    }
+                }
+            }
 
             if let desc = sb.description, !desc.isEmpty {
                 Text(desc)
@@ -188,6 +203,8 @@ struct SandboxDetailView: View {
 
     @State private var activeApp: SandboxTarget?
     @State private var showDeleteConfirm = false
+    @State private var showShareSheet = false
+    @State private var selectedShareIds: Set<String> = []
 
     private var sandbox: RegisteredSandbox? {
         hub.sandboxes.first(where: { $0.id == sandboxId })
@@ -218,6 +235,65 @@ struct SandboxDetailView: View {
                 }
                 .navigationTitle(sb.name)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if hub.agents.count > 1 {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Share") {
+                                selectedShareIds = Set((sb.sharedAgents ?? []).map(\.id))
+                                showShareSheet = true
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                    }
+                }
+                .sheet(isPresented: $showShareSheet) {
+                    NavigationStack {
+                        List {
+                            ForEach(hub.agents.filter { $0.id != hub.activeAgentId }) { peer in
+                                Button {
+                                    if selectedShareIds.contains(peer.id) {
+                                        selectedShareIds.remove(peer.id)
+                                    } else {
+                                        selectedShareIds.insert(peer.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        AgentAvatarView(
+                                            url: peer.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: peer.id) },
+                                            fallbackTint: Color(hexString: peer.accent ?? "#38bdf8"),
+                                            size: 30
+                                        )
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(peer.name)
+                                                .foregroundStyle(SubcoreTheme.fg)
+                                            Text("Read & write co-working")
+                                                .font(.caption)
+                                                .foregroundStyle(SubcoreTheme.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: selectedShareIds.contains(peer.id) ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(selectedShareIds.contains(peer.id) ? SubcoreTheme.accent : SubcoreTheme.faint)
+                                    }
+                                }
+                            }
+                        }
+                        .navigationTitle("Share \(sb.name)")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { showShareSheet = false }
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Save") {
+                                    let ids = Array(selectedShareIds)
+                                    showShareSheet = false
+                                    Task { _ = await hub.shareSandbox(id: sb.id, agentIds: ids) }
+                                }
+                            }
+                        }
+                    }
+                    .preferredColorScheme(.dark)
+                }
             } else {
                 ContentUnavailableView("Sandbox Not Found", systemImage: "square.grid.2x2")
             }

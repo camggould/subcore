@@ -662,9 +662,79 @@ struct ChatView: View {
         .clipped()
     }
 
+    private func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
+        let prefix = "[[peer_dm:"
+        guard raw.hasPrefix(prefix), let endRange = raw.range(of: "]]") else { return nil }
+        let jsonStr = String(raw[raw.index(raw.startIndex, offsetBy: prefix.count)..<endRange.lowerBound])
+        guard let data = jsonStr.data(using: .utf8),
+              let meta = try? JSONDecoder().decode(PeerDmMetadata.self, from: data)
+        else { return nil }
+        let body = String(raw[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (meta, body)
+    }
+
+    @ViewBuilder
+    private func peerDmCardView(_ meta: PeerDmMetadata, bodyText: String) -> some View {
+        let accent = Color(hexString: meta.peerAccent ?? "#38bdf8")
+        let peerName = meta.peerName ?? meta.peerId ?? "Peer"
+        let isIncoming = (meta.direction ?? "in") != "out"
+        let livePeer = hub.agents.first(where: { $0.id == meta.peerId })
+        let avPath = livePeer?.avatarUrl ?? meta.peerAvatarUrl
+        let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: meta.peerId) }
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                AgentAvatarView(url: avURL, fallbackTint: accent, size: 24)
+                HStack(spacing: 4) {
+                    Text(isIncoming ? "Direct message from" : "Direct message to")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    Text(peerName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accent)
+                }
+                Spacer()
+                if let pid = meta.peerId, !pid.isEmpty {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.switchActiveAgent(to: pid) }
+                    } label: {
+                        Image(systemName: "arrow.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(bodyText)
+                .font(.system(size: 14.5 * hub.chatTextScale))
+                .foregroundStyle(SubcoreTheme.fg)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 32)
+        }
+        .padding(13)
+        .background(
+            LinearGradient(
+                colors: [accent.opacity(0.14), Color(hex: 0x14141C)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(accent.opacity(0.32), lineWidth: 1)
+        )
+    }
+
     @ViewBuilder
     private func messageRowBody(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
-        if msg.role == "user" {
+        if let peerDm = extractPeerDmMeta(from: msg.content) {
+            peerDmCardView(peerDm.meta, bodyText: peerDm.body)
+        } else if msg.role == "user" {
             let parsedStory = extractStoryReply(from: msg.content)
             let parsedImgs = extractChatImages(from: parsedStory.cleaned)
             let userBubbleBg = hub.agentBubbleColor
@@ -2218,4 +2288,171 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// Global multi-agent Backchannel group chat room for iOS.
+struct BackchannelRoomView: View {
+    @EnvironmentObject var hub: HubClient
+    @State private var draft: String = ""
+    @State private var isSparking: Bool = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if hub.backchannelMessages.isEmpty {
+                            Text("The Backchannel room is quiet. Drop a message below or tap Spark.")
+                                .font(.subheadline)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 40)
+                        } else {
+                            ForEach(hub.backchannelMessages) { msg in
+                                backchannelRow(msg)
+                                    .id(msg.id)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                }
+                .onChange(of: hub.backchannelMessages.last?.id) { _, newId in
+                    if let newId {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(newId, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(SubcoreTheme.hairline)
+
+            VStack(alignment: .leading, spacing: 8) {
+                if !hub.backchannelParticipants.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(hub.backchannelParticipants) { p in
+                                Button {
+                                    let tag = "@\(p.name) "
+                                    if !draft.contains(tag) {
+                                        draft = tag + draft
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(Color(hexString: p.accent ?? "#38bdf8"))
+                                            .frame(width: 6, height: 6)
+                                        Text("@\(p.name)")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(SubcoreTheme.fg)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.06), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Message the room… (@name)", text: $draft, axis: .vertical)
+                        .lineLimit(1...4)
+                        .font(.subheadline)
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color(hex: 0x14141C), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                    Button {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        draft = ""
+                        Task { _ = await hub.sendBackchannelMessage(text) }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? SubcoreTheme.faint : hub.agentBubbleColor)
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(SubcoreTheme.canvas)
+        }
+        .background(SubcoreTheme.canvas.ignoresSafeArea())
+        .navigationTitle("Backchannel")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Task { await hub.toggleBackchannelAutoReply() }
+                } label: {
+                    Text(hub.backchannelAutoReply ? "Auto" : "Paused")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(hub.backchannelAutoReply ? Color(hex: 0x34D399) : SubcoreTheme.secondary)
+                }
+                Button {
+                    isSparking = true
+                    Task {
+                        await hub.sparkBackchannel()
+                        isSparking = false
+                    }
+                } label: {
+                    Text(isSparking ? "…" : "Spark")
+                        .font(.caption.weight(.semibold))
+                }
+                .disabled(isSparking)
+            }
+        }
+        .task {
+            await hub.refreshBackchannel()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                await hub.refreshBackchannel()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func backchannelRow(_ msg: BackchannelMessageItem) -> some View {
+        if msg.senderId == "user" {
+            let bg = hub.agentBubbleColor
+            HStack {
+                Spacer(minLength: 52)
+                Text(msg.content)
+                    .font(.system(size: 15 * hub.chatTextScale))
+                    .foregroundStyle(bg.contrastingForeground)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(bg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        } else {
+            let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
+            let livePart = hub.backchannelParticipants.first(where: { $0.id == msg.senderId })
+            let avPath = livePart?.avatarUrl ?? msg.senderAvatarUrl
+            let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
+            HStack(alignment: .bottom, spacing: 8) {
+                AgentAvatarView(url: avURL, fallbackTint: accent, size: 26)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(msg.senderName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .padding(.leading, 4)
+                    Text(msg.content)
+                        .font(.system(size: 15 * hub.chatTextScale))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color(hex: 0x1D1D24), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                }
+                Spacer(minLength: 40)
+            }
+        }
+    }
 }

@@ -445,12 +445,7 @@ pub fn build_modulated_prompt_with_self_model(
         ));
     }
 
-    if !memory.persona_memory.trim().is_empty() {
-        sections.push(format!(
-            "=== IN-CONTEXT BEHAVIORAL CORE (./data/persona_memory.md) ===\n{}",
-            memory.persona_memory.trim()
-        ));
-    }
+    // Learned memory topics & skills (personality lives in PatternFabric + StyleLearner, not static markdown)
 
     if !memory.topics.is_empty() {
         let topic_lines: Vec<String> = memory

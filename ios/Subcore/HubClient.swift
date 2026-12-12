@@ -9,6 +9,7 @@ final class HubClient: ObservableObject {
     private static let bubbleColorKey = "subcore.agentBubbleColorHex"
     private static let chatTextScaleKey = "subcore.chatTextScale"
     private static let selectedVoiceKey = "subcore.selectedVoice"
+    private static let activeAgentKey = "subcore.activeAgentId"
 
     @Published var hubBaseURL: String {
         didSet {
@@ -57,6 +58,15 @@ final class HubClient: ObservableObject {
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
     @Published var sandboxes: [RegisteredSandbox] = []
     @Published var sandboxLivePorts: [Int] = []
+    @Published var agents: [AgentProfileItem] = []
+    @Published var activeAgentId: String {
+        didSet {
+            UserDefaults.standard.set(activeAgentId, forKey: Self.activeAgentKey)
+        }
+    }
+    @Published var backchannelMessages: [BackchannelMessageItem] = []
+    @Published var backchannelParticipants: [BackchannelParticipant] = []
+    @Published var backchannelAutoReply: Bool = true
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -89,6 +99,7 @@ final class HubClient: ObservableObject {
         let savedScale = UserDefaults.standard.double(forKey: Self.chatTextScaleKey)
         self.chatTextScale = savedScale >= 0.85 ? min(1.40, savedScale) : 1.06
         self.selectedVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey) ?? "am_michael"
+        self.activeAgentId = UserDefaults.standard.string(forKey: Self.activeAgentKey) ?? "primary"
         self.iosIngestToken = KeychainHelper.load(account: Self.tokenAccount)
 
         let cfg = URLSessionConfiguration.default
@@ -120,23 +131,43 @@ final class HubClient: ObservableObject {
         return URL(string: raw)
     }
 
-    private func endpoint(_ path: String) throws -> URL {
-        guard let base = normalizedBaseURL,
-              let url = URL(string: base.absoluteString + path)
-        else {
+    private func endpoint(_ path: String, scopedToAgent: Bool = true) throws -> URL {
+        guard let base = normalizedBaseURL else {
+            throw HubError.notConfigured
+        }
+        var full = base.absoluteString + path
+        if scopedToAgent
+            && !activeAgentId.isEmpty
+            && !path.hasPrefix("/api/agents")
+            && !path.hasPrefix("/api/backchannel")
+            && !path.contains("agent=")
+        {
+            let sep = path.contains("?") ? "&" : "?"
+            full += "\(sep)agent=\(activeAgentId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activeAgentId)"
+        }
+        guard let url = URL(string: full) else {
             throw HubError.notConfigured
         }
         return url
     }
 
-    func resolvedAssetURL(_ rawPath: String) -> URL? {
+    func resolvedAssetURL(_ rawPath: String, ownerAgentId: String? = nil) -> URL? {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
             return URL(string: trimmed)
         }
         guard let base = normalizedBaseURL else { return nil }
-        let suffix = trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        var suffix = trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        let targetAgent = ownerAgentId ?? activeAgentId
+        if !targetAgent.isEmpty
+            && (ownerAgentId != nil || targetAgent != "primary")
+            && !suffix.contains("agent=")
+            && (suffix.hasPrefix("/gallery/") || suffix.hasPrefix("/sandbox/"))
+        {
+            let sep = suffix.contains("?") ? "&" : "?"
+            suffix += "\(sep)agent=\(targetAgent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? targetAgent)"
+        }
         return URL(string: base.absoluteString + suffix)
     }
 
@@ -155,7 +186,9 @@ final class HubClient: ObservableObject {
         }
         isSyncing = true
         defer { isSyncing = false }
+        await refreshAgents()
         await refreshSnapshot()
+        await refreshBackchannel()
         if isConnected {
             flashStatus("Connected to Mac Hub")
             await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
@@ -1094,6 +1127,105 @@ final class HubClient: ObservableObject {
             if ok {
                 flashStatus("Replied to story")
                 await refreshSnapshot()
+            }
+            return ok
+        } catch {
+            return false
+        }
+    }
+
+    func refreshAgents() async {
+        guard let url = try? endpoint("/api/agents", scopedToAgent: false) else { return }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
+            let decoded = try JSONDecoder().decode(AgentsListResponse.self, from: data)
+            agents = decoded.agents
+            if !agents.isEmpty && !agents.contains(where: { $0.id == activeAgentId }) {
+                activeAgentId = decoded.activeId ?? agents[0].id
+            }
+        } catch {}
+    }
+
+    func switchActiveAgent(to id: String) async {
+        guard id != activeAgentId else { return }
+        activeAgentId = id
+        olderChatMessages = []
+        hasMoreChatHistory = true
+        if let url = try? endpoint("/api/agents/\(id)/activate", scopedToAgent: false) {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            _ = try? await session.data(for: req)
+        }
+        await refreshAgents()
+        await refreshSnapshot()
+        await refreshSandboxes()
+        await refreshWorldSenses()
+    }
+
+    func refreshBackchannel() async {
+        guard let url = try? endpoint("/api/backchannel", scopedToAgent: false) else { return }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
+            let decoded = try JSONDecoder().decode(BackchannelStateResponse.self, from: data)
+            backchannelAutoReply = decoded.autoReply ?? true
+            backchannelMessages = decoded.messages
+            if let parts = decoded.participants {
+                backchannelParticipants = parts
+            }
+        } catch {}
+    }
+
+    func sendBackchannelMessage(_ text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = try? endpoint("/api/backchannel/send", scopedToAgent: false) else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": trimmed])
+        do {
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if ok { await refreshBackchannel() }
+            return ok
+        } catch {
+            return false
+        }
+    }
+
+    func sparkBackchannel() async {
+        guard let url = try? endpoint("/api/backchannel/spark", scopedToAgent: false) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        _ = try? await session.data(for: req)
+        await refreshBackchannel()
+    }
+
+    func toggleBackchannelAutoReply() async {
+        guard let url = try? endpoint("/api/backchannel/settings", scopedToAgent: false) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["auto_reply": !backchannelAutoReply])
+        _ = try? await session.data(for: req)
+        await refreshBackchannel()
+    }
+
+    func shareSandbox(id: String, agentIds: [String]) async -> Bool {
+        guard let url = try? endpoint("/api/sandboxes/\(id)/share") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["agent_ids": agentIds])
+        do {
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if ok {
+                await refreshSandboxes()
+                flashStatus("Updated sandbox access")
             }
             return ok
         } catch {
