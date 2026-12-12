@@ -1262,9 +1262,23 @@ async fn api_sandbox_sensors(State(state): State<Arc<AppState>>) -> Json<serde_j
     }))
 }
 
-/// List all user-registered interactive sandboxes with live disk/bench/telemetry status.
+/// List all user-registered interactive sandboxes with live disk/apps/bench/telemetry status.
 async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let eff = state.settings.effective();
+    let mut live_ports: Vec<u16> = Vec::new();
+    for port in 9000u16..=9009u16 {
+        let addr = format!("127.0.0.1:{port}");
+        if tokio::time::timeout(
+            Duration::from_millis(35),
+            tokio::net::TcpStream::connect(&addr),
+        )
+        .await
+        .is_ok_and(|r| r.is_ok())
+        {
+            live_ports.push(port);
+        }
+    }
+
     let items: Vec<serde_json::Value> = eff
         .sandboxes
         .iter()
@@ -1285,6 +1299,60 @@ async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_js
                 .ok()
                 .flatten()
                 .and_then(|s| serde_json::from_str(&s).ok());
+
+            let mut apps: Vec<serde_json::Value> = Vec::new();
+            let mut seen_urls: std::collections::HashSet<String> = std::collections::HashSet::new();
+            if !sb.entry_url.trim().is_empty() {
+                seen_urls.insert(sb.entry_url.clone());
+                apps.push(serde_json::json!({
+                    "label": "Main App",
+                    "url": sb.entry_url,
+                    "kind": "primary",
+                }));
+            }
+            let mut file_count: usize = 0;
+            let mut newest_mtime: Option<std::time::SystemTime> = None;
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                let mut extra_html: Vec<(String, String)> = Vec::new();
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if let Ok(meta) = entry.metadata() {
+                        if meta.is_file() {
+                            file_count += 1;
+                            if let Ok(mt) = meta.modified() {
+                                if newest_mtime.is_none_or(|cur| mt > cur) {
+                                    newest_mtime = Some(mt);
+                                }
+                            }
+                            if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+                                if fname.ends_with(".html") {
+                                    let url = format!("/sandbox/{}/{fname}", sb.dir);
+                                    if !seen_urls.contains(&url) {
+                                        let label = fname
+                                            .trim_end_matches(".html")
+                                            .replace(['-', '_'], " ");
+                                        extra_html.push((label, url));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                extra_html.sort_by(|a, b| a.0.cmp(&b.0));
+                for (label, url) in extra_html {
+                    seen_urls.insert(url.clone());
+                    apps.push(serde_json::json!({
+                        "label": label,
+                        "url": url,
+                        "kind": "page",
+                    }));
+                }
+            }
+            let last_modified: Option<String> = newest_mtime.map(|mt| {
+                let dt: chrono::DateTime<chrono::Utc> = mt.into();
+                dt.to_rfc3339()
+            });
+
             serde_json::json!({
                 "id": sb.id,
                 "name": sb.name,
@@ -1296,12 +1364,18 @@ async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_js
                 "tick_cmd": sb.tick_cmd,
                 "instructions": sb.instructions,
                 "installed": installed,
+                "file_count": file_count,
+                "last_modified": last_modified,
+                "apps": apps,
                 "last_bench": last_bench,
                 "telemetry": telemetry,
             })
         })
         .collect();
-    Json(serde_json::json!({ "sandboxes": items }))
+    Json(serde_json::json!({
+        "sandboxes": items,
+        "live_ports": live_ports,
+    }))
 }
 
 /// Register or update a sandbox app in `data/subcore.config.json`.

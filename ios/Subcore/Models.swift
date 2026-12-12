@@ -1455,6 +1455,26 @@ enum RelativeTimeFormatter {
     }
 }
 
+struct SandboxAppEntry: Codable, Identifiable, Equatable {
+    var id: String { url }
+    let label: String
+    let url: String
+    let kind: String?
+}
+
+struct SandboxBenchCheck: Codable, Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    let pass: Bool
+    let detail: String?
+}
+
+struct SandboxBenchSnapshot: Codable, Equatable {
+    let passed: Bool
+    let checks: [SandboxBenchCheck]?
+    let timestamp: String?
+}
+
 struct RegisteredSandbox: Codable, Identifiable, Equatable {
     let id: String
     let name: String
@@ -1466,15 +1486,33 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
     let tickCmd: String?
     let instructions: String?
     let installed: Bool?
+    let fileCount: Int?
+    let lastModified: String?
+    let apps: [SandboxAppEntry]?
+    let lastBench: SandboxBenchSnapshot?
+
+    var resolvedApps: [SandboxAppEntry] {
+        if let apps, !apps.isEmpty { return apps }
+        return [SandboxAppEntry(label: "Main App", url: entryUrl, kind: "primary")]
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, repo, dir, instructions, installed
+        case id, name, description, repo, dir, instructions, installed, apps
         case entryUrl = "entry_url"
         case benchCmd = "bench_cmd"
         case tickCmd = "tick_cmd"
+        case fileCount = "file_count"
+        case lastModified = "last_modified"
+        case lastBench = "last_bench"
     }
 }
 
 struct SandboxesListResponse: Codable {
     let sandboxes: [RegisteredSandbox]
+    let livePorts: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case sandboxes
+        case livePorts = "live_ports"
+    }
 }

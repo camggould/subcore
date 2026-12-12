@@ -1318,38 +1318,119 @@
           </div>
         </section>
 
-        <!-- HUB TAB 5: EXTENSIBLE SANDBOXES (user-registered interactive apps & co-dev labs) -->
-        <section data-hub-panel="sandboxes" class="hidden pt-4 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="min-w-0">
-              <h2 id="sandboxActiveTitle" class="text-[15px] font-semibold text-[#f4f4f6] truncate">Sandboxes</h2>
-              <p id="sandboxActiveSubtitle" class="text-[11.5px] text-[#7a7a85] truncate">User-configured interactive apps &amp; co-dev sandboxes</p>
+        <!-- HUB TAB 5: EXTENSIBLE SANDBOXES (Grid -> Detail -> Live App) -->
+        <section data-hub-panel="sandboxes" class="hidden pt-5 space-y-4">
+
+          <!-- VIEW 1: SANDBOXES GALLERY GRID -->
+          <div id="sandboxGridView" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight">Sandboxes</h2>
+                <p class="text-[12px] text-[#7a7a85] mt-0.5">Interactive apps, simulations &amp; co-dev workspaces</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="sandboxLivePortsBadge" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 font-mono"></span>
+                <button id="btnSandboxAdd" type="button" class="ui-btn ui-btn-accent text-[12px]">+ Add Sandbox</button>
+              </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <span id="sandboxBenchBadge" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.07] text-[#8a8a96] tabular">bench: --</span>
-              <button id="btnSandboxBench" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px]">Run Bench</button>
-              <button id="btnSandboxReload" type="button" class="hidden ui-btn text-[11.5px]">Reload</button>
-              <a id="linkSandboxFull" href="#" target="_blank" rel="noopener" class="hidden ui-btn text-[11.5px] no-underline">Full Tab ↗</a>
-              <button id="btnSandboxEdit" type="button" class="hidden ui-btn text-[11.5px]">Edit</button>
-              <button id="btnSandboxAdd" type="button" class="ui-btn ui-btn-accent text-[11.5px]">+ Add Sandbox</button>
+
+            <div id="sandboxEmptyState" class="hidden rounded-2xl border border-white/[0.08] bg-[#101016] p-10 text-center space-y-3">
+              <div class="text-[15px] font-semibold text-[#f0f0f2]">No sandboxes configured yet</div>
+              <p class="text-[12.5px] text-[#8a8e9c] max-w-md mx-auto leading-relaxed">
+                Attach any interactive web app, simulation, or co-dev repo under <code class="font-mono text-sky-300">/workspace/&lt;id&gt;</code>. Add one here, or ask your companion in chat to set one up for you.
+              </p>
+              <div class="pt-1">
+                <button id="btnSandboxAddEmpty" type="button" class="ui-btn ui-btn-accent">+ Add Sandbox</button>
+              </div>
+            </div>
+
+            <div id="sandboxCardsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+          </div>
+
+          <!-- VIEW 2: SANDBOX DETAIL -->
+          <div id="sandboxDetailView" class="hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+              <div class="flex items-center gap-3 min-w-0">
+                <button id="btnSandboxBackGrid" type="button" class="ui-btn text-[12px] shrink-0">← Sandboxes</button>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h2 id="sbDetailTitle" class="text-[16px] font-semibold text-[#f4f4f6] truncate">Sandbox</h2>
+                    <span id="sbDetailStatusPill" class="text-[10.5px] font-medium px-2 py-0.5 rounded-full"></span>
+                  </div>
+                  <p id="sbDetailSub" class="text-[12px] text-[#8a8a96] truncate mt-0.5"></p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btnSandboxEdit" type="button" class="ui-btn text-[12px]">Edit</button>
+                <button id="btnSandboxLaunchPrimary" type="button" class="ui-btn ui-btn-accent text-[12px]">Open App →</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div class="lg:col-span-7 space-y-4">
+                <!-- Running Apps Card -->
+                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Apps</h3>
+                      <p class="text-[11.5px] text-[#7a7a85] mt-0.5">Launch interactive views inside Subcore or in a separate browser tab</p>
+                    </div>
+                  </div>
+                  <div id="sbDetailAppsList" class="divide-y divide-white/[0.06]"></div>
+                </div>
+
+                <!-- Verification / Bench Card (shown only if bench_cmd configured) -->
+                <div id="sbDetailBenchCard" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Verification Gate</h3>
+                        <span id="sandboxBenchBadge" class="text-[11px] px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] text-[#8a8a96] tabular">not run</span>
+                      </div>
+                      <p id="sbDetailBenchCmd" class="text-[11.5px] font-mono text-[#7a7a85] mt-0.5"></p>
+                    </div>
+                    <button id="btnSandboxBench" type="button" class="ui-btn ui-btn-accent text-[11.5px]">Run Bench</button>
+                  </div>
+                  <div id="sbDetailBenchChecks" class="divide-y divide-white/[0.05] max-h-[320px] overflow-y-auto text-[12px]"></div>
+                </div>
+              </div>
+
+              <div class="lg:col-span-5 space-y-4">
+                <!-- Workspace Metadata Card -->
+                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+                  <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Workspace</h3>
+                  <div id="sbDetailMetaRows" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+                </div>
+
+                <!-- Companion Protocol Card -->
+                <div id="sbDetailProtocolCard" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-2">
+                  <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Companion Protocol</h3>
+                  <p id="sbDetailProtocolText" class="text-[12.5px] text-[#c4c8d6] leading-relaxed whitespace-pre-wrap"></p>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div id="sandboxPickerRow" class="hidden flex flex-wrap items-center gap-1.5"></div>
-
-          <div id="sandboxEmptyState" class="rounded-2xl border border-white/[0.08] bg-[#101016] p-8 text-center space-y-3">
-            <div class="text-[14.5px] font-semibold text-[#f0f0f2]">No sandboxes configured yet</div>
-            <p class="text-[12.5px] text-[#8a8e9c] max-w-md mx-auto leading-relaxed">
-              Attach any interactive web app, simulation, or co-dev repo under <code class="font-mono text-sky-300">/workspace/&lt;id&gt;</code>. Add one here, or ask your companion in chat to set one up for you.
-            </p>
-            <div class="pt-1">
-              <button id="btnSandboxAddEmpty" type="button" class="ui-btn ui-btn-accent">+ Add Sandbox</button>
+          <!-- VIEW 3: FULL-BLEED LIVE APP STAGE -->
+          <div id="sandboxLiveAppView" class="hidden space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <button id="btnSandboxBackDetail" type="button" class="ui-btn text-[11.5px] shrink-0">← Details</button>
+                <div class="min-w-0">
+                  <span id="sbLiveAppTitle" class="text-[14px] font-semibold text-[#f4f4f6] truncate block"></span>
+                  <span id="sbLiveAppUrl" class="text-[11px] font-mono text-[#7a7a85] truncate block"></span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btnSandboxReload" type="button" class="ui-btn text-[11.5px]">Reload</button>
+                <a id="linkSandboxFull" href="#" target="_blank" rel="noopener" class="ui-btn text-[11.5px] no-underline">Full Tab ↗</a>
+              </div>
+            </div>
+            <div class="rounded-2xl overflow-hidden border border-white/[0.08] bg-[#0b0c10]" style="height: calc(100vh - 155px); min-height: 480px;">
+              <iframe id="sandboxFrame" title="Interactive Sandbox" class="w-full h-full border-0 block" allow="autoplay"></iframe>
             </div>
           </div>
 
-          <div id="sandboxFrameWrap" class="hidden rounded-2xl overflow-hidden border border-white/[0.08] bg-[#0b0c10]" style="height: calc(100vh - 185px); min-height: 460px;">
-            <iframe id="sandboxFrame" title="Interactive Sandbox" class="w-full h-full border-0 block" allow="autoplay"></iframe>
-          </div>
         </section>
 
       </div>
@@ -2343,124 +2424,278 @@
     }
 
     let registeredSandboxes = [];
+    let sandboxLivePorts = [];
     let selectedSandboxId = null;
+    let activeSandboxViewMode = "grid"; // "grid" | "detail" | "app"
+    let activeSandboxApp = null; // { label, url }
 
     function getSelectedSandbox() {
-      if (!registeredSandboxes.length) return null;
-      return registeredSandboxes.find((s) => s.id === selectedSandboxId) || registeredSandboxes[0];
+      if (!registeredSandboxes.length || !selectedSandboxId) return null;
+      return registeredSandboxes.find((s) => s.id === selectedSandboxId) || null;
     }
 
-    function renderSandboxBenchBadge(sb) {
-      const badge = document.getElementById("sandboxBenchBadge");
-      const btn = document.getElementById("btnSandboxBench");
-      if (!badge || !btn) return;
-      if (!sb || !sb.bench_cmd) {
-        badge.classList.add("hidden");
-        btn.classList.add("hidden");
-        return;
-      }
-      badge.classList.remove("hidden");
-      btn.classList.remove("hidden");
-      if (sb.last_bench) {
-        const ok = Boolean(sb.last_bench.passed);
-        const checks = Array.isArray(sb.last_bench.checks) ? sb.last_bench.checks : [];
-        const passed = checks.filter((c) => c.pass).length;
-        badge.textContent = checks.length
-          ? `bench: ${ok ? "PASS" : "FAIL"} (${passed}/${checks.length})`
-          : `bench: ${ok ? "PASS" : "FAIL"}`;
-        badge.style.color = ok ? "#6ee7b7" : "#fda4af";
-      } else {
-        badge.textContent = "bench: not run";
-        badge.style.color = "#8a8a96";
-      }
+    function setSandboxViewMode(mode) {
+      activeSandboxViewMode = mode;
+      document.getElementById("sandboxGridView")?.classList.toggle("hidden", mode !== "grid");
+      document.getElementById("sandboxDetailView")?.classList.toggle("hidden", mode !== "detail");
+      document.getElementById("sandboxLiveAppView")?.classList.toggle("hidden", mode !== "app");
     }
 
-    function selectSandbox(id, forceReloadFrame = false) {
-      selectedSandboxId = id;
-      const sb = getSelectedSandbox();
-      const titleEl = document.getElementById("sandboxActiveTitle");
-      const subEl = document.getElementById("sandboxActiveSubtitle");
-      const picker = document.getElementById("sandboxPickerRow");
+    function renderSandboxBenchSummary(sb) {
+      if (!sb || !sb.bench_cmd) return null;
+      if (!sb.last_bench) return { text: "bench: not run", color: "#8a8a96", ok: null };
+      const ok = Boolean(sb.last_bench.passed);
+      const checks = Array.isArray(sb.last_bench.checks) ? sb.last_bench.checks : [];
+      const passed = checks.filter((c) => c.pass).length;
+      const text = checks.length
+        ? `${passed}/${checks.length} ${ok ? "PASS" : "FAIL"}`
+        : (ok ? "PASS" : "FAIL");
+      return { text, color: ok ? "#6ee7b7" : "#fda4af", ok };
+    }
+
+    function renderSandboxesGrid() {
+      const grid = document.getElementById("sandboxCardsGrid");
       const emptyEl = document.getElementById("sandboxEmptyState");
-      const wrapEl = document.getElementById("sandboxFrameWrap");
-      const frame = document.getElementById("sandboxFrame");
-      const fullLink = document.getElementById("linkSandboxFull");
-      const reloadBtn = document.getElementById("btnSandboxReload");
-      const editBtn = document.getElementById("btnSandboxEdit");
-
-      if (!sb) {
-        if (titleEl) titleEl.textContent = "Sandboxes";
-        if (subEl) subEl.textContent = "User-configured interactive apps & co-dev sandboxes";
-        picker?.classList.add("hidden");
-        emptyEl?.classList.remove("hidden");
-        wrapEl?.classList.add("hidden");
-        fullLink?.classList.add("hidden");
-        reloadBtn?.classList.add("hidden");
-        editBtn?.classList.add("hidden");
-        renderSandboxBenchBadge(null);
-        return;
-      }
-
-      if (titleEl) titleEl.textContent = sb.name || sb.id;
-      if (subEl) {
-        const bits = [];
-        if (sb.repo) bits.push(sb.repo);
-        if (sb.description) bits.push(sb.description);
-        if (!bits.length) bits.push(`/workspace/${sb.dir}`);
-        subEl.textContent = bits.join(" · ");
-      }
-      emptyEl?.classList.add("hidden");
-      wrapEl?.classList.remove("hidden");
-      fullLink?.classList.remove("hidden");
-      reloadBtn?.classList.remove("hidden");
-      editBtn?.classList.remove("hidden");
-
-      if (picker) {
-        if (registeredSandboxes.length > 1) {
-          picker.classList.remove("hidden");
-          picker.innerHTML = registeredSandboxes
-            .map((item) => {
-              const active = item.id === sb.id;
-              const cls = active
-                ? "px-3 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] border border-white/[0.12] cursor-pointer"
-                : "px-3 py-1 rounded-lg text-[11.5px] font-medium bg-[#111116] text-[#8a8a94] hover:text-[#e4e4e7] border border-white/[0.06] cursor-pointer";
-              return `<button type="button" data-select-sandbox="${escapeHtml(item.id)}" class="${cls}">${escapeHtml(item.name || item.id)}</button>`;
-            })
-            .join("");
-          picker.querySelectorAll("[data-select-sandbox]").forEach((b) => {
-            b.addEventListener("click", () => selectSandbox(b.dataset.selectSandbox, true));
-          });
+      const portsBadge = document.getElementById("sandboxLivePortsBadge");
+      if (portsBadge) {
+        if (sandboxLivePorts.length) {
+          portsBadge.textContent = `live ports: ${sandboxLivePorts.map((p) => ":" + p).join(", ")}`;
+          portsBadge.classList.remove("hidden");
         } else {
-          picker.classList.add("hidden");
-          picker.innerHTML = "";
+          portsBadge.classList.add("hidden");
         }
       }
+      if (!grid) return;
+      if (!registeredSandboxes.length) {
+        emptyEl?.classList.remove("hidden");
+        grid.innerHTML = "";
+        return;
+      }
+      emptyEl?.classList.add("hidden");
+      grid.innerHTML = registeredSandboxes
+        .map((sb) => {
+          const apps = Array.isArray(sb.apps) && sb.apps.length
+            ? sb.apps
+            : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` }];
+          const bench = renderSandboxBenchSummary(sb);
+          const benchPill = bench
+            ? `<span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] tabular" style="color:${bench.color}">${escapeHtml(bench.text)}</span>`
+            : "";
+          const statusDot = sb.installed
+            ? `<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"></span>Ready</span>`
+            : `<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8a8a96]"><span class="w-1.5 h-1.5 rounded-full bg-zinc-500"></span>Setup needed</span>`;
+          const age = sb.last_modified ? formatRelativeTime(sb.last_modified) : "";
+          const metaLine = [sb.repo, `/workspace/${sb.dir}`].filter(Boolean).join(" · ");
+          const desc = sb.description || "Interactive workspace ready to open or co-develop.";
+          const countBits = [
+            `${apps.length} ${apps.length === 1 ? "app" : "apps"}`,
+            sb.file_count ? `${sb.file_count} files` : null,
+            age ? `updated ${age}` : null,
+          ].filter(Boolean).join(" · ");
 
-      const resolved = resolveHubAssetUrl(sb.entry_url || `/sandbox/${sb.dir}/index.html`);
+          return `
+            <div data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.15] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  ${statusDot}
+                  <div class="flex items-center gap-1.5">${benchPill}</div>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[15.5px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
+                  <div class="text-[11.5px] font-mono text-[#7c8294] truncate mt-0.5">${escapeHtml(metaLine)}</div>
+                </div>
+                <p class="text-[12.5px] text-[#a4a8b6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
+                <span class="text-[11px] text-[#7a7a85] truncate">${escapeHtml(countBits)}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" data-quick-launch-sandbox="${escapeHtml(sb.id)}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-2.5">Open App →</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      grid.querySelectorAll("[data-open-sandbox-detail]").forEach((card) => {
+        card.addEventListener("click", () => openSandboxDetail(card.dataset.openSandboxDetail));
+      });
+      grid.querySelectorAll("[data-quick-launch-sandbox]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const sb = registeredSandboxes.find((s) => s.id === btn.dataset.quickLaunchSandbox);
+          if (sb) {
+            selectedSandboxId = sb.id;
+            const apps = Array.isArray(sb.apps) && sb.apps.length ? sb.apps : [{ label: "Main App", url: sb.entry_url }];
+            launchSandboxApp(sb, apps[0]);
+          }
+        });
+      });
+    }
+
+    function openSandboxDetail(id) {
+      selectedSandboxId = id;
+      const sb = getSelectedSandbox();
+      if (!sb) {
+        setSandboxViewMode("grid");
+        renderSandboxesGrid();
+        return;
+      }
+      setSandboxViewMode("detail");
+
+      document.getElementById("sbDetailTitle").textContent = sb.name || sb.id;
+      document.getElementById("sbDetailSub").textContent =
+        [sb.repo, sb.description].filter(Boolean).join(" · ") || `/workspace/${sb.dir}`;
+      const pill = document.getElementById("sbDetailStatusPill");
+      if (pill) {
+        pill.textContent = sb.installed ? "Ready" : "Setup needed";
+        pill.className = sb.installed
+          ? "text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300"
+          : "text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.09] text-[#9a9aa6]";
+      }
+
+      // Render launchable apps
+      const apps = Array.isArray(sb.apps) && sb.apps.length
+        ? sb.apps
+        : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html`, kind: "primary" }];
+      const appsList = document.getElementById("sbDetailAppsList");
+      if (appsList) {
+        appsList.innerHTML = apps
+          .map((app, idx) => {
+            const fullUrl = resolveHubAssetUrl(app.url);
+            return `
+              <div class="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${escapeHtml(app.label)}</div>
+                  <div class="text-[11px] font-mono text-[#7a7f90] truncate mt-0.5">${escapeHtml(app.url)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener" class="ui-btn text-[11px] py-1 px-2 no-underline">↗</a>
+                  <button type="button" data-launch-app-idx="${idx}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        appsList.querySelectorAll("[data-launch-app-idx]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const app = apps[Number(btn.dataset.launchAppIdx)] || apps[0];
+            launchSandboxApp(sb, app);
+          });
+        });
+      }
+
+      // Verification Gate card
+      const benchCard = document.getElementById("sbDetailBenchCard");
+      if (sb.bench_cmd) {
+        benchCard?.classList.remove("hidden");
+        document.getElementById("sbDetailBenchCmd").textContent = sb.bench_cmd;
+        renderDetailBenchChecks(sb);
+      } else {
+        benchCard?.classList.add("hidden");
+      }
+
+      // Workspace metadata card
+      const metaEl = document.getElementById("sbDetailMetaRows");
+      if (metaEl) {
+        const rows = [
+          ["Directory", `/workspace/${sb.dir}`],
+          sb.repo ? ["Repository", sb.repo] : null,
+          sb.tick_cmd ? ["Headless Tick", sb.tick_cmd] : null,
+          ["Files", `${sb.file_count ?? 0}`],
+          sb.last_modified ? ["Last Updated", formatRelativeTime(sb.last_modified)] : null,
+          sandboxLivePorts.length ? ["Live Ports", sandboxLivePorts.map((p) => `:${p}`).join(", ")] : null,
+        ].filter(Boolean);
+        metaEl.innerHTML = rows
+          .map(([k, v]) => `
+            <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+              <span class="text-[#7c8090]">${escapeHtml(k)}</span>
+              <span class="font-mono text-[12px] text-[#e4e6f0] truncate max-w-[65%] text-right">${escapeHtml(v)}</span>
+            </div>
+          `)
+          .join("");
+      }
+
+      // Protocol card
+      const protoCard = document.getElementById("sbDetailProtocolCard");
+      const protoText = document.getElementById("sbDetailProtocolText");
+      if (sb.instructions && protoCard && protoText) {
+        protoText.textContent = sb.instructions;
+        protoCard.classList.remove("hidden");
+      } else {
+        protoCard?.classList.add("hidden");
+      }
+    }
+
+    function renderDetailBenchChecks(sb) {
+      const badge = document.getElementById("sandboxBenchBadge");
+      const checksEl = document.getElementById("sbDetailBenchChecks");
+      const summary = renderSandboxBenchSummary(sb);
+      if (badge && summary) {
+        badge.textContent = summary.text;
+        badge.style.color = summary.color;
+      }
+      if (!checksEl) return;
+      const checks = Array.isArray(sb?.last_bench?.checks) ? sb.last_bench.checks : [];
+      if (!checks.length) {
+        checksEl.innerHTML = `<div class="py-2 text-[#7a7a85]">No benchmark checks recorded yet. Click Run Bench to verify.</div>`;
+        return;
+      }
+      checksEl.innerHTML = checks
+        .map((c) => {
+          const dot = c.pass
+            ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1.5"></span>`
+            : `<span class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0 mt-1.5"></span>`;
+          return `
+            <div class="py-2 flex items-start gap-2.5">
+              ${dot}
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-[11.5px] text-[#e4e6f0] truncate">${escapeHtml(c.name || "check")}</div>
+                ${c.detail ? `<div class="text-[11px] text-[#8a8e9c] break-words mt-0.5">${escapeHtml(c.detail)}</div>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function launchSandboxApp(sb, app, forceReload = false) {
+      activeSandboxApp = app || { label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` };
+      setSandboxViewMode("app");
+      document.getElementById("sbLiveAppTitle").textContent = `${sb.name} — ${activeSandboxApp.label}`;
+      document.getElementById("sbLiveAppUrl").textContent = activeSandboxApp.url;
+      const resolved = resolveHubAssetUrl(activeSandboxApp.url);
+      const fullLink = document.getElementById("linkSandboxFull");
       if (fullLink) fullLink.setAttribute("href", resolved);
+      const frame = document.getElementById("sandboxFrame");
       if (frame) {
-        const target = forceReloadFrame
+        const target = forceReload
           ? `${resolved}${resolved.includes("?") ? "&" : "?"}t=${Date.now()}`
           : resolved;
-        if (forceReloadFrame || frame.dataset.sandboxId !== sb.id || !frame.getAttribute("src")) {
-          frame.dataset.sandboxId = sb.id;
+        if (forceReload || frame.dataset.appUrl !== resolved || !frame.getAttribute("src")) {
+          frame.dataset.appUrl = resolved;
           frame.setAttribute("src", target);
         }
       }
-      renderSandboxBenchBadge(sb);
     }
 
-    async function refreshSandboxesRegistry(ensureFrame = false) {
+    async function refreshSandboxesRegistry(resetToGrid = false) {
       try {
         const res = await fetch(resolveHubAssetUrl("/api/sandboxes"), { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         registeredSandboxes = Array.isArray(data.sandboxes) ? data.sandboxes : [];
+        sandboxLivePorts = Array.isArray(data.live_ports) ? data.live_ports : [];
         if (selectedSandboxId && !registeredSandboxes.some((s) => s.id === selectedSandboxId)) {
           selectedSandboxId = null;
+          activeSandboxViewMode = "grid";
         }
-        const activeId = selectedSandboxId || registeredSandboxes[0]?.id || null;
-        selectSandbox(activeId, ensureFrame && !document.getElementById("sandboxFrame")?.getAttribute("src"));
+        if (resetToGrid || activeSandboxViewMode === "grid") {
+          setSandboxViewMode("grid");
+          renderSandboxesGrid();
+        } else if (activeSandboxViewMode === "detail") {
+          openSandboxDetail(selectedSandboxId);
+        }
       } catch {}
     }
 
@@ -2493,6 +2728,20 @@
     document.getElementById("btnSandboxEdit")?.addEventListener("click", () => {
       const sb = getSelectedSandbox();
       if (sb) openSandboxModal(sb);
+    });
+    document.getElementById("btnSandboxBackGrid")?.addEventListener("click", () => {
+      setSandboxViewMode("grid");
+      renderSandboxesGrid();
+    });
+    document.getElementById("btnSandboxBackDetail")?.addEventListener("click", () => {
+      if (selectedSandboxId) openSandboxDetail(selectedSandboxId);
+      else { setSandboxViewMode("grid"); renderSandboxesGrid(); }
+    });
+    document.getElementById("btnSandboxLaunchPrimary")?.addEventListener("click", () => {
+      const sb = getSelectedSandbox();
+      if (!sb) return;
+      const apps = Array.isArray(sb.apps) && sb.apps.length ? sb.apps : [{ label: "Main App", url: sb.entry_url }];
+      launchSandboxApp(sb, apps[0]);
     });
     document.getElementById("sandboxModalCloseBtn")?.addEventListener("click", closeSandboxModal);
     document.getElementById("btnSandboxCancel")?.addEventListener("click", closeSandboxModal);
@@ -2531,7 +2780,8 @@
         const saved = await res.json();
         closeSandboxModal();
         selectedSandboxId = saved?.sandbox?.id || null;
-        await refreshSandboxesRegistry(true);
+        await refreshSandboxesRegistry(false);
+        if (selectedSandboxId) openSandboxDetail(selectedSandboxId);
       } catch (err) {
         if (errEl) { errEl.textContent = String(err); errEl.classList.remove("hidden"); }
       }
@@ -2550,27 +2800,19 @@
 
     document.getElementById("btnSandboxReload")?.addEventListener("click", () => {
       const sb = getSelectedSandbox();
-      if (sb) selectSandbox(sb.id, true);
-      refreshSandboxesRegistry(false);
+      if (sb) launchSandboxApp(sb, activeSandboxApp, true);
     });
 
     document.getElementById("btnSandboxBench")?.addEventListener("click", async () => {
       const sb = getSelectedSandbox();
       if (!sb) return;
       const badge = document.getElementById("sandboxBenchBadge");
-      if (badge) { badge.textContent = "bench: running..."; badge.style.color = "#7dd3fc"; }
+      if (badge) { badge.textContent = "running…"; badge.style.color = "#7dd3fc"; }
       try {
         const res = await fetch(resolveHubAssetUrl(`/api/sandboxes/${encodeURIComponent(sb.id)}/bench`), { method: "POST" });
         const data = await res.json();
-        const ok = Boolean(data.passed);
-        const checks = Array.isArray(data.bench?.checks) ? data.bench.checks : [];
-        const passed = checks.filter((c) => c.pass).length;
-        if (badge) {
-          badge.textContent = checks.length
-            ? `bench: ${ok ? "PASS" : "FAIL"} (${passed}/${checks.length})`
-            : `bench: ${ok ? "PASS" : "FAIL"}`;
-          badge.style.color = ok ? "#6ee7b7" : "#fda4af";
-        }
+        if (data.bench) sb.last_bench = data.bench;
+        renderDetailBenchChecks(sb);
       } catch {
         if (badge) { badge.textContent = "bench: error"; badge.style.color = "#fda4af"; }
       }

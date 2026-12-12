@@ -56,6 +56,7 @@ final class HubClient: ObservableObject {
     @Published var screenTime: ScreenTimeSnapshot?
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
     @Published var sandboxes: [RegisteredSandbox] = []
+    @Published var sandboxLivePorts: [Int] = []
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -173,8 +174,39 @@ final class HubClient: ObservableObject {
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let decoded = try JSONDecoder().decode(SandboxesListResponse.self, from: data)
             self.sandboxes = decoded.sandboxes
+            self.sandboxLivePorts = decoded.livePorts ?? []
         } catch {
             // Keep existing list on transient error
+        }
+    }
+
+    func runSandboxBench(id: String) async -> Bool {
+        do {
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+            let url = try endpoint("/api/sandboxes/\(encoded)/bench")
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            await refreshSandboxes()
+            return ok
+        } catch {
+            return false
+        }
+    }
+
+    func deleteSandbox(id: String) async -> Bool {
+        do {
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+            let url = try endpoint("/api/sandboxes/\(encoded)")
+            var req = URLRequest(url: url)
+            req.httpMethod = "DELETE"
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            await refreshSandboxes()
+            return ok
+        } catch {
+            return false
         }
     }
 
