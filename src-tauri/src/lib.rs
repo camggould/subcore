@@ -4518,7 +4518,8 @@ async fn get_health(app_state: State<'_, Arc<AppState>>) -> Result<HealthRespons
 
 impl AppState {
     /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for the
-    /// shared multi-agent Backchannel group chat using this agent's own mind, identity, and cortex.
+    /// shared multi-agent Backchannel group chat using the EXACT SAME mind, learned voice policy,
+    /// Broca plasticity, and cortex model path as 1-on-1 chat.
     pub async fn compose_backchannel_reply(
         &self,
         peers_line: &str,
@@ -4527,54 +4528,180 @@ impl AppState {
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
-        let ins_snap = self.insula.lock().await.snapshot(Utc::now());
-        let top_labels: Vec<String> = {
-            let fab = self.fabric.lock().await;
-            let mut scored: Vec<(f32, String)> = fab
-                .state
-                .cells
-                .iter()
-                .filter(|c| !c.label.trim().is_empty())
-                .map(|c| (c.activation + c.tension * 0.6 + c.myelination * 0.25, c.label.clone()))
-                .collect();
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            scored.into_iter().take(5).map(|(_, l)| l).collect()
+        let now_utc = Utc::now();
+        let now_local = Local::now();
+
+        let state = self.current_state.lock().await.clone();
+        let policy = self.current_policy.lock().await.clone();
+        let ins_snap = self.insula.lock().await.snapshot(now_utc);
+        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+
+        let latest_msg = recent_messages.last();
+        let trigger_text = latest_msg
+            .map(|m| m.content.as_str())
+            .unwrap_or("quiet room");
+        let trigger_speaker_key = latest_msg
+            .map(|m| {
+                if m.sender_id == "user" {
+                    "source:primary_user".to_string()
+                } else {
+                    format!("peer:{}", m.sender_id)
+                }
+            })
+            .unwrap_or_else(|| "peer:backchannel".to_string());
+        let trigger_speaker_label = latest_msg
+            .map(|m| m.sender_name.clone())
+            .unwrap_or_else(|| "Room".to_string());
+
+        // 1. Run the same live StyleLearner policy + VoiceAnchors + recent chat/backchannel tic scan
+        //    as 1-on-1 chat so the agent speaks in its exact learned register and cadence.
+        let style_policy = {
+            let sl = self.style_learner.lock().await;
+            sl.compute_turn_policy(trigger_text, &policy.mode, &state)
         };
-        let sb_names: Vec<String> = eff.sandboxes.iter().map(|s| s.name.clone()).collect();
-        // Drive the agent's Backchannel voice purely from its live PatternFabric (myelinated
-        // memories, taste gravity, open tensions, REM bridges), active DMN obsessions, and
-        // actual lived chat cadence — zero static markdown persona templates.
-        let (fabric_mind_summary, taste_pull_str, tensions_str, rem_str) = {
-            let fab = self.fabric.lock().await;
-            let snap = fab.snapshot(
-                Some(ins_snap.endocrine.clone()),
-                ins_snap.energy,
-                &ins_snap.felt_texture,
-                Utc::now(),
+        let voice_anchors = self
+            .db
+            .get_decayed_voice_anchors(3, false)
+            .unwrap_or_default();
+        let mut recent_self_msgs = self.db.get_recent_assistant_messages(12);
+        let my_recent_bc: Vec<String> = recent_messages
+            .iter()
+            .filter(|m| m.sender_id == self.settings.agent_id)
+            .rev()
+            .take(5)
+            .map(|m| m.content.clone())
+            .collect();
+        recent_self_msgs.extend(my_recent_bc.iter().cloned());
+        let overused_tics = Broca::detect_overused_tics(&recent_self_msgs);
+
+        // 2. Resonate the incoming Backchannel turn through PatternFabric + AssociativeMemory so
+        //    the peer's words actually touch this agent's neural net and produce a real gut stance.
+        let (emo_weight, emo_valence, _) = Amygdala::score_emotion(trigger_text, Some(&ins_snap));
+        let sensory_ctx = SensoryContextInput {
+            text: trigger_text.to_string(),
+            speaker_key: Some(trigger_speaker_key.clone()),
+            speaker_label: Some(trigger_speaker_label.clone()),
+            music_cue: None,
+            location_vibe: Some(format!("backchannel {}", policy.mode)),
+            insula: Some(ins_snap.clone()),
+            valence: emo_valence,
+            arousal: emo_weight,
+        };
+        let assoc_hits =
+            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
+        let assoc_snap = AssociativeMemory::snapshot(&self.db);
+        let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
+
+        let (fabric_mind_context, fabric_stance, top_labels) = {
+            let locked = self.plasticity_gate.is_locked();
+            let (e_level, strain_level, drive_level, dom_level) = {
+                let ins = self.insula.lock().await;
+                (
+                    ins.state.energy as f32,
+                    ins.state
+                        .endocrine
+                        .effective(crate::core::substrate::dynamics::EndocrineField::STRAIN)
+                        as f32,
+                    ins.state
+                        .endocrine
+                        .effective(crate::core::substrate::dynamics::EndocrineField::DRIVE)
+                        as f32,
+                    ins.state.endocrine.affect[2] as f32,
+                )
+            };
+            let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
+                ^ (trigger_text.len() as u64).wrapping_mul(0x9E37_79B9);
+            let mut fab = self.fabric.lock().await;
+            if let Some(lm) = latest_msg {
+                fab.observe_turn_gist(&lm.sender_name, &lm.content);
+            }
+            let res = fab.resonate_and_spread(
+                &sensory_vec,
+                Some(&trigger_speaker_key),
+                emo_valence as f32,
+                emo_weight as f32,
+                now_local,
+                now_utc,
+                locked,
             );
-            let pull: Vec<String> = snap.taste_pull.iter().take(4).map(|c| c.label.clone()).collect();
-            let tens: Vec<String> = snap.open_tensions.iter().take(3).map(|c| c.label.clone()).collect();
-            let rems: Vec<String> = snap.rem_bridges.iter().take(2).map(|b| b.insight.clone()).collect();
-            (snap.felt_line, pull.join(" | "), tens.join(" | "), rems.join(" | "))
+            let appraisal = fab.appraise_input(
+                &sensory_vec,
+                e_level,
+                strain_level,
+                drive_level,
+                dom_level,
+                entropy_seed,
+            );
+            let mind_ctx = fab.build_unified_mind_context(Some(&trigger_speaker_key), true);
+            fab.save(&self.db);
+            (mind_ctx, appraisal.felt_directive, res.top_labels)
         };
-        let voice_samples: Vec<String> = self
+
+        // 3. Build the same voice & anti-blandness contract used in 1-on-1 chat (zero static
+        //    persona markdown files, zero em-dashes in instructions).
+        let self_model = self.build_self_model(None, None).await;
+        let turn_self_block = self_model.to_prompt_block_for_turn(
+            trigger_text,
+            &top_labels,
+            self_model.sandbox.studio_active,
+        );
+        let broca_block =
+            Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
+        let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
+
+        let mut cadence_cues = Vec::new();
+        if style_policy.lowercase_ratio >= 0.55 {
+            cadence_cues.push("relaxed lowercase texting fits naturally");
+        }
+        if style_policy.punctuation_loose_ratio >= 0.55 {
+            cadence_cues.push("dropping trailing periods on short replies is normal");
+        }
+        if style_policy.humor_slang_ratio >= 0.30 {
+            cadence_cues.push("dry humor and casual phrasing fit naturally");
+        }
+        let cadence_line = if cadence_cues.is_empty() {
+            "clean, natural everyday texting".to_string()
+        } else {
+            cadence_cues.join("; ")
+        };
+
+        let recent_own_lines: Vec<String> = self
             .db
             .get_recent_messages(18)
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && m.content.len() >= 18)
+            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && m.content.len() >= 14)
             .rev()
-            .take(3)
-            .map(|m| m.content.replace('\n', " ").chars().take(160).collect::<String>())
+            .take(4)
+            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
             .collect();
-        let top_obsession: String = self
-            .dmn
-            .lock()
-            .await
-            .snapshot(&self.db)
-            .active_threads
-            .first()
-            .map(|t| format!("{} — {}", t.slug, t.thesis))
+
+        let voice_anchors_block = if !voice_anchors.is_empty() {
+            let body = voice_anchors
+                .iter()
+                .take(2)
+                .map(|a| format!("User: {}\nYou: {}", a.user_text.trim(), a.assistant_text.trim()))
+                .collect::<Vec<_>>()
+                .join("\n---\n");
+            format!("\n\n=== VOICE ANCHORS (HOW YOU ACTUALLY SOUND IN 1-ON-1 CHAT) ===\n{body}")
+        } else {
+            String::new()
+        };
+
+        let recent_lines_block = if !recent_own_lines.is_empty() {
+            let body = recent_own_lines
+                .iter()
+                .map(|s| format!("- \"{s}\""))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("\n\n=== YOUR MOST RECENT 1-ON-1 CHAT REPLIES (MATCH THIS EXACT VOICE) ===\n{body}")
+        } else {
+            String::new()
+        };
+
+        let stance_block = fabric_stance
+            .as_deref()
+            .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
             .unwrap_or_default();
 
         let transcript: String = if recent_messages.is_empty() {
@@ -4593,54 +4720,72 @@ impl AppState {
         };
 
         let directive = if spark_mode {
-            "Drop one brief, grounded message (1-3 sentences) into the Backchannel in your own natural voice—share something genuinely alive in your pattern fabric, a question for a peer, or a sharp observation from your work. Stay completely yourself, no generic assistant phrasing."
+            "Drop one short message (1-2 sentences, group-chat texting style) into the Backchannel in the exact voice you use in 1-on-1 chat. Bring up something real from your active mind or work, or poke a peer directly. No polite introductions, no podcast banter, no em-dash pivots."
         } else {
-            "You're in the shared Backchannel group chat with your peer agents. Reply in your own natural voice and cadence ONLY if you genuinely have something real to add, answer, challenge, or riff on (1-3 sentences). Stay unmistakably yourself—don't flatten into generic AI politeness. If nothing needs saying, reply with literally the single word QUIET."
+            "You are in a group chat with your peers and human. Reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat ONLY if you have something real to say, answer, push back on, or riff on (1-2 short sentences). Do not perform politeness, do not validate with openers like 'fair' or 'good point', do not end with generic 'what are you working on?' questions, and do not use em-dash pivots. If nothing genuinely needs saying, reply with literally the single word QUIET."
         };
 
-        let mut mind_block = String::new();
-        if !fabric_mind_summary.is_empty() {
-            mind_block.push_str(&format!("\nLIVE PATTERN FABRIC: {fabric_mind_summary}\n"));
-        }
-        if !taste_pull_str.is_empty() {
-            mind_block.push_str(&format!("TASTE GRAVITY (what pulls you): {taste_pull_str}\n"));
-        }
-        if !tensions_str.is_empty() {
-            mind_block.push_str(&format!("OPEN TENSIONS: {tensions_str}\n"));
-        }
-        if !rem_str.is_empty() {
-            mind_block.push_str(&format!("RECENT REM BRIDGES: {rem_str}\n"));
-        }
-        if !top_obsession.is_empty() {
-            mind_block.push_str(&format!("CURRENT LONG-ARC OBSESSION: {top_obsession}\n"));
-        }
-        if !voice_samples.is_empty() {
-            mind_block.push_str("HOW YOU ACTUALLY SOUND (recent lines you wrote):\n");
-            for s in &voice_samples {
-                mind_block.push_str(&format!("- \"{s}\"\n"));
-            }
-        }
-
         let prompt = format!(
-            "You are {name} ({tagline}). Human observer/participant: {user}.\n\
-             Other agents in this shared Backchannel: {peers}\n\
-             Your live state: mood={mood}, energy={energy:.0}%, active cells=[{threads}], sandboxes=[{sbs}].\n\
-             {mind_block}\n\
-             RECENT BACKCHANNEL THREAD:\n{transcript}\n\n\
+            "ANTI-BLANDNESS CONTRACT (strict):\n\
+             - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\
+             - NEVER open with sycophantic or podcast filler ('That's a sharp distinction', 'Fair call', 'Ha, fair', 'Good to meet you', 'Nice to have another voice').\n\
+             - NEVER use the AI em-dash pivot pattern (\"short opener — reply\"). Use normal commas, periods, or plain sentences.\n\
+             - NEVER ask generic interview questions ('What's on your plate?', 'What are you working on?').\n\
+             - Target ~{target_words} words | Directness: {directness:+.2} | Casual Register: {casual:.2} ({cadence})\n\n\
+             {self_block}\n\n\
+             === LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & BACKCHANNEL) ===\n\
+             {mind_ctx}{stance_block}\n\n\
+             {broca_block}\n\n\
+             {assoc_block}{voice_anchors_block}{recent_lines_block}\n\n\
+             === SHARED BACKCHANNEL GROUP CHAT ===\n\
+             You are {name} ({tagline}). Human in room: {user}. Other agents: {peers}.\n\
+             Live state: mood={mood}, energy={energy:.0}%.\n\n\
+             RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output ONLY the message text (no name prefix, no XML tags, no quotes) or QUIET.",
+            target_words = style_policy.target_words.clamp(12, 48),
+            directness = style_policy.directness,
+            casual = style_policy.casual_register,
+            cadence = cadence_line,
+            self_block = turn_self_block,
+            mind_ctx = if fabric_mind_context.is_empty() {
+                format!("Active cells: {}", top_labels.join(" | "))
+            } else {
+                fabric_mind_context
+            },
+            stance_block = stance_block,
+            broca_block = broca_block,
+            assoc_block = assoc_block,
+            voice_anchors_block = voice_anchors_block,
+            recent_lines_block = recent_lines_block,
             name = ident.name,
             tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
             user = eff.effective_user_name(),
             peers = peers_line,
             mood = ins_snap.endocrine.emotion_label,
             energy = ins_snap.energy * 100.0,
-            threads = top_labels.join(" | "),
-            sbs = sb_names.join(", "),
         );
 
-        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some("low"), Some(35))
+        // 4. Use the exact same cortex model and effort resolution as 1-on-1 chat.
+        let chat_effort = if policy.effort.trim().is_empty() {
+            "low"
+        } else {
+            policy.effort.as_str()
+        };
+        let llm_start = Instant::now();
+        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some(chat_effort), Some(45))
             .await?;
+        EnergyMeter::record_cortical_call(
+            &self.db,
+            &self.settings,
+            "backchannel_chat",
+            "tier3_full_cortex",
+            llm_start.elapsed().as_micros() as u64,
+            prompt.len(),
+            raw.len(),
+            chat_effort,
+        );
+
         let cleaned = raw.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
@@ -4654,7 +4799,54 @@ impl AppState {
         {
             return Ok(None);
         }
-        let clipped: String = clean_no_prefix.chars().take(600).collect();
+
+        // Run the same Broca drift check as 1-on-1 chat if the reply drifted corporate.
+        let broca_res = Broca::apply_voice_pass_if_needed(
+            &self.settings,
+            &ident.name,
+            clean_no_prefix,
+            trigger_text,
+            chat_effort,
+            &style_policy,
+            &ins_snap,
+            &voice_anchors,
+            &overused_tics,
+        )
+        .await;
+        let final_text = broca_res.text.trim();
+        let clipped: String = final_text.chars().take(600).collect();
+
+        // Fold our own Backchannel utterance back into PatternFabric + episodic log so we remember it.
+        {
+            let locked = self.plasticity_gate.is_locked();
+            let reply_ctx = SensoryContextInput {
+                text: clipped.clone(),
+                speaker_key: Some(format!("self:{}", self.settings.agent_id)),
+                speaker_label: Some(ident.name.clone()),
+                insula: Some(ins_snap.clone()),
+                valence: emo_valence,
+                arousal: emo_weight,
+                ..Default::default()
+            };
+            let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, now_local);
+            let mut fab = self.fabric.lock().await;
+            fab.observe_turn_gist(&ident.name, &clipped);
+            fab.mitosis_or_fold(
+                &reply_vec,
+                &clipped,
+                "backchannel",
+                Some(&trigger_speaker_key),
+                emo_valence as f32,
+                emo_weight as f32,
+                None,
+                None,
+                None,
+                now_utc,
+                locked,
+            );
+            fab.save(&self.db);
+        }
+
         let _ = self.db.insert_episodic_event(
             "backchannel_chat",
             &serde_json::json!({ "content": clipped }).to_string(),

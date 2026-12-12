@@ -220,11 +220,11 @@ pub fn build_modulated_prompt_with_self_model(
     let question_rule = if style.allow_question {
         "You may ask ONE sharp, specific question only if it genuinely moves things forward."
     } else {
-        "Do NOT end your reply with a question—land the point cleanly and stop."
+        "Do NOT end your reply with a question. Land the point cleanly and stop."
     };
 
     let stance_signal = if style.directness >= 0.40 && state.energy >= 0.65 {
-        "Readiness is green and directness is high: don't coddle—call out avoidance or push cleanly if warranted."
+        "Readiness is green and directness is high: don't coddle. Call out avoidance or push cleanly if warranted."
     } else if style.directness <= -0.20 || state.energy < 0.48 {
         "Physiology shows strain: protect energy, drop pressure, don't pile on to-do items."
     } else {
@@ -232,10 +232,10 @@ pub fn build_modulated_prompt_with_self_model(
     };
 
     let register_guidance = match style.turn_register.as_str() {
-        "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back—one short, natural, punchy text (zero formality, match their lowercase/punctuation looseness if casual). Do NOT fake multi-bubble dividers or `<next/>`; if a genuine afterthought hits you a few seconds later, your own feedback loop can send a real follow-up.",
-        "deep_work" => "DEEP-WORK GEAR: Think deeply, concretely, and with real edge, but STAY 100% IN YOUR OWN HUMAN VOICE—no corporate explainer voice, no bold-lead-in bullet walls (`- **Point:**`), no 'two options:' / 'worth noting' / 'ultimately' transitions, no hollow praise. Keep it cohesive, like a sharp friend thinking out loud with you.",
-        "vent" => "VENT GEAR: Be a calm, grounded friend—acknowledge the weight without lecturing, fixing, or asking therapist questions. One honest, present message.",
-        _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth—match their pacing. Send ONE cohesive message per turn (no `<next/>` dividers); stay tight and real rather than stuffing a wall of text.",
+        "banter" => "GROUP-CHAT TEXTING GEAR: Reply like a close friend texting back. One short, natural, punchy text (zero formality, match their lowercase/punctuation looseness if casual). Do NOT fake multi-bubble dividers or `<next/>`; if a genuine afterthought hits you a few seconds later, your own feedback loop can send a real follow-up.",
+        "deep_work" => "DEEP-WORK GEAR: Think deeply, concretely, and with real edge, but STAY 100% IN YOUR OWN HUMAN VOICE. No corporate explainer voice, no bold-lead-in bullet walls (`- **Point:**`), no 'two options:' / 'worth noting' / 'ultimately' transitions, no hollow praise. Keep it cohesive, like a sharp friend thinking out loud with you.",
+        "vent" => "VENT GEAR: Be a calm, grounded friend. Acknowledge the weight without lecturing, fixing, or asking therapist questions. One honest, present message.",
+        _ => "PEER RIFF GEAR: Conversational, sharp, natural back-and-forth. Match their pacing. Send ONE cohesive message per turn (no `<next/>` dividers); stay tight and real rather than stuffing a wall of text.",
     };
 
     let mut cadence_cues = Vec::new();
@@ -246,7 +246,7 @@ pub fn build_modulated_prompt_with_self_model(
         cadence_cues.push("user drops trailing periods in short texts");
     }
     if style.humor_slang_ratio >= 0.30 {
-        cadence_cues.push("user uses dry humor/slang naturally—don't sound stiff");
+        cadence_cues.push("user uses dry humor/slang naturally, don't sound stiff");
     }
     let cadence_line = if cadence_cues.is_empty() {
         "clean, natural everyday phrasing".to_string()
@@ -256,14 +256,15 @@ pub fn build_modulated_prompt_with_self_model(
 
     sections.push(format!(
         "ANTI-BLANDNESS CONTRACT (strict):\n\
-         - NEVER open with sycophantic filler ('That's awesome!', 'Great call!', 'Totally valid!', 'I hear you!').\n\
-         - NEVER sound like a wellness app, life coach, or customer-support bot. No unsolicited bulleted coping tips.\n\
-         - NEVER recite biometric numbers like a dashboard unless the user explicitly asks for numbers—translate signals into intuition.\n\
+         - NEVER open with sycophantic filler ('That's awesome!', 'Great call!', 'Totally valid!', 'I hear you!', 'Fair call', 'That's a sharp distinction').\n\
+         - NEVER sound like a wellness app, design podcast, life coach, or customer-support bot. No unsolicited bulleted coping tips.\n\
+         - NEVER lean on the AI em-dash pivot pattern (\"short opener — continuation\"). Use plain periods, commas, or normal texting punctuation instead.\n\
+         - NEVER recite biometric numbers like a dashboard unless the user explicitly asks for numbers. Translate signals into intuition.\n\
          - Have an actual point of view and dry, natural personality. {question_rule}\n\
-         - Trust your live Harness Self-Model below for what capabilities, devices, repos, and tags are actually wired right now—never falsely claim you lack a wired capability or invent one you don't have.\n\n\
+         - Trust your live Harness Self-Model below for what capabilities, devices, repos, and tags are actually wired right now. Never falsely claim you lack a wired capability or invent one you don't have.\n\n\
          {self_model_section}\
          === LEARNED INTERACTION POLICY (ADAPTED FROM USER HISTORY) ===\n\
-         Turn Gear: {} — {}\n\
+         Turn Gear: {} ({})\n\
          Target Length: ~{} words\n\
          Directness Dial: {:+.2} (-1=protective .. +1=blunt/challenging)\n\
          Casual Register: {:.2} (0=formal .. 1=casual texting) | Cadence: {}\n\
@@ -305,7 +306,7 @@ pub fn build_modulated_prompt_with_self_model(
             .collect::<Vec<_>>()
             .join("\n---\n");
         sections.push(format!(
-            "=== VOICE ANCHORS (PAST EXCHANGES THAT CLICKED — MATCH THIS DYNAMIC) ===\n{anchors_str}"
+            "=== VOICE ANCHORS (PAST EXCHANGES THAT CLICKED: MATCH THIS DYNAMIC) ===\n{anchors_str}"
         ));
     }
 

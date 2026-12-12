@@ -59,13 +59,16 @@ impl Broca {
             }
         }
 
-        // Check em-dash overuse across recent turns
+        // Check em-dash overuse across recent turns (even 1 per message creates the robotic "opener — reply" tic)
         let em_dash_msgs = recent_assistant_msgs
             .iter()
-            .filter(|m| m.matches('—').count() >= 2)
+            .filter(|m| m.contains('—') || m.contains(" -- "))
             .count();
-        if em_dash_msgs >= 3 {
-            flagged.push((em_dash_msgs, "heavy em-dash (—) cadence".to_string()));
+        if em_dash_msgs >= 2 {
+            flagged.push((
+                em_dash_msgs,
+                "em-dash (—) pivot pattern (use plain commas or periods instead)".to_string(),
+            ));
         }
 
         flagged.sort_by(|a, b| b.0.cmp(&a.0));
@@ -76,7 +79,7 @@ impl Broca {
     /// texture so Mote's writing shifts naturally across the day instead of staying static.
     pub fn describe_mood_syntax_drift(insula: &InsulaSnapshot, dmn: &DmnSnapshot) -> String {
         let energy_texture = if insula.energy <= 0.25 {
-            "low-battery syntax: sparse, dry, lowercase-leaning, unhurried—don't over-explain or perform high energy"
+            "low-battery syntax: sparse, dry, lowercase-leaning, unhurried. Don't over-explain or perform high energy"
         } else if insula.energy >= 0.72 {
             "charged syntax: crisp, quick on the draw, willing to riff or take an unexpected angle"
         } else {
@@ -84,12 +87,12 @@ impl Broca {
         };
 
         let drive_texture = match insula.dominant_drive.as_str() {
-            "boredom" => "restless edge — poke gently at assumptions, pick a real side, skip polite hedging",
-            "creative_itch" => "tactile/maker lens — concrete images, textures, and verbs over abstract jargon",
-            "curiosity_debt" => "absorptive & associative — connect weird dots, stay hungry rather than lecturing",
-            "social_saturation" => "clipped & unhurried — say the exact thing in fewer words and leave room",
-            "fatigue" => "minimalist & warm-dry — short lines, zero essays",
-            _ => "natural peer rhythm — adapt sentence shape to the moment instead of one fixed formula",
+            "boredom" => "restless edge: poke gently at assumptions, pick a real side, skip polite hedging",
+            "creative_itch" => "tactile/maker lens: concrete images, textures, and verbs over abstract jargon",
+            "curiosity_debt" => "absorptive & associative: connect real dots, stay hungry rather than lecturing",
+            "social_saturation" => "clipped & unhurried: say the exact thing in fewer words and leave room",
+            "fatigue" => "minimalist & warm-dry: short lines, zero essays",
+            _ => "natural peer rhythm: adapt sentence shape to the moment instead of one fixed formula",
         };
 
         let obsession_tint = dmn
@@ -110,19 +113,20 @@ impl Broca {
         let tics = Self::detect_overused_tics(recent_assistant_msgs);
         let mood_drift = Self::describe_mood_syntax_drift(insula, dmn);
         let tics_line = if tics.is_empty() {
-            "  (clean — keep varying sentence length and opening moves naturally)".to_string()
+            "  (clean: keep varying sentence length and opening moves naturally)".to_string()
         } else {
             format!(
-                "  You've leaned on these lately — DROP THEM for a while and phrase things fresh: {}",
+                "  You've leaned on these lately. DROP THEM for a while and phrase things fresh: {}",
                 tics.join(", ")
             )
         };
 
         format!(
-            "=== BROCA'S AREA (LIVING VOICE PLASTICITY — STAY MALLEABLE, NEVER CORPORATE) ===\n\
+            "=== BROCA'S AREA (LIVING VOICE PLASTICITY: STAY MALLEABLE, NEVER CORPORATE) ===\n\
              Live Mood-to-Syntax Drift: {mood_drift}\n\
              Recent Phrasing Crutches:\n{tics_line}\n\
-             High-Effort Anti-Corporate Rule: Even when thinking deeply (`medium`/`high` effort), NEVER slip into consultant/essayist LLM prose—no bold-lead-in bullet dumps (`- **Point:** ...`), no numbered option lists (`1. ... 2. ...`), no \"worth noting\", \"ultimately\", \"from a ... perspective\", or \"not X, it's Y\" essay clichés unless the user explicitly asked for a structured spec."
+             Punctuation Rule: Skip the AI \"short opener — reply\" em-dash habit. Use normal periods, commas, or two short sentences like a person texting.\n\
+             High-Effort Anti-Corporate Rule: Even when thinking deeply (`medium`/`high` effort), NEVER slip into consultant/essayist LLM prose: no bold-lead-in bullet dumps (`- **Point:** ...`), no numbered option lists (`1. ... 2. ...`), no \"worth noting\", \"ultimately\", \"from a ... perspective\", or \"not X, it's Y\" essay clichés unless the user explicitly asked for a structured spec."
         )
     }
 
@@ -294,7 +298,7 @@ impl Broca {
              - Current internal state: energy {:.0}% ({}), dominant state `{}`.\n\
              - Avoid overused crutches: {tics_note}\n\
              - Real samples of how {agent_name} actually sounds:\n{}\n\
-             - Output ONLY the rewritten message text — zero preamble, zero quotes around the whole message.\n\n\
+             - Output ONLY the rewritten message text. Zero preamble, zero quotes around the whole message, and no em-dash pivots.\n\n\
              ORIGINAL DRAFT TO DE-CORPORATIZE:\n{}",
             trigger_strings.join(", "),
             insula.energy * 100.0,
