@@ -136,6 +136,24 @@ impl ConnectionsConfig {
     }
 }
 
+/// One widget tile placed on an agent's customizable Hub canvas.
+/// `size` is `"half"` (1-column card) or `"full"` (2-column wide card).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct HubWidgetPlacement {
+    pub id: String,
+    pub size: String,
+}
+
+impl Default for HubWidgetPlacement {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            size: "half".to_string(),
+        }
+    }
+}
+
 pub fn default_hub_widgets() -> Vec<String> {
     vec![
         "screen_time".to_string(),
@@ -144,6 +162,29 @@ pub fn default_hub_widgets() -> Vec<String> {
         "bluesky".to_string(),
         "apple_music".to_string(),
     ]
+}
+
+pub fn default_hub_layout() -> Vec<HubWidgetPlacement> {
+    default_hub_widgets()
+        .into_iter()
+        .map(|id| HubWidgetPlacement {
+            id,
+            size: "half".to_string(),
+        })
+        .collect()
+}
+
+pub fn is_known_hub_widget(id: &str) -> bool {
+    matches!(
+        id,
+        "screen_time"
+            | "resonance"
+            | "mind_field"
+            | "bluesky"
+            | "apple_music"
+            | "discoveries"
+            | "sandboxes"
+    )
 }
 
 /// Multi-agent registry entry stored in `./data/agents.json` (gitignored).
@@ -380,6 +421,8 @@ pub struct SubcoreFileConfig {
     pub connections: ConnectionsConfig,
     #[serde(default = "default_hub_widgets")]
     pub hub_widgets: Vec<String>,
+    #[serde(default)]
+    pub hub_layout: Vec<HubWidgetPlacement>,
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();
@@ -612,6 +655,8 @@ pub struct Settings {
     pub connections: ConnectionsConfig,
     // Ordered list of Hub overview widget IDs enabled for this agent
     pub hub_widgets: Vec<String>,
+    // Ordered + sized Hub widget placements (Apple Home Screen-style layout)
+    pub hub_layout: Vec<HubWidgetPlacement>,
     // Multi-agent identifier ("primary" for default root data dir)
     pub agent_id: String,
     pub is_primary_agent: bool,
@@ -677,6 +722,7 @@ impl Default for Settings {
             sandboxes: Vec::new(),
             connections: ConnectionsConfig::default(),
             hub_widgets: default_hub_widgets(),
+            hub_layout: default_hub_layout(),
             agent_id: "primary".to_string(),
             is_primary_agent: true,
         }
@@ -1007,7 +1053,21 @@ impl Settings {
             hub_widgets: if file_cfg.hub_widgets.is_empty() {
                 default_hub_widgets()
             } else {
-                file_cfg.hub_widgets
+                file_cfg.hub_widgets.clone()
+            },
+            hub_layout: if !file_cfg.hub_layout.is_empty() {
+                file_cfg.hub_layout
+            } else if !file_cfg.hub_widgets.is_empty() {
+                file_cfg
+                    .hub_widgets
+                    .into_iter()
+                    .map(|id| HubWidgetPlacement {
+                        id,
+                        size: "half".to_string(),
+                    })
+                    .collect()
+            } else {
+                default_hub_layout()
             },
             agent_id: "primary".to_string(),
             is_primary_agent: true,
@@ -1048,7 +1108,18 @@ impl Settings {
         s.hub_widgets = if file_cfg.hub_widgets.is_empty() {
             default_hub_widgets()
         } else {
-            file_cfg.hub_widgets
+            file_cfg.hub_widgets.clone()
+        };
+        s.hub_layout = if !file_cfg.hub_layout.is_empty() {
+            file_cfg.hub_layout
+        } else {
+            s.hub_widgets
+                .iter()
+                .map(|id| HubWidgetPlacement {
+                    id: id.clone(),
+                    size: "half".to_string(),
+                })
+                .collect()
         };
         s
     }
@@ -1151,8 +1222,19 @@ impl Settings {
         }
         s.sandboxes = rt.sandboxes;
         s.connections = rt.connections;
-        if !rt.hub_widgets.is_empty() {
+        if !rt.hub_layout.is_empty() {
+            s.hub_layout = rt.hub_layout;
+            s.hub_widgets = s.hub_layout.iter().map(|p| p.id.clone()).collect();
+        } else if !rt.hub_widgets.is_empty() {
             s.hub_widgets = rt.hub_widgets;
+            s.hub_layout = s
+                .hub_widgets
+                .iter()
+                .map(|id| HubWidgetPlacement {
+                    id: id.clone(),
+                    size: "half".to_string(),
+                })
+                .collect();
         }
         s
     }

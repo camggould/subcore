@@ -2401,15 +2401,309 @@ struct ConnectionsUpdatePayload {
     connections: Option<crate::config::ConnectionsConfig>,
     #[serde(default)]
     hub_widgets: Option<Vec<String>>,
+    #[serde(default)]
+    hub_layout: Option<Vec<crate::config::HubWidgetPlacement>>,
 }
 
-async fn api_get_connections(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+#[derive(Deserialize, Default)]
+struct ConnectionConfigurePayload {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    permission: Option<crate::config::AutonomyPermission>,
+    // Bluesky fields
+    #[serde(default)]
+    bsky_handle: Option<String>,
+    #[serde(default)]
+    bsky_app_password: Option<String>,
+    #[serde(default)]
+    bsky_pds_url: Option<String>,
+    // Room lights (Totem / WiZ) fields
+    #[serde(default)]
+    totem_url: Option<String>,
+    #[serde(default)]
+    totem_token: Option<String>,
+    #[serde(default)]
+    totem_arrival_scene: Option<String>,
+    #[serde(default)]
+    wiz_bulb_ips: Option<String>,
+    // Vision fields
+    #[serde(default)]
+    device_index: Option<String>,
+    #[serde(default)]
+    interval_sec: Option<u64>,
+    #[serde(default)]
+    allow_llm_glances: Option<bool>,
+}
+
+async fn build_connections_payload(state: &AppState) -> serde_json::Value {
     let eff = state.settings.effective();
-    Json(serde_json::json!({
+    let conns = &eff.connections;
+
+    let bsky_has_handle = eff.bsky_handle.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let bsky_has_pass = eff.bsky_app_password.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let bsky_configured = bsky_has_handle && bsky_has_pass;
+    let bsky_status = if !conns.bluesky.enabled {
+        "off"
+    } else if !bsky_configured {
+        "unconfigured"
+    } else {
+        "connected"
+    };
+    let bsky_detail = if !bsky_configured {
+        "Add handle & app password".to_string()
+    } else {
+        format!("@{}", eff.bsky_handle.as_deref().unwrap_or("").trim_start_matches('@'))
+    };
+
+    let pl_count = load_playlist_snapshot(&state.db).tracks.len();
+    let music_configured = cfg!(target_os = "macos") || pl_count > 0;
+    let music_status = if !conns.apple_music.enabled {
+        "off"
+    } else if music_configured {
+        "connected"
+    } else {
+        "unconfigured"
+    };
+    let music_detail = if pl_count > 0 {
+        format!("{pl_count} tracks curated")
+    } else if cfg!(target_os = "macos") {
+        "macOS Apple Music ready".to_string()
+    } else {
+        "macOS Music app not detected".to_string()
+    };
+
+    let coros_status_str = state.coros_status.lock().await.clone();
+    let has_coros_tick = state.last_coros_tick.lock().await.is_some();
+    let phys_status = if !conns.physiology.enabled {
+        "off"
+    } else if has_coros_tick {
+        "connected"
+    } else if coros_status_str.contains("error") || coros_status_str.contains("offline") {
+        "offline"
+    } else {
+        "unconfigured"
+    };
+    let phys_detail = if has_coros_tick {
+        if state.settings.is_primary_agent {
+            "Receiving host biometrics".to_string()
+        } else {
+            "Mirroring host biometrics".to_string()
+        }
+    } else if !conns.physiology.enabled {
+        "Detached from host biometrics".to_string()
+    } else {
+        "Awaiting host biometric sync".to_string()
+    };
+
+    let has_totem_cfg = eff.totem_url.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || which::which(&eff.totem_bin).is_ok();
+    let has_wiz = !eff.wiz_bulb_ips.is_empty();
+    let lights_configured = has_totem_cfg || has_wiz;
+    let lights_status = if !conns.room_lights.enabled {
+        "off"
+    } else if lights_configured {
+        "connected"
+    } else {
+        "unconfigured"
+    };
+    let lights_detail = if has_wiz {
+        format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
+    } else if has_totem_cfg {
+        eff.totem_url
+            .clone()
+            .unwrap_or_else(|| "Local Totem bridge".to_string())
+    } else {
+        "Add Totem URL or WiZ bulb IPs".to_string()
+    };
+
+    let (vis_enabled_hw, vis_dev, vis_iv, vis_llm, vis_cue) = {
+        let v = state.vision.lock().await;
+        (
+            v.state.enabled,
+            v.state.device_index.clone(),
+            v.state.interval_sec,
+            v.state.allow_llm_glances,
+            v.state.last_scene_cue.clone(),
+        )
+    };
+    let ffmpeg_ok = which::which("ffmpeg").is_ok();
+    let vis_status = if !conns.ambient_vision.enabled {
+        "off"
+    } else if !ffmpeg_ok {
+        "unconfigured"
+    } else if vis_enabled_hw {
+        "connected"
+    } else {
+        "offline"
+    };
+    let vis_detail = if !ffmpeg_ok {
+        "Requires ffmpeg on host".to_string()
+    } else if vis_enabled_hw {
+        vis_cue.unwrap_or_else(|| format!("Camera #{vis_dev} active"))
+    } else {
+        "Camera paused (enable in setup)".to_string()
+    };
+
+    let (ss_enabled_hw, ss_cue) = {
+        let s = state.soundscape.lock().await;
+        (s.state.enabled, s.state.texture_cue.clone())
+    };
+    let ss_status = if !conns.ambient_soundscape.enabled {
+        "off"
+    } else if !ffmpeg_ok {
+        "unconfigured"
+    } else if ss_enabled_hw {
+        "connected"
+    } else {
+        "offline"
+    };
+    let ss_detail = if !ffmpeg_ok {
+        "Requires ffmpeg on host".to_string()
+    } else if ss_enabled_hw {
+        if ss_cue.trim().is_empty() {
+            "Listening to room acoustics".to_string()
+        } else {
+            ss_cue
+        }
+    } else {
+        "Microphone paused (enable in setup)".to_string()
+    };
+
+    let items = serde_json::json!([
+        {
+            "id": "bluesky",
+            "name": "Bluesky",
+            "category": "agent",
+            "summary": "Social feed browsing, replies, and posting",
+            "status": bsky_status,
+            "status_detail": bsky_detail,
+            "configured": bsky_configured,
+            "enabled": conns.bluesky.enabled,
+            "permission": conns.bluesky.permission,
+            "supports_autonomous": true,
+            "fields": {
+                "bsky_handle": eff.bsky_handle.clone().unwrap_or_default(),
+                "bsky_pds_url": eff.bsky_pds_url.clone(),
+                "has_app_password": bsky_has_pass
+            }
+        },
+        {
+            "id": "apple_music",
+            "name": "Apple Music",
+            "category": "agent",
+            "summary": "Curated rotation playlist & macOS playback",
+            "status": music_status,
+            "status_detail": music_detail,
+            "configured": music_configured,
+            "enabled": conns.apple_music.enabled,
+            "permission": conns.apple_music.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "web_discovery",
+            "name": "Web Discovery",
+            "category": "agent",
+            "summary": "Autonomous reading, research, and article notes",
+            "status": if conns.web_discovery.enabled { "connected" } else { "off" },
+            "status_detail": if conns.web_discovery.enabled { "Active web foraging" } else { "Disabled for this agent" },
+            "configured": true,
+            "enabled": conns.web_discovery.enabled,
+            "permission": conns.web_discovery.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "creative_builds",
+            "name": "Creative Builds",
+            "category": "agent",
+            "summary": "Autonomous impulse demos outside explicit chats",
+            "status": if conns.creative_builds.enabled { "connected" } else { "off" },
+            "status_detail": if conns.creative_builds.enabled { "Autonomous builds allowed" } else { "Paused (chat requests still work)" },
+            "configured": true,
+            "enabled": conns.creative_builds.enabled,
+            "permission": conns.creative_builds.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "physiology",
+            "name": "Live Physiology",
+            "category": "host",
+            "summary": "Shared wearable heart rate, HRV, sleep, and recovery",
+            "status": phys_status,
+            "status_detail": phys_detail,
+            "configured": has_coros_tick,
+            "enabled": conns.physiology.enabled,
+            "permission": conns.physiology.permission,
+            "supports_autonomous": false,
+            "fields": {}
+        },
+        {
+            "id": "room_lights",
+            "name": "Room Lights",
+            "category": "host",
+            "summary": "Smart home bridge (Totem daemon or WiZ UDP bulbs)",
+            "status": lights_status,
+            "status_detail": lights_detail,
+            "configured": lights_configured,
+            "enabled": conns.room_lights.enabled,
+            "permission": conns.room_lights.permission,
+            "supports_autonomous": true,
+            "fields": {
+                "totem_url": eff.totem_url.clone().unwrap_or_default(),
+                "totem_arrival_scene": eff.totem_arrival_scene.clone().unwrap_or_default(),
+                "wiz_bulb_ips": eff.wiz_bulb_ips.join(", "),
+                "has_totem_token": eff.totem_token.as_deref().is_some_and(|s| !s.trim().is_empty())
+            }
+        },
+        {
+            "id": "ambient_vision",
+            "name": "Ambient Vision",
+            "category": "host",
+            "summary": "Host camera room light, warmth, and on-demand glances",
+            "status": vis_status,
+            "status_detail": vis_detail,
+            "configured": ffmpeg_ok && vis_enabled_hw,
+            "enabled": conns.ambient_vision.enabled,
+            "permission": conns.ambient_vision.permission,
+            "supports_autonomous": false,
+            "fields": {
+                "camera_enabled": vis_enabled_hw,
+                "device_index": vis_dev,
+                "interval_sec": vis_iv,
+                "allow_llm_glances": vis_llm
+            }
+        },
+        {
+            "id": "ambient_soundscape",
+            "name": "Ambient Soundscape",
+            "category": "host",
+            "summary": "Local host microphone acoustic band sensing",
+            "status": ss_status,
+            "status_detail": ss_detail,
+            "configured": ffmpeg_ok && ss_enabled_hw,
+            "enabled": conns.ambient_soundscape.enabled,
+            "permission": conns.ambient_soundscape.permission,
+            "supports_autonomous": false,
+            "fields": {
+                "mic_enabled": ss_enabled_hw
+            }
+        }
+    ]);
+
+    serde_json::json!({
         "agent_id": state.settings.agent_id,
         "connections": eff.connections,
         "hub_widgets": eff.hub_widgets,
-    }))
+        "hub_layout": eff.hub_layout,
+        "items": items,
+    })
+}
+
+async fn api_get_connections(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(build_connections_payload(&state).await)
 }
 
 async fn api_set_connections(
@@ -2420,28 +2714,262 @@ async fn api_set_connections(
     if let Some(conns) = body.connections {
         file_cfg.connections = conns;
     }
-    if let Some(widgets) = body.hub_widgets {
-        let valid: Vec<String> = widgets
+    if let Some(layout) = body.hub_layout {
+        let mut seen = std::collections::HashSet::new();
+        let valid: Vec<crate::config::HubWidgetPlacement> = layout
             .into_iter()
-            .filter(|w| {
-                matches!(
-                    w.as_str(),
-                    "screen_time" | "resonance" | "mind_field" | "bluesky" | "apple_music"
-                )
+            .filter(|p| crate::config::is_known_hub_widget(&p.id) && seen.insert(p.id.clone()))
+            .map(|p| crate::config::HubWidgetPlacement {
+                id: p.id,
+                size: if p.size == "full" {
+                    "full".to_string()
+                } else {
+                    "half".to_string()
+                },
             })
             .collect();
         if !valid.is_empty() {
+            file_cfg.hub_widgets = valid.iter().map(|p| p.id.clone()).collect();
+            file_cfg.hub_layout = valid;
+        }
+    } else if let Some(widgets) = body.hub_widgets {
+        let mut seen = std::collections::HashSet::new();
+        let valid: Vec<String> = widgets
+            .into_iter()
+            .filter(|w| crate::config::is_known_hub_widget(w) && seen.insert(w.clone()))
+            .collect();
+        if !valid.is_empty() {
+            file_cfg.hub_layout = valid
+                .iter()
+                .map(|id| {
+                    let existing_size = file_cfg
+                        .hub_layout
+                        .iter()
+                        .find(|p| &p.id == id)
+                        .map(|p| p.size.clone())
+                        .unwrap_or_else(|| "half".to_string());
+                    crate::config::HubWidgetPlacement {
+                        id: id.clone(),
+                        size: existing_size,
+                    }
+                })
+                .collect();
             file_cfg.hub_widgets = valid;
         }
     }
     crate::config::save_file_config(&state.settings.config_path, &file_cfg)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(build_connections_payload(&state).await))
+}
+
+async fn api_configure_connection(
+    State(state): State<Arc<AppState>>,
+    AxumPath(conn_id): AxumPath<String>,
+    Json(body): Json<ConnectionConfigurePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut file_cfg = crate::config::load_file_config(&state.settings.config_path);
+    let apply_policy = |pol: &mut crate::config::ConnectionPolicy| {
+        if let Some(en) = body.enabled {
+            pol.enabled = en;
+        }
+        if let Some(perm) = body.permission {
+            pol.permission = perm;
+            if matches!(perm, crate::config::AutonomyPermission::Off) {
+                pol.enabled = false;
+            } else if body.enabled.is_none() {
+                pol.enabled = true;
+            }
+        }
+    };
+
+    match conn_id.as_str() {
+        "bluesky" => {
+            apply_policy(&mut file_cfg.connections.bluesky);
+            if let Some(h) = body.bsky_handle {
+                let clean = h.trim().trim_start_matches('@').to_string();
+                file_cfg.bsky_handle = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(pw) = body.bsky_app_password {
+                let clean = pw.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.bsky_app_password = Some(clean);
+                }
+            }
+            if let Some(pds) = body.bsky_pds_url {
+                let clean = pds.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.bsky_pds_url = Some(clean);
+                }
+            }
+            file_cfg.bsky_enabled = Some(file_cfg.connections.bluesky.enabled);
+        }
+        "apple_music" => apply_policy(&mut file_cfg.connections.apple_music),
+        "web_discovery" => apply_policy(&mut file_cfg.connections.web_discovery),
+        "creative_builds" => apply_policy(&mut file_cfg.connections.creative_builds),
+        "physiology" => apply_policy(&mut file_cfg.connections.physiology),
+        "room_lights" => {
+            apply_policy(&mut file_cfg.connections.room_lights);
+            if let Some(u) = body.totem_url {
+                let clean = u.trim().to_string();
+                file_cfg.totem_url = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(tok) = body.totem_token {
+                let clean = tok.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.totem_token = Some(clean);
+                }
+            }
+            if let Some(sc) = body.totem_arrival_scene {
+                let clean = sc.trim().to_string();
+                file_cfg.totem_arrival_scene = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(ips_raw) = body.wiz_bulb_ips {
+                let list: Vec<String> = ips_raw
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                file_cfg.wiz_bulb_ips = Some(list);
+            }
+        }
+        "ambient_vision" => {
+            apply_policy(&mut file_cfg.connections.ambient_vision);
+            let mut vis = state.vision.lock().await;
+            if let Some(en) = body.enabled {
+                vis.state.enabled = en;
+            }
+            if let Some(dev) = body.device_index.filter(|s| !s.trim().is_empty()) {
+                vis.state.device_index = dev.trim().to_string();
+            }
+            if let Some(iv) = body.interval_sec {
+                vis.state.interval_sec = iv;
+            }
+            if let Some(llm) = body.allow_llm_glances {
+                vis.state.allow_llm_glances = llm;
+            }
+            vis.save(&state.db);
+        }
+        "ambient_soundscape" => {
+            apply_policy(&mut file_cfg.connections.ambient_soundscape);
+            let mut ss = state.soundscape.lock().await;
+            if let Some(en) = body.enabled {
+                ss.state.enabled = en;
+            }
+            ss.save(&state.db);
+        }
+        _ => {
+            return Err((StatusCode::NOT_FOUND, format!("Unknown connection '{conn_id}'")));
+        }
+    }
+
+    crate::config::save_file_config(&state.settings.config_path, &file_cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(build_connections_payload(&state).await))
+}
+
+async fn api_test_connection(
+    State(state): State<Arc<AppState>>,
+    AxumPath(conn_id): AxumPath<String>,
+) -> Json<serde_json::Value> {
     let eff = state.settings.effective();
-    Ok(Json(serde_json::json!({
-        "agent_id": state.settings.agent_id,
-        "connections": eff.connections,
-        "hub_widgets": eff.hub_widgets,
-    })))
+    match conn_id.as_str() {
+        "bluesky" => {
+            if !eff.bsky_handle.as_deref().is_some_and(|s| !s.trim().is_empty())
+                || !eff.bsky_app_password.as_deref().is_some_and(|s| !s.trim().is_empty())
+            {
+                return Json(serde_json::json!({
+                    "ok": false,
+                    "status": "unconfigured",
+                    "detail": "Enter a Bluesky handle and app password first."
+                }));
+            }
+            let mut client = state.bluesky.lock().await;
+            match client.refresh_inbox_cache(&state.settings, &state.db).await {
+                Ok((notifs, _)) => Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!(
+                        "Verified @{} ({} recent notifications)",
+                        eff.bsky_handle.as_deref().unwrap_or(""),
+                        notifs.len()
+                    )
+                })),
+                Err(err) => {
+                    let clean = err.lines().next().unwrap_or("Authentication failed");
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "status": "error",
+                        "detail": clean.chars().take(140).collect::<String>()
+                    }))
+                }
+            }
+        }
+        "room_lights" => {
+            let snap = read_totem_snapshot(&eff).await;
+            if snap.running {
+                Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!("Bridge online — {} devices", snap.device_count)
+                }))
+            } else if !eff.wiz_bulb_ips.is_empty() {
+                Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
+                }))
+            } else {
+                Json(serde_json::json!({
+                    "ok": false,
+                    "status": "offline",
+                    "detail": "Smart home bridge offline — start totemd or add WiZ IPs"
+                }))
+            }
+        }
+        "apple_music" => {
+            let count = load_playlist_snapshot(&state.db).tracks.len();
+            let mac = cfg!(target_os = "macos");
+            Json(serde_json::json!({
+                "ok": mac,
+                "status": if mac { "connected" } else { "unconfigured" },
+                "detail": if mac { format!("Apple Music ready ({count} curated tracks)") } else { "macOS Apple Music not available on this host".to_string() }
+            }))
+        }
+        "physiology" => {
+            let has_tick = state.last_coros_tick.lock().await.is_some();
+            Json(serde_json::json!({
+                "ok": has_tick,
+                "status": if has_tick { "connected" } else { "offline" },
+                "detail": if has_tick { "Live host biometrics active" } else { "No wearable reading cached yet — click Sync COROS on Vibe" }
+            }))
+        }
+        "ambient_vision" => {
+            let ok = which::which("ffmpeg").is_ok();
+            Json(serde_json::json!({
+                "ok": ok,
+                "status": if ok { "connected" } else { "unconfigured" },
+                "detail": if ok { "Camera pipeline ready (ffmpeg detected)" } else { "Install ffmpeg to enable camera glances" }
+            }))
+        }
+        "ambient_soundscape" => {
+            let ok = which::which("ffmpeg").is_ok();
+            Json(serde_json::json!({
+                "ok": ok,
+                "status": if ok { "connected" } else { "unconfigured" },
+                "detail": if ok { "Audio pipeline ready (ffmpeg detected)" } else { "Install ffmpeg to enable soundscape" }
+            }))
+        }
+        "web_discovery" | "creative_builds" => Json(serde_json::json!({
+            "ok": true,
+            "status": "connected",
+            "detail": "Built-in agent ability ready"
+        })),
+        _ => Json(serde_json::json!({
+            "ok": false,
+            "status": "error",
+            "detail": "Unknown connection"
+        })),
+    }
 }
 
 async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Response {
@@ -2581,6 +3109,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         )
         .route("/api/config", get(api_get_config).post(api_set_config))
         .route("/api/connections", get(api_get_connections).post(api_set_connections))
+        .route("/api/connections/{id}/configure", post(api_configure_connection))
+        .route("/api/connections/{id}/test", post(api_test_connection))
         .route("/api/config/test-cortex", post(api_test_cortex))
         .route("/api/energy", get(api_energy))
         .route("/api/memory/search", get(api_memory_search))

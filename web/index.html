@@ -558,6 +558,31 @@
       padding: 1.5px;
       background: rgba(255, 255, 255, 0.24);
     }
+    .hub-edit-mode [data-hub-widget] {
+      outline: 1.5px dashed rgba(56, 189, 248, 0.38);
+      outline-offset: 2px;
+      cursor: grab;
+      user-select: none;
+      position: relative;
+      transition: transform 140ms ease, outline-color 140ms ease, opacity 140ms ease;
+    }
+    .hub-edit-mode [data-hub-widget]:active {
+      cursor: grabbing;
+    }
+    .hub-edit-mode [data-hub-widget].hub-dragging {
+      opacity: 0.42;
+      transform: scale(0.985);
+    }
+    .hub-edit-mode [data-hub-widget].hub-drop-target {
+      outline: 2px solid rgba(56, 189, 248, 0.92);
+      box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.14);
+    }
+    .hub-widget-edit-bar {
+      display: none;
+    }
+    .hub-edit-mode .hub-widget-edit-bar {
+      display: flex;
+    }
     ::-webkit-scrollbar {
       width: 6px;
     }
@@ -622,59 +647,26 @@
   <!-- Main Workspace: Slack-Style Left Icon Rail + Hub Canvas + Docked Right Chat -->
   <div class="flex-1 min-h-0 w-full flex overflow-hidden">
 
-    <!-- SLACK-STYLE LEFT ICON RAIL (Desktop): Multi-Agent Switcher + Workspace Tabs -->
-    <nav id="iconRail" aria-label="Hub navigation" class="max-sm:hidden w-[62px] shrink-0 h-full bg-[#0b0b0f] border-r border-white/[0.06] flex flex-col items-center justify-between py-3 select-none">
-      <div class="flex flex-col items-center gap-1.5 w-full px-2 min-h-0">
-        <!-- Multi-Agent Avatar Stack -->
-        <div id="agentRailList" class="flex flex-col items-center gap-1.5 w-full max-h-[168px] overflow-y-auto py-0.5"></div>
-        <button id="btnAddAgentRail" type="button" title="New agent" aria-label="Create new agent" class="w-8 h-8 rounded-xl border border-dashed border-white/[0.16] hover:border-white/[0.34] hover:bg-white/[0.05] text-[#7a7a88] hover:text-[#f0f0f2] flex items-center justify-center text-[16px] leading-none cursor-pointer transition-colors shrink-0">+</button>
-
-        <div class="w-7 h-px bg-white/[0.08] my-1 shrink-0"></div>
-
-        <button type="button" data-hub-tab="overview" title="Hub Overview" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1.8" />
-            <rect x="14" y="3" width="7" height="7" rx="1.8" />
-            <rect x="3" y="14" width="7" height="7" rx="1.8" />
-            <rect x="14" y="14" width="7" height="7" rx="1.8" />
-          </svg>
-          <span class="text-[9.5px] font-medium leading-none">Hub</span>
-        </button>
-
-        <button type="button" data-hub-tab="inner" title="Mind & Inner Life" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9.5 4a3.5 3.5 0 0 0-3.3 4.6A3.2 3.2 0 0 0 4 11.7a3.2 3.2 0 0 0 1.6 2.8A3.2 3.2 0 0 0 8.5 19H11V4H9.5Z" />
-            <path d="M14.5 4a3.5 3.5 0 0 1 3.3 4.6A3.2 3.2 0 0 1 20 11.7a3.2 3.2 0 0 1-1.6 2.8A3.2 3.2 0 0 1 15.5 19H13V4h1.5Z" />
-          </svg>
-          <span class="text-[9.5px] font-medium leading-none">Mind</span>
-        </button>
-
-        <button type="button" data-hub-tab="world" title="World Catalogue" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 0 0 18M12 3a13 13 0 0 1 0 18" />
-          </svg>
-          <span class="text-[9.5px] font-medium leading-none">World</span>
-        </button>
-
-        <button type="button" data-hub-tab="home" title="Vibe & Space" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 12c2.2-4.5 4.4-4.5 6.6 0s4.4 4.5 6.6 0 4.4-4.5 6.8 0" />
-          </svg>
-          <span class="text-[9.5px] font-medium leading-none">Vibe</span>
-        </button>
-
-        <button type="button" data-hub-tab="sandboxes" title="Interactive Sandboxes" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="14" rx="2.5" />
-            <path d="M8 20h8M12 18v2" />
-          </svg>
-          <span class="text-[9.5px] font-medium leading-none">Sandbox</span>
-        </button>
+    <!-- GLOBAL LEFT RAIL (Desktop): Agents + Global Connections + Preferences -->
+    <nav id="iconRail" aria-label="Global navigation" class="max-sm:hidden w-[62px] shrink-0 h-full bg-[#0b0b0f] border-r border-white/[0.06] flex flex-col items-center justify-between py-3 select-none">
+      <div class="flex flex-col items-center gap-2 w-full px-2 min-h-0">
+        <!-- Agents Stack -->
+        <div id="agentRailList" class="flex flex-col items-center gap-2 w-full overflow-y-auto py-0.5"></div>
+        <button id="btnAddAgentRail" type="button" title="New agent" aria-label="Create new agent" class="w-9 h-9 rounded-xl border border-dashed border-white/[0.16] hover:border-white/[0.36] hover:bg-white/[0.05] text-[#7a7a88] hover:text-[#f0f0f2] flex items-center justify-center text-[17px] leading-none cursor-pointer transition-colors shrink-0">+</button>
       </div>
 
-      <!-- Bottom: Preferences only -->
-      <div class="flex flex-col items-center gap-1.5 w-full px-2">
+      <!-- Bottom: Global Connections & App Preferences -->
+      <div class="flex flex-col items-center gap-1.5 w-full px-2 pt-2 border-t border-white/[0.06]">
+        <button id="railConnectionsBtn" type="button" title="Connections &amp; Plugins" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22v-5" />
+            <path d="M9 8V2" />
+            <path d="M15 8V2" />
+            <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+          </svg>
+          <span class="text-[9.5px] font-medium leading-none">Connect</span>
+        </button>
+
         <button id="railSettingsBtn" type="button" title="Preferences" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -685,32 +677,43 @@
       </div>
     </nav>
 
-    <!-- MAIN STAGE: Organized Hub Canvas -->
-    <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 pb-6 pt-0 max-sm:px-4">
+    <!-- MAIN STAGE: Selected Agent Workspace OR Global Connections Directory -->
+    <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 pb-8 pt-0 max-sm:px-4">
       <div class="max-w-[1060px] mx-auto">
 
-        <!-- Mobile-only Section Switcher -->
-        <nav id="hubNav" class="hidden max-sm:inline-flex items-center gap-1 p-1 mt-4 mb-2 rounded-xl bg-[#111116] border border-white/[0.07]">
-          <button type="button" data-hub-tab="overview" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors">Hub</button>
-          <button type="button" data-hub-tab="inner" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Mind</button>
-          <button type="button" data-hub-tab="world" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">World</button>
-          <button type="button" data-hub-tab="home" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Vibe</button>
-          <button type="button" data-hub-tab="sandboxes" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Sandbox</button>
-        </nav>
+        <!-- AGENT-SCOPED WORKSPACE CONTAINER (Hub / Mind / World / Vibe / Sandboxes live INSIDE the selected agent) -->
+        <div id="agentStageContainer">
+          <!-- Agent-Scoped Sticky Tab Bar -->
+          <div class="sticky top-0 z-20 -mx-6 max-sm:-mx-4 px-6 max-sm:px-4 py-3 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.06] flex items-center justify-between gap-3">
+            <nav id="hubNav" aria-label="Agent sections" class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111116] border border-white/[0.07] overflow-x-auto">
+              <button type="button" data-hub-tab="overview" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors shrink-0">Hub</button>
+              <button type="button" data-hub-tab="inner" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0">Mind</button>
+              <button type="button" data-hub-tab="world" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0">World</button>
+              <button type="button" data-hub-tab="home" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0">Vibe</button>
+              <button type="button" data-hub-tab="sandboxes" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0">Sandboxes</button>
+            </nav>
 
-        <!-- HUB TAB 1: OVERVIEW (Customizable Connection-Driven Bento) -->
-        <section data-hub-panel="overview" class="pt-4 space-y-4">
-          <div class="flex items-center justify-between gap-3">
-            <h2 class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight">Hub</h2>
-            <button id="btnHubCustomize" type="button" title="Connections &amp; Hub Widgets" class="ui-btn px-2.5 py-1.5 text-[11.5px]">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
-                <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
-                <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
-                <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
-              </svg>
-              <span>Customize</span>
-            </button>
+            <!-- Contextual Right Actions (Hub Customize / Edit Mode) -->
+            <div id="hubEditToolbar" class="flex items-center gap-2 shrink-0">
+              <button id="btnHubCustomize" type="button" title="Edit Hub layout" class="ui-btn px-2.5 py-1.5 text-[11.5px]">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                  <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                  <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                  <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+                </svg>
+                <span>Customize</span>
+              </button>
+              <button id="btnHubAddWidget" type="button" class="hidden ui-btn text-[11.5px]">+ Add Widget</button>
+              <button id="btnHubEditDone" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px]">Done</button>
+            </div>
+          </div>
+
+        <!-- HUB TAB 1: OVERVIEW (Apple Home Screen-Style Drag/Resize Canvas) -->
+        <section data-hub-panel="overview" class="pt-5 space-y-4">
+          <div id="hubEditHint" class="hidden rounded-xl bg-sky-500/[0.08] border border-sky-400/20 px-4 py-2 text-[12px] text-sky-200/90 flex items-center justify-between gap-3">
+            <span>Drag widgets to rearrange, resize 1× / 2×, or add new widgets.</span>
+            <button id="btnRemoveActiveAgentInline" type="button" class="hidden text-[11.5px] text-rose-300 hover:text-rose-200 cursor-pointer shrink-0">Remove agent</button>
           </div>
 
           <div id="hubWidgetsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
@@ -851,12 +854,30 @@
             </div>
             <div id="hubPlaylistPreview" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
           </div>
+
+          <!-- Widget 6: Discoveries (Optional from Widget Gallery) -->
+          <div data-hub-widget="discoveries" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Discoveries</h3>
+              <button type="button" data-jump-world="news" class="ui-btn shrink-0">Browse</button>
+            </div>
+            <div id="hubDiscoveriesPreview" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+          </div>
+
+          <!-- Widget 7: Sandboxes (Optional from Widget Gallery) -->
+          <div data-hub-widget="sandboxes" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Sandboxes</h3>
+              <button type="button" onclick="document.querySelector('[data-hub-tab=&quot;sandboxes&quot;]')?.click()" class="ui-btn shrink-0">Open</button>
+            </div>
+            <div id="hubSandboxesPreview" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
+          </div>
           </div>
         </section>
 
         <!-- HUB TAB 2: MIND (Single Visual Bento Dashboard -> Drill-In Detail) -->
-        <section data-hub-panel="inner" class="hidden space-y-5">
-          <div class="sticky top-0 z-20 -mx-6 px-6 pt-4 pb-3.5 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.07] flex items-center justify-between gap-3">
+        <section data-hub-panel="inner" class="hidden pt-5 space-y-4">
+          <div class="flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
               <button id="btnMindBack" type="button" title="Back" aria-label="Back to Mind" class="hidden w-8 h-8 rounded-lg bg-[#15151c] hover:bg-[#1e1e28] border border-white/[0.08] text-[#d4d8e4] flex items-center justify-center cursor-pointer shrink-0">←</button>
               <h2 id="mindHeaderTitle" class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight truncate">Mind</h2>
@@ -1108,8 +1129,8 @@
         </section>
 
         <!-- HUB TAB 3: WORLD (Single Connection Bento Dashboard -> Full-Width Drill-In Detail) -->
-        <section data-hub-panel="world" class="hidden space-y-5">
-          <div class="sticky top-0 z-20 -mx-6 px-6 pt-4 pb-3.5 bg-[#0a0a0c]/95 backdrop-blur-md border-b border-white/[0.07] flex items-center justify-between gap-3">
+        <section data-hub-panel="world" class="hidden pt-5 space-y-4">
+          <div class="flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
               <button id="btnWorldBack" type="button" title="Back" aria-label="Back to World" class="hidden w-8 h-8 rounded-lg bg-[#15151c] hover:bg-[#1e1e28] border border-white/[0.08] text-[#d4d8e4] flex items-center justify-center cursor-pointer shrink-0">←</button>
               <h2 id="worldHeaderTitle" class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight truncate">World</h2>
@@ -1601,6 +1622,28 @@
             </div>
           </div>
 
+        </section>
+        </div><!-- /#agentStageContainer -->
+
+        <!-- GLOBAL CONNECTIONS DIRECTORY (Repeatable, Durable Setup State Machines) -->
+        <section id="connectionsStageView" class="hidden pt-5 space-y-6">
+          <div class="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
+            <div>
+              <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Connections</h2>
+              <p id="connectionsStageSub" class="text-[12px] text-[#8a8e9c] mt-0.5">Configure integrations and set autonomy permissions.</p>
+            </div>
+            <button id="btnConnectionsBackAgent" type="button" class="ui-btn text-[12px]">Back to Agent</button>
+          </div>
+
+          <div class="space-y-3">
+            <h3 class="text-[12.5px] font-semibold uppercase tracking-wider text-[#7c8090]">Agent Connections</h3>
+            <div id="connectionsAgentGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+          </div>
+
+          <div class="space-y-3">
+            <h3 class="text-[12.5px] font-semibold uppercase tracking-wider text-[#7c8090]">Host Signals</h3>
+            <div id="connectionsHostGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+          </div>
         </section>
 
       </div>
@@ -2412,26 +2455,35 @@
     </div>
   </div>
 
-  <!-- Hub Customize Modal (Connections & Autonomy Permissions + Hub Widgets) -->
-  <div id="hubCustomizeModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-lg max-h-[85vh] rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden">
+  <!-- Widget Gallery Modal (+ Add Widget in Hub Edit Mode) -->
+  <div id="widgetGalleryModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[82vh] rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
+        <h3 class="text-[15px] font-semibold text-[#f4f4f6]">Add Widget</h3>
+        <button id="widgetGalleryCloseBtn" type="button" class="ui-btn text-[12px]">Close</button>
+      </div>
+      <div id="widgetGalleryList" class="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+    </div>
+  </div>
+
+  <!-- Repeatable Connection Setup & Test Modal -->
+  <div id="connectionSetupModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
       <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
-        <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0b0b10] border border-white/[0.07]">
-          <button type="button" data-cust-tab="connections" class="cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer">Connections</button>
-          <button type="button" data-cust-tab="widgets" class="cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Hub Widgets</button>
+        <div class="min-w-0">
+          <h3 id="connSetupTitle" class="text-[15px] font-semibold text-[#f4f4f6] truncate">Configure Connection</h3>
+          <p id="connSetupSub" class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5"></p>
         </div>
-        <button id="hubCustomizeCloseBtn" type="button" class="ui-btn text-[12px]">Done</button>
+        <button id="connSetupCloseBtn" type="button" class="ui-btn text-[12px] shrink-0">Close</button>
       </div>
-
-      <div class="flex-1 overflow-y-auto p-5 space-y-3">
-        <div id="custPanelConnections" class="divide-y divide-white/[0.06]"></div>
-        <div id="custPanelWidgets" class="hidden divide-y divide-white/[0.06]"></div>
-      </div>
-
-      <div id="custAgentFooter" class="hidden px-5 py-3 border-t border-white/[0.07] flex items-center justify-between gap-3 bg-[#0d0d13]">
-        <span class="text-[11.5px] text-[#7c8090]">Secondary agent</span>
-        <button id="btnRemoveActiveAgent" type="button" class="ui-btn text-[11.5px] text-rose-300 hover:text-rose-200">Remove agent</button>
-      </div>
+      <form id="connSetupForm" class="p-5 space-y-4">
+        <div id="connSetupFields" class="space-y-3.5"></div>
+        <div id="connSetupTestBanner" class="hidden rounded-xl px-3.5 py-2 text-[12px] border"></div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+          <button id="btnConnSetupTest" type="button" class="ui-btn text-[12px]">Test Connection</button>
+          <button id="btnConnSetupSave" type="submit" class="ui-btn ui-btn-accent px-4 text-[12px]">Save &amp; Connect</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -2746,6 +2798,8 @@
     });
 
     function setHubTab(tabName) {
+      if (typeof setGlobalStage === "function") setGlobalStage("agent");
+      if (typeof setHubEditMode === "function" && tabName !== "overview") setHubEditMode(false);
       activeHubTab = tabName;
       document.querySelectorAll("[data-hub-panel]").forEach((el) => {
         el.classList.toggle("hidden", el.dataset.hubPanel !== tabName);
@@ -2753,15 +2807,10 @@
       document.querySelectorAll(".hub-tab-btn").forEach((btn) => {
         const active = btn.dataset.hubTab === tabName;
         btn.className = active
-          ? "hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors"
-          : "hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors";
+          ? "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors shrink-0"
+          : "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0";
       });
-      document.querySelectorAll(".hub-rail-btn").forEach((btn) => {
-        const active = btn.dataset.hubTab === tabName;
-        btn.className = active
-          ? "hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
-          : "hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
-      });
+      document.getElementById("hubEditToolbar")?.classList.toggle("hidden", tabName !== "overview");
       if (tabName === "home") loadHubTotemDevices();
       if (tabName === "world") {
         refreshWorldSenses(true);
@@ -2771,7 +2820,11 @@
         if (activeWorldSubtab) openWorldDetail(activeWorldSubtab);
         else openWorldDetail(null);
       }
-      if (tabName === "overview") refreshWorldSenses(true);
+      if (tabName === "overview") {
+        refreshWorldSenses(true);
+        ensureWorldCategoryLoaded("news");
+        refreshSandboxesRegistry(false);
+      }
       if (tabName === "sandboxes") {
         refreshSandboxesRegistry(true);
       }
@@ -2844,6 +2897,29 @@
           }
         });
       });
+
+      const hubSbPrev = document.getElementById("hubSandboxesPreview");
+      if (hubSbPrev) {
+        if (!registeredSandboxes.length) {
+          hubSbPrev.innerHTML = `<div class="py-2 text-[12px] text-[#7a7a85]">No sandboxes registered yet.</div>`;
+        } else {
+          hubSbPrev.innerHTML = registeredSandboxes.slice(0, 3).map((sb) => `
+            <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-[#eef0f6] font-medium truncate">${escapeHtml(sb.name || sb.id)}</div>
+                ${sb.description ? `<div class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5">${escapeHtml(sb.description)}</div>` : ""}
+              </div>
+              <button type="button" data-hub-sb-open="${escapeHtml(sb.id)}" class="ui-btn text-[11px] py-0.5 px-2.5 shrink-0">Open</button>
+            </div>`).join("");
+          hubSbPrev.querySelectorAll("[data-hub-sb-open]").forEach((b) => {
+            b.addEventListener("click", () => {
+              const id = b.dataset.hubSbOpen;
+              setHubTab("sandboxes");
+              openSandboxDetail(id);
+            });
+          });
+        }
+      }
     }
 
     function openSandboxDetail(id) {
@@ -7385,6 +7461,18 @@
             }).join("");
           }
         }
+        const hubNewsPrev = document.getElementById("hubDiscoveriesPreview");
+        if (hubNewsPrev) {
+          if (!st.items.length) {
+            hubNewsPrev.innerHTML = `<div class="py-2 text-[12px] text-[#7a7a85]">No discoveries yet.</div>`;
+          } else {
+            hubNewsPrev.innerHTML = st.items.slice(0, 3).map((ex) => `
+              <div class="py-2.5 first:pt-0 last:pb-0 space-y-0.5">
+                <div class="text-[#eef0f6] font-medium line-clamp-1">${escapeHtml(ex.title)}</div>
+                <div class="text-[11.5px] text-[#8a8e9c] line-clamp-1">${escapeHtml(ex.reflection || "")}</div>
+              </div>`).join("");
+          }
+        }
       } else if (cat === "building") {
         const prev = document.getElementById("worldDashBuildingPreview");
         const cnt = document.getElementById("worldDashBuildingCount");
@@ -9221,49 +9309,159 @@
       }
     });
 
-    // ── Multi-Agent Switcher + Connections/Permissions + Customizable Hub Widgets ──
-    const CONNECTION_DEFS = [
-      { key: "bluesky", label: "Bluesky", scope: "Social feed", allowAutonomous: true },
-      { key: "apple_music", label: "Apple Music", scope: "Playlist & playback", allowAutonomous: true },
-      { key: "web_discovery", label: "Web Discovery", scope: "Reading & research", allowAutonomous: true },
-      { key: "creative_builds", label: "Creative Builds", scope: "Impulsive demos", allowAutonomous: true },
-      { key: "physiology", label: "Live Physiology", scope: "Host signal", allowAutonomous: false },
-      { key: "room_lights", label: "Room Lights", scope: "Host signal", allowAutonomous: true },
-      { key: "ambient_vision", label: "Vision", scope: "Host signal", allowAutonomous: false },
-      { key: "ambient_soundscape", label: "Soundscape", scope: "Host signal", allowAutonomous: false },
-    ];
+    // ── Global Stage + Multi-Agent Rail + Apple-Style Hub Canvas + Repeatable Connection State Machine ──
     const HUB_WIDGET_DEFS = [
-      { id: "screen_time", label: "Screen Time", connKey: null },
-      { id: "resonance", label: "Resonance & Drives", connKey: null },
-      { id: "mind_field", label: "Mind Field", connKey: null },
-      { id: "bluesky", label: "Bluesky", connKey: "bluesky" },
-      { id: "apple_music", label: "Apple Music", connKey: "apple_music" },
+      { id: "screen_time", label: "Screen Time", desc: "Activity timeline", group: "Core", connKey: null },
+      { id: "resonance", label: "Resonance & Drives", desc: "Mood & chemical tide", group: "Core", connKey: null },
+      { id: "mind_field", label: "Mind Field", desc: "Live pattern fabric", group: "Core", connKey: null },
+      { id: "sandboxes", label: "Sandboxes", desc: "Interactive workspaces", group: "Core", connKey: null },
+      { id: "bluesky", label: "Bluesky", desc: "Social feed & stats", group: "Connections", connKey: "bluesky" },
+      { id: "apple_music", label: "Apple Music", desc: "Curated rotation", group: "Connections", connKey: "apple_music" },
+      { id: "discoveries", label: "Discoveries", desc: "Latest web reads", group: "Connections", connKey: "web_discovery" },
     ];
 
+    let globalStage = "agent"; // "agent" | "connections"
+    let hubEditMode = false;
+    let draggingWidgetId = null;
     let cachedAgentsList = [];
     let cachedConnectionsState = null;
-    let cachedHubWidgets = HUB_WIDGET_DEFS.map((w) => w.id);
+    let cachedConnectionItems = [];
+    let cachedHubLayout = [
+      { id: "screen_time", size: "half" },
+      { id: "resonance", size: "half" },
+      { id: "mind_field", size: "half" },
+      { id: "bluesky", size: "half" },
+      { id: "apple_music", size: "half" },
+    ];
+    let activeSetupConnId = null;
     let newAgentPreset = "researcher";
     let newAgentAccent = "#38bdf8";
+
+    function setGlobalStage(stage) {
+      globalStage = stage === "connections" ? "connections" : "agent";
+      document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
+      document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
+      const connBtn = document.getElementById("railConnectionsBtn");
+      if (connBtn) {
+        connBtn.className = globalStage === "connections"
+          ? "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
+      }
+      renderAgentRail();
+      if (globalStage === "connections") {
+        setHubEditMode(false);
+        loadConnectionsAndWidgets();
+      }
+    }
+
+    function ensureWidgetEditOverlays() {
+      const grid = document.getElementById("hubWidgetsGrid");
+      if (!grid) return;
+      grid.querySelectorAll("[data-hub-widget]").forEach((card) => {
+        const wid = card.dataset.hubWidget;
+        if (!card.querySelector(".hub-widget-edit-bar")) {
+          const bar = document.createElement("div");
+          bar.className = "hub-widget-edit-bar absolute top-2.5 right-2.5 z-30 items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0b0b12]/95 border border-sky-400/35 shadow-lg";
+          bar.innerHTML = `
+            <span class="px-1 text-[11px] text-sky-300/80 select-none" title="Drag to move">⋮⋮</span>
+            <button type="button" data-wid-resize="${wid}" title="Toggle 1× / 2× width" class="px-1.5 py-0.5 rounded-md bg-white/[0.07] hover:bg-white/[0.15] text-[10.5px] font-medium text-[#e4e6f0] cursor-pointer">1×</button>
+            <button type="button" data-wid-remove="${wid}" title="Remove widget" class="w-5 h-5 rounded-md bg-rose-500/18 hover:bg-rose-500/35 text-rose-200 text-[12px] leading-none flex items-center justify-center cursor-pointer">×</button>
+          `;
+          card.appendChild(bar);
+
+          bar.querySelector("[data-wid-resize]")?.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const next = cachedHubLayout.map((p) =>
+              p.id === wid ? { ...p, size: p.size === "full" ? "half" : "full" } : p
+            );
+            saveConnectionsAndWidgets({ hub_layout: next });
+          });
+          bar.querySelector("[data-wid-remove]")?.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (cachedHubLayout.length <= 1) return;
+            const next = cachedHubLayout.filter((p) => p.id !== wid);
+            saveConnectionsAndWidgets({ hub_layout: next });
+          });
+
+          card.addEventListener("dragstart", (e) => {
+            if (!hubEditMode) { e.preventDefault(); return; }
+            draggingWidgetId = wid;
+            card.classList.add("hub-dragging");
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", wid);
+            }
+          });
+          card.addEventListener("dragover", (e) => {
+            if (!hubEditMode || !draggingWidgetId || draggingWidgetId === wid) return;
+            e.preventDefault();
+            card.classList.add("hub-drop-target");
+          });
+          card.addEventListener("dragleave", () => {
+            card.classList.remove("hub-drop-target");
+          });
+          card.addEventListener("drop", (e) => {
+            if (!hubEditMode || !draggingWidgetId || draggingWidgetId === wid) return;
+            e.preventDefault();
+            card.classList.remove("hub-drop-target");
+            const next = [...cachedHubLayout];
+            const fromIdx = next.findIndex((p) => p.id === draggingWidgetId);
+            const toIdx = next.findIndex((p) => p.id === wid);
+            if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+              const [moved] = next.splice(fromIdx, 1);
+              next.splice(toIdx, 0, moved);
+              saveConnectionsAndWidgets({ hub_layout: next });
+            }
+          });
+          card.addEventListener("dragend", () => {
+            draggingWidgetId = null;
+            grid.querySelectorAll("[data-hub-widget]").forEach((c) => {
+              c.classList.remove("hub-dragging", "hub-drop-target");
+            });
+          });
+        }
+      });
+    }
+
+    function setHubEditMode(on) {
+      hubEditMode = Boolean(on);
+      const grid = document.getElementById("hubWidgetsGrid");
+      if (grid) {
+        ensureWidgetEditOverlays();
+        grid.classList.toggle("hub-edit-mode", hubEditMode);
+        grid.querySelectorAll("[data-hub-widget]").forEach((c) => {
+          c.setAttribute("draggable", hubEditMode ? "true" : "false");
+        });
+      }
+      document.getElementById("btnHubCustomize")?.classList.toggle("hidden", hubEditMode);
+      document.getElementById("btnHubAddWidget")?.classList.toggle("hidden", !hubEditMode);
+      document.getElementById("btnHubEditDone")?.classList.toggle("hidden", !hubEditMode);
+      document.getElementById("hubEditHint")?.classList.toggle("hidden", !hubEditMode);
+      const activeAg = cachedAgentsList.find((a) => a.id === activeAgentId);
+      document.getElementById("btnRemoveActiveAgentInline")?.classList.toggle("hidden", !hubEditMode || !activeAg || activeAg.is_primary);
+    }
 
     function applyConnectionsAndWidgets() {
       const conns = cachedConnectionsState || {};
       const isEnabled = (k) => conns[k]?.enabled !== false;
 
-      // 1. Hub Overview Widgets (visibility + ordering)
+      // 1. Hub Overview Widgets (visibility, ordering, and 1× / 2× sizing)
       const grid = document.getElementById("hubWidgetsGrid");
       if (grid) {
-        const orderList = Array.isArray(cachedHubWidgets) && cachedHubWidgets.length
-          ? cachedHubWidgets
-          : HUB_WIDGET_DEFS.map((w) => w.id);
+        ensureWidgetEditOverlays();
+        const layoutMap = new Map(cachedHubLayout.map((p, idx) => [p.id, { idx, size: p.size || "half" }]));
         for (const def of HUB_WIDGET_DEFS) {
           const el = grid.querySelector(`[data-hub-widget="${def.id}"]`);
           if (!el) continue;
-          const idx = orderList.indexOf(def.id);
+          const place = layoutMap.get(def.id);
           const connOk = !def.connKey || isEnabled(def.connKey);
-          const show = idx >= 0 && connOk;
+          const show = Boolean(place) && connOk;
           el.classList.toggle("hidden", !show);
-          el.style.order = show ? String(idx) : "99";
+          el.style.order = show ? String(place.idx) : "99";
+          const isFull = place?.size === "full";
+          el.classList.toggle("lg:col-span-2", isFull);
+          const resizeBtn = el.querySelector(`[data-wid-resize="${def.id}"]`);
+          if (resizeBtn) resizeBtn.textContent = isFull ? "2×" : "1×";
         }
       }
 
@@ -9287,130 +9485,238 @@
       document.getElementById("ambientSoundscapeCard")?.classList.toggle("hidden", !isEnabled("ambient_soundscape"));
     }
 
-    function renderCustomizeModal() {
-      const connPanel = document.getElementById("custPanelConnections");
-      const widPanel = document.getElementById("custPanelWidgets");
-      const conns = cachedConnectionsState || {};
+    function renderWidgetGallery() {
+      const list = document.getElementById("widgetGalleryList");
+      if (!list) return;
+      const placedIds = new Set(cachedHubLayout.map((p) => p.id));
+      const itemById = new Map(cachedConnectionItems.map((it) => [it.id, it]));
 
-      if (connPanel) {
-        connPanel.innerHTML = CONNECTION_DEFS.map((def) => {
-          const pol = conns[def.key] || { enabled: true, permission: "read_only" };
-          const perm = pol.permission || "read_only";
-          const opts = def.allowAutonomous
-            ? [
-                ["off", "Off"],
-                ["read_only", "Read only"],
-                ["ask", "Ask"],
-                ["autonomous", "Autonomous"],
-              ]
-            : [
-                ["off", "Off"],
-                ["read_only", "Read only"],
-              ];
-          return `
-            <div class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-              <label class="flex items-center gap-3 min-w-0 cursor-pointer">
-                <input type="checkbox" data-conn-toggle="${def.key}" ${pol.enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 rounded cursor-pointer shrink-0" />
-                <div class="min-w-0 leading-tight">
-                  <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${def.label}</div>
-                  <div class="text-[11px] text-[#7c8090] truncate">${def.scope}</div>
-                </div>
-              </label>
-              <select data-conn-perm="${def.key}" ${pol.enabled ? "" : "disabled"} class="bg-[#0b0b11] border border-white/[0.10] rounded-lg px-2.5 py-1 text-[11.5px] text-[#d8dce8] disabled:opacity-40 cursor-pointer shrink-0">
-                ${opts.map(([v, lbl]) => `<option value="${v}" ${perm === v ? "selected" : ""}>${lbl}</option>`).join("")}
-              </select>
-            </div>`;
-        }).join("");
+      list.innerHTML = HUB_WIDGET_DEFS.map((def) => {
+        const placed = placedIds.has(def.id);
+        const connItem = def.connKey ? itemById.get(def.connKey) : null;
+        const needsSetup = Boolean(connItem && (!connItem.enabled || !connItem.configured));
+        let actionHtml = "";
+        if (placed && !needsSetup) {
+          actionHtml = `<span class="text-[11px] font-medium text-emerald-300/90">Added</span>`;
+        } else if (needsSetup) {
+          actionHtml = `<button type="button" data-gal-setup="${def.connKey}" class="ui-btn text-[11.5px] py-1 px-2.5 text-amber-200 border-amber-400/30">Set up →</button>`;
+        } else {
+          actionHtml = `<button type="button" data-gal-add="${def.id}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-2.5">+ Add</button>`;
+        }
+        return `
+          <div class="rounded-xl bg-[#16161f] border border-white/[0.07] p-3.5 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[13px] font-semibold text-[#f0f0f2] truncate">${def.label}</div>
+              <div class="text-[11px] text-[#7c8090] truncate mt-0.5">${def.desc}</div>
+            </div>
+            <div class="shrink-0">${actionHtml}</div>
+          </div>`;
+      }).join("");
 
-        connPanel.querySelectorAll("[data-conn-toggle]").forEach((inp) => {
-          inp.addEventListener("change", () => {
-            const k = inp.dataset.connToggle;
-            const next = structuredClone(cachedConnectionsState || {});
-            const cur = next[k] || { enabled: true, permission: "read_only" };
-            cur.enabled = Boolean(inp.checked);
-            if (cur.enabled && cur.permission === "off") cur.permission = "read_only";
-            next[k] = cur;
-            saveConnectionsAndWidgets({ connections: next });
-          });
+      list.querySelectorAll("[data-gal-add]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.galAdd;
+          if (!cachedHubLayout.some((p) => p.id === id)) {
+            const next = [...cachedHubLayout, { id, size: "half" }];
+            saveConnectionsAndWidgets({ hub_layout: next });
+            if (id === "discoveries") ensureWorldCategoryLoaded("news");
+            if (id === "sandboxes") refreshSandboxesRegistry(false);
+          }
         });
-        connPanel.querySelectorAll("[data-conn-perm]").forEach((sel) => {
-          sel.addEventListener("change", () => {
-            const k = sel.dataset.connPerm;
-            const next = structuredClone(cachedConnectionsState || {});
-            const cur = next[k] || { enabled: true, permission: "read_only" };
-            cur.permission = sel.value;
-            if (sel.value === "off") cur.enabled = false;
-            else cur.enabled = true;
-            next[k] = cur;
-            saveConnectionsAndWidgets({ connections: next });
-          });
+      });
+      list.querySelectorAll("[data-gal-setup]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("widgetGalleryModal")?.classList.add("hidden");
+          openConnectionSetupModal(btn.dataset.galSetup);
         });
-      }
+      });
+    }
 
-      if (widPanel) {
-        const activeList = Array.isArray(cachedHubWidgets) ? [...cachedHubWidgets] : HUB_WIDGET_DEFS.map((w) => w.id);
-        const orderedDefs = [
-          ...activeList.map((id) => HUB_WIDGET_DEFS.find((d) => d.id === id)).filter(Boolean),
-          ...HUB_WIDGET_DEFS.filter((d) => !activeList.includes(d.id)),
-        ];
-        widPanel.innerHTML = orderedDefs.map((def, idx) => {
-          const checked = activeList.includes(def.id);
-          return `
-            <div class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-              <label class="flex items-center gap-3 min-w-0 cursor-pointer">
-                <input type="checkbox" data-wid-toggle="${def.id}" ${checked ? "checked" : ""} class="accent-sky-400 w-4 h-4 rounded cursor-pointer shrink-0" />
-                <span class="text-[13px] font-medium text-[#f0f0f2] truncate">${def.label}</span>
-              </label>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" data-wid-move="${def.id}" data-dir="-1" ${!checked || idx === 0 ? "disabled" : ""} class="ui-btn px-2 py-0.5 text-[11px] disabled:opacity-30">↑</button>
-                <button type="button" data-wid-move="${def.id}" data-dir="1" ${!checked || idx >= activeList.length - 1 ? "disabled" : ""} class="ui-btn px-2 py-0.5 text-[11px] disabled:opacity-30">↓</button>
-              </div>
-            </div>`;
-        }).join("");
-
-        widPanel.querySelectorAll("[data-wid-toggle]").forEach((inp) => {
-          inp.addEventListener("change", () => {
-            const id = inp.dataset.widToggle;
-            let next = Array.isArray(cachedHubWidgets) ? [...cachedHubWidgets] : HUB_WIDGET_DEFS.map((w) => w.id);
-            if (inp.checked) {
-              if (!next.includes(id)) next.push(id);
-            } else if (next.length > 1) {
-              next = next.filter((x) => x !== id);
-            }
-            saveConnectionsAndWidgets({ hub_widgets: next });
-          });
-        });
-        widPanel.querySelectorAll("[data-wid-move]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const id = btn.dataset.widMove;
-            const dir = Number(btn.dataset.dir || 0);
-            const next = [...(cachedHubWidgets || [])];
-            const i = next.indexOf(id);
-            const j = i + dir;
-            if (i >= 0 && j >= 0 && j < next.length) {
-              [next[i], next[j]] = [next[j], next[i]];
-              saveConnectionsAndWidgets({ hub_widgets: next });
-            }
-          });
-        });
-      }
-
+    function renderConnectionsDirectory() {
+      const agGrid = document.getElementById("connectionsAgentGrid");
+      const hostGrid = document.getElementById("connectionsHostGrid");
+      const sub = document.getElementById("connectionsStageSub");
       const activeAg = cachedAgentsList.find((a) => a.id === activeAgentId);
-      const footer = document.getElementById("custAgentFooter");
-      if (footer) footer.classList.toggle("hidden", !activeAg || activeAg.is_primary);
+      if (sub) {
+        sub.textContent = activeAg
+          ? `Configuring connections & autonomy permissions for ${activeAg.name}.`
+          : "Configure integrations and set autonomy permissions.";
+      }
+      const statusBadge = (st) => {
+        if (st === "connected") return `<span class="text-[11px] font-medium text-emerald-300">Connected</span>`;
+        if (st === "unconfigured") return `<span class="text-[11px] font-medium text-amber-300">Not set up</span>`;
+        if (st === "offline") return `<span class="text-[11px] font-medium text-[#9aa0b4]">Offline</span>`;
+        return `<span class="text-[11px] font-medium text-[#6e7280]">Off</span>`;
+      };
+      const makeCard = (it) => {
+        const opts = it.supports_autonomous
+          ? [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]]
+          : [["off", "Off"], ["read_only", "Read only"]];
+        return `
+          <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-4 flex flex-col justify-between gap-3.5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h4 class="text-[14px] font-semibold text-[#f0f0f2] truncate">${escapeHtml(it.name)}</h4>
+                  ${statusBadge(it.status)}
+                </div>
+                <p class="text-[12px] text-[#8a8e9c] mt-0.5 leading-snug">${escapeHtml(it.status_detail || it.summary)}</p>
+              </div>
+              <button type="button" data-open-conn-setup="${escapeHtml(it.id)}" class="ui-btn text-[11.5px] py-1 px-2.5 shrink-0">Configure</button>
+            </div>
+            <div class="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06]">
+              <span class="text-[11px] text-[#7c8090] truncate">${escapeHtml(it.summary)}</span>
+              <select data-dir-conn-perm="${escapeHtml(it.id)}" class="bg-[#0b0b11] border border-white/[0.10] rounded-lg px-2 py-1 text-[11px] text-[#d8dce8] cursor-pointer shrink-0">
+                ${opts.map(([v, lbl]) => `<option value="${v}" ${(it.enabled ? it.permission : "off") === v ? "selected" : ""}>${lbl}</option>`).join("")}
+              </select>
+            </div>
+          </div>`;
+      };
+
+      const agentItems = cachedConnectionItems.filter((it) => it.category === "agent");
+      const hostItems = cachedConnectionItems.filter((it) => it.category === "host");
+      if (agGrid) agGrid.innerHTML = agentItems.map(makeCard).join("");
+      if (hostGrid) hostGrid.innerHTML = hostItems.map(makeCard).join("");
+
+      [agGrid, hostGrid].forEach((container) => {
+        if (!container) return;
+        container.querySelectorAll("[data-open-conn-setup]").forEach((btn) => {
+          btn.addEventListener("click", () => openConnectionSetupModal(btn.dataset.openConnSetup));
+        });
+        container.querySelectorAll("[data-dir-conn-perm]").forEach((sel) => {
+          sel.addEventListener("change", async () => {
+            const cid = sel.dataset.dirConnPerm;
+            const perm = sel.value;
+            const enabled = perm !== "off";
+            try {
+              const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(cid)}/configure`), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled, permission: perm }),
+              });
+              if (r.ok) applyConnectionsResponse(await r.json());
+            } catch {}
+          });
+        });
+      });
+    }
+
+    function openConnectionSetupModal(connId) {
+      const it = cachedConnectionItems.find((x) => x.id === connId);
+      if (!it) return;
+      activeSetupConnId = connId;
+      document.getElementById("connSetupTitle").textContent = it.name;
+      document.getElementById("connSetupSub").textContent = it.summary || "";
+      const banner = document.getElementById("connSetupTestBanner");
+      if (banner) banner.classList.add("hidden");
+
+      const f = it.fields || {};
+      const opts = it.supports_autonomous
+        ? [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]]
+        : [["off", "Off"], ["read_only", "Read only"]];
+      let html = `
+        <div class="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.06]">
+          <span class="text-[12.5px] text-[#d4d8e4]">Autonomy permission</span>
+          <select id="csPermission" class="bg-[#0a0a10] border border-white/[0.10] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f0f2] cursor-pointer">
+            ${opts.map(([v, lbl]) => `<option value="${v}" ${(it.enabled ? it.permission : "off") === v ? "selected" : ""}>${lbl}</option>`).join("")}
+          </select>
+        </div>`;
+
+      if (connId === "bluesky") {
+        html += `
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">Handle</span>
+            <input id="csBskyHandle" type="text" value="${escapeHtml(f.bsky_handle || "")}" placeholder="companion.bsky.social" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">App Password</span>
+            <input id="csBskyPass" type="password" autocomplete="off" placeholder="${f.has_app_password ? "Saved — leave blank to keep" : "xxxx-xxxx-xxxx-xxxx"}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">PDS URL</span>
+            <input id="csBskyPds" type="text" value="${escapeHtml(f.bsky_pds_url || "https://bsky.social")}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>`;
+      } else if (connId === "room_lights") {
+        html += `
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">Smart Home Bridge URL (Totem)</span>
+            <input id="csTotemUrl" type="text" value="${escapeHtml(f.totem_url || "")}" placeholder="http://127.0.0.1:7700 (optional)" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">Bridge Token</span>
+            <input id="csTotemToken" type="password" autocomplete="off" placeholder="${f.has_totem_token ? "Saved — leave blank to keep" : "Optional bearer token"}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">WiZ Bulb IPs (comma-separated)</span>
+            <input id="csWizIps" type="text" value="${escapeHtml(f.wiz_bulb_ips || "")}" placeholder="192.168.1.40, 192.168.1.41" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>`;
+      } else if (connId === "ambient_vision") {
+        html += `
+          <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span class="text-[12.5px] text-[#d4d8e4]">Enable camera glances</span>
+            <input id="csVisEnabled" type="checkbox" ${f.camera_enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 cursor-pointer" />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-[11.5px] text-[#9aa0b4]">Glance cadence (seconds, 0 = on-demand)</span>
+            <input id="csVisInterval" type="number" min="0" step="60" value="${Number(f.interval_sec ?? 300)}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          </label>`;
+      } else if (connId === "ambient_soundscape") {
+        html += `
+          <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span class="text-[12.5px] text-[#d4d8e4]">Enable room acoustic sensing</span>
+            <input id="csSsEnabled" type="checkbox" ${f.mic_enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 cursor-pointer" />
+          </label>`;
+      } else {
+        html += `<p class="text-[12px] text-[#8a8e9c] leading-relaxed">${escapeHtml(it.status_detail || "Ready to use.")}</p>`;
+      }
+
+      document.getElementById("connSetupFields").innerHTML = html;
+      document.getElementById("connectionSetupModal")?.classList.remove("hidden");
+    }
+
+    async function runConnectionTest(connId) {
+      const banner = document.getElementById("connSetupTestBanner");
+      if (banner) {
+        banner.className = "rounded-xl px-3.5 py-2 text-[12px] border border-white/10 bg-white/[0.04] text-[#c8ccd8]";
+        banner.textContent = "Testing connection…";
+        banner.classList.remove("hidden");
+      }
+      try {
+        const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(connId)}/test`), { method: "POST" });
+        const res = await r.json();
+        if (banner) {
+          banner.className = res.ok
+            ? "rounded-xl px-3.5 py-2 text-[12px] border border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
+            : "rounded-xl px-3.5 py-2 text-[12px] border border-amber-400/30 bg-amber-500/10 text-amber-200";
+          banner.textContent = res.detail || (res.ok ? "Connected" : "Check settings");
+        }
+      } catch (e) {
+        if (banner) {
+          banner.className = "rounded-xl px-3.5 py-2 text-[12px] border border-rose-400/30 bg-rose-500/10 text-rose-300";
+          banner.textContent = String(e.message || e);
+        }
+      }
+    }
+
+    function applyConnectionsResponse(data) {
+      if (!data) return;
+      cachedConnectionsState = data.connections || cachedConnectionsState;
+      if (Array.isArray(data.items)) cachedConnectionItems = data.items;
+      if (Array.isArray(data.hub_layout) && data.hub_layout.length) {
+        cachedHubLayout = data.hub_layout;
+      } else if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
+        cachedHubLayout = data.hub_widgets.map((id) => ({ id, size: "half" }));
+      }
+      applyConnectionsAndWidgets();
+      renderWidgetGallery();
+      renderConnectionsDirectory();
     }
 
     async function loadConnectionsAndWidgets() {
       try {
         const r = await fetch(resolveHubAssetUrl("/api/connections"), { cache: "no-store" });
         if (!r.ok) return;
-        const data = await r.json();
-        cachedConnectionsState = data.connections || null;
-        if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
-          cachedHubWidgets = data.hub_widgets;
-        }
-        applyConnectionsAndWidgets();
-        renderCustomizeModal();
+        applyConnectionsResponse(await r.json());
       } catch {}
     }
 
@@ -9422,46 +9728,78 @@
           body: JSON.stringify(patch),
         });
         if (!r.ok) return;
-        const data = await r.json();
-        cachedConnectionsState = data.connections || cachedConnectionsState;
-        if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
-          cachedHubWidgets = data.hub_widgets;
-        }
-        applyConnectionsAndWidgets();
-        renderCustomizeModal();
+        applyConnectionsResponse(await r.json());
       } catch {}
     }
 
-    function openCustomizeModal(tab = "connections") {
-      document.getElementById("hubCustomizeModal")?.classList.remove("hidden");
-      document.querySelectorAll(".cust-tab-btn").forEach((b) => {
-        const act = b.dataset.custTab === tab;
-        b.className = act
-          ? "cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer"
-          : "cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
-      });
-      document.getElementById("custPanelConnections")?.classList.toggle("hidden", tab !== "connections");
-      document.getElementById("custPanelWidgets")?.classList.toggle("hidden", tab !== "widgets");
-      renderCustomizeModal();
-    }
-
-    document.getElementById("btnHubCustomize")?.addEventListener("click", () => openCustomizeModal("connections"));
-    document.getElementById("btnWorldConnections")?.addEventListener("click", () => openCustomizeModal("connections"));
-    document.getElementById("hubCustomizeCloseBtn")?.addEventListener("click", () => {
-      document.getElementById("hubCustomizeModal")?.classList.add("hidden");
+    document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
+    document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => setGlobalStage("agent"));
+    document.getElementById("btnWorldConnections")?.addEventListener("click", () => setGlobalStage("connections"));
+    document.getElementById("btnHubCustomize")?.addEventListener("click", () => setHubEditMode(true));
+    document.getElementById("btnHubEditDone")?.addEventListener("click", () => setHubEditMode(false));
+    document.getElementById("btnHubAddWidget")?.addEventListener("click", () => {
+      renderWidgetGallery();
+      document.getElementById("widgetGalleryModal")?.classList.remove("hidden");
     });
-    document.getElementById("hubCustomizeModal")?.addEventListener("click", (e) => {
-      if (e.target.id === "hubCustomizeModal") e.target.classList.add("hidden");
+    document.getElementById("widgetGalleryCloseBtn")?.addEventListener("click", () => {
+      document.getElementById("widgetGalleryModal")?.classList.add("hidden");
     });
-    document.querySelectorAll(".cust-tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openCustomizeModal(btn.dataset.custTab));
+    document.getElementById("widgetGalleryModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "widgetGalleryModal") e.target.classList.add("hidden");
+    });
+    document.getElementById("connSetupCloseBtn")?.addEventListener("click", () => {
+      document.getElementById("connectionSetupModal")?.classList.add("hidden");
+    });
+    document.getElementById("connectionSetupModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "connectionSetupModal") e.target.classList.add("hidden");
+    });
+    document.getElementById("btnConnSetupTest")?.addEventListener("click", () => {
+      if (activeSetupConnId) runConnectionTest(activeSetupConnId);
+    });
+    document.getElementById("connSetupForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeSetupConnId) return;
+      const perm = document.getElementById("csPermission")?.value || "read_only";
+      const payload = { enabled: perm !== "off", permission: perm };
+      if (activeSetupConnId === "bluesky") {
+        payload.bsky_handle = document.getElementById("csBskyHandle")?.value || "";
+        payload.bsky_app_password = document.getElementById("csBskyPass")?.value || "";
+        payload.bsky_pds_url = document.getElementById("csBskyPds")?.value || "";
+      } else if (activeSetupConnId === "room_lights") {
+        payload.totem_url = document.getElementById("csTotemUrl")?.value || "";
+        payload.totem_token = document.getElementById("csTotemToken")?.value || "";
+        payload.wiz_bulb_ips = document.getElementById("csWizIps")?.value || "";
+      } else if (activeSetupConnId === "ambient_vision") {
+        payload.enabled = Boolean(document.getElementById("csVisEnabled")?.checked);
+        payload.interval_sec = Number(document.getElementById("csVisInterval")?.value || 300);
+      } else if (activeSetupConnId === "ambient_soundscape") {
+        payload.enabled = Boolean(document.getElementById("csSsEnabled")?.checked);
+      }
+      const btn = document.getElementById("btnConnSetupSave");
+      if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+      try {
+        const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(activeSetupConnId)}/configure`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (r.ok) {
+          applyConnectionsResponse(await r.json());
+          await runConnectionTest(activeSetupConnId);
+          refreshWorldSenses(true);
+          fetchSoundscapeState();
+          loadHubTotemDevices();
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Save & Connect"; }
+      }
     });
 
     function renderAgentRail() {
       const rail = document.getElementById("agentRailList");
       if (!rail) return;
       rail.innerHTML = cachedAgentsList.map((ag) => {
-        const active = ag.id === activeAgentId;
+        const active = ag.id === activeAgentId && globalStage === "agent";
         const initial = (ag.name || "S").trim().charAt(0).toUpperCase();
         const accent = ag.accent || "#38bdf8";
         const tip = ag.tagline ? `${ag.name} — ${ag.tagline}` : ag.name;
@@ -9475,7 +9813,11 @@
           </button>`;
       }).join("");
       rail.querySelectorAll("[data-select-agent]").forEach((btn) => {
-        btn.addEventListener("click", () => switchActiveAgent(btn.dataset.selectAgent));
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.selectAgent;
+          setGlobalStage("agent");
+          if (id !== activeAgentId) switchActiveAgent(id);
+        });
       });
     }
 
@@ -9497,6 +9839,7 @@
       if (!nextId || nextId === activeAgentId) return;
       activeAgentId = nextId;
       localStorage.setItem("subcore_active_agent", activeAgentId);
+      setHubEditMode(false);
       renderAgentRail();
       try {
         await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(nextId)}/activate`), { method: "POST" });
@@ -9596,6 +9939,7 @@
         if (!r.ok) throw new Error(await r.text());
         const res = await r.json();
         document.getElementById("createAgentModal")?.classList.add("hidden");
+        setGlobalStage("agent");
         await loadAgentsRegistry();
         if (res.agent?.id) await switchActiveAgent(res.agent.id);
       } catch (err) {
@@ -9607,7 +9951,7 @@
         if (subBtn) { subBtn.disabled = false; subBtn.textContent = "Create"; }
       }
     });
-    document.getElementById("btnRemoveActiveAgent")?.addEventListener("click", async () => {
+    document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click", async () => {
       if (activeAgentId === "primary") return;
       if (!confirm("Remove this agent from the sidebar? (Its local data folder stays on disk.)")) return;
       try {
@@ -9615,7 +9959,7 @@
           method: "DELETE",
         });
         if (r.ok) {
-          document.getElementById("hubCustomizeModal")?.classList.add("hidden");
+          setHubEditMode(false);
           await loadAgentsRegistry();
           await switchActiveAgent("primary");
         }
