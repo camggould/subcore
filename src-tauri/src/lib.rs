@@ -213,7 +213,9 @@ impl AppState {
             core.learned_hours_count(),
         );
 
-        let coros_status = if settings.mock_hardware {
+        let coros_status = if !settings.connections.physiology.can_read() {
+            "disabled".to_string()
+        } else if settings.mock_hardware {
             "simulated".to_string()
         } else {
             "syncing".to_string()
@@ -520,7 +522,12 @@ pub fn run() {
             app::commands::get_totem_status,
             app::commands::trigger_totem_action,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Subcore desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building Subcore desktop app")
+        .run(|_app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(actuators::totem::stop_managed_totemd());
+            }
+        });
 }
 

@@ -2,8 +2,8 @@
 let cachedHubConfig = null;
 let obStepIndex = 0;
 let obSelectedProvider = "auto";
-let obMockVal = true;
-let cfgMockVal = true;
+let obMockVal = false;
+let cfgMockVal = false;
 const OB_SUBTITLES = [
   "Step 1 of 3 — Name your companion",
   "Step 2 of 3 — Connect a reasoning cortex",
@@ -194,7 +194,7 @@ document.getElementById("obNextBtn")?.addEventListener("click", async () => {
       cortex_model: (document.getElementById("obCortexModel")?.value || "").trim(),
       cortex_api_url: (document.getElementById("obCortexUrl")?.value || "").trim(),
       cortex_api_key: (document.getElementById("obCortexKey")?.value || "").trim(),
-      mock_hardware: obMockVal,
+      mock_hardware: false,
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);

@@ -100,11 +100,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
     let resolved_provider = crate::cortex::agy::resolve_cortex_provider(&eff);
     let docker_installed = which::which("docker").is_ok();
     let ffmpeg_installed = which::which("ffmpeg").is_ok();
-    let totem_installed = which::which(&eff.totem_bin).is_ok()
-        || std::env::var("HOME")
-            .ok()
-            .map(|h| std::path::PathBuf::from(h).join(".totem/bin/totem").is_file())
-            .unwrap_or(false);
+    let totem_installed = crate::actuators::totem::resolve_totem_binary(&eff.totem_bin).is_some();
     let (ollama_reachable, kokoro_reachable) = tokio::join!(
         probe_local_http("http://127.0.0.1:11434/api/tags"),
         probe_local_http("http://127.0.0.1:8089/health"),
@@ -326,6 +322,24 @@ pub(super) async fn api_set_config(
     crate::config::save_file_config(&state.settings.config_path, &cfg)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    // If demo/simulated sensors were turned off, immediately purge any cached mock COROS reading.
+    if cfg.mock_hardware == Some(false) {
+        let mut last = state.last_coros_tick.lock().await;
+        if last
+            .as_ref()
+            .and_then(|t| t.last_workout_id.as_deref())
+            == Some("coros-mock-001")
+        {
+            *last = None;
+            let eff_after = state.settings.effective();
+            *state.coros_status.lock().await = if eff_after.connections.physiology.can_read() {
+                "idle".to_string()
+            } else {
+                "disabled".to_string()
+            };
+        }
+    }
+
     Ok(Json(build_config_response(&state).await))
 }
 
@@ -494,23 +508,43 @@ async fn build_connections_payload(state: &AppState) -> serde_json::Value {
         "Awaiting host biometric sync".to_string()
     };
 
-    let has_totem_cfg = eff.totem_url.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || which::which(&eff.totem_bin).is_ok();
     let has_wiz = !eff.wiz_bulb_ips.is_empty();
-    let lights_configured = has_totem_cfg || has_wiz;
+    let totem_snap = if conns.room_lights.enabled {
+        Some(read_totem_snapshot(&eff).await)
+    } else {
+        None
+    };
+    let totem_installed = crate::actuators::totem::resolve_totem_binary(&eff.totem_bin).is_some();
+    let lights_configured = has_wiz
+        || totem_snap.as_ref().is_some_and(|s| s.running)
+        || eff.totem_url.as_deref().is_some_and(|s| !s.trim().is_empty());
     let lights_status = if !conns.room_lights.enabled {
         "off"
-    } else if lights_configured {
+    } else if totem_snap.as_ref().is_some_and(|s| s.running) || has_wiz {
         "connected"
+    } else if totem_installed {
+        "offline"
     } else {
         "unconfigured"
     };
-    let lights_detail = if has_wiz {
+    let lights_detail = if !conns.room_lights.enabled {
+        "Disabled — enable to connect smart lights".to_string()
+    } else if let Some(ref ts) = totem_snap {
+        if ts.running {
+            if ts.device_count > 0 {
+                format!("Totem online ({} devices)", ts.device_count)
+            } else {
+                "Totem online (0 devices paired)".to_string()
+            }
+        } else if has_wiz {
+            format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
+        } else if ts.installed {
+            "Totem hub offline — press Test or Restart".to_string()
+        } else {
+            "Add Totem URL or WiZ bulb IPs".to_string()
+        }
+    } else if has_wiz {
         format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
-    } else if has_totem_cfg {
-        eff.totem_url
-            .clone()
-            .unwrap_or_else(|| "Local Totem bridge".to_string())
     } else {
         "Add Totem URL or WiZ bulb IPs".to_string()
     };
@@ -767,6 +801,16 @@ pub(super) async fn api_set_connections(
     }
     crate::config::save_file_config(&state.settings.config_path, &file_cfg)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if file_cfg.connections.room_lights.can_read() {
+        let eff_after = state.settings.effective();
+        tokio::spawn(async move {
+            let _ = crate::actuators::totem::ensure_totemd_running(&eff_after, false).await;
+        });
+    } else {
+        crate::actuators::totem::stop_managed_totemd().await;
+    }
+
     Ok(Json(build_connections_payload(&state).await))
 }
 
@@ -872,6 +916,18 @@ pub(super) async fn api_configure_connection(
 
     crate::config::save_file_config(&state.settings.config_path, &file_cfg)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if conn_id == "room_lights" {
+        if file_cfg.connections.room_lights.can_read() {
+            let eff_after = state.settings.effective();
+            tokio::spawn(async move {
+                let _ = crate::actuators::totem::ensure_totemd_running(&eff_after, false).await;
+            });
+        } else {
+            crate::actuators::totem::stop_managed_totemd().await;
+        }
+    }
+
     Ok(Json(build_connections_payload(&state).await))
 }
 

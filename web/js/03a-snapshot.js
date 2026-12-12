@@ -497,6 +497,13 @@ function renderPlaylistTracklist(tracks) {
   }
 }
 
+  const physSubEl = document.getElementById("physSubline");
+  if (physSubEl) {
+    physSubEl.textContent = snap.coros_status === "simulated"
+      ? "Simulated biometrics (demo mode)"
+      : "Biometrics & circadian rhythm";
+  }
+
   if (t) {
     if (t.hr_bpm != null) liveVisualState.hrBpm = Number(t.hr_bpm);
     const hrEl = document.getElementById("valHr");
@@ -508,23 +515,27 @@ function renderPlaylistTracklist(tracks) {
     const recPct = t.recovery_pct != null ? Math.max(0, Math.min(100, Math.round(t.recovery_pct))) : null;
     if (recEl) recEl.textContent = recPct != null ? `${recPct}%` : "--";
     const recArc = document.getElementById("recoveryRingArc");
-    if (recArc && recPct != null) {
-      recArc.setAttribute("stroke-dashoffset", String((88 * (1 - recPct / 100)).toFixed(1)));
-      recArc.setAttribute("stroke", recPct >= 70 ? "#34d399" : recPct >= 40 ? "#38bdf8" : "#fb7185");
+    if (recArc) {
+      if (recPct != null) {
+        recArc.setAttribute("stroke-dashoffset", String((88 * (1 - recPct / 100)).toFixed(1)));
+        recArc.setAttribute("stroke", recPct >= 70 ? "#34d399" : recPct >= 40 ? "#38bdf8" : "#fb7185");
+      } else {
+        recArc.setAttribute("stroke-dashoffset", "88");
+      }
     }
     const stressEl = document.getElementById("valStress");
     const stressVal = t.stress_score != null ? Math.round(t.stress_score) : null;
     if (stressEl) stressEl.textContent = stressVal != null ? `${stressVal}` : "--";
     const stressBar = document.getElementById("stressBarFill");
-    if (stressBar && stressVal != null) {
-      stressBar.style.width = `${Math.max(6, Math.min(100, stressVal))}%`;
+    if (stressBar) {
+      stressBar.style.width = stressVal != null ? `${Math.max(6, Math.min(100, stressVal))}%` : "0%";
     }
     const sleepHrs = t.sleep_hours != null ? ` (${t.sleep_hours.toFixed(1)}h)` : "";
     const sleepEl = document.getElementById("valSleep");
     if (sleepEl) sleepEl.textContent = t.sleep_score != null ? `${Math.round(t.sleep_score)}${sleepHrs}` : "--";
     const sleepBar = document.getElementById("sleepBarFill");
-    if (sleepBar && t.sleep_score != null) {
-      sleepBar.style.width = `${Math.max(6, Math.min(100, Math.round(t.sleep_score)))}%`;
+    if (sleepBar) {
+      sleepBar.style.width = t.sleep_score != null ? `${Math.max(6, Math.min(100, Math.round(t.sleep_score)))}%` : "0%";
     }
     const focusEl = document.getElementById("valFocus");
     const focusStreakEl = document.getElementById("valFocusStreak");
@@ -537,8 +548,12 @@ function renderPlaylistTracklist(tracks) {
     if (focusIconSlot) setHtmlIfChanged(focusIconSlot, renderMacFocusIcon(t.mac_app_category));
 
     const wkEl = document.getElementById("workoutSummary");
-    if (wkEl && t.last_workout_summary) {
-      setHtmlIfChanged(wkEl, renderWorkoutShowcase(t.last_workout_summary), t.last_workout_summary);
+    if (wkEl) {
+      if (t.last_workout_summary) {
+        setHtmlIfChanged(wkEl, renderWorkoutShowcase(t.last_workout_summary), t.last_workout_summary);
+      } else {
+        setHtmlIfChanged(wkEl, `<div class="text-[12px] text-[#7c8090]">No wearable activity synced yet.</div>`, "empty");
+      }
     }
   }
 

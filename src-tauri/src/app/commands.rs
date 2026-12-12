@@ -62,7 +62,8 @@ pub async fn trigger_curiosity_forage(
 
 #[tauri::command]
 pub async fn get_totem_status(app_state: State<'_, Arc<AppState>>) -> Result<TotemHubSnapshot, String> {
-    let mut snap = read_totem_snapshot(&app_state.settings).await;
+    let eff = app_state.settings.effective();
+    let mut snap = read_totem_snapshot(&eff).await;
     crate::actuators::totem::apply_totem_aliases(&mut snap, &app_state.db);
     Ok(snap)
 }
@@ -76,6 +77,7 @@ pub async fn trigger_totem_action(
     reason: Option<String>,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<ActuatorActionLog, String> {
+    let eff = app_state.settings.effective();
     Ok(MotorCortex::execute(
         ActuatorRequest::TotemAction {
             action,
@@ -84,7 +86,7 @@ pub async fn trigger_totem_action(
             value,
             reason: reason.unwrap_or_else(|| "manual trigger".to_string()),
         },
-        &app_state.settings,
+        &eff,
         &app_state.db,
     )
     .await)

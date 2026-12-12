@@ -134,6 +134,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             get(api_actuator_totem_status).post(api_actuator_totem_exec),
         )
         .route("/api/actuators/totem/rename", post(api_actuator_totem_rename))
+        .route("/api/actuators/totem/restart", post(api_actuator_totem_restart))
         .route("/api/chat/messages", get(api_chat_messages_page))
         .route(
             "/api/chat/image",

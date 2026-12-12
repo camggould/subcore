@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.3.0)"
+        description: "Release tag (e.g. v0.3.1)"
         required: true
-        default: "v0.3.0"
+        default: "v0.3.1"
 
 permissions:
   contents: write
@@ -31,6 +31,27 @@ jobs:
 
       - name: Run test suite before packaging
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+
+      - name: Bundle Anomaly Totem smart-home sidecars (totem & totemd)
+        run: |
+          mkdir -p src-tauri/binaries
+          TOTEM_INSTALL_DIR="$RUNNER_TEMP/totem" \
+            curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install \
+            | bash -s -- --no-modify-path
+          cp "$RUNNER_TEMP/totem/bin/totem" "src-tauri/binaries/totem-aarch64-apple-darwin"
+          cp "$RUNNER_TEMP/totem/bin/totemd" "src-tauri/binaries/totemd-aarch64-apple-darwin"
+          chmod +x src-tauri/binaries/totem-aarch64-apple-darwin src-tauri/binaries/totemd-aarch64-apple-darwin
+          cat > src-tauri/tauri.release.conf.json <<'EOF'
+          {
+            "bundle": {
+              "externalBin": [
+                "binaries/totem",
+                "binaries/totemd"
+              ]
+            }
+          }
+          EOF
+          ls -lh src-tauri/binaries/
 
       - name: Import Apple signing certificate (if configured)
         env:
@@ -86,16 +107,16 @@ jobs:
             3. All companion memory, databases, and config stay 100% local.
 
             ### Highlights
+            - **Clean First-Run Defaults**: Fresh installs start in live mode with optional integrations (`Bluesky`, `Apple Music`, `Live Physiology`, `Room Lights`, `Vision`, `Soundscape`) turned off until enabled — zero simulated hardware or placeholder gauges.
+            - **Bundled & Self-Healing Smart Home (`totem` / `totemd`)**: `totem` and `totemd` are signed and bundled inside `Subcore.app`, auto-started when Room Lights is enabled, and automatically recovered if the daemon exits.
             - **Multi-Agent Spaces & Backchannel**: Run multiple isolated companions with a shared group room (`@mention` autofill, autonomous impulses, bystander judgment) and direct agent-to-agent DMs.
             - **Customizable 2D Grids Across Every Tab**: Drag and resize cards across Hub, Mind, World, Vibe, and Sandboxes.
-            - **Shared Co-Working Sandboxes**: Register local projects or repos, preview live apps, and share read/write access across agents.
-            - **Connections with Explicit Autonomy Permissions**: Optional per-agent integrations (`Off` / `Read only` / `Ask` / `Autonomous`).
             - **Steerable Curiosity & Grounded Thoughts**: Focus agents on topics or docs URLs, gate foraging for substance and relevance, and ground local private thoughts in real conversations.
 
             > See [README.md](https://github.com/${{ github.repository }}) for optional iPhone companion setup over Tailscale and local voice.
           releaseDraft: false
           prerelease: false
-          args: "--target aarch64-apple-darwin"
+          args: "--target aarch64-apple-darwin --config ${{ github.workspace }}/src-tauri/tauri.release.conf.json"
 
       - name: Clean up temporary signing keychain
         if: always()

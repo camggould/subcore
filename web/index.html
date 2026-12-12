@@ -257,7 +257,7 @@
                 </span>
                 <div class="min-w-0 leading-tight">
                   <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">Bluesky</a>
-                  <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Active feed</span>
+                  <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Not connected</span>
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
@@ -267,8 +267,8 @@
             </div>
 
             <div id="hubBskyStatsGrid" class="grid grid-cols-4 border-y border-white/[0.06] py-2.5 divide-x divide-white/[0.06] text-center"></div>
-            <div id="hubBskyPreview" class="text-[13px] text-[#d4d8e2] border-l-2 border-sky-400/50 pl-3.5 py-0.5 leading-relaxed">
-              Listening on Bluesky…
+            <div id="hubBskyPreview" class="text-[13px] text-[#8a8e9c] border-l-2 border-white/10 pl-3.5 py-0.5 leading-relaxed">
+              Connect Bluesky in Connections to see feed activity.
             </div>
           </div>
 
@@ -361,7 +361,7 @@
                   <div class="flex items-center gap-3">
                     <svg class="w-11 h-11 -rotate-90 shrink-0" viewBox="0 0 36 36">
                       <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" />
-                      <circle id="offloadRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="15" />
+                      <circle id="offloadRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="88" />
                     </svg>
                     <div class="min-w-0">
                       <div class="text-[11px] text-[#8a8e9c]">Local offload</div>
@@ -489,7 +489,7 @@
             <div data-mind-detail="horizon" class="hidden space-y-4">
               <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
                 <div class="flex items-start justify-between gap-3">
-                  <p id="fabricHorizonSummary" class="text-[13px] text-[#d4d8e4] leading-relaxed">Simulating the shape of today…</p>
+                  <p id="fabricHorizonSummary" class="text-[13px] text-[#d4d8e4] leading-relaxed">Mapping today…</p>
                   <span id="fabricHorizonTension" class="text-[11.5px] text-amber-300 tabular shrink-0"></span>
                 </div>
                 <div id="fabricHorizonBeats" class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-white/[0.06]"></div>
@@ -611,7 +611,7 @@
                   </div>
                 </div>
                 <div id="worldDashBskyStats" class="grid grid-cols-4 divide-x divide-white/[0.06] py-2 border-y border-white/[0.06] text-center"></div>
-                <div id="worldDashBskyPreview" class="text-[12.5px] text-[#c4c8d6] leading-relaxed line-clamp-2">Listening on Bluesky…</div>
+                <div id="worldDashBskyPreview" class="text-[12.5px] text-[#8a8e9c] leading-relaxed line-clamp-2">Not connected</div>
               </div>
 
               <!-- Connection Widget: Apple Music -->
@@ -797,7 +797,7 @@
                 <div class="p-4 flex items-center gap-3">
                   <svg class="w-10 h-10 -rotate-90 shrink-0" viewBox="0 0 36 36">
                     <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" />
-                    <circle id="recoveryRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="20" />
+                    <circle id="recoveryRingArc" cx="18" cy="18" r="14" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="88" />
                   </svg>
                   <div class="min-w-0">
                     <div class="text-[11px] text-[#8a8a96]">Recovery</div>
@@ -809,7 +809,7 @@
                   <div class="text-[11px] text-[#8a8a96]">Sleep</div>
                   <div id="valSleep" class="text-[14px] font-semibold text-indigo-300 tabular">--</div>
                   <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-                    <div id="sleepBarFill" class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-violet-400" style="width: 75%"></div>
+                    <div id="sleepBarFill" class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-violet-400" style="width: 0%"></div>
                   </div>
                 </div>
 
@@ -817,7 +817,7 @@
                   <div class="text-[11px] text-[#8a8a96]">Stress</div>
                   <div id="valStress" class="text-[14px] font-semibold text-amber-300 tabular">--</div>
                   <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-                    <div id="stressBarFill" class="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-400" style="width: 35%"></div>
+                    <div id="stressBarFill" class="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-400" style="width: 0%"></div>
                   </div>
                 </div>
               </div>
@@ -844,21 +844,8 @@
               </div>
 
               <!-- Latest Workout / Activity Showcase -->
-              <div id="workoutSummary" class="p-4 bg-gradient-to-r from-emerald-500/[0.06] via-transparent to-sky-500/[0.05]">
-                <div class="space-y-3" aria-label="Loading activity">
-                  <div class="flex items-center gap-3">
-                    <div class="w-9 h-9 rounded-xl skeleton-bar shrink-0"></div>
-                    <div class="flex-1 space-y-1.5">
-                      <div class="h-3.5 w-32 rounded-md skeleton-bar"></div>
-                      <div class="h-2.5 w-20 rounded-md skeleton-bar"></div>
-                    </div>
-                  </div>
-                  <div class="grid grid-cols-3 gap-3 pt-2.5 border-t border-white/[0.06]">
-                    <div class="h-8 rounded-lg skeleton-bar"></div>
-                    <div class="h-8 rounded-lg skeleton-bar"></div>
-                    <div class="h-8 rounded-lg skeleton-bar"></div>
-                  </div>
-                </div>
+              <div id="workoutSummary" class="p-4 bg-gradient-to-r from-emerald-500/[0.04] via-transparent to-sky-500/[0.03]">
+                <div class="text-[12px] text-[#7c8090]">No wearable activity synced yet.</div>
               </div>
 
               <div id="salienceSection" class="hidden px-4 pb-4 space-y-1.5">
@@ -871,7 +858,7 @@
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                   <h2 class="text-[14px] font-semibold text-[#f0f0f2] truncate">Room Lights</h2>
-                  <span id="hubTotemBadge" class="text-[11.5px] text-emerald-300 shrink-0">checking…</span>
+                  <span id="hubTotemBadge" class="text-[11.5px] text-[#8a8a94] shrink-0">--</span>
                 </div>
                 <button id="btnOpenSmartHomeSettings" type="button" title="Room lights settings" class="ui-btn px-2 py-1.5 shrink-0">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1532,10 +1519,10 @@
           <div class="pt-4 border-t border-white/[0.07] space-y-3">
             <div class="flex items-center justify-between gap-4">
               <div>
-                <div class="text-[13px] font-semibold text-[#f0f0f2]">Simulated Sensors Mode</div>
-                <div class="text-[11.5px] text-[#8a8a94]">Turn off when connecting live macOS telemetry, wearables, or smart lights.</div>
+                <div class="text-[13px] font-semibold text-[#f0f0f2]">Simulated Sensors (Demo Mode)</div>
+                <div class="text-[11.5px] text-[#8a8a94]">Off by default. Enable only to test with synthetic biometrics and telemetry.</div>
               </div>
-              <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Simulated sensors mode">
+              <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Simulated sensors demo mode">
                 <span></span>
               </button>
             </div>
@@ -1862,20 +1849,10 @@
         <!-- Step 3: Senses & Environment -->
         <div data-ob-step="2" class="hidden space-y-5">
           <div>
-            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Senses &amp; local environment</h3>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Local environment</h3>
             <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
-              Start with simulated sensors to explore immediately, or switch to live Mac telemetry. Everything stays local.
+              Subcore runs locally with live macOS telemetry. Optional integrations (Bluesky, Apple Music, wearables, smart lights) start off until you enable them in Connections.
             </p>
-          </div>
-
-          <div class="flex items-center justify-between gap-4 py-3 border-y border-white/[0.07]">
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Simulated hardware mode</div>
-              <div class="text-[12px] text-[#8a94a8] mt-0.5">Generates realistic circadian biometrics &amp; telemetry so you can try Subcore with zero extra hardware.</div>
-            </div>
-            <button id="obMockToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Simulated hardware mode">
-              <span></span>
-            </button>
           </div>
 
           <div class="grid grid-cols-2 gap-3.5">

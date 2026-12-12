@@ -176,7 +176,7 @@ impl AppState {
     pub async fn run_agency_feedback_daemon(self: Arc<Self>) {
         loop {
             self.agency_wake.notified().await;
-            if self.settings.mock_hardware {
+            if self.settings.effective().mock_hardware {
                 continue;
             }
             if self
@@ -626,8 +626,13 @@ impl AppState {
         totem: Option<&TotemHubSnapshot>,
     ) -> HarnessSelfModel {
         let identity = load_agent_identity(&self.db);
+        let eff = self.settings.effective();
         // Keep Bluesky mentions & timeline fresh in real time whenever the agent thinks or chats!
-        if self.settings.bluesky_configured() && self.settings.bsky_enabled && !self.settings.mock_hardware {
+        if eff.bluesky_configured()
+            && eff.bsky_enabled
+            && eff.connections.bluesky.can_read()
+            && !eff.mock_hardware
+        {
             let st_bsky = BlueskyClient::load_state(&self.db);
             let stale = st_bsky
                 .last_poll_at
@@ -635,7 +640,7 @@ impl AppState {
                 .unwrap_or(true);
             if stale || st_bsky.recent_notifications.is_empty() {
                 let mut client = self.bluesky.lock().await;
-                let _ = client.refresh_inbox_cache(&self.settings, &self.db).await;
+                let _ = client.refresh_inbox_cache(&eff, &self.db).await;
             }
         }
         let studio = self.studio_status.lock().await.clone();

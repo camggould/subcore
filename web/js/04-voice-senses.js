@@ -636,13 +636,15 @@ async function refreshWorldSenses(force = false) {
       const lastTimeEl = document.getElementById("hubBskyLastTime");
       if (lastTimeEl) {
         const ago = recent.length > 0 ? formatRelativeTime(recent[0].created_at) : "";
-        lastTimeEl.textContent = ago ? `Latest ${ago}` : "Active feed";
+        lastTimeEl.textContent = !bsky.configured
+          ? "Not connected"
+          : (ago ? `Latest ${ago}` : "Connected");
       }
       const prevEl = document.getElementById("hubBskyPreview");
       const wdPrevEl = document.getElementById("worldDashBskyPreview");
       const previewMarkup = recent.length > 0
         ? `${recent[0].reply_to_handle ? `<div class="text-[10.5px] text-sky-300/80 mb-1">Replying to @${escapeHtml(recent[0].reply_to_handle)}</div>` : ""}<div class="line-clamp-2">${escapeHtml(recent[0].text)}</div>`
-        : "Listening on Bluesky…";
+        : (bsky.configured ? "No recent posts yet." : "Connect Bluesky in Connections to see feed activity.");
       if (prevEl) setHtmlIfChanged(prevEl, previewMarkup);
       if (wdPrevEl) setHtmlIfChanged(wdPrevEl, previewMarkup);
       renderBlueskyFeedList();

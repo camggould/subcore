@@ -1,10 +1,14 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::process::Stdio;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
 use tokio::time::timeout;
+use tracing::{info, warn};
 
 use crate::config::Settings;
 
@@ -231,17 +235,45 @@ pub fn is_sensitive_totem_action(action: &str) -> bool {
     )
 }
 
-/// Resolve the `totem` binary from `TOTEM_BIN`, `$PATH`, or `~/.totem/bin/totem`.
+/// Resolve a bundled sidecar binary sitting right next to `current_exe()` (e.g. `Subcore.app/Contents/MacOS/<name>`).
+fn resolve_bundled_binary(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let direct = dir.join(name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let triple_name = format!("{name}-aarch64-apple-darwin");
+    let triple_direct = dir.join(&triple_name);
+    if triple_direct.is_file() {
+        return Some(triple_direct);
+    }
+    // Also check Contents/Resources/bin/<name>
+    if let Some(contents) = dir.parent() {
+        let res_bin = contents.join("Resources").join("bin").join(name);
+        if res_bin.is_file() {
+            return Some(res_bin);
+        }
+    }
+    None
+}
+
+/// Resolve the `totem` CLI binary from `TOTEM_BIN`, `$PATH`, bundled sidecar, or `~/.totem/bin/totem`.
 pub fn resolve_totem_binary(configured: &str) -> Option<PathBuf> {
     let trimmed = configured.trim();
     let candidate = if trimmed.is_empty() { "totem" } else { trimmed };
 
-    if let Ok(found) = which::which(candidate) {
-        return Some(found);
-    }
     let direct = PathBuf::from(candidate);
     if direct.is_file() {
         return Some(direct);
+    }
+    if candidate == "totem" {
+        if let Some(bundled) = resolve_bundled_binary("totem") {
+            return Some(bundled);
+        }
+    }
+    if let Ok(found) = which::which(candidate) {
+        return Some(found);
     }
     if let Ok(home) = std::env::var("HOME") {
         let home_bin = PathBuf::from(home).join(".totem/bin/totem");
@@ -256,6 +288,225 @@ pub fn resolve_totem_binary(configured: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Resolve the `totemd` hub daemon binary (bundled sidecar, sibling of `totem`, `$PATH`, or `~/.totem/bin/totemd`).
+pub fn resolve_totemd_binary(configured_totem_bin: &str) -> Option<PathBuf> {
+    if let Some(bundled) = resolve_bundled_binary("totemd") {
+        return Some(bundled);
+    }
+    if let Some(totem_path) = resolve_totem_binary(configured_totem_bin) {
+        if let Some(parent) = totem_path.parent() {
+            let sibling = parent.join("totemd");
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    if let Ok(found) = which::which("totemd") {
+        return Some(found);
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let home_bin = PathBuf::from(home).join(".totem/bin/totemd");
+        if home_bin.is_file() {
+            return Some(home_bin);
+        }
+    }
+    for fallback in ["/opt/homebrew/bin/totemd", "/usr/local/bin/totemd"] {
+        let p = PathBuf::from(fallback);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// True when `totem_url` is unset or targets the local machine (so Subcore should supervise `totemd`).
+pub fn is_local_totem_url(url: Option<&str>) -> bool {
+    let Some(raw) = url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains("://[::1]")
+        || lower.starts_with("127.0.0.1")
+        || lower.starts_with("localhost")
+}
+
+#[derive(Default)]
+struct TotemSupervisor {
+    child: Option<Child>,
+    last_spawn_attempt: Option<Instant>,
+    consecutive_failures: u32,
+}
+
+fn supervisor() -> &'static Mutex<TotemSupervisor> {
+    static SUP: OnceLock<Mutex<TotemSupervisor>> = OnceLock::new();
+    SUP.get_or_init(|| Mutex::new(TotemSupervisor::default()))
+}
+
+fn totem_config_exists() -> bool {
+    if let Ok(custom) = std::env::var("TOTEM_CONFIG") {
+        if !custom.trim().is_empty() && PathBuf::from(custom.trim()).is_file() {
+            return true;
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if PathBuf::from(home).join(".config/totem/totem.toml").is_file() {
+            return true;
+        }
+    }
+    PathBuf::from("/etc/totem/totem.toml").is_file()
+}
+
+fn open_totemd_log_file() -> Option<std::fs::File> {
+    let log_path = std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join("Library/Logs/totem/totemd.log"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/subcore-totemd.log"));
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .ok()
+}
+
+/// Ensure the local `totemd` hub is running when Room Lights is enabled.
+/// Probes first so an externally running `totemd` is reused; spawns & auto-heals on crash with backoff.
+pub async fn ensure_totemd_running(settings: &Settings, force: bool) -> Result<bool, String> {
+    if settings.mock_hardware
+        || !settings.connections.room_lights.can_read()
+        || !is_local_totem_url(settings.totem_url.as_deref())
+    {
+        return Ok(false);
+    }
+
+    // Fast path: already reachable (either managed by us or started externally).
+    if run_totem_json(settings, &["status".to_string()], 2).await.is_ok() {
+        let mut sup = supervisor().lock().await;
+        sup.consecutive_failures = 0;
+        return Ok(true);
+    }
+
+    let mut sup = supervisor().lock().await;
+
+    // Reap exited child if it crashed.
+    if let Some(child) = sup.child.as_mut() {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                warn!("Managed totemd exited unexpectedly ({status}); scheduling recovery");
+                sup.child = None;
+            }
+            Ok(None) => {
+                // Child is still alive (maybe still booting or hung). If force, kill and respawn.
+                if force {
+                    let _ = child.start_kill();
+                    let _ = timeout(Duration::from_secs(2), child.wait()).await;
+                    sup.child = None;
+                }
+            }
+            Err(_) => {
+                sup.child = None;
+            }
+        }
+    }
+
+    // Backoff guard so we never tight-loop spawns if config or port binding fails.
+    if !force {
+        let cooldown_sec = match sup.consecutive_failures {
+            0 => 0,
+            1 => 10,
+            2 => 30,
+            3 => 60,
+            _ => 120,
+        };
+        if let Some(last) = sup.last_spawn_attempt {
+            if last.elapsed() < Duration::from_secs(cooldown_sec) {
+                return Err("totemd offline (awaiting restart backoff)".to_string());
+            }
+        }
+    }
+
+    let Some(totemd_bin) = resolve_totemd_binary(&settings.totem_bin) else {
+        return Err("totemd binary not found".to_string());
+    };
+
+    // Auto-create starter ~/.config/totem/totem.toml on first run so totemd boots cleanly.
+    if !totem_config_exists() {
+        let mut init_cmd = Command::new(&totemd_bin);
+        init_cmd
+            .arg("init")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = timeout(Duration::from_secs(5), init_cmd.status()).await;
+    }
+
+    if sup.child.is_none() {
+        sup.last_spawn_attempt = Some(Instant::now());
+        let mut cmd = Command::new(&totemd_bin);
+        cmd.arg("run").stdin(Stdio::null()).kill_on_drop(true);
+        if let Some(log_file) = open_totemd_log_file() {
+            if let Ok(err_file) = log_file.try_clone() {
+                cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
+            } else {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+
+        match cmd.spawn() {
+            Ok(child) => {
+                info!("Started managed totemd ({})", totemd_bin.display());
+                sup.child = Some(child);
+            }
+            Err(err) => {
+                sup.consecutive_failures = sup.consecutive_failures.saturating_add(1);
+                return Err(format!("failed to start totemd: {err}"));
+            }
+        }
+    }
+
+    // Release supervisor lock while polling readiness so concurrent readers don't block.
+    drop(sup);
+
+    for _ in 0..16 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if run_totem_json(settings, &["status".to_string()], 2).await.is_ok() {
+            let mut sup = supervisor().lock().await;
+            sup.consecutive_failures = 0;
+            info!("Managed totemd is ready");
+            return Ok(true);
+        }
+    }
+
+    let mut sup = supervisor().lock().await;
+    sup.consecutive_failures = sup.consecutive_failures.saturating_add(1);
+    Err("totemd started but did not become ready in time".to_string())
+}
+
+/// Stop any `totemd` process spawned by Subcore (called on shutdown or when Room Lights is disabled).
+pub async fn stop_managed_totemd() {
+    let mut sup = supervisor().lock().await;
+    if let Some(mut child) = sup.child.take() {
+        info!("Stopping managed totemd");
+        let _ = child.start_kill();
+        let _ = timeout(Duration::from_secs(2), child.wait()).await;
+    }
+    sup.consecutive_failures = 0;
+    sup.last_spawn_attempt = None;
+}
+
+/// Explicitly restart the managed local `totemd` daemon and return a fresh snapshot.
+pub async fn restart_totemd(settings: &Settings) -> TotemHubSnapshot {
+    stop_managed_totemd().await;
+    let _ = ensure_totemd_running(settings, true).await;
+    read_totem_snapshot(settings).await
 }
 
 async fn run_totem_json(settings: &Settings, args: &[String], timeout_sec: u64) -> Result<Value, String> {
@@ -502,7 +753,15 @@ pub async fn read_totem_snapshot(settings: &Settings) -> TotemHubSnapshot {
         };
     }
 
-    let status_res = run_totem_json(settings, &["status".to_string()], 4).await;
+    let mut status_res = run_totem_json(settings, &["status".to_string()], 4).await;
+    if status_res.is_err()
+        && settings.connections.room_lights.can_read()
+        && is_local_totem_url(settings.totem_url.as_deref())
+    {
+        if matches!(ensure_totemd_running(settings, false).await, Ok(true)) {
+            status_res = run_totem_json(settings, &["status".to_string()], 4).await;
+        }
+    }
     match status_res {
         Ok(st) => {
             let hub_url = st
@@ -770,7 +1029,22 @@ pub async fn execute_totem_action(
         };
     }
 
-    match run_totem_json(settings, &args, 15).await {
+    let first = run_totem_json(settings, &args, 15).await;
+    let final_res = match first {
+        Ok(val) => Ok(val),
+        Err(err)
+            if settings.connections.room_lights.can_read()
+                && is_local_totem_url(settings.totem_url.as_deref()) =>
+        {
+            if matches!(ensure_totemd_running(settings, false).await, Ok(true)) {
+                run_totem_json(settings, &args, 15).await
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    };
+    match final_res {
         Ok(val) => TotemExecResult {
             status: "executed".to_string(),
             detail: format!("Executed: totem {}", args.join(" ")),

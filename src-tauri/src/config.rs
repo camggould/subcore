@@ -96,14 +96,14 @@ pub struct ConnectionsConfig {
 impl Default for ConnectionsConfig {
     fn default() -> Self {
         Self {
-            bluesky: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
-            apple_music: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+            bluesky: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            apple_music: ConnectionPolicy::new(false, AutonomyPermission::Off),
             web_discovery: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
             creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
-            physiology: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
-            room_lights: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
-            ambient_vision: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
-            ambient_soundscape: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+            physiology: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            room_lights: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            ambient_vision: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            ambient_soundscape: ConnectionPolicy::new(false, AutonomyPermission::Off),
         }
     }
 }
@@ -114,6 +114,16 @@ impl ConnectionsConfig {
             "researcher" => Self {
                 bluesky: ConnectionPolicy::new(false, AutonomyPermission::Off),
                 apple_music: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                web_discovery: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+                creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                physiology: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                room_lights: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_vision: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_soundscape: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            },
+            "companion" => Self {
+                bluesky: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                apple_music: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
                 web_discovery: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
                 creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
                 physiology: ConnectionPolicy::new(false, AutonomyPermission::Off),
@@ -181,9 +191,9 @@ pub fn default_hub_widgets() -> Vec<String> {
     vec![
         "screen_time".to_string(),
         "resonance".to_string(),
-        "bluesky".to_string(),
+        "discoveries".to_string(),
         "mind_field".to_string(),
-        "apple_music".to_string(),
+        "sandboxes".to_string(),
     ]
 }
 
@@ -191,9 +201,9 @@ pub fn default_hub_layout() -> Vec<HubWidgetPlacement> {
     vec![
         HubWidgetPlacement { id: "screen_time".into(), x: 0, y: 0, w: 6, h: 8, size: None },
         HubWidgetPlacement { id: "resonance".into(), x: 6, y: 0, w: 6, h: 5, size: None },
-        HubWidgetPlacement { id: "bluesky".into(), x: 6, y: 5, w: 6, h: 5, size: None },
+        HubWidgetPlacement { id: "discoveries".into(), x: 6, y: 5, w: 6, h: 5, size: None },
         HubWidgetPlacement { id: "mind_field".into(), x: 0, y: 8, w: 6, h: 7, size: None },
-        HubWidgetPlacement { id: "apple_music".into(), x: 6, y: 10, w: 6, h: 5, size: None },
+        HubWidgetPlacement { id: "sandboxes".into(), x: 6, y: 10, w: 6, h: 5, size: None },
     ]
 }
 
@@ -927,7 +937,7 @@ impl Settings {
                     .ok()
                     .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             })
-            .unwrap_or(true);
+            .unwrap_or(false);
 
         let db_path = env::var("DB_PATH")
             .map(PathBuf::from)

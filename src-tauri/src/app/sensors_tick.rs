@@ -182,12 +182,13 @@ impl AppState {
     }
 
     pub async fn run_sensor_tick(&self, poll_coros: bool) {
-        let eff_conns = self.settings.effective().connections;
+        let eff = self.settings.effective();
+        let eff_conns = &eff.connections;
         if !eff_conns.physiology.can_read() {
             *self.coros_status.lock().await = "disabled".to_string();
-        } else if poll_coros && self.settings.is_primary_agent {
+        } else if poll_coros && eff.is_primary_agent {
             *self.coros_status.lock().await = "syncing".to_string();
-            match poll_coros_via_agy(&self.settings).await {
+            match poll_coros_via_agy(&eff).await {
                 Ok(result) => {
                     let coros_tick = result.tick;
                     info!(
@@ -206,7 +207,7 @@ impl AppState {
                         }
                     }
                     *self.last_coros_tick.lock().await = Some(coros_tick);
-                    *self.coros_status.lock().await = if self.settings.mock_hardware {
+                    *self.coros_status.lock().await = if eff.mock_hardware {
                         "simulated".to_string()
                     } else {
                         "live".to_string()
@@ -220,13 +221,24 @@ impl AppState {
         }
 
         let tick_start = Instant::now();
+        if eff.is_primary_agent {
+            if eff_conns.room_lights.can_read() && !eff.mock_hardware {
+                let _ = crate::actuators::totem::ensure_totemd_running(&eff, false).await;
+            } else if !eff_conns.room_lights.can_read() {
+                crate::actuators::totem::stop_managed_totemd().await;
+            }
+        }
         let (mac_tick, wiz_tick, batt_watts) = tokio::join!(
-            sample_mac_telemetry(self.settings.mock_hardware),
-            read_wiz_state(&self.settings),
-            EnergyMeter::sample_mac_battery_watts(self.settings.mock_hardware)
+            sample_mac_telemetry(eff.mock_hardware),
+            read_wiz_state(&eff),
+            EnergyMeter::sample_mac_battery_watts(eff.mock_hardware)
         );
         *self.last_battery_watts.lock().await = batt_watts;
-        let coros_tick = self.last_coros_tick.lock().await.clone();
+        let coros_tick = if eff_conns.physiology.can_read() {
+            self.last_coros_tick.lock().await.clone()
+        } else {
+            None
+        };
 
         let mut composite = TelemetryTick {
             timestamp: Utc::now(),
@@ -1040,8 +1052,8 @@ impl AppState {
             {
                 let pct = ((brightness as f64 / 255.0) * 100.0).round().clamp(5.0, 100.0) as u8;
                 let mut adjusted_labels: Vec<String> = Vec::new();
-                if !self.settings.mock_hardware {
-                    let mut snap = read_totem_snapshot(&self.settings).await;
+                if !eff.mock_hardware {
+                    let mut snap = read_totem_snapshot(&eff).await;
                     crate::actuators::totem::apply_totem_aliases(&mut snap, &self.db);
                     let on_lights: Vec<_> = snap
                         .devices

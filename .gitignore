@@ -31,6 +31,8 @@ build/
 target/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/binaries/
+src-tauri/tauri.release.conf.json
 
 # Xcode / iOS build artifacts & local signing overrides
 ios/build/

@@ -609,10 +609,14 @@ impl AppState {
             .await;
         }
 
-        let totem_for_model = if !self.settings.mock_hardware && (!voice_mode || mentions_smart_home(user_text)) {
+        let eff_settings = self.settings.effective();
+        let totem_for_model = if !eff_settings.mock_hardware
+            && eff_settings.connections.room_lights.can_read()
+            && (!voice_mode || mentions_smart_home(user_text))
+        {
             tokio::time::timeout(
                 std::time::Duration::from_millis(650),
-                read_totem_snapshot(&self.settings),
+                read_totem_snapshot(&eff_settings),
             )
             .await
             .ok()
@@ -641,7 +645,7 @@ impl AppState {
             &recent_workouts,
             &recent_events,
             &recent_messages,
-            self.settings.mock_hardware,
+            eff_settings.mock_hardware,
             Some(&turn_self_block),
         );
 
@@ -885,9 +889,9 @@ impl AppState {
             ));
         }
 
-        // Inject live Anomaly Totem smart-home inventory only when the user mentions home devices/scenes
-        if mentions_smart_home(user_text) {
-            let totem_snap = read_totem_snapshot(&self.settings).await;
+        // Inject live Anomaly Totem smart-home inventory only when Room Lights is enabled and user mentions home devices/scenes
+        if eff_settings.connections.room_lights.can_read() && mentions_smart_home(user_text) {
+            let totem_snap = read_totem_snapshot(&eff_settings).await;
             if totem_snap.running {
                 let devs = if totem_snap.devices.is_empty() {
                     "(no devices added to Totem yet)".to_string()
@@ -955,7 +959,10 @@ impl AppState {
         // On-demand live camera glance when Ambient Vision + visual frames are enabled and user asks the agent to look!
         let mut live_camera_glance_card: Option<String> = None;
         let mut fresh_camera_frame_path: Option<std::path::PathBuf> = None;
-        if !self.settings.mock_hardware && mentions_camera_look(user_text) {
+        if !eff_settings.mock_hardware
+            && eff_settings.connections.ambient_vision.can_read()
+            && mentions_camera_look(user_text)
+        {
             let frame_path = vision_latest_frame_path(&self.settings);
             let mut vis = self.vision.lock().await;
             if vis.state.enabled && vis.state.allow_llm_glances {

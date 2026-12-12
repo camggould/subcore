@@ -196,7 +196,15 @@ pub(super) async fn api_actuator_wiz(
 }
 
 pub(super) async fn api_actuator_totem_status(State(state): State<Arc<AppState>>) -> Json<TotemHubSnapshot> {
-    let mut snap = read_totem_snapshot(&state.settings).await;
+    let eff = state.settings.effective();
+    let mut snap = read_totem_snapshot(&eff).await;
+    crate::actuators::totem::apply_totem_aliases(&mut snap, &state.db);
+    Json(snap)
+}
+
+pub(super) async fn api_actuator_totem_restart(State(state): State<Arc<AppState>>) -> Json<TotemHubSnapshot> {
+    let eff = state.settings.effective();
+    let mut snap = crate::actuators::totem::restart_totemd(&eff).await;
     crate::actuators::totem::apply_totem_aliases(&mut snap, &state.db);
     Json(snap)
 }
@@ -207,7 +215,8 @@ pub(super) async fn api_actuator_totem_rename(
 ) -> Result<Json<TotemHubSnapshot>, (StatusCode, String)> {
     crate::actuators::totem::save_totem_alias(&state.db, &body.device_name, &body.alias)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let mut snap = read_totem_snapshot(&state.settings).await;
+    let eff = state.settings.effective();
+    let mut snap = read_totem_snapshot(&eff).await;
     crate::actuators::totem::apply_totem_aliases(&mut snap, &state.db);
     Ok(Json(snap))
 }
@@ -356,6 +365,7 @@ pub(super) async fn api_actuator_totem_exec(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TotemActionPayload>,
 ) -> Json<ActuatorActionLog> {
+    let eff = state.settings.effective();
     let log = MotorCortex::execute(
         ActuatorRequest::TotemAction {
             action: body.action,
@@ -364,7 +374,7 @@ pub(super) async fn api_actuator_totem_exec(
             value: body.value,
             reason: body.reason.unwrap_or_else(|| "API trigger".to_string()),
         },
-        &state.settings,
+        &eff,
         &state.db,
     )
     .await;

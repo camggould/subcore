@@ -653,9 +653,10 @@ async function loadTotemStatus() {
   if (!badge || !devList || !scnList) return;
   try {
     const t = await invoke("get_totem_status");
+    const isSim = String(t.version || "").includes("sim");
     if (t.running) {
-      badge.textContent = `${t.device_count} online`;
-      badge.className = "text-[11px] text-emerald-300";
+      badge.textContent = isSim ? `Simulated (${t.device_count})` : `${t.device_count} online`;
+      badge.className = isSim ? "text-[11px] text-amber-300" : "text-[11px] text-emerald-300";
     } else {
       badge.textContent = t.installed ? "Offline" : "Not installed";
       badge.className = "text-[11px] text-amber-300";
@@ -722,7 +723,10 @@ async function loadTotemStatus() {
       devList.appendChild(row);
     }
     if (!(t.devices || []).length) {
-      devList.innerHTML = `<div class="text-[12px] text-[#7a7a85]">${escapeHtml(t.detail || "No lights discovered.")}</div>`;
+      devList.innerHTML = `<div class="flex items-center justify-between gap-2 text-[12px] text-[#7a7a85]">
+        <span>${escapeHtml(t.running ? "No lights paired yet." : (t.installed ? "Totem hub offline" : "Totem hub not installed"))}</span>
+        ${!t.running && t.installed ? `<button type="button" class="ui-btn text-[11px] py-1 px-2.5" onclick="restartTotemHub(this)">Restart</button>` : ""}
+      </div>`;
     }
     scnList.innerHTML = "";
     for (const s of (t.scenes || []).slice(0, 8)) {
@@ -783,8 +787,13 @@ async function loadHubTotemDevices() {
   if (!badge || !grid) return;
   try {
     const t = await invoke("get_totem_status");
-    badge.textContent = t.running ? `${t.device_count} online` : "Offline";
-    badge.className = t.running ? "text-[11px] text-emerald-300" : "text-[11px] text-amber-300";
+    const isSim = String(t.version || "").includes("sim");
+    badge.textContent = t.running
+      ? (isSim ? `Simulated (${t.device_count})` : `${t.device_count} online`)
+      : (t.installed ? "Offline" : "Not configured");
+    badge.className = t.running
+      ? (isSim ? "text-[11px] text-amber-300" : "text-[11px] text-emerald-300")
+      : "text-[11px] text-amber-300";
     grid.innerHTML = "";
     for (const d of (t.devices || []).slice(0, 8)) {
       const targetName = d.room ? `${d.room}/${d.name}` : d.name;
@@ -968,17 +977,34 @@ async function loadHubTotemDevices() {
         || rawDetail.startsWith("{")
         || rawDetail.startsWith("[")
         || /error|refused|connect|timed out|failed|unavailable|offline|exit status|not running/i.test(rawDetail);
-      const cleanMsg = looksRawErr
-        ? "Smart home bridge offline"
-        : (rawDetail || "No lights paired");
-      grid.innerHTML = `<div class="col-span-2 py-2 text-[12px] text-[#7a7a85]">${escapeHtml(cleanMsg)}</div>`;
+      const cleanMsg = !t.installed
+        ? "No smart home hub installed"
+        : looksRawErr
+          ? "Smart home hub offline"
+          : (rawDetail || "No lights paired");
+      grid.innerHTML = `<div class="col-span-2 py-2 flex items-center justify-between gap-3 text-[12px] text-[#7a7a85]">
+        <span>${escapeHtml(cleanMsg)}</span>
+        ${!t.running && t.installed ? `<button type="button" class="ui-btn text-[11.5px] py-1 px-2.5 shrink-0" onclick="restartTotemHub(this)">Restart Hub</button>` : ""}
+      </div>`;
     }
   } catch (_) {
     badge.textContent = "Offline";
     badge.className = "text-[11px] text-[#7a7a85]";
-    grid.innerHTML = `<div class="col-span-2 py-2 text-[12px] text-[#7a7a85]">Smart home bridge offline</div>`;
+    grid.innerHTML = `<div class="col-span-2 py-2 flex items-center justify-between gap-3 text-[12px] text-[#7a7a85]">
+      <span>Smart home hub offline</span>
+      <button type="button" class="ui-btn text-[11.5px] py-1 px-2.5 shrink-0" onclick="restartTotemHub(this)">Restart Hub</button>
+    </div>`;
   }
 }
+
+window.restartTotemHub = async function(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
+  try {
+    await fetch(resolveHubAssetUrl("/api/actuators/totem/restart"), { method: "POST" });
+  } catch (_) {}
+  await loadHubTotemDevices();
+  await loadTotemStatus();
+};
 
 document.getElementById("btnDmnDrift")?.addEventListener("click", async () => {
   const btn = document.getElementById("btnDmnDrift");
