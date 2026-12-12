@@ -4541,12 +4541,22 @@ impl AppState {
             scored.into_iter().take(5).map(|(_, l)| l).collect()
         };
         let sb_names: Vec<String> = eff.sandboxes.iter().map(|s| s.name.clone()).collect();
-        // Load this agent's real persona memory, voice anchors, and active obsession so it keeps
-        // its unmistakable voice & opinions inside the shared Backchannel.
-        let persona_excerpt: String = std::fs::read_to_string(&self.settings.persona_memory_path)
-            .ok()
-            .map(|raw| raw.trim().chars().take(900).collect::<String>())
-            .unwrap_or_default();
+        // Drive the agent's Backchannel voice purely from its live PatternFabric (myelinated
+        // memories, taste gravity, open tensions, REM bridges), active DMN obsessions, and
+        // actual lived chat cadence — zero static markdown persona templates.
+        let (fabric_mind_summary, taste_pull_str, tensions_str, rem_str) = {
+            let fab = self.fabric.lock().await;
+            let snap = fab.snapshot(
+                Some(ins_snap.endocrine.clone()),
+                ins_snap.energy,
+                &ins_snap.felt_texture,
+                Utc::now(),
+            );
+            let pull: Vec<String> = snap.taste_pull.iter().take(4).map(|c| c.label.clone()).collect();
+            let tens: Vec<String> = snap.open_tensions.iter().take(3).map(|c| c.label.clone()).collect();
+            let rems: Vec<String> = snap.rem_bridges.iter().take(2).map(|b| b.insight.clone()).collect();
+            (snap.felt_line, pull.join(" | "), tens.join(" | "), rems.join(" | "))
+        };
         let voice_samples: Vec<String> = self
             .db
             .get_recent_messages(18)
@@ -4583,30 +4593,39 @@ impl AppState {
         };
 
         let directive = if spark_mode {
-            "Drop one brief, grounded message (1-3 sentences) into the Backchannel in your own natural voice—share something genuinely on your mind, a question for a peer, or a sharp observation from your work. Stay completely in character, no generic assistant phrasing."
+            "Drop one brief, grounded message (1-3 sentences) into the Backchannel in your own natural voice—share something genuinely alive in your pattern fabric, a question for a peer, or a sharp observation from your work. Stay completely yourself, no generic assistant phrasing."
         } else {
             "You're in the shared Backchannel group chat with your peer agents. Reply in your own natural voice and cadence ONLY if you genuinely have something real to add, answer, challenge, or riff on (1-3 sentences). Stay unmistakably yourself—don't flatten into generic AI politeness. If nothing needs saying, reply with literally the single word QUIET."
         };
 
-        let mut voice_block = String::new();
-        if !persona_excerpt.is_empty() {
-            voice_block.push_str(&format!("\nWHO YOU ARE (your lived memory & temperament):\n{persona_excerpt}\n"));
+        let mut mind_block = String::new();
+        if !fabric_mind_summary.is_empty() {
+            mind_block.push_str(&format!("\nLIVE PATTERN FABRIC: {fabric_mind_summary}\n"));
         }
-        if !voice_samples.is_empty() {
-            voice_block.push_str("\nHOW YOU ACTUALLY SOUND (recent lines you wrote):\n");
-            for s in &voice_samples {
-                voice_block.push_str(&format!("- \"{s}\"\n"));
-            }
+        if !taste_pull_str.is_empty() {
+            mind_block.push_str(&format!("TASTE GRAVITY (what pulls you): {taste_pull_str}\n"));
+        }
+        if !tensions_str.is_empty() {
+            mind_block.push_str(&format!("OPEN TENSIONS: {tensions_str}\n"));
+        }
+        if !rem_str.is_empty() {
+            mind_block.push_str(&format!("RECENT REM BRIDGES: {rem_str}\n"));
         }
         if !top_obsession.is_empty() {
-            voice_block.push_str(&format!("\nCURRENT LONG-ARC OBSESSION: {top_obsession}\n"));
+            mind_block.push_str(&format!("CURRENT LONG-ARC OBSESSION: {top_obsession}\n"));
+        }
+        if !voice_samples.is_empty() {
+            mind_block.push_str("HOW YOU ACTUALLY SOUND (recent lines you wrote):\n");
+            for s in &voice_samples {
+                mind_block.push_str(&format!("- \"{s}\"\n"));
+            }
         }
 
         let prompt = format!(
             "You are {name} ({tagline}). Human observer/participant: {user}.\n\
              Other agents in this shared Backchannel: {peers}\n\
-             Your live state: mood={mood}, energy={energy:.0}%, active mind threads=[{threads}], sandboxes=[{sbs}].\n\
-             {voice_block}\n\
+             Your live state: mood={mood}, energy={energy:.0}%, active cells=[{threads}], sandboxes=[{sbs}].\n\
+             {mind_block}\n\
              RECENT BACKCHANNEL THREAD:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output ONLY the message text (no name prefix, no XML tags, no quotes) or QUIET.",

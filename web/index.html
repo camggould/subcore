@@ -558,7 +558,11 @@
       padding: 1.5px;
       background: rgba(255, 255, 255, 0.24);
     }
-    /* True 2D 12-Column Grid Canvas for Agent Hub */
+    /* True 2D 12-Column Grid Canvas for Agent Hub (Container-Responsive!) */
+    #agentStageContainer {
+      container-type: inline-size;
+      container-name: hubstage;
+    }
     #hubWidgetsGrid {
       position: relative;
       display: grid;
@@ -574,16 +578,42 @@
       position: relative;
       transition: box-shadow 140ms ease, outline-color 140ms ease;
     }
-    @media (max-width: 767px) {
+    @container hubstage (max-width: 680px) {
       #hubWidgetsGrid {
         display: flex !important;
-        flex-direction: column;
-        gap: 14px;
+        flex-direction: column !important;
+        gap: 14px !important;
       }
       #hubWidgetsGrid > [data-hub-widget] {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
         grid-column: auto !important;
         grid-row: auto !important;
         height: auto !important;
+        overflow: visible !important;
+      }
+      #hubSnapGhost {
+        display: none !important;
+      }
+    }
+    @media (max-width: 767px) {
+      #hubWidgetsGrid {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 14px !important;
+      }
+      #hubWidgetsGrid > [data-hub-widget] {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        grid-column: auto !important;
+        grid-row: auto !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+      #hubSnapGhost {
+        display: none !important;
       }
     }
     .hub-edit-mode {
