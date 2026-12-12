@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.3.2)"
+        description: "Release tag (e.g. v0.3.3)"
         required: true
-        default: "v0.3.2"
+        default: "v0.3.3"
 
 permissions:
   contents: write
@@ -107,11 +107,10 @@ jobs:
             3. All companion memory, databases, and config stay 100% local.
 
             ### Highlights
-            - **Activity-Aware CLI Streaming (Codex, Claude Code & Antigravity)**: CLI turns now stream live JSONL tool/MCP/file activity with per-event idle timeouts (up to 10 min active ceiling), background stderr draining, writable workspace working dirs, and automatic `--add-dir` mounting of registered sandboxes & local repos.
+            - **macOS Hardened Runtime Entitlements**: Signed & notarized builds now include `audio-input`, `camera`, and `apple-events` entitlements so voice calls, soundscape, vision glances, and Apple Music work cleanly out of the box.
+            - **Activity-Aware CLI Streaming (Codex, Claude Code & Antigravity)**: CLI turns stream live JSONL tool/MCP/file activity with per-event idle timeouts (up to 10 min active ceiling), background stderr draining, writable workspace working dirs, and automatic `--add-dir` mounting of registered sandboxes & local repos.
             - **Dynamic Version & In-App Updater**: Preferences always displays the live binary version and checks GitHub Releases for one-click `.dmg` downloads.
-            - **Clean First-Run Defaults**: Fresh installs start in live mode with optional integrations turned off until enabled and zero placeholder gauges.
-            - **Bundled & Self-Healing Smart Home (`totem` / `totemd`)**: Signed and bundled inside `Subcore.app`, auto-started when Room Lights is enabled, and auto-recovered on exit.
-            - **Clickable Local Files & Multi-Repo Sandboxes**: Clickable local paths, `file://` URLs, folders, optional App URL, and multi-repository support across any Git host.
+            - **Clean First-Run Defaults & Bundled Totem**: Fresh installs start in live mode with optional integrations turned off until enabled, and signed/notarized `totem`/`totemd` sidecars auto-recover when Room Lights is enabled.
 
             > See [README.md](https://github.com/${{ github.repository }}) for optional iPhone companion setup over Tailscale and local voice.
           releaseDraft: false

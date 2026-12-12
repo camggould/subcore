@@ -3,8 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>NSCameraUsageDescription</key>
-  <string>Subcore uses your camera locally for real-time facial expression analysis.</string>
+  <string>Subcore uses your camera locally for optional ambient room glances.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Subcore uses your microphone for push-to-talk voice check-ins.</string>
+  <string>Subcore uses your microphone for local voice calls and optional ambient soundscape.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Subcore uses Apple Events to detect active app focus and control optional Apple Music playback.</string>
 </dict>
 </plist>
