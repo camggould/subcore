@@ -461,7 +461,7 @@ struct ChatView: View {
                         Text(agentName)
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(SubcoreTheme.fg)
-                        Text(hub.snapshot?.identity?.tagline ?? hub.snapshot?.policy.rationale ?? "Tuned to your live vibe from COROS biometrics and iPhone signals.")
+                        Text(hub.snapshot?.identity?.tagline ?? hub.snapshot?.policy.rationale ?? "Local-first companion — always learning in the background.")
                             .font(.subheadline)
                             .foregroundStyle(SubcoreTheme.secondary)
                     }

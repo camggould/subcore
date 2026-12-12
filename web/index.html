@@ -241,7 +241,7 @@
                 </div>
               </div>
               <div class="pt-2.5 border-t border-white/[0.06]">
-                <div class="text-[11px] text-[#8a8e9c]">On His Mind</div>
+                <div class="text-[11px] text-[#8a8e9c]">Active Focus</div>
                 <div id="valWorkMem" class="text-[12.5px] font-medium text-[#d8ccff] leading-relaxed mt-1 break-words transition-opacity duration-200">--</div>
               </div>
             </div>
@@ -781,10 +781,10 @@
                 <div class="relative z-10 flex items-start justify-between gap-3">
                   <div>
                     <h2 class="text-[14.5px] font-semibold text-[#f0f0f2]">Live Physiology</h2>
-                    <p id="physSubline" class="text-[11.5px] text-[#8a8a96]">COROS biometrics &amp; circadian rhythm</p>
+                    <p id="physSubline" class="text-[11.5px] text-[#8a8a96]">Biometrics &amp; circadian rhythm</p>
                   </div>
                   <button id="btnCorosSync" type="button" class="ui-btn shrink-0">
-                    Sync COROS
+                    Sync
                   </button>
                 </div>
 
@@ -1362,7 +1362,7 @@
           <button type="button" data-settings-tab="setup" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
           <button type="button" data-settings-tab="appearance" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
           <button type="button" data-settings-tab="checkins" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
-          <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Connections &amp; Shortcuts</button>
+          <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">iPhone &amp; Shortcuts</button>
           <button type="button" data-settings-tab="learning" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Adaptive Learning</button>
         </div>
         <div class="px-2.5 text-[11px] text-[#62626b]">Subcore 0.2.0</div>
@@ -1418,16 +1418,6 @@
         </div>
 
         <div data-settings-panel="shortcuts" class="hidden flex-1 overflow-y-auto p-6 space-y-5">
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">COROS Biometrics</div>
-              <div id="settingsCorosNote" class="text-[12px] text-[#8a8a94] mt-0.5">Heart rate, HRV, recovery, sleep &amp; workouts</div>
-            </div>
-            <button id="btnSettingsCorosSync" type="button" class="ui-btn shrink-0">
-              Sync Now
-            </button>
-          </div>
-
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
             <div>
               <div class="text-[13.5px] font-semibold text-[#f0f0f2]">iPhone Context &amp; Shortcuts</div>
@@ -1548,7 +1538,7 @@
             <div class="flex items-center justify-between gap-4">
               <div>
                 <div class="text-[13px] font-semibold text-[#f0f0f2]">Simulated Sensors Mode</div>
-                <div class="text-[11.5px] text-[#8a8a94]">Turn off when connecting real macOS focus, COROS watch, or smart lights.</div>
+                <div class="text-[11.5px] text-[#8a8a94]">Turn off when connecting live macOS telemetry, wearables, or smart lights.</div>
               </div>
               <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Simulated sensors mode">
                 <span></span>
@@ -1566,26 +1556,12 @@
             </div>
           </div>
 
-          <div class="pt-4 border-t border-white/[0.07] space-y-3">
-            <div class="text-[13px] font-semibold text-[#f0f0f2]">Optional Social &amp; Studio</div>
-            <div class="grid grid-cols-2 gap-3">
-              <label class="space-y-1.5">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky Handle</span>
-                <input id="cfgBskyHandle" type="text" placeholder="you.bsky.social" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="space-y-1.5">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky App Password</span>
-                <input id="cfgBskyPass" type="password" autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="space-y-1.5">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Studio GitHub Repo</span>
-                <input id="cfgSandboxRepo" type="text" placeholder="username/companion-site" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="space-y-1.5">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Live Deploy URL</span>
-                <input id="cfgSandboxUrl" type="text" placeholder="https://your-site.vercel.app" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
+          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
+            <div>
+              <div class="text-[13px] font-semibold text-[#f0f0f2]">External Connections &amp; Sandboxes</div>
+              <div class="text-[11.5px] text-[#8a8a94] mt-0.5">Configure Bluesky, smart lights, music, and room senses in the Connections directory.</div>
             </div>
+            <button id="btnSettingsOpenConnections" type="button" class="ui-btn shrink-0">Open Connections</button>
           </div>
 
           <div class="pt-4 border-t border-white/[0.07] space-y-2.5">
@@ -1791,7 +1767,7 @@
           <span class="w-3 h-3 rounded-full bg-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.9)]"></span>
           <div>
             <div class="text-[16px] font-semibold text-[#f8fafc] tracking-tight">Welcome to Subcore</div>
-            <div id="obStepSubtitle" class="text-[12.5px] text-[#94a3b8]">Step 1 of 4 — Name your companion</div>
+            <div id="obStepSubtitle" class="text-[12.5px] text-[#94a3b8]">Step 1 of 3 — Name your companion</div>
           </div>
         </div>
         <div class="flex items-center gap-3">
@@ -1799,7 +1775,6 @@
             <span data-ob-dot="0" class="w-6 h-1.5 rounded-full bg-sky-400 transition-all"></span>
             <span data-ob-dot="1" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
             <span data-ob-dot="2" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
-            <span data-ob-dot="3" class="w-2 h-1.5 rounded-full bg-white/15 transition-all"></span>
           </div>
           <button id="obSkipBtn" type="button" class="text-[12px] text-[#7c8498] hover:text-[#d4d8e4] cursor-pointer">Skip</button>
         </div>
@@ -1834,7 +1809,7 @@
           <div>
             <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Connect a reasoning cortex</h3>
             <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
-              Pick any stateless model for deeper reasoning. Familiar banter and inner reflexes run locally on your Mac at zero cloud tokens.
+              Pick any stateless model for conversation and tool use. Background ticks and inner reflections stay local at ~0W.
             </p>
           </div>
 
@@ -1915,34 +1890,8 @@
             <div class="text-[12px] font-medium text-[#94a3b8]">Detected on this machine</div>
             <div id="obDiagnosticsGrid" class="grid grid-cols-2 gap-2 text-[12px]"></div>
           </div>
-        </div>
-
-        <!-- Step 4: Optional Connections -->
-        <div data-ob-step="3" class="hidden space-y-5">
-          <div>
-            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Optional world connections</h3>
-            <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
-              Skip any of these for now—you can wire Bluesky, a Creative Studio deploy repo, smart lights, or the iPhone app anytime in Preferences.
-            </p>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3.5">
-            <label class="space-y-1.5">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky Handle (optional)</span>
-              <input id="obBskyHandle" type="text" placeholder="companion.bsky.social" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
-            <label class="space-y-1.5">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bluesky App Password</span>
-              <input id="obBskyPass" type="password" autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
-            <label class="space-y-1.5">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Studio GitHub Repo (optional)</span>
-              <input id="obSandboxRepo" type="text" placeholder="username/companion-site" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
-            <label class="space-y-1.5">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Live Deploy URL (optional)</span>
-              <input id="obSandboxUrl" type="text" placeholder="https://your-site.vercel.app" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
+          <div class="text-[12px] text-[#7c8498]">
+            You can wire optional Bluesky, smart lights, music, and interactive Sandboxes anytime from the sidebar.
           </div>
           <div id="obSaveError" class="hidden text-[12px] text-rose-300"></div>
         </div>

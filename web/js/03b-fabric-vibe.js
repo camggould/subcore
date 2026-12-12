@@ -541,7 +541,7 @@ const SETTINGS_TITLES = {
   setup: "Setup & Config",
   appearance: "Appearance",
   checkins: "Check-ins",
-  shortcuts: "Connections & Shortcuts",
+  shortcuts: "iPhone & Shortcuts",
   learning: "Adaptive Learning",
 };
 

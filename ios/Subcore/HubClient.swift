@@ -306,7 +306,7 @@ final class HubClient: ObservableObject {
             self.snapshot = decoded
             self.isConnected = true
             self.lastError = nil
-            flashStatus("COROS synced")
+            flashStatus("Sensors synced")
         } catch {
             self.lastError = error.localizedDescription
         }

@@ -993,10 +993,7 @@ function renderPlaylistTracklist(tracks) {
 }
 
 function setCorosSyncButtonsState(state, detail = "") {
-  const btns = [
-    document.getElementById("btnCorosSync"),
-    document.getElementById("btnSettingsCorosSync"),
-  ].filter(Boolean);
+  const btns = [document.getElementById("btnCorosSync")].filter(Boolean);
   const physSub = document.getElementById("physSubline");
   const setNote = document.getElementById("settingsCorosNote");
   const spinnerSvg = `<svg class="animate-spin w-3.5 h-3.5 text-sky-300" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4Z"/></svg>`;
@@ -1014,7 +1011,7 @@ function setCorosSyncButtonsState(state, detail = "") {
       btn.innerHTML = `<span class="text-rose-300">Sync failed</span>`;
     } else {
       btn.disabled = false;
-      btn.textContent = btn.id === "btnSettingsCorosSync" ? "Sync Now" : "Sync COROS";
+      btn.textContent = "Sync";
     }
   }
   if (state === "done") {
@@ -1043,7 +1040,6 @@ async function triggerCorosSync() {
 }
 
 document.getElementById("btnCorosSync")?.addEventListener("click", triggerCorosSync);
-document.getElementById("btnSettingsCorosSync")?.addEventListener("click", triggerCorosSync);
 document.getElementById("btnExpandPlaylist")?.addEventListener("click", () => {
   playlistExpanded = !playlistExpanded;
   renderPlaylistTracklist(cachedPlaylistTracks);

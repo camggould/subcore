@@ -1182,7 +1182,6 @@ struct InnerLifeDetailView: View {
                 dmnAndMemoryCard
                 monologueCard
                 actionsAuditCard
-                neuralPulseCard
             }
             .padding(16)
             .frame(maxWidth: .infinity)
@@ -1918,74 +1917,6 @@ struct InnerLifeDetailView: View {
         .padding(.vertical, 7)
         .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
-    }
-
-    private var neuralPulseCard: some View {
-        let activeOrgans = Set(hub.recentActivations.prefix(6).map(\.organ))
-        let organs: [(String, String, Color)] = [
-            ("thalamus", "Thalamus", Color(hex: 0x60A5FA)),
-            ("voiceprint", "Voiceprint", Color(hex: 0x38BDF8)),
-            ("insula", "Insula", Color(hex: 0xF59E0B)),
-            ("working_memory", "Working mem", Color(hex: 0x34D399)),
-            ("associative", "Associative", Color(hex: 0xA78BFA)),
-            ("amygdala", "Amygdala", Color(hex: 0xF472B6)),
-            ("dmn", "DMN", Color(hex: 0x818CF8)),
-            ("monologue", "Inner", Color(hex: 0x2DD4BF)),
-            ("cortex", "Cortex", Color(hex: 0x3B76FF)),
-        ]
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Neural constellation")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
-                Spacer()
-            }
-
-            HStack(spacing: 8) {
-                vitalityPill("Engrams", "\(associative?.totalEngrams ?? 0)", SubcoreTheme.fg)
-                vitalityPill("Voices", "\(associative?.knownSpeakers.count ?? 0)", Color(hex: 0x38BDF8))
-                vitalityPill("Thread", workingMemory?.activeTopic ?? "Idle", Color(hex: 0xC4B5FD))
-            }
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {
-                ForEach(organs, id: \.0) { key, title, tint in
-                    let hot = activeOrgans.contains(key)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(hot ? tint : tint.opacity(0.28))
-                            .frame(width: 7, height: 7)
-                            .shadow(color: hot ? tint.opacity(0.85) : .clear, radius: 4)
-                        Text(title)
-                            .font(.caption.weight(hot ? .semibold : .regular))
-                            .foregroundStyle(hot ? SubcoreTheme.fg : SubcoreTheme.secondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        hot ? tint.opacity(0.14) : SubcoreTheme.elevated,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                }
-            }
-
-            if let latest = hub.recentActivations.first {
-                Text("\(latest.label) — \(latest.detail)")
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .lineLimit(2)
-            } else if let topic = workingMemory?.activeTopic, !topic.isEmpty {
-                Text("Active thread: \(topic)")
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
     private func thoughtIconMeta(_ entry: MonologueEntry) -> (symbol: String, tint: Color, label: String) {

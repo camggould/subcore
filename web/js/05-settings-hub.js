@@ -5,10 +5,9 @@ let obSelectedProvider = "auto";
 let obMockVal = true;
 let cfgMockVal = true;
 const OB_SUBTITLES = [
-  "Step 1 of 4 — Name your companion",
-  "Step 2 of 4 — Connect a reasoning cortex",
-  "Step 3 of 4 — Senses & local environment",
-  "Step 4 of 4 — Optional world connections",
+  "Step 1 of 3 — Name your companion",
+  "Step 2 of 3 — Connect a reasoning cortex",
+  "Step 3 of 3 — Senses & local environment",
 ];
 
 function renderDiagnosticsRows(container, diag) {
@@ -56,7 +55,7 @@ function syncObProviderUI() {
 }
 
 function setObStep(idx) {
-  obStepIndex = Math.max(0, Math.min(3, idx));
+  obStepIndex = Math.max(0, Math.min(2, idx));
   document.querySelectorAll("[data-ob-step]").forEach((el) => {
     el.classList.toggle("hidden", Number(el.dataset.obStep) !== obStepIndex);
   });
@@ -73,7 +72,7 @@ function setObStep(idx) {
   const backBtn = document.getElementById("obBackBtn");
   const nextBtn = document.getElementById("obNextBtn");
   if (backBtn) backBtn.classList.toggle("invisible", obStepIndex === 0);
-  if (nextBtn) nextBtn.textContent = obStepIndex === 3 ? "Save & Wake Companion" : "Continue";
+  if (nextBtn) nextBtn.textContent = obStepIndex === 2 ? "Save & Wake Companion" : "Continue";
 }
 
 function populateConfigFields(cfg) {
@@ -92,12 +91,6 @@ function populateConfigFields(cfg) {
   setVal("cfgSmallModel", cfg.small_llm_model || "qwen2.5:3b");
   setVal("cfgLat", cfg.latitude != null ? String(cfg.latitude) : "");
   setVal("cfgLon", cfg.longitude != null ? String(cfg.longitude) : "");
-  setVal("cfgBskyHandle", cfg.bsky_handle || "");
-  setVal("cfgBskyPass", "");
-  const bp = document.getElementById("cfgBskyPass");
-  if (bp) bp.placeholder = cfg.has_bsky_app_password ? "Saved — leave blank to keep" : "xxxx-xxxx-xxxx-xxxx";
-  setVal("cfgSandboxRepo", cfg.sandbox_github_repo || "");
-  setVal("cfgSandboxUrl", cfg.sandbox_deploy_url || "");
   const pl = document.getElementById("cfgPathLabel");
   if (pl && cfg.config_path) pl.textContent = cfg.config_path;
   const sb = document.getElementById("cfgSmallBackendLabel");
@@ -115,10 +108,6 @@ function populateConfigFields(cfg) {
   setVal("obCortexKey", "");
   setVal("obLat", cfg.latitude != null ? String(cfg.latitude) : "");
   setVal("obLon", cfg.longitude != null ? String(cfg.longitude) : "");
-  setVal("obBskyHandle", cfg.bsky_handle || "");
-  setVal("obBskyPass", "");
-  setVal("obSandboxRepo", cfg.sandbox_github_repo || "");
-  setVal("obSandboxUrl", cfg.sandbox_deploy_url || "");
   obMockVal = !!cfg.mock_hardware;
   const omt = document.getElementById("obMockToggle");
   if (omt) omt.setAttribute("aria-checked", obMockVal ? "true" : "false");
@@ -172,7 +161,7 @@ document.getElementById("obSkipBtn")?.addEventListener("click", async () => {
 });
 document.getElementById("obBackBtn")?.addEventListener("click", () => setObStep(obStepIndex - 1));
 document.getElementById("obNextBtn")?.addEventListener("click", async () => {
-  if (obStepIndex < 3) {
+  if (obStepIndex < 2) {
     setObStep(obStepIndex + 1);
     return;
   }
@@ -192,10 +181,6 @@ document.getElementById("obNextBtn")?.addEventListener("click", async () => {
       cortex_api_url: (document.getElementById("obCortexUrl")?.value || "").trim(),
       cortex_api_key: (document.getElementById("obCortexKey")?.value || "").trim(),
       mock_hardware: obMockVal,
-      bsky_handle: (document.getElementById("obBskyHandle")?.value || "").trim(),
-      bsky_app_password: (document.getElementById("obBskyPass")?.value || "").trim(),
-      sandbox_github_repo: (document.getElementById("obSandboxRepo")?.value || "").trim(),
-      sandbox_deploy_url: (document.getElementById("obSandboxUrl")?.value || "").trim(),
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);
@@ -319,10 +304,6 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       small_llm_url: (document.getElementById("cfgSmallUrl")?.value || "").trim(),
       small_llm_model: (document.getElementById("cfgSmallModel")?.value || "").trim(),
       mock_hardware: cfgMockVal,
-      bsky_handle: (document.getElementById("cfgBskyHandle")?.value || "").trim(),
-      bsky_app_password: (document.getElementById("cfgBskyPass")?.value || "").trim(),
-      sandbox_github_repo: (document.getElementById("cfgSandboxRepo")?.value || "").trim(),
-      sandbox_deploy_url: (document.getElementById("cfgSandboxUrl")?.value || "").trim(),
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);
@@ -988,6 +969,10 @@ document.getElementById("railBackchannelBtn")?.addEventListener("click", () => s
 document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
 document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => setGlobalStage("agent"));
 document.getElementById("btnWorldConnections")?.addEventListener("click", () => setGlobalStage("connections"));
+document.getElementById("btnSettingsOpenConnections")?.addEventListener("click", () => {
+  document.getElementById("settingsModal")?.classList.add("hidden");
+  setGlobalStage("connections");
+});
 document.getElementById("btnHubCustomize")?.addEventListener("click", () => setHubEditMode(true));
 document.getElementById("btnHubEditDone")?.addEventListener("click", () => setHubEditMode(false));
 document.getElementById("btnHubAddWidget")?.addEventListener("click", () => {

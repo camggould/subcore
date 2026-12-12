@@ -392,7 +392,6 @@ struct ExploreDetailView: View {
     ]
 
     var body: some View {
-        let artifacts = (curiosity?.sandboxArtifacts ?? []).filter(\.isPlayable)
         let exps = pagedExperiences.isEmpty ? (curiosity?.recentExperiences ?? []) : pagedExperiences
 
         ScrollView {
@@ -423,35 +422,6 @@ struct ExploreDetailView: View {
                 }
                 .disabled(hub.isExploring)
 
-                // Playable Sandbox Toys
-                if !artifacts.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Playable sandbox")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SubcoreTheme.fg)
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(artifacts.prefix(12)) { art in
-                                    if let url = hub.resolvedAssetURL(art.previewUrl) {
-                                        Button {
-                                            activeSandbox = SandboxTarget(title: art.filename, url: url)
-                                        } label: {
-                                            Label(art.filename, systemImage: "play.fill")
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(Color(hex: 0x6EE7B7))
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 8)
-                                                .background(SubcoreTheme.card, in: Capsule())
-                                                .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Recent Curiosity Finds
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -467,7 +437,7 @@ struct ExploreDetailView: View {
                     }
 
                     if exps.isEmpty {
-                        Text("No independent finds yet — tap Explore or Tinker.")
+                        Text("No discoveries yet — tap Explore.")
                             .font(.footnote)
                             .foregroundStyle(SubcoreTheme.secondary)
                             .padding(14)
@@ -548,7 +518,7 @@ struct ExploreDetailView: View {
             .padding(16)
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
-        .navigationTitle("Explore & Studio")
+        .navigationTitle("Discoveries")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $activeSandbox) { target in
             SandboxSheetView(title: target.title, url: target.url)
@@ -580,8 +550,9 @@ struct ExploreDetailView: View {
 struct HomeAndVibeDetailView: View {
     @EnvironmentObject var hub: HubClient
     @State private var showSmartHomeSettings = false
+    @State private var showVisionSettings = false
     @State private var selectedLightForControls: TotemDevice?
-    @State private var corosJustSynced = false
+    @State private var sensorsJustSynced = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -609,6 +580,10 @@ struct HomeAndVibeDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showSmartHomeSettings) {
             SmartHomeSettingsSheet()
+                .environmentObject(hub)
+        }
+        .sheet(isPresented: $showVisionSettings) {
+            VisionSettingsSheet()
                 .environmentObject(hub)
         }
         .sheet(item: $selectedLightForControls) { device in
@@ -731,14 +706,13 @@ struct HomeAndVibeDetailView: View {
     private var ambientVisionCard: some View {
         let vis = hub.vision
         let isEnabled = vis?.enabled ?? false
-        let allowFrames = vis?.allowLlmGlances ?? true
         let intervalSec = vis?.intervalSec ?? 300
         let cadenceLabel: String = {
-            if intervalSec == 0 { return "On-demand only" }
-            return "Every \(max(1, intervalSec / 60)) min"
+            if intervalSec == 0 { return "On-demand" }
+            return "Every \(max(1, intervalSec / 60))m"
         }()
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: isEnabled ? "camera.fill" : "camera")
                     .font(.system(size: 14, weight: .semibold))
@@ -749,23 +723,39 @@ struct HomeAndVibeDetailView: View {
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Ambient vision")
+                    Text("Vision")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SubcoreTheme.fg)
-                    Text(isEnabled ? cadenceLabel : "Off — camera LED stays off")
+                    Text(isEnabled ? cadenceLabel : "Off")
                         .font(.caption2)
                         .foregroundStyle(isEnabled ? Color(hex: 0x67E8F9) : SubcoreTheme.faint)
                 }
                 Spacer()
-                Toggle("", isOn: Binding(
-                    get: { isEnabled },
-                    set: { next in
+                if isEnabled {
+                    Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.toggleVision(next) }
+                        Task { await hub.triggerVisionGlance() }
+                    } label: {
+                        Text("Glance")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: 0x0EA5E9).opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                ))
-                .labelsHidden()
-                .tint(Color(hex: 0x22D3EE))
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    showVisionSettings = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Vision settings")
             }
 
             if isEnabled {
@@ -774,67 +764,11 @@ struct HomeAndVibeDetailView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else if let cue = vis?.lastSceneCue, !cue.isEmpty {
-                    let br = vis?.lastLuma.map { " (\(Int(($0 * 100).rounded()))% brightness)" } ?? ""
+                    let br = vis?.lastLuma.map { " (\(Int(($0 * 100).rounded()))%)" } ?? ""
                     Text("\(cue.prefix(1).uppercased())\(cue.dropFirst())\(br)")
                         .font(.caption)
                         .foregroundStyle(SubcoreTheme.secondary)
                 }
-
-                Divider().overlay(SubcoreTheme.hairline)
-
-                HStack {
-                    Text("Cadence")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                    Spacer()
-                    Menu {
-                        ForEach([(0, "On-demand only"), (300, "Every 5 min"), (900, "Every 15 min"), (1800, "Every 30 min")], id: \.0) { sec, title in
-                            Button(title) {
-                                Task { await hub.toggleVision(true, intervalSec: sec) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(cadenceLabel)
-                                .font(.caption.weight(.medium))
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 9))
-                        }
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                }
-
-                HStack {
-                    Text("Let \(hub.snapshot?.identity?.name ?? "Subcore") see frames")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { allowFrames },
-                        set: { next in
-                            Task { await hub.toggleVision(true, allowLlmGlances: next) }
-                        }
-                    ))
-                    .labelsHidden()
-                    .tint(Color(hex: 0x22D3EE))
-                }
-
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { await hub.triggerVisionGlance() }
-                } label: {
-                    Label("Glance now", systemImage: "eye")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(Color(hex: 0x0EA5E9).opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(hex: 0x38BDF8).opacity(0.38), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
             }
         }
         .padding(16)
@@ -964,22 +898,22 @@ struct HomeAndVibeDetailView: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     Task {
                         await hub.syncCorosNow()
-                        corosJustSynced = true
+                        sensorsJustSynced = true
                         try? await Task.sleep(for: .seconds(2.2))
-                        corosJustSynced = false
+                        sensorsJustSynced = false
                     }
                 } label: {
                     HStack(spacing: 5) {
                         if hub.isSyncing {
                             ProgressView().controlSize(.mini)
-                        } else if corosJustSynced {
+                        } else if sensorsJustSynced {
                             Image(systemName: "checkmark")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color(hex: 0x34D399))
                         }
-                        Text(hub.isSyncing ? "Syncing…" : (corosJustSynced ? "Synced" : "Sync COROS"))
+                        Text(hub.isSyncing ? "Syncing…" : (sensorsJustSynced ? "Synced" : "Sync"))
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(corosJustSynced ? Color(hex: 0x34D399) : SubcoreTheme.fg)
+                            .foregroundStyle(sensorsJustSynced ? Color(hex: 0x34D399) : SubcoreTheme.fg)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -1019,47 +953,43 @@ struct HomeAndVibeDetailView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
+    @ViewBuilder
     private var thalamusCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Thalamus salience")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
-                Spacer()
-                if let phase = thalamus?.solarPhase {
-                    let deg = thalamus?.solarElevationDeg.map { " (\(Int($0.rounded()))°)" } ?? ""
-                    Text("\(phase.replacingOccurrences(of: "_", with: " ").capitalized)\(deg)")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                }
-            }
-
-            if let ios = thalamus?.iosState {
+        let deltas = thalamus?.topSalience ?? []
+        if !deltas.isEmpty || thalamus?.iosState != nil {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label(
-                        (ios.locationContext ?? ios.lastEventType).replacingOccurrences(of: "_", with: " ").capitalized,
-                        systemImage: "iphone"
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(SubcoreTheme.fg)
+                    Text("Active shifts")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
                     Spacer()
-                    if let focus = ios.focusMode, focus != "none" {
-                        Text(focus.replacingOccurrences(of: "_", with: " ").capitalized)
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(SubcoreTheme.accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(Color(hex: 0x8AB4FF))
+                    if let phase = thalamus?.solarPhase {
+                        Text(phase.replacingOccurrences(of: "_", with: " ").capitalized)
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
                     }
                 }
-            }
 
-            let deltas = thalamus?.topSalience ?? []
-            if deltas.isEmpty {
-                Text("Baselines steady — no active prediction errors.")
-                    .font(.footnote)
-                    .foregroundStyle(SubcoreTheme.secondary)
-            } else {
+                if let ios = thalamus?.iosState {
+                    HStack {
+                        Label(
+                            (ios.locationContext ?? ios.lastEventType).replacingOccurrences(of: "_", with: " ").capitalized,
+                            systemImage: "iphone"
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(SubcoreTheme.fg)
+                        Spacer()
+                        if let focus = ios.focusMode, focus != "none" {
+                            Text(focus.replacingOccurrences(of: "_", with: " ").capitalized)
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(SubcoreTheme.accent.opacity(0.18), in: Capsule())
+                                .foregroundStyle(Color(hex: 0x8AB4FF))
+                        }
+                    }
+                }
+
                 ForEach(deltas) { delta in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1071,18 +1001,15 @@ struct HomeAndVibeDetailView: View {
                                 .foregroundStyle(SubcoreTheme.secondary)
                         }
                         Spacer()
-                        Text(String(format: "%+.1fσ", delta.zScore))
-                            .font(.caption.monospaced().weight(.semibold))
-                            .foregroundStyle(Color(hex: 0x6EA2FF))
                     }
                     .padding(10)
                     .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
+            .padding(16)
+            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
     }
 
     private func signalRow(_ label: String, _ value: String) -> some View {
@@ -1568,6 +1495,57 @@ private struct SmartHomeSettingsSheet: View {
             .scrollContentBackground(.hidden)
             .background(SubcoreTheme.canvas)
             .navigationTitle("Smart Home")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct VisionSettingsSheet: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let vis = hub.vision
+        let isEnabled = vis?.enabled ?? false
+        let allowFrames = vis?.allowLlmGlances ?? true
+        let intervalSec = vis?.intervalSec ?? 300
+
+        NavigationStack {
+            Form {
+                Section("Camera") {
+                    Toggle("Enable ambient vision", isOn: Binding(
+                        get: { isEnabled },
+                        set: { next in Task { await hub.toggleVision(next) } }
+                    ))
+                    .tint(Color(hex: 0x22D3EE))
+
+                    if isEnabled {
+                        Picker("Cadence", selection: Binding(
+                            get: { intervalSec },
+                            set: { next in Task { await hub.toggleVision(true, intervalSec: next) } }
+                        )) {
+                            Text("On-demand only").tag(0)
+                            Text("Every 5 min").tag(300)
+                            Text("Every 15 min").tag(900)
+                            Text("Every 30 min").tag(1800)
+                        }
+
+                        Toggle("Share frames with \(hub.snapshot?.identity?.name ?? "companion")", isOn: Binding(
+                            get: { allowFrames },
+                            set: { next in Task { await hub.toggleVision(true, allowLlmGlances: next) } }
+                        ))
+                        .tint(Color(hex: 0x22D3EE))
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(SubcoreTheme.canvas)
+            .navigationTitle("Vision")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
