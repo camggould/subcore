@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -132,14 +132,190 @@ pub fn resolve_cortex_provider(settings: &Settings) -> String {
     }
 }
 
-async fn generate_with_codex_cli(
+/// Compute `(idle_timeout_sec, max_wall_sec)` for CLI backends.
+/// Active streaming tool/MCP/filesystem turns reset the idle timer on every event up to `max_wall_sec`.
+fn compute_cli_timeouts(timeout_sec: u64, allow_mcp_tools: bool) -> (u64, u64) {
+    if timeout_sec <= 35 {
+        return (timeout_sec.max(15), timeout_sec.max(25));
+    }
+    let idle = timeout_sec.max(120);
+    let wall = if allow_mcp_tools {
+        timeout_sec.max(600)
+    } else {
+        timeout_sec.max(300)
+    };
+    (idle, wall)
+}
+
+/// Resolve a writable working directory (avoiding macOS Finder's `/` default) plus
+/// all registered sandbox & local repo directories to pass via `--add-dir`.
+fn resolve_cli_workspace_dirs(settings: &Settings) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let cwd = std::env::current_dir().ok();
+    let is_unwritable_root = cwd
+        .as_deref()
+        .map(|p| p == std::path::Path::new("/") || p == std::path::Path::new("/Applications"))
+        .unwrap_or(true);
+
+    let workdir = if !is_unwritable_root {
+        cwd
+    } else if settings.sandbox_dir.is_dir() {
+        Some(settings.sandbox_dir.clone())
+    } else {
+        std::env::var("HOME").ok().map(PathBuf::from).filter(|p| p.is_dir())
+    };
+
+    let mut add_dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.is_dir() {
+            let canon = p.canonicalize().unwrap_or(p);
+            if workdir
+                .as_ref()
+                .and_then(|w| w.canonicalize().ok())
+                .as_ref()
+                == Some(&canon)
+            {
+                return;
+            }
+            if !add_dirs.iter().any(|existing| existing == &canon) {
+                add_dirs.push(canon);
+            }
+        }
+    };
+
+    for sb in &settings.sandboxes {
+        push_unique(sb.resolve_dir(&settings.sandbox_dir));
+        for repo in sb.all_repos() {
+            let expanded = if let Some(rest) = repo.strip_prefix("~/") {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| PathBuf::from(h).join(rest))
+            } else if repo.starts_with('/') {
+                Some(PathBuf::from(&repo))
+            } else {
+                None
+            };
+            if let Some(p) = expanded {
+                push_unique(p);
+            }
+        }
+    }
+
+    (workdir, add_dirs)
+}
+
+fn spawn_stderr_drain(
+    stderr: Option<tokio::process::ChildStderr>,
+) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let Some(mut err) = stderr else {
+            return String::new();
+        };
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = err.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            if buf.len() < 16_384 {
+                let take = (16_384 - buf.len()).min(n);
+                buf.extend_from_slice(&chunk[..take]);
+            }
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    })
+}
+
+fn parse_codex_jsonl_progress(val: &Value) -> (Option<AgentProgressEvent>, Option<String>) {
+    let ev_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    let item = val.get("item");
+    let item_type = item
+        .and_then(|i| i.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut extracted_text: Option<String> = None;
+    if ev_type == "item.completed" && item_type == "agent_message" {
+        if let Some(txt) = item
+            .and_then(|i| i.get("text"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            extracted_text = Some(txt.to_string());
+        }
+    }
+
+    let progress = match item_type {
+        "mcp_tool_call" => {
+            let server = item
+                .and_then(|i| i.get("server"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let tool = item
+                .and_then(|i| i.get("tool"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            let name = if server.is_empty() {
+                tool.to_string()
+            } else {
+                format!("{server}:{tool}")
+            };
+            let label = if ev_type == "item.completed" {
+                format!("Finished {name}")
+            } else {
+                format!("Using {name}…")
+            };
+            Some(AgentProgressEvent {
+                kind: "tool".to_string(),
+                label,
+            })
+        }
+        "command_execution" => Some(AgentProgressEvent {
+            kind: "tool".to_string(),
+            label: if ev_type == "item.completed" {
+                "Finished command".to_string()
+            } else {
+                "Running command…".to_string()
+            },
+        }),
+        "file_change" => Some(AgentProgressEvent {
+            kind: "tool".to_string(),
+            label: "Updating files…".to_string(),
+        }),
+        "web_search" => Some(AgentProgressEvent {
+            kind: "tool".to_string(),
+            label: "Searching web…".to_string(),
+        }),
+        "reasoning" => Some(AgentProgressEvent {
+            kind: "thinking".to_string(),
+            label: "Reasoning…".to_string(),
+        }),
+        "agent_message" => Some(AgentProgressEvent {
+            kind: "delta".to_string(),
+            label: "Writing reply…".to_string(),
+        }),
+        _ => None,
+    };
+
+    (progress, extracted_text)
+}
+
+async fn generate_with_codex_cli_streaming<F>(
     prompt: &str,
     settings: &Settings,
+    allow_mcp_tools: bool,
     timeout_sec: u64,
-) -> Result<String, String> {
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(AgentProgressEvent),
+{
     let bin = resolve_codex_binary().ok_or_else(|| {
         "OpenAI Codex CLI (`codex`) not found on PATH. Install Codex CLI or choose OpenAI API in Setup.".to_string()
     })?;
+    let (idle_timeout_sec, max_wall_sec) = compute_cli_timeouts(timeout_sec, allow_mcp_tools);
+    let (workdir, add_dirs) = resolve_cli_workspace_dirs(settings);
+
     let out_file = std::env::temp_dir().join(format!(
         "subcore_codex_{}_{}.txt",
         std::process::id(),
@@ -149,8 +325,15 @@ async fn generate_with_codex_cli(
     cmd.arg("exec")
         .arg("--ephemeral")
         .arg("--skip-git-repo-check")
+        .arg("--json")
         .arg("--output-last-message")
         .arg(&out_file);
+    if let Some(ref wd) = workdir {
+        cmd.arg("-C").arg(wd);
+    }
+    for dir in add_dirs.iter().take(12) {
+        cmd.arg("--add-dir").arg(dir);
+    }
     if let Some(m) = settings
         .cortex_model
         .as_deref()
@@ -162,55 +345,169 @@ async fn generate_with_codex_cli(
     cmd.arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn codex CLI: {e}"))?;
+        .map_err(|e| format!("Failed to spawn Codex CLI: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes()).await;
+        drop(stdin);
     }
-    let output = timeout(
-        Duration::from_secs(timeout_sec.max(15)),
-        child.wait_with_output(),
-    )
-    .await
-    .map_err(|_| format!("Codex CLI timed out after {timeout_sec}s"))?
-    .map_err(|e| format!("Codex CLI execution failed: {e}"))?;
+
+    let stderr_handle = spawn_stderr_drain(child.stderr.take());
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture Codex CLI stdout".to_string())?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let started = Instant::now();
+    let max_wall = Duration::from_secs(max_wall_sec);
+    let idle_dur = Duration::from_secs(idle_timeout_sec);
+    let mut last_agent_text: Option<String> = None;
+
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= max_wall {
+            let _ = child.kill().await;
+            let _ = std::fs::remove_file(&out_file);
+            return Err(format!("Codex CLI exceeded {max_wall_sec}s total limit"));
+        }
+        let step_wait = idle_dur.min(max_wall.saturating_sub(elapsed));
+        match timeout(step_wait, lines.next_line()).await {
+            Ok(Ok(Some(line))) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                    let (ev, txt) = parse_codex_jsonl_progress(&val);
+                    if let Some(t) = txt {
+                        last_agent_text = Some(t);
+                    }
+                    if let Some(p) = ev {
+                        on_progress(p);
+                    }
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => break,
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = std::fs::remove_file(&out_file);
+                return Err(format!(
+                    "Codex CLI went idle for {idle_timeout_sec}s with no output"
+                ));
+            }
+        }
+    }
+
+    let status = timeout(Duration::from_secs(15), child.wait())
+        .await
+        .map_err(|_| "Codex CLI did not exit cleanly".to_string())?
+        .map_err(|e| format!("Codex CLI execution failed: {e}"))?;
+    let stderr = stderr_handle.await.unwrap_or_default();
 
     let from_file = std::fs::read_to_string(&out_file).ok();
     let _ = std::fs::remove_file(&out_file);
     if let Some(text) = from_file.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return Ok(text);
     }
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stdout.is_empty() {
-            return Ok(stdout);
-        }
+    if let Some(text) = last_agent_text.filter(|s| !s.is_empty()) {
+        return Ok(text);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Err(if stderr.is_empty() {
-        format!("Codex CLI exited with status {}", output.status)
+        format!("Codex CLI exited with status {status}")
     } else {
         format!("Codex CLI failed: {stderr}")
     })
 }
 
-async fn generate_with_claude_cli(
+fn parse_claude_jsonl_progress(val: &Value) -> (Option<AgentProgressEvent>, Option<String>) {
+    let ev_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    match ev_type {
+        "result" => {
+            let text = val
+                .get("result")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            (None, text)
+        }
+        "assistant" => {
+            let mut tool_name: Option<String> = None;
+            let mut text_parts: Vec<String> = Vec::new();
+            if let Some(blocks) = val.pointer("/message/content").and_then(|v| v.as_array()) {
+                for b in blocks {
+                    let btype = b.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if btype == "tool_use" {
+                        if let Some(n) = b.get("name").and_then(|v| v.as_str()) {
+                            tool_name = Some(n.to_string());
+                        }
+                    } else if btype == "text" {
+                        if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                            if !t.trim().is_empty() {
+                                text_parts.push(t.trim().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            let progress = if let Some(tn) = tool_name {
+                Some(AgentProgressEvent {
+                    kind: "tool".to_string(),
+                    label: format!("Using {tn}…"),
+                })
+            } else if !text_parts.is_empty() {
+                Some(AgentProgressEvent {
+                    kind: "delta".to_string(),
+                    label: "Writing reply…".to_string(),
+                })
+            } else {
+                None
+            };
+            let text = if text_parts.is_empty() {
+                None
+            } else {
+                Some(text_parts.join("\n"))
+            };
+            (progress, text)
+        }
+        _ => (None, None),
+    }
+}
+
+async fn generate_with_claude_cli_streaming<F>(
     prompt: &str,
     settings: &Settings,
     allow_mcp_tools: bool,
     timeout_sec: u64,
-) -> Result<String, String> {
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(AgentProgressEvent),
+{
     let bin = resolve_claude_binary().ok_or_else(|| {
         "Claude Code CLI (`claude`) not found on PATH. Install Claude Code or choose Anthropic API in Setup.".to_string()
     })?;
+    let (idle_timeout_sec, max_wall_sec) = compute_cli_timeouts(timeout_sec, allow_mcp_tools);
+    let (workdir, add_dirs) = resolve_cli_workspace_dirs(settings);
+
     let mut cmd = Command::new(&bin);
     cmd.arg("-p")
         .arg("--output-format")
-        .arg("text")
+        .arg("stream-json")
+        .arg("--verbose")
         .arg("--no-session-persistence");
+    if let Some(ref wd) = workdir {
+        cmd.current_dir(wd);
+    }
+    for dir in add_dirs.iter().take(12) {
+        cmd.arg("--add-dir").arg(dir);
+    }
     if let Some(m) = settings
         .cortex_model
         .as_deref()
@@ -224,31 +521,80 @@ async fn generate_with_claude_cli(
     }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn claude CLI: {e}"))?;
+        .map_err(|e| format!("Failed to spawn Claude Code CLI: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes()).await;
+        drop(stdin);
     }
-    let output = timeout(
-        Duration::from_secs(timeout_sec.max(15)),
-        child.wait_with_output(),
-    )
-    .await
-    .map_err(|_| format!("Claude Code CLI timed out after {timeout_sec}s"))?
-    .map_err(|e| format!("Claude Code CLI execution failed: {e}"))?;
 
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stdout.is_empty() {
-            return Ok(stdout);
+    let stderr_handle = spawn_stderr_drain(child.stderr.take());
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture Claude Code CLI stdout".to_string())?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let started = Instant::now();
+    let max_wall = Duration::from_secs(max_wall_sec);
+    let idle_dur = Duration::from_secs(idle_timeout_sec);
+    let mut final_result: Option<String> = None;
+    let mut last_assistant_text: Option<String> = None;
+
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= max_wall {
+            let _ = child.kill().await;
+            return Err(format!("Claude Code CLI exceeded {max_wall_sec}s total limit"));
+        }
+        let step_wait = idle_dur.min(max_wall.saturating_sub(elapsed));
+        match timeout(step_wait, lines.next_line()).await {
+            Ok(Ok(Some(line))) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                    let is_res = val.get("type").and_then(|v| v.as_str()) == Some("result");
+                    let (ev, txt) = parse_claude_jsonl_progress(&val);
+                    if let Some(t) = txt {
+                        if is_res {
+                            final_result = Some(t);
+                        } else {
+                            last_assistant_text = Some(t);
+                        }
+                    }
+                    if let Some(p) = ev {
+                        on_progress(p);
+                    }
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => break,
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err(format!(
+                    "Claude Code CLI went idle for {idle_timeout_sec}s with no output"
+                ));
+            }
         }
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    let status = timeout(Duration::from_secs(15), child.wait())
+        .await
+        .map_err(|_| "Claude Code CLI did not exit cleanly".to_string())?
+        .map_err(|e| format!("Claude Code CLI execution failed: {e}"))?;
+    let stderr = stderr_handle.await.unwrap_or_default();
+
+    if let Some(text) = final_result.or(last_assistant_text).filter(|s| !s.is_empty()) {
+        return Ok(text);
+    }
     Err(if stderr.is_empty() {
-        format!("Claude Code CLI exited with status {}", output.status)
+        format!("Claude Code CLI exited with status {status}")
     } else {
         format!("Claude Code CLI failed: {stderr}")
     })
@@ -430,12 +776,12 @@ pub async fn generate_with_agy_session(
                 .map(|r| (r, None));
         }
         "codex_cli" => {
-            return generate_with_codex_cli(prompt, &eff, timeout_sec)
+            return generate_with_codex_cli_streaming(prompt, &eff, allow_mcp_tools, timeout_sec, |_| {})
                 .await
                 .map(|r| (r, None));
         }
         "claude_cli" => {
-            return generate_with_claude_cli(prompt, &eff, allow_mcp_tools, timeout_sec)
+            return generate_with_claude_cli_streaming(prompt, &eff, allow_mcp_tools, timeout_sec, |_| {})
                 .await
                 .map(|r| (r, None));
         }
@@ -563,9 +909,16 @@ where
         "codex_cli" => {
             on_progress(AgentProgressEvent {
                 kind: "thinking".to_string(),
-                label: "Thinking (Codex)…".to_string(),
+                label: "Thinking…".to_string(),
             });
-            let res = generate_with_codex_cli(prompt, &eff, timeout_sec).await;
+            let res = generate_with_codex_cli_streaming(
+                prompt,
+                &eff,
+                allow_mcp_tools,
+                timeout_sec,
+                &mut on_progress,
+            )
+            .await;
             on_progress(AgentProgressEvent {
                 kind: "done".to_string(),
                 label: "Done".to_string(),
@@ -575,9 +928,16 @@ where
         "claude_cli" => {
             on_progress(AgentProgressEvent {
                 kind: "thinking".to_string(),
-                label: "Thinking (Claude Code)…".to_string(),
+                label: "Thinking…".to_string(),
             });
-            let res = generate_with_claude_cli(prompt, &eff, allow_mcp_tools, timeout_sec).await;
+            let res = generate_with_claude_cli_streaming(
+                prompt,
+                &eff,
+                allow_mcp_tools,
+                timeout_sec,
+                &mut on_progress,
+            )
+            .await;
             on_progress(AgentProgressEvent {
                 kind: "done".to_string(),
                 label: "Done".to_string(),
@@ -591,6 +951,9 @@ where
         "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
     })?;
 
+    let (idle_timeout_sec, max_wall_sec) = compute_cli_timeouts(timeout_sec, allow_mcp_tools);
+    let (workdir, _) = resolve_cli_workspace_dirs(&eff);
+
     let mut cmd = Command::new(&agy_path);
     cmd.arg("-p")
         .arg(prompt)
@@ -598,9 +961,13 @@ where
         .arg("--output-format")
         .arg("stream-json")
         .arg("--print-timeout")
-        .arg(format!("{timeout_sec}s"))
+        .arg(format!("{max_wall_sec}s"))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(ref wd) = workdir {
+        cmd.current_dir(wd);
+    }
 
     if !eff.agy_model.trim().is_empty() {
         cmd.arg("--model").arg(eff.agy_model.trim());
@@ -635,85 +1002,95 @@ where
         label: "Thinking…".to_string(),
     });
 
-    let read_fut = async {
-        while let Ok(Some(line)) = lines.next_line().await {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-                continue;
-            };
-            if captured_conv_id.is_none() {
-                if let Some(cid) = val
-                    .get("conversation_id")
-                    .or_else(|| val.pointer("/result/conversation_id"))
-                    .and_then(|v| v.as_str())
-                {
-                    captured_conv_id = Some(cid.to_string());
-                }
-            }
-            let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
-            match ev_type {
-                "step_update" => {
-                    if let Some(su) = val.get("step_update") {
-                        let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
-                        let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
+    let _stderr_drain = spawn_stderr_drain(child.stderr.take());
+    let started = Instant::now();
+    let max_wall = Duration::from_secs(max_wall_sec + 15);
+    let idle_dur = Duration::from_secs(idle_timeout_sec);
 
-                        if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
-                            accumulated.push_str(delta);
-                            on_progress(AgentProgressEvent {
-                                kind: "delta".to_string(),
-                                label: "Writing reply…".to_string(),
-                            });
-                        } else if step_type != "user_input"
-                            && step_type != "agent_response"
-                            && !step_type.is_empty()
-                        {
-                            let tool_name = su
-                                .get("tool_name")
-                                .or_else(|| su.get("name"))
-                                .and_then(|v| v.as_str())
-                                .unwrap_or(step_type);
-                            let label = if state == "DONE" {
-                                format!("Finished {tool_name}")
-                            } else {
-                                format!("Using {tool_name}…")
-                            };
-                            on_progress(AgentProgressEvent {
-                                kind: "tool".to_string(),
-                                label,
-                            });
-                        } else if step_type == "agent_response" && state == "ACTIVE" {
-                            on_progress(AgentProgressEvent {
-                                kind: "thinking".to_string(),
-                                label: "Thinking…".to_string(),
-                            });
-                        }
-                    }
-                }
-                "result" => {
-                    if let Some(resp) = val
-                        .get("result")
-                        .and_then(|r| r.get("response"))
-                        .and_then(|v| v.as_str())
-                    {
-                        final_response = Some(resp.trim().to_string());
-                    }
-                }
-                _ => {}
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= max_wall {
+            let _ = child.kill().await;
+            return Err(format!("Request exceeded {max_wall_sec}s total limit"));
+        }
+        let step_wait = idle_dur.min(max_wall.saturating_sub(elapsed));
+        let line = match timeout(step_wait, lines.next_line()).await {
+            Ok(Ok(Some(l))) => l,
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => break,
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err(format!(
+                    "Request went idle for {idle_timeout_sec}s with no output"
+                ));
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if captured_conv_id.is_none() {
+            if let Some(cid) = val
+                .get("conversation_id")
+                .or_else(|| val.pointer("/result/conversation_id"))
+                .and_then(|v| v.as_str())
+            {
+                captured_conv_id = Some(cid.to_string());
             }
         }
-    };
+        let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
+        match ev_type {
+            "step_update" => {
+                if let Some(su) = val.get("step_update") {
+                    let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
+                    let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
 
-    if timeout(Duration::from_secs(timeout_sec + 15), read_fut)
-        .await
-        .is_err()
-    {
-        let _ = child.kill().await;
-        return Err(format!(
-            "Request timed out after {timeout_sec}s"
-        ));
+                    if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
+                        accumulated.push_str(delta);
+                        on_progress(AgentProgressEvent {
+                            kind: "delta".to_string(),
+                            label: "Writing reply…".to_string(),
+                        });
+                    } else if step_type != "user_input"
+                        && step_type != "agent_response"
+                        && !step_type.is_empty()
+                    {
+                        let tool_name = su
+                            .get("tool_name")
+                            .or_else(|| su.get("name"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(step_type);
+                        let label = if state == "DONE" {
+                            format!("Finished {tool_name}")
+                        } else {
+                            format!("Using {tool_name}…")
+                        };
+                        on_progress(AgentProgressEvent {
+                            kind: "tool".to_string(),
+                            label,
+                        });
+                    } else if step_type == "agent_response" && state == "ACTIVE" {
+                        on_progress(AgentProgressEvent {
+                            kind: "thinking".to_string(),
+                            label: "Thinking…".to_string(),
+                        });
+                    }
+                }
+            }
+            "result" => {
+                if let Some(resp) = val
+                    .get("result")
+                    .and_then(|r| r.get("response"))
+                    .and_then(|v| v.as_str())
+                {
+                    final_response = Some(resp.trim().to_string());
+                }
+            }
+            _ => {}
+        }
     }
 
     let status = child
@@ -735,10 +1112,42 @@ where
         .unwrap_or_else(|| accumulated.trim().to_string());
 
     if !status.success() && text.is_empty() {
-        return Err(format!("agy exited with status {status}"));
+        return Err(format!("CLI backend exited with status {status}"));
     }
     if text.is_empty() {
-        return Err("agy returned empty output".to_string());
+        return Err("CLI backend returned empty output".to_string());
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_timeouts_keep_voice_short_and_allow_long_active_tool_runs() {
+        assert_eq!(compute_cli_timeouts(25, true), (25, 25));
+        assert_eq!(compute_cli_timeouts(60, true), (120, 600));
+        assert_eq!(compute_cli_timeouts(180, true), (180, 600));
+        assert_eq!(compute_cli_timeouts(180, false), (180, 300));
+    }
+
+    #[test]
+    fn codex_jsonl_parser_extracts_mcp_tools_and_final_message() {
+        let tool_ev = serde_json::json!({
+            "type": "item.started",
+            "item": { "type": "mcp_tool_call", "server": "confluence", "tool": "search_pages" }
+        });
+        let (p, txt) = parse_codex_jsonl_progress(&tool_ev);
+        assert!(txt.is_none());
+        assert_eq!(p.unwrap().label, "Using confluence:search_pages…");
+
+        let msg_ev = serde_json::json!({
+            "type": "item.completed",
+            "item": { "type": "agent_message", "text": "Updated the Jira ticket." }
+        });
+        let (p2, txt2) = parse_codex_jsonl_progress(&msg_ev);
+        assert_eq!(txt2.as_deref(), Some("Updated the Jira ticket."));
+        assert_eq!(p2.unwrap().kind, "delta");
+    }
 }

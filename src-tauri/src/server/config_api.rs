@@ -120,6 +120,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
     });
 
     serde_json::json!({
+        "app_version": env!("CARGO_PKG_VERSION"),
         "onboarding_completed": onboarding_completed,
         "config_path": state.settings.config_path.display().to_string(),
         "user_name": eff.user_name,

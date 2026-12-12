@@ -841,7 +841,7 @@ impl Default for Settings {
             agy_bin: "agy".to_string(),
             agy_model: String::new(),
             agy_effort: "low".to_string(),
-            agy_timeout_sec: 60,
+            agy_timeout_sec: 180,
             ema_alpha: 0.15,
             ios_ingest_token: None,
             ntfy_topic_url: None,
@@ -1044,7 +1044,7 @@ impl Settings {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&v| v >= 5)
-            .unwrap_or(60);
+            .unwrap_or(180);
         let ema_alpha = env::var("EMA_ALPHA")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())

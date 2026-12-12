@@ -93,6 +93,8 @@ function populateConfigFields(cfg) {
   setVal("cfgLon", cfg.longitude != null ? String(cfg.longitude) : "");
   const pl = document.getElementById("cfgPathLabel");
   if (pl && cfg.config_path) pl.textContent = cfg.config_path;
+  const verEl = document.getElementById("settingsVersionLabel");
+  if (verEl && cfg.app_version) verEl.textContent = `Subcore ${cfg.app_version}`;
   const sb = document.getElementById("cfgSmallBackendLabel");
   if (sb && cfg.small_llm_backend) sb.textContent = `Active: ${cfg.small_llm_backend}`;
   cfgMockVal = !!cfg.mock_hardware;
