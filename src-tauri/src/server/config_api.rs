@@ -1,0 +1,1013 @@
+#![allow(unused_imports)]
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as AxumPath, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, delete, get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+use tower::ServiceExt;
+use tower_http::services::ServeDir;
+use tracing::{info, warn};
+
+use crate::actuators::music::{
+    add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
+    load_playlist_snapshot, read_mac_apple_music, resolve_live_now_playing, save_now_playing,
+};
+use crate::actuators::push_apns::{
+    is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
+    try_send_apns_silent_music_poll,
+};
+use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
+use crate::actuators::{ActuatorRequest, MotorCortex};
+use crate::core::associative::AssociativeMemory;
+use crate::core::monologue::InternalMonologue;
+use crate::core::sandbox::{
+    ensure_dir, exec_in_sandbox, get_sandbox_status, list_sandbox_artifacts, run_sandbox_script,
+    SandboxArtifact, SandboxRunResult, SandboxStatus,
+};
+use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
+use crate::cortex::sleep_cycle::run_sleep_cycle;
+use crate::schemas::{
+    ActuatorActionLog, AgentExperience, AssociativePrototype, AssociativeSnapshot,
+    BasalGangliaSnapshot, BrainActivationEvent, CompiledSkill, CuriositySnapshot, EnergySummary,
+    FtsHit, IosIngestResponse, IosSignalPayload, MemoryTopic, MonologueEntry, MonologueSnapshot,
+    SocialRhythmSnapshot, WorkingMemorySnapshot,
+};
+use crate::{read_workspace_file_inner, AppState};
+
+#[derive(Deserialize, Default)]
+pub(super) struct ConfigUpdatePayload {
+    #[serde(default)]
+    onboarding_completed: Option<bool>,
+    #[serde(default)]
+    user_name: Option<String>,
+    #[serde(default)]
+    agent_name: Option<String>,
+    #[serde(default)]
+    agent_tagline: Option<String>,
+    #[serde(default)]
+    cortex_provider: Option<String>,
+    #[serde(default)]
+    cortex_api_url: Option<String>,
+    #[serde(default)]
+    cortex_api_key: Option<String>,
+    #[serde(default)]
+    cortex_model: Option<String>,
+    #[serde(default)]
+    agy_bin: Option<String>,
+    #[serde(default)]
+    agy_model: Option<String>,
+    #[serde(default)]
+    agy_effort: Option<String>,
+    #[serde(default)]
+    small_llm_url: Option<String>,
+    #[serde(default)]
+    small_llm_model: Option<String>,
+    #[serde(default)]
+    small_llm_api_key: Option<String>,
+    #[serde(default)]
+    mock_hardware: Option<bool>,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
+    #[serde(default)]
+    bsky_handle: Option<String>,
+    #[serde(default)]
+    bsky_app_password: Option<String>,
+    #[serde(default)]
+    bsky_pds_url: Option<String>,
+    #[serde(default)]
+    bsky_enabled: Option<bool>,
+    #[serde(default)]
+    totem_url: Option<String>,
+    #[serde(default)]
+    totem_token: Option<String>,
+    #[serde(default)]
+    sandbox_github_repo: Option<String>,
+    #[serde(default)]
+    sandbox_deploy_url: Option<String>,
+    #[serde(default)]
+    ntfy_topic_url: Option<String>,
+    #[serde(default)]
+    apns_bundle_id: Option<String>,
+}
+
+async fn probe_local_http(url: &str) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_millis(350))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(url)
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+async fn build_config_response(state: &AppState) -> serde_json::Value {
+    let eff = state.settings.effective();
+    let file_cfg = crate::config::load_file_config(&state.settings.config_path);
+    let identity = crate::load_agent_identity(&state.db);
+    let has_existing_history = state
+        .db
+        .get_recent_messages(1)
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let onboarding_completed = file_cfg.onboarding_completed || has_existing_history;
+
+    let agy_resolved = crate::cortex::agy::resolve_agy_binary(&eff.agy_bin);
+    let resolved_provider = crate::cortex::agy::resolve_cortex_provider(&eff);
+    let docker_installed = which::which("docker").is_ok();
+    let ffmpeg_installed = which::which("ffmpeg").is_ok();
+    let totem_installed = which::which(&eff.totem_bin).is_ok()
+        || std::env::var("HOME")
+            .ok()
+            .map(|h| std::path::PathBuf::from(h).join(".totem/bin/totem").is_file())
+            .unwrap_or(false);
+    let (ollama_reachable, kokoro_reachable) = tokio::join!(
+        probe_local_http("http://127.0.0.1:11434/api/tags"),
+        probe_local_http("http://127.0.0.1:8089/health"),
+    );
+
+    serde_json::json!({
+        "onboarding_completed": onboarding_completed,
+        "config_path": state.settings.config_path.display().to_string(),
+        "user_name": eff.user_name,
+        "agent_name": identity.name,
+        "agent_tagline": identity.tagline,
+        "cortex_provider": eff.cortex_provider,
+        "resolved_cortex_provider": resolved_provider,
+        "cortex_api_url": eff.cortex_api_url,
+        "cortex_model": eff.cortex_model,
+        "has_cortex_api_key": eff.cortex_api_key.as_deref().is_some_and(|s| !s.is_empty()),
+        "agy_bin": eff.agy_bin,
+        "agy_model": eff.agy_model,
+        "agy_effort": eff.agy_effort,
+        "small_llm_url": eff.small_llm_url,
+        "small_llm_model": eff.small_llm_model,
+        "has_small_llm_api_key": eff.small_llm_api_key.as_deref().is_some_and(|s| !s.is_empty()),
+        "small_llm_backend": crate::cortex::small_model::SmallModel::backend_label(&eff),
+        "mock_hardware": eff.mock_hardware,
+        "api_port": eff.api_port,
+        "latitude": eff.latitude,
+        "longitude": eff.longitude,
+        "bsky_handle": eff.bsky_handle,
+        "has_bsky_app_password": eff.bsky_app_password.as_deref().is_some_and(|s| !s.is_empty()),
+        "bsky_pds_url": eff.bsky_pds_url,
+        "bsky_enabled": eff.bsky_enabled,
+        "totem_url": eff.totem_url,
+        "has_totem_token": eff.totem_token.as_deref().is_some_and(|s| !s.is_empty()),
+        "sandbox_github_repo": eff.sandbox_github_repo,
+        "sandbox_deploy_url": eff.sandbox_deploy_url,
+        "ntfy_topic_url": eff.ntfy_topic_url,
+        "apns_bundle_id": eff.apns_bundle_id,
+        "diagnostics": {
+            "agy_installed": agy_resolved.is_some(),
+            "agy_path": agy_resolved.map(|p| p.display().to_string()),
+            "apple_fm_available": cfg!(target_os = "macos"),
+            "docker_installed": docker_installed,
+            "ffmpeg_installed": ffmpeg_installed,
+            "totem_installed": totem_installed,
+            "ollama_reachable": ollama_reachable,
+            "kokoro_reachable": kokoro_reachable,
+        }
+    })
+}
+
+pub(super) async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(build_config_response(&state).await)
+}
+
+pub(super) async fn api_set_config(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConfigUpdatePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut cfg = crate::config::load_file_config(&state.settings.config_path);
+
+    if let Some(done) = body.onboarding_completed {
+        cfg.onboarding_completed = done;
+    }
+    if let Some(v) = body.user_name {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.user_name = Some(t);
+        }
+    }
+    if let Some(v) = body.agent_name {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.agent_name = Some(t.clone());
+            let mut ident = crate::load_agent_identity(&state.db);
+            ident.name = t.clone();
+            if let Some(ref tag) = body.agent_tagline {
+                let tt = tag.trim().to_string();
+                ident.tagline = if tt.is_empty() { None } else { Some(tt) };
+            }
+            ident.updated_at = chrono::Utc::now();
+            crate::save_agent_identity(&state.db, &ident);
+            // Update empty default playlist name to match the newly chosen companion name
+            let pl = load_playlist_snapshot(&state.db);
+            if pl.tracks.is_empty() {
+                let mut updated_pl = pl;
+                updated_pl.name = format!("{t}'s Rotation");
+                updated_pl.description = Some(format!("Tracks {t} quietly collects and edits over time."));
+                let _ = state.db.set_kv(
+                    "agent_playlist_v1",
+                    &serde_json::to_string(&updated_pl).unwrap_or_default(),
+                );
+            }
+        }
+    } else if let Some(ref tag) = body.agent_tagline {
+        let tt = tag.trim().to_string();
+        cfg.agent_tagline = if tt.is_empty() { None } else { Some(tt.clone()) };
+        let mut ident = crate::load_agent_identity(&state.db);
+        ident.tagline = cfg.agent_tagline.clone();
+        ident.updated_at = chrono::Utc::now();
+        crate::save_agent_identity(&state.db, &ident);
+    }
+
+    if let Some(v) = body.cortex_provider {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.cortex_provider = Some(t);
+        }
+    }
+    if let Some(v) = body.cortex_api_url {
+        let t = v.trim().to_string();
+        cfg.cortex_api_url = if t.is_empty() { None } else { Some(t) };
+    }
+    // Preserve existing secret when field is submitted blank
+    if let Some(v) = body.cortex_api_key {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.cortex_api_key = Some(t);
+        }
+    }
+    if let Some(v) = body.cortex_model {
+        let t = v.trim().to_string();
+        cfg.cortex_model = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.agy_bin {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.agy_bin = Some(t);
+        }
+    }
+    if let Some(v) = body.agy_model {
+        let t = v.trim().to_string();
+        cfg.agy_model = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.agy_effort {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.agy_effort = Some(t);
+        }
+    }
+    if let Some(v) = body.small_llm_url {
+        let t = v.trim().to_string();
+        cfg.small_llm_url = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.small_llm_model {
+        let t = v.trim().to_string();
+        cfg.small_llm_model = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.small_llm_api_key {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.small_llm_api_key = Some(t);
+        }
+    }
+    if let Some(v) = body.mock_hardware {
+        cfg.mock_hardware = Some(v);
+    }
+    if let Some(v) = body.latitude {
+        if (-90.0..=90.0).contains(&v) {
+            cfg.latitude = Some(v);
+        }
+    }
+    if let Some(v) = body.longitude {
+        if (-180.0..=180.0).contains(&v) {
+            cfg.longitude = Some(v);
+        }
+    }
+    if let Some(v) = body.bsky_handle {
+        let t = v.trim().trim_start_matches('@').to_string();
+        cfg.bsky_handle = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.bsky_app_password {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.bsky_app_password = Some(t);
+        }
+    }
+    if let Some(v) = body.bsky_pds_url {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.bsky_pds_url = Some(t);
+        }
+    }
+    if let Some(v) = body.bsky_enabled {
+        cfg.bsky_enabled = Some(v);
+    }
+    if let Some(v) = body.totem_url {
+        let t = v.trim().to_string();
+        cfg.totem_url = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.totem_token {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.totem_token = Some(t);
+        }
+    }
+    if let Some(v) = body.sandbox_github_repo {
+        let t = v.trim().to_string();
+        cfg.sandbox_github_repo = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.sandbox_deploy_url {
+        let t = v.trim().to_string();
+        cfg.sandbox_deploy_url = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.ntfy_topic_url {
+        let t = v.trim().to_string();
+        cfg.ntfy_topic_url = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.apns_bundle_id {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.apns_bundle_id = Some(t);
+        }
+    }
+
+    crate::config::save_file_config(&state.settings.config_path, &cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(build_config_response(&state).await))
+}
+
+pub(super) async fn api_test_cortex(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConfigUpdatePayload>,
+) -> Json<serde_json::Value> {
+    let mut probe_settings = state.settings.effective();
+    if let Some(v) = body.cortex_provider.filter(|s| !s.trim().is_empty()) {
+        probe_settings.cortex_provider = v.trim().to_string();
+    }
+    if let Some(v) = body.cortex_api_url.filter(|s| !s.trim().is_empty()) {
+        probe_settings.cortex_api_url = Some(v.trim().to_string());
+    }
+    if let Some(v) = body.cortex_api_key.filter(|s| !s.trim().is_empty()) {
+        probe_settings.cortex_api_key = Some(v.trim().to_string());
+    }
+    if let Some(v) = body.cortex_model.filter(|s| !s.trim().is_empty()) {
+        probe_settings.cortex_model = Some(v.trim().to_string());
+    }
+    if let Some(v) = body.agy_bin.filter(|s| !s.trim().is_empty()) {
+        probe_settings.agy_bin = v.trim().to_string();
+    }
+    if let Some(v) = body.agy_model {
+        probe_settings.agy_model = v.trim().to_string();
+    }
+
+    // Temporarily evaluate against candidate settings without mutating persisted config
+    let prev = crate::config::current_runtime_config();
+    let mut tmp = prev.clone();
+    tmp.cortex_provider = Some(probe_settings.cortex_provider.clone());
+    tmp.cortex_api_url = probe_settings.cortex_api_url.clone();
+    tmp.cortex_api_key = probe_settings.cortex_api_key.clone();
+    tmp.cortex_model = probe_settings.cortex_model.clone();
+    tmp.agy_bin = Some(probe_settings.agy_bin.clone());
+    tmp.agy_model = Some(probe_settings.agy_model.clone());
+    crate::config::set_runtime_config(tmp);
+
+    let provider = crate::cortex::agy::resolve_cortex_provider(&probe_settings);
+    let started = std::time::Instant::now();
+    let res = crate::cortex::agy::generate_with_agy_custom(
+        "Reply with the single word OK.",
+        &probe_settings,
+        false,
+        Some("low"),
+        Some(18),
+    )
+    .await;
+    crate::config::set_runtime_config(prev);
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match res {
+        Ok(reply) => Json(serde_json::json!({
+            "ok": true,
+            "provider": provider,
+            "latency_ms": latency_ms,
+            "reply": reply.chars().take(120).collect::<String>(),
+        })),
+        Err(err) => Json(serde_json::json!({
+            "ok": false,
+            "provider": provider,
+            "latency_ms": latency_ms,
+            "error": err,
+        })),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ConnectionsUpdatePayload {
+    #[serde(default)]
+    connections: Option<crate::config::ConnectionsConfig>,
+    #[serde(default)]
+    hub_widgets: Option<Vec<String>>,
+    #[serde(default)]
+    hub_layout: Option<Vec<crate::config::HubWidgetPlacement>>,
+}
+
+#[derive(Deserialize, Default)]
+pub(super) struct ConnectionConfigurePayload {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    permission: Option<crate::config::AutonomyPermission>,
+    // Bluesky fields
+    #[serde(default)]
+    bsky_handle: Option<String>,
+    #[serde(default)]
+    bsky_app_password: Option<String>,
+    #[serde(default)]
+    bsky_pds_url: Option<String>,
+    // Room lights (Totem / WiZ) fields
+    #[serde(default)]
+    totem_url: Option<String>,
+    #[serde(default)]
+    totem_token: Option<String>,
+    #[serde(default)]
+    totem_arrival_scene: Option<String>,
+    #[serde(default)]
+    wiz_bulb_ips: Option<String>,
+    // Vision fields
+    #[serde(default)]
+    device_index: Option<String>,
+    #[serde(default)]
+    interval_sec: Option<u64>,
+    #[serde(default)]
+    allow_llm_glances: Option<bool>,
+}
+
+async fn build_connections_payload(state: &AppState) -> serde_json::Value {
+    let eff = state.settings.effective();
+    let conns = &eff.connections;
+
+    let bsky_has_handle = eff.bsky_handle.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let bsky_has_pass = eff.bsky_app_password.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let bsky_configured = bsky_has_handle && bsky_has_pass;
+    let bsky_status = if !conns.bluesky.enabled {
+        "off"
+    } else if !bsky_configured {
+        "unconfigured"
+    } else {
+        "connected"
+    };
+    let bsky_detail = if !bsky_configured {
+        "Add handle & app password".to_string()
+    } else {
+        format!("@{}", eff.bsky_handle.as_deref().unwrap_or("").trim_start_matches('@'))
+    };
+
+    let pl_count = load_playlist_snapshot(&state.db).tracks.len();
+    let music_configured = cfg!(target_os = "macos") || pl_count > 0;
+    let music_status = if !conns.apple_music.enabled {
+        "off"
+    } else if music_configured {
+        "connected"
+    } else {
+        "unconfigured"
+    };
+    let music_detail = if pl_count > 0 {
+        format!("{pl_count} tracks curated")
+    } else if cfg!(target_os = "macos") {
+        "macOS Apple Music ready".to_string()
+    } else {
+        "macOS Music app not detected".to_string()
+    };
+
+    let coros_status_str = state.coros_status.lock().await.clone();
+    let has_coros_tick = state.last_coros_tick.lock().await.is_some();
+    let phys_status = if !conns.physiology.enabled {
+        "off"
+    } else if has_coros_tick {
+        "connected"
+    } else if coros_status_str.contains("error") || coros_status_str.contains("offline") {
+        "offline"
+    } else {
+        "unconfigured"
+    };
+    let phys_detail = if has_coros_tick {
+        if state.settings.is_primary_agent {
+            "Receiving host biometrics".to_string()
+        } else {
+            "Mirroring host biometrics".to_string()
+        }
+    } else if !conns.physiology.enabled {
+        "Detached from host biometrics".to_string()
+    } else {
+        "Awaiting host biometric sync".to_string()
+    };
+
+    let has_totem_cfg = eff.totem_url.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || which::which(&eff.totem_bin).is_ok();
+    let has_wiz = !eff.wiz_bulb_ips.is_empty();
+    let lights_configured = has_totem_cfg || has_wiz;
+    let lights_status = if !conns.room_lights.enabled {
+        "off"
+    } else if lights_configured {
+        "connected"
+    } else {
+        "unconfigured"
+    };
+    let lights_detail = if has_wiz {
+        format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
+    } else if has_totem_cfg {
+        eff.totem_url
+            .clone()
+            .unwrap_or_else(|| "Local Totem bridge".to_string())
+    } else {
+        "Add Totem URL or WiZ bulb IPs".to_string()
+    };
+
+    let (vis_enabled_hw, vis_dev, vis_iv, vis_llm, vis_cue) = {
+        let v = state.vision.lock().await;
+        (
+            v.state.enabled,
+            v.state.device_index.clone(),
+            v.state.interval_sec,
+            v.state.allow_llm_glances,
+            v.state.last_scene_cue.clone(),
+        )
+    };
+    let ffmpeg_ok = which::which("ffmpeg").is_ok();
+    let vis_status = if !conns.ambient_vision.enabled {
+        "off"
+    } else if !ffmpeg_ok {
+        "unconfigured"
+    } else if vis_enabled_hw {
+        "connected"
+    } else {
+        "offline"
+    };
+    let vis_detail = if !ffmpeg_ok {
+        "Requires ffmpeg on host".to_string()
+    } else if vis_enabled_hw {
+        vis_cue.unwrap_or_else(|| format!("Camera #{vis_dev} active"))
+    } else {
+        "Camera paused (enable in setup)".to_string()
+    };
+
+    let (ss_enabled_hw, ss_cue) = {
+        let s = state.soundscape.lock().await;
+        (s.state.enabled, s.state.texture_cue.clone())
+    };
+    let ss_status = if !conns.ambient_soundscape.enabled {
+        "off"
+    } else if !ffmpeg_ok {
+        "unconfigured"
+    } else if ss_enabled_hw {
+        "connected"
+    } else {
+        "offline"
+    };
+    let ss_detail = if !ffmpeg_ok {
+        "Requires ffmpeg on host".to_string()
+    } else if ss_enabled_hw {
+        if ss_cue.trim().is_empty() {
+            "Listening to room acoustics".to_string()
+        } else {
+            ss_cue
+        }
+    } else {
+        "Microphone paused (enable in setup)".to_string()
+    };
+
+    let items = serde_json::json!([
+        {
+            "id": "bluesky",
+            "name": "Bluesky",
+            "category": "agent",
+            "summary": "Social feed browsing, replies, and posting",
+            "status": bsky_status,
+            "status_detail": bsky_detail,
+            "configured": bsky_configured,
+            "enabled": conns.bluesky.enabled,
+            "permission": conns.bluesky.permission,
+            "supports_autonomous": true,
+            "fields": {
+                "bsky_handle": eff.bsky_handle.clone().unwrap_or_default(),
+                "bsky_pds_url": eff.bsky_pds_url.clone(),
+                "has_app_password": bsky_has_pass
+            }
+        },
+        {
+            "id": "apple_music",
+            "name": "Apple Music",
+            "category": "agent",
+            "summary": "Curated rotation playlist & macOS playback",
+            "status": music_status,
+            "status_detail": music_detail,
+            "configured": music_configured,
+            "enabled": conns.apple_music.enabled,
+            "permission": conns.apple_music.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "web_discovery",
+            "name": "Web Discovery",
+            "category": "agent",
+            "summary": "Autonomous reading, research, and article notes",
+            "status": if conns.web_discovery.enabled { "connected" } else { "off" },
+            "status_detail": if conns.web_discovery.enabled { "Active web foraging" } else { "Disabled for this agent" },
+            "configured": true,
+            "enabled": conns.web_discovery.enabled,
+            "permission": conns.web_discovery.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "creative_builds",
+            "name": "Creative Builds",
+            "category": "agent",
+            "summary": "Autonomous impulse demos outside explicit chats",
+            "status": if conns.creative_builds.enabled { "connected" } else { "off" },
+            "status_detail": if conns.creative_builds.enabled { "Autonomous builds allowed" } else { "Paused (chat requests still work)" },
+            "configured": true,
+            "enabled": conns.creative_builds.enabled,
+            "permission": conns.creative_builds.permission,
+            "supports_autonomous": true,
+            "fields": {}
+        },
+        {
+            "id": "physiology",
+            "name": "Live Physiology",
+            "category": "host",
+            "summary": "Shared wearable heart rate, HRV, sleep, and recovery",
+            "status": phys_status,
+            "status_detail": phys_detail,
+            "configured": has_coros_tick,
+            "enabled": conns.physiology.enabled,
+            "permission": conns.physiology.permission,
+            "supports_autonomous": false,
+            "fields": {}
+        },
+        {
+            "id": "room_lights",
+            "name": "Room Lights",
+            "category": "host",
+            "summary": "Smart home bridge (Totem daemon or WiZ UDP bulbs)",
+            "status": lights_status,
+            "status_detail": lights_detail,
+            "configured": lights_configured,
+            "enabled": conns.room_lights.enabled,
+            "permission": conns.room_lights.permission,
+            "supports_autonomous": true,
+            "fields": {
+                "totem_url": eff.totem_url.clone().unwrap_or_default(),
+                "totem_arrival_scene": eff.totem_arrival_scene.clone().unwrap_or_default(),
+                "wiz_bulb_ips": eff.wiz_bulb_ips.join(", "),
+                "has_totem_token": eff.totem_token.as_deref().is_some_and(|s| !s.trim().is_empty())
+            }
+        },
+        {
+            "id": "ambient_vision",
+            "name": "Ambient Vision",
+            "category": "host",
+            "summary": "Host camera room light, warmth, and on-demand glances",
+            "status": vis_status,
+            "status_detail": vis_detail,
+            "configured": ffmpeg_ok && vis_enabled_hw,
+            "enabled": conns.ambient_vision.enabled,
+            "permission": conns.ambient_vision.permission,
+            "supports_autonomous": false,
+            "fields": {
+                "camera_enabled": vis_enabled_hw,
+                "device_index": vis_dev,
+                "interval_sec": vis_iv,
+                "allow_llm_glances": vis_llm
+            }
+        },
+        {
+            "id": "ambient_soundscape",
+            "name": "Ambient Soundscape",
+            "category": "host",
+            "summary": "Local host microphone acoustic band sensing",
+            "status": ss_status,
+            "status_detail": ss_detail,
+            "configured": ffmpeg_ok && ss_enabled_hw,
+            "enabled": conns.ambient_soundscape.enabled,
+            "permission": conns.ambient_soundscape.permission,
+            "supports_autonomous": false,
+            "fields": {
+                "mic_enabled": ss_enabled_hw
+            }
+        }
+    ]);
+
+    serde_json::json!({
+        "agent_id": state.settings.agent_id,
+        "connections": eff.connections,
+        "hub_widgets": eff.hub_widgets,
+        "hub_layout": eff.hub_layout,
+        "items": items,
+    })
+}
+
+pub(super) async fn api_get_connections(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(build_connections_payload(&state).await)
+}
+
+pub(super) async fn api_set_connections(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConnectionsUpdatePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut file_cfg = crate::config::load_file_config(&state.settings.config_path);
+    if let Some(conns) = body.connections {
+        file_cfg.connections = conns;
+    }
+    if let Some(layout) = body.hub_layout {
+        let mut seen = std::collections::HashSet::new();
+        let valid: Vec<crate::config::HubWidgetPlacement> = layout
+            .into_iter()
+            .filter(|p| crate::config::is_known_hub_widget(&p.id) && seen.insert(p.id.clone()))
+            .map(|p| {
+                let (def_w, def_h) = crate::config::default_widget_dims(&p.id);
+                let w = if p.w >= 4 && p.w <= 12 { p.w } else { def_w };
+                let h = if p.h >= 3 && p.h <= 16 { p.h } else { def_h };
+                let x = p.x.min(12u16.saturating_sub(w));
+                crate::config::HubWidgetPlacement {
+                    id: p.id,
+                    x,
+                    y: p.y.min(64),
+                    w,
+                    h,
+                    size: None,
+                }
+            })
+            .collect();
+        if !valid.is_empty() {
+            file_cfg.hub_widgets = valid.iter().map(|p| p.id.clone()).collect();
+            file_cfg.hub_layout = valid;
+        }
+    } else if let Some(widgets) = body.hub_widgets {
+        let mut seen = std::collections::HashSet::new();
+        let valid: Vec<String> = widgets
+            .into_iter()
+            .filter(|w| crate::config::is_known_hub_widget(w) && seen.insert(w.clone()))
+            .collect();
+        if !valid.is_empty() {
+            let next_layout: Vec<crate::config::HubWidgetPlacement> = valid
+                .iter()
+                .map(|id| {
+                    if let Some(existing) = file_cfg.hub_layout.iter().find(|p| &p.id == id) {
+                        existing.clone()
+                    } else {
+                        let (w, h) = crate::config::default_widget_dims(id);
+                        crate::config::HubWidgetPlacement {
+                            id: id.clone(),
+                            x: 0,
+                            y: 0,
+                            w,
+                            h,
+                            size: None,
+                        }
+                    }
+                })
+                .collect();
+            file_cfg.hub_layout = crate::config::normalize_hub_layout(next_layout);
+            file_cfg.hub_widgets = valid;
+        }
+    }
+    crate::config::save_file_config(&state.settings.config_path, &file_cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(build_connections_payload(&state).await))
+}
+
+pub(super) async fn api_configure_connection(
+    State(state): State<Arc<AppState>>,
+    AxumPath(conn_id): AxumPath<String>,
+    Json(body): Json<ConnectionConfigurePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut file_cfg = crate::config::load_file_config(&state.settings.config_path);
+    let apply_policy = |pol: &mut crate::config::ConnectionPolicy| {
+        if let Some(en) = body.enabled {
+            pol.enabled = en;
+        }
+        if let Some(perm) = body.permission {
+            pol.permission = perm;
+            if matches!(perm, crate::config::AutonomyPermission::Off) {
+                pol.enabled = false;
+            } else if body.enabled.is_none() {
+                pol.enabled = true;
+            }
+        }
+    };
+
+    match conn_id.as_str() {
+        "bluesky" => {
+            apply_policy(&mut file_cfg.connections.bluesky);
+            if let Some(h) = body.bsky_handle {
+                let clean = h.trim().trim_start_matches('@').to_string();
+                file_cfg.bsky_handle = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(pw) = body.bsky_app_password {
+                let clean = pw.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.bsky_app_password = Some(clean);
+                }
+            }
+            if let Some(pds) = body.bsky_pds_url {
+                let clean = pds.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.bsky_pds_url = Some(clean);
+                }
+            }
+            file_cfg.bsky_enabled = Some(file_cfg.connections.bluesky.enabled);
+        }
+        "apple_music" => apply_policy(&mut file_cfg.connections.apple_music),
+        "web_discovery" => apply_policy(&mut file_cfg.connections.web_discovery),
+        "creative_builds" => apply_policy(&mut file_cfg.connections.creative_builds),
+        "physiology" => apply_policy(&mut file_cfg.connections.physiology),
+        "room_lights" => {
+            apply_policy(&mut file_cfg.connections.room_lights);
+            if let Some(u) = body.totem_url {
+                let clean = u.trim().to_string();
+                file_cfg.totem_url = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(tok) = body.totem_token {
+                let clean = tok.trim().to_string();
+                if !clean.is_empty() {
+                    file_cfg.totem_token = Some(clean);
+                }
+            }
+            if let Some(sc) = body.totem_arrival_scene {
+                let clean = sc.trim().to_string();
+                file_cfg.totem_arrival_scene = if clean.is_empty() { None } else { Some(clean) };
+            }
+            if let Some(ips_raw) = body.wiz_bulb_ips {
+                let list: Vec<String> = ips_raw
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                file_cfg.wiz_bulb_ips = Some(list);
+            }
+        }
+        "ambient_vision" => {
+            apply_policy(&mut file_cfg.connections.ambient_vision);
+            let mut vis = state.vision.lock().await;
+            if let Some(en) = body.enabled {
+                vis.state.enabled = en;
+            }
+            if let Some(dev) = body.device_index.filter(|s| !s.trim().is_empty()) {
+                vis.state.device_index = dev.trim().to_string();
+            }
+            if let Some(iv) = body.interval_sec {
+                vis.state.interval_sec = iv;
+            }
+            if let Some(llm) = body.allow_llm_glances {
+                vis.state.allow_llm_glances = llm;
+            }
+            vis.save(&state.db);
+        }
+        "ambient_soundscape" => {
+            apply_policy(&mut file_cfg.connections.ambient_soundscape);
+            let mut ss = state.soundscape.lock().await;
+            if let Some(en) = body.enabled {
+                ss.state.enabled = en;
+            }
+            ss.save(&state.db);
+        }
+        _ => {
+            return Err((StatusCode::NOT_FOUND, format!("Unknown connection '{conn_id}'")));
+        }
+    }
+
+    crate::config::save_file_config(&state.settings.config_path, &file_cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(build_connections_payload(&state).await))
+}
+
+pub(super) async fn api_test_connection(
+    State(state): State<Arc<AppState>>,
+    AxumPath(conn_id): AxumPath<String>,
+) -> Json<serde_json::Value> {
+    let eff = state.settings.effective();
+    match conn_id.as_str() {
+        "bluesky" => {
+            if !eff.bsky_handle.as_deref().is_some_and(|s| !s.trim().is_empty())
+                || !eff.bsky_app_password.as_deref().is_some_and(|s| !s.trim().is_empty())
+            {
+                return Json(serde_json::json!({
+                    "ok": false,
+                    "status": "unconfigured",
+                    "detail": "Enter a Bluesky handle and app password first."
+                }));
+            }
+            let mut client = state.bluesky.lock().await;
+            match client.refresh_inbox_cache(&state.settings, &state.db).await {
+                Ok((notifs, _)) => Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!(
+                        "Verified @{} ({} recent notifications)",
+                        eff.bsky_handle.as_deref().unwrap_or(""),
+                        notifs.len()
+                    )
+                })),
+                Err(err) => {
+                    let clean = err.lines().next().unwrap_or("Authentication failed");
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "status": "error",
+                        "detail": clean.chars().take(140).collect::<String>()
+                    }))
+                }
+            }
+        }
+        "room_lights" => {
+            let snap = read_totem_snapshot(&eff).await;
+            if snap.running {
+                Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!("Bridge online — {} devices", snap.device_count)
+                }))
+            } else if !eff.wiz_bulb_ips.is_empty() {
+                Json(serde_json::json!({
+                    "ok": true,
+                    "status": "connected",
+                    "detail": format!("{} WiZ bulbs configured", eff.wiz_bulb_ips.len())
+                }))
+            } else {
+                Json(serde_json::json!({
+                    "ok": false,
+                    "status": "offline",
+                    "detail": "Smart home bridge offline — start totemd or add WiZ IPs"
+                }))
+            }
+        }
+        "apple_music" => {
+            let count = load_playlist_snapshot(&state.db).tracks.len();
+            let mac = cfg!(target_os = "macos");
+            Json(serde_json::json!({
+                "ok": mac,
+                "status": if mac { "connected" } else { "unconfigured" },
+                "detail": if mac { format!("Apple Music ready ({count} curated tracks)") } else { "macOS Apple Music not available on this host".to_string() }
+            }))
+        }
+        "physiology" => {
+            let has_tick = state.last_coros_tick.lock().await.is_some();
+            Json(serde_json::json!({
+                "ok": has_tick,
+                "status": if has_tick { "connected" } else { "offline" },
+                "detail": if has_tick { "Live host biometrics active" } else { "No wearable reading cached yet — click Sync COROS on Vibe" }
+            }))
+        }
+        "ambient_vision" => {
+            let ok = which::which("ffmpeg").is_ok();
+            Json(serde_json::json!({
+                "ok": ok,
+                "status": if ok { "connected" } else { "unconfigured" },
+                "detail": if ok { "Camera pipeline ready (ffmpeg detected)" } else { "Install ffmpeg to enable camera glances" }
+            }))
+        }
+        "ambient_soundscape" => {
+            let ok = which::which("ffmpeg").is_ok();
+            Json(serde_json::json!({
+                "ok": ok,
+                "status": if ok { "connected" } else { "unconfigured" },
+                "detail": if ok { "Audio pipeline ready (ffmpeg detected)" } else { "Install ffmpeg to enable soundscape" }
+            }))
+        }
+        "web_discovery" | "creative_builds" => Json(serde_json::json!({
+            "ok": true,
+            "status": "connected",
+            "detail": "Built-in agent ability ready"
+        })),
+        _ => Json(serde_json::json!({
+            "ok": false,
+            "status": "error",
+            "detail": "Unknown connection"
+        })),
+    }
+}
+
