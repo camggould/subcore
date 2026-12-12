@@ -172,7 +172,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                 let svg_clean = &inner_body[svg_start..svg_start + svg_end_rel + "</svg>".len()];
                 if !svg_clean.to_ascii_lowercase().contains("<script") && svg_clean.len() <= 512_000
                 {
-                    let fname = format!("mote-art-{stamp}.svg");
+                    let fname = format!("subcore-art-{stamp}.svg");
                     let dest = settings.gallery_dir.join(&fname);
                     if std::fs::write(&dest, svg_clean.as_bytes()).is_ok() {
                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -194,7 +194,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
             if vis.state.enabled && vis.state.allow_llm_glances {
                 let _ = vis.glance_once(db, Some(&frame_path)).await;
                 if frame_path.is_file() {
-                    let fname = format!("mote-cam-{stamp}.jpg");
+                    let fname = format!("subcore-cam-{stamp}.jpg");
                     let dest = settings.gallery_dir.join(&fname);
                     if std::fs::copy(&frame_path, &dest).is_ok() {
                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -254,7 +254,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                         if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") {
                             if let Ok(meta) = std::fs::metadata(&src_path) {
                                 if meta.len() > 0 && meta.len() <= 12 * 1024 * 1024 {
-                                    let fname = format!("mote-{stamp}.{ext}");
+                                    let fname = format!("subcore-{stamp}.{ext}");
                                     let dest = settings.gallery_dir.join(&fname);
                                     if std::fs::copy(&src_path, &dest).is_ok() {
                                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -301,7 +301,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                             if let Some(ext) = ext {
                                 if let Ok(bytes) = resp.bytes().await {
                                     if !bytes.is_empty() && bytes.len() <= 12 * 1024 * 1024 {
-                                        let fname = format!("mote-web-{stamp}.{ext}");
+                                        let fname = format!("subcore-web-{stamp}.{ext}");
                                         let dest = settings.gallery_dir.join(&fname);
                                         if std::fs::write(&dest, &bytes).is_ok() {
                                             gallery_rel = Some(format!("/gallery/{fname}"));

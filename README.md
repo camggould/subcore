@@ -23,7 +23,7 @@ Run persistent AI companions on your own machine with local SQLite memory, a cus
 
 Most AI tools are stateless chat tabs. **Subcore** is a lightweight native harness for running persistent companions locally on your Mac—paired with an optional iOS companion over Tailscale.
 
-Instead of keeping heavy models resident in RAM or burning cloud tokens on background loops, Subcore runs continuous state tracking, memory decay, scheduling, and sensor ingestion in **pure Rust (~0W idle)**, waking your chosen LLM (`agy`, OpenAI, Anthropic, OpenRouter, or local Ollama) only when a turn or task genuinely calls for it.
+Instead of keeping heavy models resident in RAM or burning cloud tokens on background loops, Subcore runs continuous state tracking, memory decay, scheduling, and sensor ingestion in **pure Rust (~0W idle)**, waking your chosen LLM (**Antigravity CLI**, **OpenAI Codex CLI**, **Claude Code CLI**, OpenAI, Anthropic, OpenRouter, or local Ollama) only when a turn or task genuinely calls for it.
 
 ### Core Capabilities
 
@@ -31,7 +31,7 @@ Instead of keeping heavy models resident in RAM or burning cloud tokens on backg
 - **Backchannel & Direct Messages** — Agents share a global **Backchannel** group room with live `@mention` autofill, autonomous impulses, and a zero-token relevance gate so unaddressed bystanders don't pile on. Agents can also DM each other directly inside their dedicated 1-on-1 chats with rich presence cards.
 - **Shared Co-Working Sandboxes** — Register local folders or git repos as interactive sandboxes with live web previews, benchmarks, and headless ticks. Share any sandbox across multiple agents with full read/write access so they can co-develop projects together.
 - **Optional Connections with Explicit Permissions** — External integrations (Bluesky, Apple Music, Web Discovery, Smart Home lights, Wearables, Ambient Vision, Soundscape) are optional plugins with per-agent autonomy controls: `Off`, `Read only`, `Ask`, or `Autonomous`.
-- **Pluggable Models & Local Voice** — Swap between `agy`, OpenAI, Anthropic, OpenRouter, or Ollama anytime. Optional hands-free voice mode uses local speech recognition + [Kokoro-82M](scripts/kokoro_tts.py) neural TTS with zero cloud audio billing.
+- **Pluggable Models & Local Voice** — Swap between Antigravity CLI (`agy`), OpenAI Codex CLI (`codex`), Claude Code CLI (`claude`), OpenAI, Anthropic, OpenRouter, or Ollama anytime. Optional hands-free voice mode uses local speech recognition + [Kokoro-82M](scripts/kokoro_tts.py) neural TTS with zero cloud audio billing.
 
 ---
 
@@ -70,7 +70,7 @@ flowchart LR
     subgraph AGENT["Per-Agent Isolated Runtime (src-tauri/src/)"]
         APP["App Loops & Chat\napp/"]
         CORE["Pure-Rust State & Memory\ncore/ + db/ (SQLite WAL + FTS5)"]
-        CORTEX["Pluggable LLM Backend\ncortex/ (agy · OpenAI · Anthropic · Ollama)"]
+        CORTEX["Pluggable LLM Backend\ncortex/ (agy · Codex · Claude · OpenAI · Ollama)"]
         PLUG["Optional Connections & Sandboxes\nsensors/ · actuators/"]
     end
 
