@@ -341,6 +341,94 @@ const HUB_WIDGET_DEFS = [
   { id: "apple_music", label: "Apple Music", desc: "Curated rotation", group: "Connections", connKey: "apple_music", defW: 6, defH: 5 },
   { id: "discoveries", label: "Discoveries", desc: "Latest web reads", group: "Connections", connKey: "web_discovery", defW: 6, defH: 5 },
 ];
+
+const TAB_GRID_SPECS = {
+  overview: {
+    gridId: "hubWidgetsGrid",
+    removable: true,
+    serverSynced: true,
+    defs: HUB_WIDGET_DEFS,
+    defaultLayout: [
+      { id: "screen_time", x: 0, y: 0, w: 6, h: 8 },
+      { id: "resonance", x: 6, y: 0, w: 6, h: 5 },
+      { id: "bluesky", x: 6, y: 5, w: 6, h: 5 },
+      { id: "mind_field", x: 0, y: 8, w: 6, h: 7 },
+      { id: "apple_music", x: 6, y: 10, w: 6, h: 5 },
+    ],
+  },
+  inner: {
+    gridId: "mindWidgetsGrid",
+    removable: false,
+    serverSynced: false,
+    defs: [
+      { id: "obsessions", connKey: null, defW: 6, defH: 5 },
+      { id: "vitality", connKey: null, defW: 6, defH: 5 },
+      { id: "horizon", connKey: null, defW: 6, defH: 4 },
+      { id: "skills", connKey: null, defW: 6, defH: 4 },
+      { id: "people", connKey: null, defW: 6, defH: 4 },
+      { id: "rem", connKey: null, defW: 6, defH: 4 },
+      { id: "thoughts", connKey: null, defW: 6, defH: 4 },
+      { id: "actions", connKey: null, defW: 6, defH: 4 },
+    ],
+    defaultLayout: [
+      { id: "obsessions", x: 0, y: 0, w: 6, h: 5 },
+      { id: "vitality", x: 6, y: 0, w: 6, h: 5 },
+      { id: "horizon", x: 0, y: 5, w: 6, h: 4 },
+      { id: "skills", x: 6, y: 5, w: 6, h: 4 },
+      { id: "people", x: 0, y: 9, w: 6, h: 4 },
+      { id: "rem", x: 6, y: 9, w: 6, h: 4 },
+      { id: "thoughts", x: 0, y: 13, w: 6, h: 4 },
+      { id: "actions", x: 6, y: 13, w: 6, h: 4 },
+    ],
+  },
+  world: {
+    gridId: "worldWidgetsGrid",
+    removable: false,
+    serverSynced: false,
+    defs: [
+      { id: "bluesky", connKey: "bluesky", defW: 6, defH: 5 },
+      { id: "music", connKey: "apple_music", defW: 6, defH: 5 },
+      { id: "news", connKey: "web_discovery", defW: 12, defH: 6 },
+      { id: "building", connKey: "creative_builds", defW: 12, defH: 4 },
+    ],
+    defaultLayout: [
+      { id: "bluesky", x: 0, y: 0, w: 6, h: 5 },
+      { id: "music", x: 6, y: 0, w: 6, h: 5 },
+      { id: "news", x: 0, y: 5, w: 12, h: 6 },
+      { id: "building", x: 0, y: 11, w: 12, h: 4 },
+    ],
+  },
+  home: {
+    gridId: "vibeWidgetsGrid",
+    removable: false,
+    serverSynced: false,
+    defs: [
+      { id: "vibe_hero", connKey: null, defW: 6, defH: 6 },
+      { id: "vibe_spectrum", connKey: null, defW: 6, defH: 6 },
+      { id: "physiology", connKey: "physiology", defW: 6, defH: 10 },
+      { id: "room_lights", connKey: "room_lights", defW: 6, defH: 4 },
+      { id: "vision", connKey: "ambient_vision", defW: 6, defH: 4 },
+      { id: "soundscape", connKey: "ambient_soundscape", defW: 6, defH: 4 },
+    ],
+    defaultLayout: [
+      { id: "vibe_hero", x: 0, y: 0, w: 6, h: 6 },
+      { id: "physiology", x: 6, y: 0, w: 6, h: 10 },
+      { id: "vibe_spectrum", x: 0, y: 6, w: 6, h: 6 },
+      { id: "room_lights", x: 6, y: 10, w: 6, h: 4 },
+      { id: "vision", x: 0, y: 12, w: 6, h: 4 },
+      { id: "soundscape", x: 6, y: 14, w: 6, h: 4 },
+    ],
+  },
+  sandboxes: {
+    gridId: "sandboxCardsGrid",
+    removable: false,
+    serverSynced: false,
+    dynamic: true,
+    defs: [],
+    defaultLayout: [],
+  },
+};
+
 const HUB_GRID_COLS = 12;
 const HUB_ROW_PX = 44;
 const HUB_GAP_PX = 14;
@@ -356,13 +444,8 @@ let hubPointerInteraction = null;
 let cachedAgentsList = [];
 let cachedConnectionsState = null;
 let cachedConnectionItems = [];
-let cachedHubLayout = [
-  { id: "screen_time", x: 0, y: 0, w: 6, h: 8 },
-  { id: "resonance", x: 6, y: 0, w: 6, h: 5 },
-  { id: "bluesky", x: 6, y: 5, w: 6, h: 5 },
-  { id: "mind_field", x: 0, y: 8, w: 6, h: 7 },
-  { id: "apple_music", x: 6, y: 10, w: 6, h: 5 },
-];
+let cachedHubLayout = TAB_GRID_SPECS.overview.defaultLayout.map((p) => ({ ...p }));
+const cachedTabLayouts = {};
 let activeSetupConnId = null;
 let newAgentPreset = "researcher";
 let newAgentAccent = "#38bdf8";
@@ -422,11 +505,46 @@ function hubRectsOverlap(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function normalizeClientLayout(rawList) {
-  if (!Array.isArray(rawList) || !rawList.length) return cachedHubLayout.map((p) => ({ ...p }));
-  const items = rawList
+function tabLayoutStorageKey(tabName) {
+  return `subcore_tab_layout_${activeAgentId || "primary"}_${tabName}`;
+}
+
+function getTabDefs(tabName) {
+  const spec = TAB_GRID_SPECS[tabName];
+  if (!spec) return [];
+  if (spec.dynamic && tabName === "sandboxes") {
+    return (registeredSandboxes || []).map((sb) => ({
+      id: sb.id,
+      connKey: null,
+      defW: 6,
+      defH: 4,
+    }));
+  }
+  return spec.defs || [];
+}
+
+function getTabDefaultLayout(tabName) {
+  const spec = TAB_GRID_SPECS[tabName];
+  if (!spec) return [];
+  if (spec.dynamic && tabName === "sandboxes") {
+    return (registeredSandboxes || []).map((sb, i) => ({
+      id: sb.id,
+      x: (i % 2) * 6,
+      y: Math.floor(i / 2) * 4,
+      w: 6,
+      h: 4,
+    }));
+  }
+  return spec.defaultLayout.map((p) => ({ ...p }));
+}
+
+function normalizeTabLayout(tabName, rawList) {
+  const defs = getTabDefs(tabName);
+  const spec = TAB_GRID_SPECS[tabName];
+  const defById = new Map(defs.map((d) => [d.id, d]));
+  const items = (Array.isArray(rawList) ? rawList : [])
     .map((p) => {
-      const def = HUB_WIDGET_DEFS.find((d) => d.id === p.id);
+      const def = defById.get(p.id);
       if (!def) return null;
       const w = Number.isFinite(Number(p.w)) && Number(p.w) >= 4
         ? Math.min(HUB_GRID_COLS, Math.max(4, Math.round(Number(p.w))))
@@ -439,7 +557,54 @@ function normalizeClientLayout(rawList) {
       return { id: p.id, x, y, w, h };
     })
     .filter(Boolean);
+
+  if (!spec?.removable) {
+    const present = new Set(items.map((p) => p.id));
+    let maxY = items.reduce((acc, p) => Math.max(acc, p.y + p.h), 0);
+    for (const def of defs) {
+      if (!present.has(def.id)) {
+        const fallback = spec.defaultLayout.find((d) => d.id === def.id);
+        items.push(fallback ? { ...fallback, y: Math.max(fallback.y, maxY) } : { id: def.id, x: 0, y: maxY, w: def.defW, h: def.defH });
+        maxY += def.defH;
+      }
+    }
+  }
+  if (!items.length) return compactHubLayout(getTabDefaultLayout(tabName), null);
   return compactHubLayout(items, null);
+}
+
+function normalizeClientLayout(rawList) {
+  return normalizeTabLayout("overview", rawList);
+}
+
+function getTabLayout(tabName) {
+  if (tabName === "overview") return cachedHubLayout;
+  const cacheKey = `${activeAgentId}:${tabName}`;
+  if (cachedTabLayouts[cacheKey] && !TAB_GRID_SPECS[tabName]?.dynamic) {
+    return cachedTabLayouts[cacheKey];
+  }
+  let stored = null;
+  try {
+    const raw = localStorage.getItem(tabLayoutStorageKey(tabName));
+    if (raw) stored = JSON.parse(raw);
+  } catch {}
+  const resolved = stored ? normalizeTabLayout(tabName, stored) : compactHubLayout(getTabDefaultLayout(tabName), null);
+  cachedTabLayouts[cacheKey] = resolved;
+  return resolved;
+}
+
+function saveTabLayout(tabName, layoutList) {
+  const clean = compactHubLayout(layoutList, null);
+  if (tabName === "overview") {
+    cachedHubLayout = clean;
+    saveConnectionsAndWidgets({ hub_layout: clean });
+    return;
+  }
+  const cacheKey = `${activeAgentId}:${tabName}`;
+  cachedTabLayouts[cacheKey] = clean;
+  try {
+    localStorage.setItem(tabLayoutStorageKey(tabName), JSON.stringify(clean));
+  } catch {}
 }
 
 // 2D collision resolution + vertical gravity compaction: closes every vertical gap automatically!
@@ -460,7 +625,6 @@ function compactHubLayout(layout, pinnedId = null) {
   const placed = [];
   if (pinned) placed.push(pinned);
 
-  // Float each non-pinned item as high up as possible without colliding with placed items
   for (const item of others) {
     let bestY = 0;
     while (true) {
@@ -475,7 +639,6 @@ function compactHubLayout(layout, pinnedId = null) {
     placed.push(item);
   }
 
-  // Now gently float the pinned item upward too if there's an empty gap directly above it
   if (pinned) {
     let testY = pinned.y;
     while (testY > 0) {
@@ -489,19 +652,43 @@ function compactHubLayout(layout, pinnedId = null) {
   return placed.sort((a, b) => (a.y - b.y) || (a.x - b.x));
 }
 
-function applyGridPositions(layoutList, activeDragId = null) {
-  const grid = document.getElementById("hubWidgetsGrid");
+function showTabSnapGhost(tabName, p) {
+  const spec = TAB_GRID_SPECS[tabName];
+  const grid = spec ? document.getElementById(spec.gridId) : null;
+  const ghost = grid?.querySelector(".hub-snap-ghost");
+  if (!ghost) return;
+  if (!p) {
+    ghost.classList.add("hidden");
+    return;
+  }
+  ghost.classList.remove("hidden");
+  ghost.style.gridColumn = `${p.x + 1} / span ${p.w}`;
+  ghost.style.gridRow = `${p.y + 1} / span ${p.h}`;
+}
+
+function applyTabGridPositions(tabName, layoutList, activeDragId = null) {
+  const spec = TAB_GRID_SPECS[tabName];
+  if (!spec) return;
+  const grid = document.getElementById(spec.gridId);
   if (!grid) return;
   const conns = cachedConnectionsState || {};
   const isEnabled = (k) => conns[k]?.enabled !== false;
-  const map = new Map(layoutList.map((p) => [p.id, p]));
+  const defs = getTabDefs(tabName);
+  const defById = new Map(defs.map((d) => [d.id, d]));
 
-  for (const def of HUB_WIDGET_DEFS) {
-    const el = grid.querySelector(`[data-hub-widget="${def.id}"]`);
+  // Compact only visible cards so disabled connections never leave empty vertical holes!
+  const visibleItems = layoutList.filter((p) => {
+    const def = defById.get(p.id);
+    return def && (!def.connKey || isEnabled(def.connKey));
+  });
+  const compactedVisible = compactHubLayout(visibleItems, activeDragId);
+  const map = new Map(compactedVisible.map((p) => [p.id, p]));
+
+  for (const def of defs) {
+    const el = grid.querySelector(`[data-grid-widget="${CSS.escape(def.id)}"]`);
     if (!el) continue;
     const p = map.get(def.id);
-    const connOk = !def.connKey || isEnabled(def.connKey);
-    const show = Boolean(p) && connOk;
+    const show = Boolean(p);
     el.classList.toggle("hidden", !show);
     if (show) {
       if (def.id !== activeDragId) {
@@ -513,173 +700,194 @@ function applyGridPositions(layoutList, activeDragId = null) {
   }
 }
 
-function showSnapGhost(p) {
-  const ghost = document.getElementById("hubSnapGhost");
-  if (!ghost) return;
-  if (!p) {
-    ghost.classList.add("hidden");
-    return;
-  }
-  ghost.classList.remove("hidden");
-  ghost.style.gridColumn = `${p.x + 1} / span ${p.w}`;
-  ghost.style.gridRow = `${p.y + 1} / span ${p.h}`;
-}
-
-function ensureWidgetEditOverlays() {
-  const grid = document.getElementById("hubWidgetsGrid");
+function ensureTabWidgetEditOverlays(tabName) {
+  const spec = TAB_GRID_SPECS[tabName];
+  if (!spec) return;
+  const grid = document.getElementById(spec.gridId);
   if (!grid) return;
-  grid.querySelectorAll("[data-hub-widget]").forEach((card) => {
-    const wid = card.dataset.hubWidget;
-    if (!card.querySelector(".hub-widget-edit-bar")) {
-      const bar = document.createElement("div");
-      bar.className = "hub-widget-edit-bar absolute top-2.5 right-2.5 z-30 items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0b0b12]/95 border border-sky-400/35 shadow-lg";
-      bar.innerHTML = `
-        <span class="px-1 text-[11px] text-sky-300/80 select-none" title="Drag to move">⋮⋮</span>
-        <button type="button" data-wid-remove="${wid}" title="Remove widget" class="w-5 h-5 rounded-md bg-rose-500/18 hover:bg-rose-500/35 text-rose-200 text-[12px] leading-none flex items-center justify-center cursor-pointer">×</button>
-      `;
-      card.appendChild(bar);
+  grid.querySelectorAll("[data-grid-widget]").forEach((card) => {
+    const wid = card.dataset.gridWidget;
+    if (card.dataset.gridWired === "1") return;
+    card.dataset.gridWired = "1";
 
-      const handle = document.createElement("div");
-      handle.className = "hub-resize-handle";
-      handle.title = "Drag corner to resize";
-      handle.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M11 5L5 11M11 9L9 11"/></svg>`;
-      card.appendChild(handle);
+    const bar = document.createElement("div");
+    bar.className = "hub-widget-edit-bar absolute top-2.5 right-2.5 z-30 items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0b0b12]/95 border border-sky-400/35 shadow-lg";
+    bar.innerHTML = spec.removable
+      ? `<span class="px-1 text-[11px] text-sky-300/80 select-none" title="Drag to move">⋮⋮</span>
+         <button type="button" data-wid-remove="${escapeHtml(wid)}" title="Remove widget" class="w-5 h-5 rounded-md bg-rose-500/18 hover:bg-rose-500/35 text-rose-200 text-[12px] leading-none flex items-center justify-center cursor-pointer">×</button>`
+      : `<span class="px-1.5 text-[11px] text-sky-300/80 select-none" title="Drag to move">⋮⋮</span>`;
+    card.appendChild(bar);
 
+    const handle = document.createElement("div");
+    handle.className = "hub-resize-handle";
+    handle.title = "Drag corner to resize";
+    handle.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M11 5L5 11M11 9L9 11"/></svg>`;
+    card.appendChild(handle);
+
+    if (spec.removable) {
       bar.querySelector("[data-wid-remove]")?.addEventListener("pointerdown", (e) => e.stopPropagation());
       bar.querySelector("[data-wid-remove]")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (cachedHubLayout.length <= 1) return;
-        const next = compactHubLayout(cachedHubLayout.filter((p) => p.id !== wid), null);
-        cachedHubLayout = next;
-        applyGridPositions(next);
-        saveConnectionsAndWidgets({ hub_layout: next });
+        const curLayout = getTabLayout(tabName);
+        if (curLayout.length <= 1) return;
+        const next = compactHubLayout(curLayout.filter((p) => p.id !== wid), null);
+        applyTabGridPositions(tabName, next);
+        saveTabLayout(tabName, next);
       });
-
-      // Corner drag-to-resize (Pointer Events — works smoothly in macOS WKWebView & browsers)
-      handle.addEventListener("pointerdown", (e) => {
-        if (!hubEditMode) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const cur = cachedHubLayout.find((p) => p.id === wid);
-        if (!cur) return;
-        const rect = grid.getBoundingClientRect();
-        const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
-        handle.setPointerCapture(e.pointerId);
-        card.classList.add("hub-resizing");
-        hubPointerInteraction = {
-          mode: "resize",
-          wid,
-          pointerId: e.pointerId,
-          startX: e.clientX,
-          startY: e.clientY,
-          orig: { ...cur },
-          colStride,
-          preview: cachedHubLayout.map((p) => ({ ...p })),
-        };
-        showSnapGhost(cur);
-      });
-
-      handle.addEventListener("pointermove", (e) => {
-        const st = hubPointerInteraction;
-        if (!st || st.mode !== "resize" || st.wid !== wid) return;
-        e.preventDefault();
-        const dx = e.clientX - st.startX;
-        const dy = e.clientY - st.startY;
-        const nextW = Math.min(HUB_GRID_COLS - st.orig.x, Math.max(4, st.orig.w + Math.round(dx / st.colStride)));
-        const nextH = Math.min(16, Math.max(3, st.orig.h + Math.round(dy / HUB_ROW_STRIDE)));
-        const updated = cachedHubLayout.map((p) => (p.id === wid ? { ...p, w: nextW, h: nextH } : { ...p }));
-        const resolved = compactHubLayout(updated, wid);
-        st.preview = resolved;
-        const pinned = resolved.find((p) => p.id === wid);
-        showSnapGhost(pinned);
-        applyGridPositions(resolved, null);
-      });
-
-      const finishResize = (e) => {
-        const st = hubPointerInteraction;
-        if (!st || st.mode !== "resize" || st.wid !== wid) return;
-        try { handle.releasePointerCapture(e.pointerId); } catch {}
-        card.classList.remove("hub-resizing");
-        showSnapGhost(null);
-        const finalLayout = st.preview || cachedHubLayout;
-        hubPointerInteraction = null;
-        cachedHubLayout = finalLayout;
-        applyGridPositions(finalLayout);
-        saveConnectionsAndWidgets({ hub_layout: finalLayout });
-      };
-      handle.addEventListener("pointerup", finishResize);
-      handle.addEventListener("pointercancel", finishResize);
-
-      // Free 2D drag-to-move (Pointer Events — works reliably in macOS WKWebView!)
-      card.addEventListener("pointerdown", (e) => {
-        if (!hubEditMode) return;
-        if (e.target.closest(".hub-resize-handle") || e.target.closest("[data-wid-remove]")) return;
-        const cur = cachedHubLayout.find((p) => p.id === wid);
-        if (!cur) return;
-        e.preventDefault();
-        const rect = grid.getBoundingClientRect();
-        const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
-        card.setPointerCapture(e.pointerId);
-        card.classList.add("hub-dragging");
-        hubPointerInteraction = {
-          mode: "move",
-          wid,
-          pointerId: e.pointerId,
-          startX: e.clientX,
-          startY: e.clientY,
-          orig: { ...cur },
-          colStride,
-          preview: cachedHubLayout.map((p) => ({ ...p })),
-        };
-        showSnapGhost(cur);
-      });
-
-      card.addEventListener("pointermove", (e) => {
-        const st = hubPointerInteraction;
-        if (!st || st.mode !== "move" || st.wid !== wid) return;
-        e.preventDefault();
-        const dx = e.clientX - st.startX;
-        const dy = e.clientY - st.startY;
-        card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-        const targetX = Math.min(HUB_GRID_COLS - st.orig.w, Math.max(0, st.orig.x + Math.round(dx / st.colStride)));
-        const targetY = Math.max(0, st.orig.y + Math.round(dy / HUB_ROW_STRIDE));
-        const updated = cachedHubLayout.map((p) => (p.id === wid ? { ...p, x: targetX, y: targetY } : { ...p }));
-        const resolved = compactHubLayout(updated, wid);
-        st.preview = resolved;
-        const pinned = resolved.find((p) => p.id === wid);
-        showSnapGhost(pinned);
-        applyGridPositions(resolved, wid);
-      });
-
-      const finishMove = (e) => {
-        const st = hubPointerInteraction;
-        if (!st || st.mode !== "move" || st.wid !== wid) return;
-        try { card.releasePointerCapture(e.pointerId); } catch {}
-        card.classList.remove("hub-dragging");
-        card.style.transform = "";
-        showSnapGhost(null);
-        const finalLayout = st.preview || cachedHubLayout;
-        hubPointerInteraction = null;
-        cachedHubLayout = finalLayout;
-        applyGridPositions(finalLayout);
-        saveConnectionsAndWidgets({ hub_layout: finalLayout });
-      };
-      card.addEventListener("pointerup", finishMove);
-      card.addEventListener("pointercancel", finishMove);
     }
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (!hubEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const curLayout = getTabLayout(tabName);
+      const cur = curLayout.find((p) => p.id === wid);
+      if (!cur) return;
+      const rect = grid.getBoundingClientRect();
+      const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
+      handle.setPointerCapture(e.pointerId);
+      card.classList.add("hub-resizing");
+      hubPointerInteraction = {
+        mode: "resize",
+        tabName,
+        wid,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        orig: { ...cur },
+        baseLayout: curLayout.map((p) => ({ ...p })),
+        colStride,
+        preview: curLayout.map((p) => ({ ...p })),
+      };
+      showTabSnapGhost(tabName, cur);
+    });
+
+    handle.addEventListener("pointermove", (e) => {
+      const st = hubPointerInteraction;
+      if (!st || st.mode !== "resize" || st.wid !== wid || st.tabName !== tabName) return;
+      e.preventDefault();
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const nextW = Math.min(HUB_GRID_COLS - st.orig.x, Math.max(4, st.orig.w + Math.round(dx / st.colStride)));
+      const nextH = Math.min(16, Math.max(3, st.orig.h + Math.round(dy / HUB_ROW_STRIDE)));
+      const updated = st.baseLayout.map((p) => (p.id === wid ? { ...p, w: nextW, h: nextH } : { ...p }));
+      const resolved = compactHubLayout(updated, wid);
+      st.preview = resolved;
+      const pinned = resolved.find((p) => p.id === wid);
+      showTabSnapGhost(tabName, pinned);
+      applyTabGridPositions(tabName, resolved, null);
+    });
+
+    const finishResize = (e) => {
+      const st = hubPointerInteraction;
+      if (!st || st.mode !== "resize" || st.wid !== wid || st.tabName !== tabName) return;
+      try { handle.releasePointerCapture(e.pointerId); } catch {}
+      card.classList.remove("hub-resizing");
+      showTabSnapGhost(tabName, null);
+      const finalLayout = st.preview || st.baseLayout;
+      hubPointerInteraction = null;
+      applyTabGridPositions(tabName, finalLayout);
+      saveTabLayout(tabName, finalLayout);
+    };
+    handle.addEventListener("pointerup", finishResize);
+    handle.addEventListener("pointercancel", finishResize);
+
+    card.addEventListener("pointerdown", (e) => {
+      if (!hubEditMode) return;
+      if (e.target.closest(".hub-resize-handle") || e.target.closest("[data-wid-remove]")) return;
+      const curLayout = getTabLayout(tabName);
+      const cur = curLayout.find((p) => p.id === wid);
+      if (!cur) return;
+      e.preventDefault();
+      const rect = grid.getBoundingClientRect();
+      const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
+      card.setPointerCapture(e.pointerId);
+      card.classList.add("hub-dragging");
+      hubPointerInteraction = {
+        mode: "move",
+        tabName,
+        wid,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        orig: { ...cur },
+        baseLayout: curLayout.map((p) => ({ ...p })),
+        colStride,
+        preview: curLayout.map((p) => ({ ...p })),
+      };
+      showTabSnapGhost(tabName, cur);
+    });
+
+    card.addEventListener("pointermove", (e) => {
+      const st = hubPointerInteraction;
+      if (!st || st.mode !== "move" || st.wid !== wid || st.tabName !== tabName) return;
+      e.preventDefault();
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      const targetX = Math.min(HUB_GRID_COLS - st.orig.w, Math.max(0, st.orig.x + Math.round(dx / st.colStride)));
+      const targetY = Math.max(0, st.orig.y + Math.round(dy / HUB_ROW_STRIDE));
+      const updated = st.baseLayout.map((p) => (p.id === wid ? { ...p, x: targetX, y: targetY } : { ...p }));
+      const resolved = compactHubLayout(updated, wid);
+      st.preview = resolved;
+      const pinned = resolved.find((p) => p.id === wid);
+      showTabSnapGhost(tabName, pinned);
+      applyTabGridPositions(tabName, resolved, wid);
+    });
+
+    const finishMove = (e) => {
+      const st = hubPointerInteraction;
+      if (!st || st.mode !== "move" || st.wid !== wid || st.tabName !== tabName) return;
+      try { card.releasePointerCapture(e.pointerId); } catch {}
+      card.classList.remove("hub-dragging");
+      card.style.transform = "";
+      showTabSnapGhost(tabName, null);
+      const finalLayout = st.preview || st.baseLayout;
+      hubPointerInteraction = null;
+      applyTabGridPositions(tabName, finalLayout);
+      saveTabLayout(tabName, finalLayout);
+    };
+    card.addEventListener("pointerup", finishMove);
+    card.addEventListener("pointercancel", finishMove);
   });
 }
 
-function setHubEditMode(on) {
-  hubEditMode = Boolean(on);
-  const grid = document.getElementById("hubWidgetsGrid");
-  if (grid) {
-    ensureWidgetEditOverlays();
-    grid.classList.toggle("hub-edit-mode", hubEditMode);
+function applyTabGridLayout(tabName) {
+  if (!TAB_GRID_SPECS[tabName]) return;
+  ensureTabWidgetEditOverlays(tabName);
+  applyTabGridPositions(tabName, getTabLayout(tabName));
+}
+
+function isActiveTabCustomizable() {
+  if (globalStage !== "agent") return false;
+  if (activeHubTab === "overview" || activeHubTab === "home") return true;
+  if (activeHubTab === "inner") return activeMindSubtab === "overview";
+  if (activeHubTab === "world") return !activeWorldSubtab;
+  if (activeHubTab === "sandboxes") return activeSandboxViewMode === "grid" && (registeredSandboxes || []).length > 0;
+  return false;
+}
+
+function updateCustomizeToolbarVisibility() {
+  const canEdit = isActiveTabCustomizable();
+  document.getElementById("hubEditToolbar")?.classList.toggle("hidden", !canEdit);
+  if (!canEdit && hubEditMode) {
+    setHubEditMode(false);
   }
-  if (!hubEditMode) showSnapGhost(null);
+}
+
+function setHubEditMode(on) {
+  hubEditMode = Boolean(on) && isActiveTabCustomizable();
+  for (const [tabKey, spec] of Object.entries(TAB_GRID_SPECS)) {
+    const grid = document.getElementById(spec.gridId);
+    if (!grid) continue;
+    const isTarget = hubEditMode && tabKey === activeHubTab;
+    if (isTarget) ensureTabWidgetEditOverlays(tabKey);
+    grid.classList.toggle("hub-edit-mode", isTarget);
+    if (!isTarget) showTabSnapGhost(tabKey, null);
+  }
   document.getElementById("btnHubCustomize")?.classList.toggle("hidden", hubEditMode);
-  document.getElementById("btnHubAddWidget")?.classList.toggle("hidden", !hubEditMode);
+  document.getElementById("btnHubAddWidget")?.classList.toggle("hidden", !hubEditMode || activeHubTab !== "overview");
+  document.getElementById("btnHubResetLayout")?.classList.toggle("hidden", !hubEditMode);
   document.getElementById("btnHubEditDone")?.classList.toggle("hidden", !hubEditMode);
   document.getElementById("hubEditHint")?.classList.toggle("hidden", !hubEditMode);
   const activeAg = cachedAgentsList.find((a) => a.id === activeAgentId);
@@ -687,31 +895,10 @@ function setHubEditMode(on) {
 }
 
 function applyConnectionsAndWidgets() {
-  const conns = cachedConnectionsState || {};
-  const isEnabled = (k) => conns[k]?.enabled !== false;
-
-  // 1. Hub Overview 2D Grid Widgets (visibility, 2D placement, and sizing)
-  ensureWidgetEditOverlays();
-  applyGridPositions(cachedHubLayout);
-
-  // 2. World Dashboard Connection Cards
-  const worldMap = {
-    bluesky: "bluesky",
-    music: "apple_music",
-    news: "web_discovery",
-    building: "creative_builds",
-  };
-  for (const [worldKey, connKey] of Object.entries(worldMap)) {
-    document.querySelectorAll(`[data-open-world="${worldKey}"]`).forEach((card) => {
-      card.classList.toggle("hidden", !isEnabled(connKey));
-    });
+  for (const tabName of Object.keys(TAB_GRID_SPECS)) {
+    applyTabGridLayout(tabName);
   }
-
-  // 3. Vibe Host-Signal Cards
-  document.getElementById("vibePhysiologyCard")?.classList.toggle("hidden", !isEnabled("physiology"));
-  document.getElementById("vibeRoomLightsCard")?.classList.toggle("hidden", !isEnabled("room_lights"));
-  document.getElementById("ambientVisionCard")?.classList.toggle("hidden", !isEnabled("ambient_vision"));
-  document.getElementById("ambientSoundscapeCard")?.classList.toggle("hidden", !isEnabled("ambient_soundscape"));
+  updateCustomizeToolbarVisibility();
 }
 
 function renderWidgetGallery() {
@@ -750,7 +937,7 @@ function renderWidgetGallery() {
         const maxY = cachedHubLayout.reduce((acc, p) => Math.max(acc, p.y + p.h), 0);
         const next = compactHubLayout([...cachedHubLayout, { id, x: 0, y: maxY, w: def.defW, h: def.defH }], null);
         cachedHubLayout = next;
-        applyGridPositions(next);
+        applyTabGridPositions("overview", next);
         saveConnectionsAndWidgets({ hub_layout: next });
         if (id === "discoveries") ensureWorldCategoryLoaded("news");
         if (id === "sandboxes") refreshSandboxesRegistry(false);
@@ -975,6 +1162,13 @@ document.getElementById("btnSettingsOpenConnections")?.addEventListener("click",
 });
 document.getElementById("btnHubCustomize")?.addEventListener("click", () => setHubEditMode(true));
 document.getElementById("btnHubEditDone")?.addEventListener("click", () => setHubEditMode(false));
+document.getElementById("btnHubResetLayout")?.addEventListener("click", () => {
+  const tab = activeHubTab;
+  if (!TAB_GRID_SPECS[tab]) return;
+  const def = compactHubLayout(getTabDefaultLayout(tab), null);
+  applyTabGridPositions(tab, def);
+  saveTabLayout(tab, def);
+});
 document.getElementById("btnHubAddWidget")?.addEventListener("click", () => {
   renderWidgetGallery();
   document.getElementById("widgetGalleryModal")?.classList.remove("hidden");

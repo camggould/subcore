@@ -175,13 +175,18 @@ function renderBackchannelView(scrollBottom = false) {
       : "ui-btn text-[11.5px] text-[#8a8e9c]";
   }
 
+  const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
   if (partRow) {
-    partRow.innerHTML = bcParticipantsCache
-      .map((p) => `<span title="${escapeHtml(p.name)}">${renderAgentAvatarHtml(p, "w-7 h-7", "text-[10.5px]", "ring-2 ring-[#0a0a0c]")}</span>`)
-      .join("");
+    setHtmlIfChanged(
+      partRow,
+      bcParticipantsCache
+        .map((p) => `<span title="${escapeHtml(p.name)}">${renderAgentAvatarHtml(p, "w-7 h-7", "text-[10.5px]", "ring-2 ring-[#0a0a0c]")}</span>`)
+        .join(""),
+      partSig
+    );
   }
 
-  if (mentionBar) {
+  if (mentionBar && !isSameDomSig(mentionBar, `mb:${partSig}`)) {
     mentionBar.innerHTML = bcParticipantsCache.map((p) => {
       const av = renderAgentAvatarHtml(p, "w-4 h-4", "text-[9px]", "");
       return `<button type="button" data-bc-mention-id="${escapeHtml(p.id)}" class="dh-prompt-chip !h-[26px] !pl-1 !pr-2.5 !text-[11px]">${av}<span>@${escapeHtml(p.name)}</span></button>`;
@@ -194,7 +199,11 @@ function renderBackchannelView(scrollBottom = false) {
     });
   }
 
-  if (list) {
+  const msgSig = `${partSig}::` + bcMessagesCache.map((m) => `${m.id}:${m.sender_id}:${(m.content || "").length}`).join("|");
+  if (list && !isSameDomSig(list, msgSig)) {
+    const sc = document.getElementById("bcMessagesScroll");
+    const prevTop = sc ? sc.scrollTop : 0;
+    const wasNearBottom = sc ? (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 72) : true;
     list.innerHTML = "";
     if (!bcMessagesCache.length) {
       const hint = bcParticipantsCache.length < 2
@@ -239,6 +248,11 @@ function renderBackchannelView(scrollBottom = false) {
         frag.appendChild(el);
       }
       list.appendChild(frag);
+    }
+    if (sc && !scrollBottom && !wasNearBottom && prevTop > 0) {
+      sc.scrollTop = prevTop;
+    } else if (wasNearBottom) {
+      scrollBottom = true;
     }
   }
 

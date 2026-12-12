@@ -7,10 +7,11 @@ impl CuriosityEngine {
         db: &EpisodicDb,
         gallery_dir: &Path,
     ) -> Option<RawForageHit> {
+        let clean_q = content_gate::sanitize_query(query, false)?;
         let resp = client
             .get("https://api.artic.edu/api/v1/artworks/search")
             .query(&[
-                ("q", query),
+                ("q", clean_q.as_str()),
                 ("limit", "6"),
                 (
                     "fields",
@@ -148,10 +149,11 @@ impl CuriosityEngine {
         query: &str,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
+        let clean_q = content_gate::sanitize_query(query, false)?;
         let resp = client
             .get("https://hn.algolia.com/api/v1/search")
             .query(&[
-                ("query", query),
+                ("query", clean_q.as_str()),
                 ("tags", "story"),
                 ("hitsPerPage", "10"),
             ])
@@ -177,20 +179,17 @@ impl CuriosityEngine {
             if db.has_experience_title_or_url(title, url.as_deref()) {
                 continue;
             }
-            let comments = hit.get("num_comments").and_then(|v| v.as_i64()).unwrap_or(0);
-            let author = hit.get("author").and_then(|v| v.as_str()).unwrap_or("someone");
-            // Actually read the linked essay page prose (not just the headline!)
+            // Actually read the linked essay page prose and require real substance
+            // (never emit empty HN metadata-only stubs or unparsed [pdf] shells).
             let full_page_text = match url.as_deref() {
                 Some(u) => Self::fetch_webpage_prose(client, u).await,
                 None => None,
             };
-            let excerpt = if let Some(ref prose) = full_page_text {
-                prose.chars().take(420).collect()
-            } else {
-                format!(
-                    "Hacker News essay/discussion ({points} points, {comments} comments, posted by {author}): \"{title}\"."
-                )
-            };
+            if !content_gate::gate_hacker_news_hit(title, full_page_text.as_deref()) {
+                continue;
+            }
+            let prose = full_page_text.as_deref().unwrap_or("");
+            let excerpt: String = prose.chars().take(420).collect();
             return Some(RawForageHit {
                 source: "hacker_news".to_string(),
                 mode: "essay_critique".to_string(),
@@ -211,10 +210,11 @@ impl CuriosityEngine {
         query: &str,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
+        let clean_q = content_gate::sanitize_query(query, false)?;
         let resp = client
             .get("https://export.arxiv.org/api/query")
             .query(&[
-                ("search_query", format!("all:{query}")),
+                ("search_query", format!("all:{clean_q}")),
                 ("start", "0".to_string()),
                 ("max_results", "6".to_string()),
                 ("sortBy", "relevance".to_string()),
@@ -250,7 +250,7 @@ impl CuriosityEngine {
                 continue;
             }
             let summary = extract_tag(entry, "summary").unwrap_or_default();
-            if summary.len() < 40 {
+            if !content_gate::gate_arxiv_abstract(&title, &summary) {
                 continue;
             }
             return Some(RawForageHit {
@@ -273,11 +273,12 @@ impl CuriosityEngine {
         query: &str,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
+        let clean_q = content_gate::sanitize_query(query, false)?;
         let resp = client
             .get("https://en.wikipedia.org/w/api.php")
             .query(&[
                 ("action", "opensearch"),
-                ("search", query),
+                ("search", clean_q.as_str()),
                 ("limit", "5"),
                 ("namespace", "0"),
                 ("format", "json"),
@@ -318,7 +319,7 @@ impl CuriosityEngine {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim();
-            if extract.len() < 40 {
+            if !content_gate::gate_wikipedia_extract(title, extract) {
                 continue;
             }
             let canonical_url = sum_json
@@ -344,23 +345,18 @@ impl CuriosityEngine {
     }
 
     /// Music rabbit-hole fetcher: queries Apple's public iTunes Search API for songs & albums
-    /// around a query/artist, returning real track lists, genres, years, and Apple Music links.
+    /// around a sanitized music query/artist, rejecting harness tokens, soundtrack drift, and scatter.
     async fn fetch_itunes_music_graph(
         client: &reqwest::Client,
         query: &str,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
-        let clean_q = query
-            .trim()
-            .trim_end_matches(" music")
-            .trim();
-        if clean_q.is_empty() {
-            return None;
-        }
+        let stripped = query.trim().trim_end_matches(" music").trim();
+        let clean_q = content_gate::sanitize_query(stripped, true)?;
         let resp = client
             .get("https://itunes.apple.com/search")
             .query(&[
-                ("term", clean_q),
+                ("term", clean_q.as_str()),
                 ("media", "music"),
                 ("entity", "song"),
                 ("limit", "10"),
@@ -378,6 +374,7 @@ impl CuriosityEngine {
             return None;
         }
 
+        let mut entries: Vec<content_gate::ItunesTrackEntry> = Vec::new();
         let mut lines: Vec<String> = Vec::new();
         let mut lead_title: Option<String> = None;
         let mut lead_artist: Option<String> = None;
@@ -414,7 +411,13 @@ impl CuriosityEngine {
             if track.is_empty() || artist.is_empty() {
                 continue;
             }
-            if lead_title.is_none() {
+            entries.push(content_gate::ItunesTrackEntry {
+                title: track.to_string(),
+                artist: artist.to_string(),
+                album: album.to_string(),
+                genre: genre.to_string(),
+            });
+            if lead_title.is_none() && !content_gate::is_soundtrack_noise_entry(track, album, genre) {
                 let candidate_title = format!("{artist} — {track}");
                 let candidate_url = item
                     .get("trackViewUrl")
@@ -434,6 +437,10 @@ impl CuriosityEngine {
             lines.push(format!(
                 "- {artist} — \"{track}\" (album: {album}, {year}, {genre})"
             ));
+        }
+
+        if !content_gate::gate_itunes_results(&clean_q, &entries) {
+            return None;
         }
 
         let title = lead_title?;

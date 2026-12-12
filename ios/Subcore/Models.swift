@@ -1603,3 +1603,18 @@ struct PeerDmMetadata: Codable, Equatable {
         case peerAvatarUrl = "peer_avatar_url"
     }
 }
+
+struct ConnectionRuleState: Codable {
+    let enabled: Bool
+    let permission: String?
+}
+
+struct ConnectionsSnapshot: Codable {
+    let agentId: String?
+    let connections: [String: ConnectionRuleState]
+
+    enum CodingKeys: String, CodingKey {
+        case connections
+        case agentId = "agent_id"
+    }
+}

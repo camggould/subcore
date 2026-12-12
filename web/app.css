@@ -558,12 +558,12 @@ details > summary::-webkit-details-marker {
   padding: 1.5px;
   background: rgba(255, 255, 255, 0.24);
 }
-/* True 2D 12-Column Grid Canvas for Agent Hub (Container-Responsive!) */
+/* True 2D 12-Column Grid Canvas across all Agent Tabs (Container-Responsive!) */
 #agentStageContainer {
   container-type: inline-size;
   container-name: hubstage;
 }
-#hubWidgetsGrid {
+.subcore-widget-grid {
   position: relative;
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -571,7 +571,7 @@ details > summary::-webkit-details-marker {
   gap: 14px;
   align-items: stretch;
 }
-#hubWidgetsGrid > [data-hub-widget] {
+.subcore-widget-grid > [data-grid-widget] {
   min-height: 0;
   height: 100%;
   overflow-y: auto;
@@ -579,12 +579,12 @@ details > summary::-webkit-details-marker {
   transition: box-shadow 140ms ease, outline-color 140ms ease;
 }
 @container hubstage (max-width: 680px) {
-  #hubWidgetsGrid {
+  .subcore-widget-grid {
     display: flex !important;
     flex-direction: column !important;
     gap: 14px !important;
   }
-  #hubWidgetsGrid > [data-hub-widget] {
+  .subcore-widget-grid > [data-grid-widget] {
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
@@ -593,17 +593,17 @@ details > summary::-webkit-details-marker {
     height: auto !important;
     overflow: visible !important;
   }
-  #hubSnapGhost {
+  .hub-snap-ghost {
     display: none !important;
   }
 }
 @media (max-width: 767px) {
-  #hubWidgetsGrid {
+  .subcore-widget-grid {
     display: flex !important;
     flex-direction: column !important;
     gap: 14px !important;
   }
-  #hubWidgetsGrid > [data-hub-widget] {
+  .subcore-widget-grid > [data-grid-widget] {
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
@@ -612,7 +612,7 @@ details > summary::-webkit-details-marker {
     height: auto !important;
     overflow: visible !important;
   }
-  #hubSnapGhost {
+  .hub-snap-ghost {
     display: none !important;
   }
 }
@@ -622,29 +622,29 @@ details > summary::-webkit-details-marker {
   background-size: 28px 28px;
   border-radius: 18px;
 }
-.hub-edit-mode > [data-hub-widget] {
+.hub-edit-mode > [data-grid-widget] {
   outline: 1.5px dashed rgba(56, 189, 248, 0.42);
   outline-offset: 1px;
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
-.hub-edit-mode > [data-hub-widget] > *:not(.hub-widget-edit-bar):not(.hub-resize-handle) {
+.hub-edit-mode > [data-grid-widget] > *:not(.hub-widget-edit-bar):not(.hub-resize-handle) {
   pointer-events: none;
 }
-.hub-edit-mode > [data-hub-widget].hub-dragging {
+.hub-edit-mode > [data-grid-widget].hub-dragging {
   cursor: grabbing;
   z-index: 40;
   outline: 2px solid rgba(56, 189, 248, 0.9);
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.45);
   opacity: 0.94;
 }
-.hub-edit-mode > [data-hub-widget].hub-resizing {
+.hub-edit-mode > [data-grid-widget].hub-resizing {
   z-index: 40;
   outline: 2px solid rgba(56, 189, 248, 0.95);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
-#hubSnapGhost {
+.hub-snap-ghost {
   pointer-events: none;
   border-radius: 16px;
   border: 2px dashed rgba(56, 189, 248, 0.72);

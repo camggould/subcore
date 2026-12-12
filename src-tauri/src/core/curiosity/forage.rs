@@ -328,12 +328,18 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         } else {
             let mut current_hit = first_hit;
             let mut trail_notes: Vec<String> = Vec::new();
+            let mut prior_hop_texts: Vec<String> = Vec::new();
             let mut visited_queries: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
             visited_queries.insert(topic_name.to_ascii_lowercase());
             let mut last_take = String::new();
 
             for hop in 1..=MAX_RABBIT_HOLE_HOPS {
+                let current_body = current_hit
+                    .full_page_text
+                    .clone()
+                    .unwrap_or_else(|| current_hit.excerpt.clone());
+                prior_hop_texts.push(current_body);
                 let raw_out = Self::digest_rabbit_hole_hop(
                     db,
                     settings,
@@ -385,15 +391,25 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     break;
                 };
                 let lead_clean = lead.trim();
-                let lead_key = lead_clean.to_ascii_lowercase();
-                if lead_clean.is_empty() || !visited_queries.insert(lead_key) {
+                let is_direct_url =
+                    lead_clean.starts_with("http://") || lead_clean.starts_with("https://");
+                let lead_sanitized = if is_direct_url {
+                    lead_clean.to_string()
+                } else {
+                    match content_gate::sanitize_query(lead_clean, false) {
+                        Some(q) => q,
+                        None => break,
+                    }
+                };
+                let lead_key = lead_sanitized.to_ascii_lowercase();
+                if lead_sanitized.is_empty() || !visited_queries.insert(lead_key) {
                     break;
                 }
                 // Do NOT auto-pollute the durable Interest Graph with every transient hop tangent
-                let lead_cat = Self::categorize_topic(lead_clean);
+                let lead_cat = Self::categorize_topic(&lead_sanitized);
 
                 match Self::fetch_web_artifact(
-                    lead_clean,
+                    &lead_sanitized,
                     lead_cat,
                     self.state.total_forages + (hop as u64),
                     None,
@@ -403,6 +419,13 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 .await
                 {
                     Ok(next_hit) => {
+                        let next_body = next_hit
+                            .full_page_text
+                            .as_deref()
+                            .unwrap_or(&next_hit.excerpt);
+                        if content_gate::is_zero_delta_repeat(next_body, &prior_hop_texts) {
+                            break;
+                        }
                         current_hit = next_hit;
                     }
                     Err(_) => break,

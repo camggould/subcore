@@ -68,7 +68,7 @@ function renderSnapshot(snap) {
     const chatAvEl = document.getElementById("chatHeaderAvatar");
     const chatFb = document.getElementById("chatHeaderAvatarFallback");
     const peekEl = document.getElementById("composerPeekAvatar");
-    const initial = (ident.name || "M").slice(0, 1).toUpperCase();
+    const initial = (ident.name || "S").slice(0, 1).toUpperCase();
     if (headerFb) headerFb.textContent = initial;
     if (chatFb) chatFb.textContent = initial;
 
@@ -131,16 +131,15 @@ function renderSnapshot(snap) {
       if (pEl) pEl.textContent = studio.phase || studio.last_note || "Working in studio…";
       if (sEl) {
         const steps = Array.isArray(studio.recent_steps) ? studio.recent_steps.slice(-5) : [];
-        if (steps.length > 0) {
-          sEl.innerHTML = steps
-            .map((st, idx) => {
-              const isLive = idx === steps.length - 1;
-              return `<div class="flex items-center gap-2.5"><span class="flow-step-pip ${isLive ? "live" : ""}"></span><span class="${isLive ? "text-[#f8f9fc] font-medium" : "text-[#dce2f4]/65"} truncate">${escapeHtml(st.phase)}</span></div>`;
-            })
-            .join("");
-        } else {
-          sEl.innerHTML = "";
-        }
+        const stepsHtml = steps.length > 0
+          ? steps
+              .map((st, idx) => {
+                const isLive = idx === steps.length - 1;
+                return `<div class="flex items-center gap-2.5"><span class="flow-step-pip ${isLive ? "live" : ""}"></span><span class="${isLive ? "text-[#f8f9fc] font-medium" : "text-[#dce2f4]/65"} truncate">${escapeHtml(st.phase)}</span></div>`;
+              })
+              .join("")
+          : "";
+        setHtmlIfChanged(sEl, stepsHtml);
       }
       if (peekImgEl) peekImgEl.classList.add("hidden");
       if (peekWrapEl) peekWrapEl.style.paddingTop = "0px";
@@ -175,7 +174,8 @@ function renderSnapshot(snap) {
 
     const vibeList = document.getElementById("vibeList");
     const vibes = p.vibes || [];
-    if (vibeList && vibes.length > 0) {
+    const vibesSig = vibes.map((v) => `${v.name}:${v.pct}`).join("|");
+    if (vibeList && vibes.length > 0 && !isSameDomSig(vibeList, vibesSig)) {
       vibeList.innerHTML = "";
       vibes.forEach((v, idx) => {
         const isTop = idx === 0;
@@ -454,8 +454,11 @@ function renderPlaylistTracklist(tracks) {
 
   const dashPrevEl = document.getElementById("worldDashPlaylistPreview");
   const expBtn = document.getElementById("btnExpandPlaylist");
+  const tracksSig = cachedPlaylistTracks
+    .map((tr) => `${tr.track_id || ""}|${tr.title || ""}|${tr.artist || ""}|${tr.note || ""}|${tr.added_at || ""}`)
+    .join("\n");
 
-  if (prevEl) {
+  if (prevEl && !isSameDomSig(prevEl, `prev:${tracksSig}`)) {
     prevEl.innerHTML = "";
     if (!cachedPlaylistTracks.length) {
       prevEl.innerHTML = `<div class="py-2 text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
@@ -463,7 +466,7 @@ function renderPlaylistTracklist(tracks) {
       cachedPlaylistTracks.slice(0, 3).forEach((tr, i) => prevEl.appendChild(makeRow(tr, i, false)));
     }
   }
-  if (dashPrevEl) {
+  if (dashPrevEl && !isSameDomSig(dashPrevEl, `dash:${tracksSig}`)) {
     dashPrevEl.innerHTML = "";
     if (!cachedPlaylistTracks.length) {
       dashPrevEl.innerHTML = `<div class="py-2 text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
@@ -471,7 +474,8 @@ function renderPlaylistTracklist(tracks) {
       cachedPlaylistTracks.slice(0, 3).forEach((tr, i) => dashPrevEl.appendChild(makeRow(tr, i, false)));
     }
   }
-  if (fullEl) {
+  if (fullEl && !isSameDomSig(fullEl, `full:${playlistExpanded ? 1 : 0}:${tracksSig}`)) {
+    const prevTop = fullEl.scrollTop;
     fullEl.innerHTML = "";
     if (!cachedPlaylistTracks.length) {
       fullEl.innerHTML = `<div class="py-4 text-[12px] text-rose-200/60">No curated tracks yet.</div>`;
@@ -479,6 +483,7 @@ function renderPlaylistTracklist(tracks) {
       const limit = playlistExpanded ? cachedPlaylistTracks.length : 10;
       cachedPlaylistTracks.slice(0, limit).forEach((tr, i) => fullEl.appendChild(makeRow(tr, i, true)));
     }
+    if (prevTop > 0) fullEl.scrollTop = prevTop;
   }
   if (expBtn) {
     if (cachedPlaylistTracks.length > 10) {
@@ -529,11 +534,11 @@ function renderPlaylistTracklist(tracks) {
       const mins = p ? Math.round(p.focus_streak_min) : 0;
       focusStreakEl.textContent = mins > 0 ? `${mins}m streak` : "Active now";
     }
-    if (focusIconSlot) focusIconSlot.innerHTML = renderMacFocusIcon(t.mac_app_category);
+    if (focusIconSlot) setHtmlIfChanged(focusIconSlot, renderMacFocusIcon(t.mac_app_category));
 
     const wkEl = document.getElementById("workoutSummary");
     if (wkEl && t.last_workout_summary) {
-      wkEl.innerHTML = renderWorkoutShowcase(t.last_workout_summary);
+      setHtmlIfChanged(wkEl, renderWorkoutShowcase(t.last_workout_summary), t.last_workout_summary);
     }
   }
 
@@ -547,7 +552,7 @@ function renderPlaylistTracklist(tracks) {
     if (solarElevEl) {
       solarElevEl.textContent = th.solar_elevation_deg != null ? `${Math.round(th.solar_elevation_deg)}° altitude` : "";
     }
-    if (solarArtSlot) solarArtSlot.innerHTML = renderSolarIllustration(th.solar_phase, th.solar_elevation_deg);
+    if (solarArtSlot) setHtmlIfChanged(solarArtSlot, renderSolarIllustration(th.solar_phase, th.solar_elevation_deg));
   }
 
   const en = snap.energy;
@@ -716,7 +721,7 @@ function renderPlaylistTracklist(tracks) {
         { label: "Creative itch", val: `${cPct}%`, pct: cPct, color: "#38bdf8" },
         { label: "Restlessness", val: `${bPct}%`, pct: bPct, color: bPct >= 65 ? "#fb7185" : "#a78bfa" },
       ];
-      drivesEl.innerHTML = tiles.map((r) => `
+      setHtmlIfChanged(drivesEl, tiles.map((r) => `
         <div class="min-w-0 space-y-1.5">
           <div class="text-[11px] text-[#9aa0b4] truncate">${r.label}</div>
           <div class="text-[15px] font-semibold text-[#f4f6fa] tabular leading-none">${r.val}</div>
@@ -724,7 +729,7 @@ function renderPlaylistTracklist(tracks) {
             <div class="h-full rounded-full transition-all duration-300" style="width:${Math.max(4, r.pct)}%;background:${r.color}"></div>
           </div>
         </div>
-      `).join("");
+      `).join(""));
     }
 
     // 4-D Endocrine Chemical Tide micro-strip (borderless flush meters)
@@ -741,7 +746,7 @@ function renderPlaylistTracklist(tracks) {
         { label: "Bonding", pct: bdPct, color: "#f472b6" },
         { label: "Quiet", pct: qPct, color: "#818cf8" },
       ];
-      endoStripEl.innerHTML = hormones.map((h) => `
+      setHtmlIfChanged(endoStripEl, hormones.map((h) => `
         <div class="min-w-0 space-y-1">
           <div class="flex items-center justify-between gap-1 text-[10.5px]">
             <span class="text-[#8a8fa4]">${h.label}</span>
@@ -751,7 +756,7 @@ function renderPlaylistTracklist(tracks) {
             <div class="h-full rounded-full transition-all duration-500" style="width:${Math.max(5, h.pct)}%;background:${h.color};box-shadow:0 0 8px ${h.color}88"></div>
           </div>
         </div>
-      `).join("");
+      `).join(""));
     }
   }
 
@@ -778,7 +783,7 @@ function renderPlaylistTracklist(tracks) {
   const mv = snap.memory_vitality;
   const mvGrid = document.getElementById("memoryVitalityGrid");
   if (mv && mvGrid) {
-    mvGrid.innerHTML = `
+    setHtmlIfChanged(mvGrid, `
       <div class="pr-3">
         <div class="text-[11px] text-violet-200/70">Vivid</div>
         <div class="text-[16px] font-semibold text-violet-100 tabular mt-0.5">${mv.vivid_count}</div>
@@ -791,7 +796,7 @@ function renderPlaylistTracklist(tracks) {
         <div class="text-[11px] text-[#9a9eb0]">Forgotten</div>
         <div class="text-[16px] font-semibold text-[#c4c8d6] tabular mt-0.5">${mv.faded_count}</div>
       </div>
-    `;
+    `);
   }
   const vitBar = document.getElementById("mindVitalityBar");
   const vitStats = document.getElementById("mindVitalityStats");
@@ -800,16 +805,16 @@ function renderPlaylistTracklist(tracks) {
     const vPct = ((mv.vivid_count || 0) / total) * 100;
     const bPct = ((mv.blurred_count || 0) / total) * 100;
     const fPct = ((mv.faded_count || 0) / total) * 100;
-    vitBar.innerHTML = `
+    setHtmlIfChanged(vitBar, `
       ${vPct > 0 ? `<div class="h-full rounded-full bg-violet-400" style="width:${Math.max(2, vPct).toFixed(1)}%"></div>` : ""}
       ${bPct > 0 ? `<div class="h-full rounded-full bg-sky-400/80" style="width:${Math.max(2, bPct).toFixed(1)}%"></div>` : ""}
       ${fPct > 0 ? `<div class="h-full rounded-full bg-white/25" style="width:${Math.max(2, fPct).toFixed(1)}%"></div>` : ""}
-    `;
-    vitStats.innerHTML = `
+    `);
+    setHtmlIfChanged(vitStats, `
       <span class="text-violet-200">${mv.vivid_count} vivid</span>
       <span class="text-sky-200/80">${mv.blurred_count} fading</span>
       <span class="text-[#9a9eb0]">${mv.faded_count} archive</span>
-    `;
+    `);
   }
 
   // Flush Obsessions & Mind Shifts (full detail + compact bento preview)
@@ -819,45 +824,43 @@ function renderPlaylistTracklist(tracks) {
   if (dmn) {
     const items = [...(dmn.active_threads || []), ...(dmn.evolved_threads || [])];
     if (dmnList) {
-      if (items.length > 0) {
-        dmnList.innerHTML = items.slice(0, 6).map((item) => {
-          const tag = item.status === "evolved" ? "Mind shifted" : `${Math.round(item.conviction * 100)}%`;
-          const ago = formatRelativeTime(item.updated_at || item.created_at);
-          return `
-            <div class="py-3.5 first:pt-1 last:pb-0 space-y-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#f4f2ff] font-semibold capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
-                <div class="flex items-center gap-2.5 shrink-0 text-[11px]">
-                  ${ago ? `<span class="text-violet-200/55">${ago}</span>` : ""}
-                  <span class="text-violet-200 font-medium tabular">${tag}</span>
+      const dmnHtml = items.length > 0
+        ? items.slice(0, 6).map((item) => {
+            const tag = item.status === "evolved" ? "Mind shifted" : `${Math.round(item.conviction * 100)}%`;
+            const ago = formatRelativeTime(item.updated_at || item.created_at);
+            return `
+              <div class="py-3.5 first:pt-1 last:pb-0 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[#f4f2ff] font-semibold capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
+                  <div class="flex items-center gap-2.5 shrink-0 text-[11px]">
+                    ${ago ? `<span class="text-violet-200/55">${ago}</span>` : ""}
+                    <span class="text-violet-200 font-medium tabular">${tag}</span>
+                  </div>
                 </div>
-              </div>
-              <div class="text-[#c6c4dc] text-[12.5px] leading-relaxed">${escapeHtml(item.thesis)}</div>
-            </div>`;
-        }).join("");
-      } else {
-        dmnList.innerHTML = `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet.</div>`;
-      }
+                <div class="text-[#c6c4dc] text-[12.5px] leading-relaxed">${escapeHtml(item.thesis)}</div>
+              </div>`;
+          }).join("")
+        : `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet.</div>`;
+      setHtmlIfChanged(dmnList, dmnHtml);
     }
     if (dmnPrev) {
-      if (items.length > 0) {
-        dmnPrev.innerHTML = items.slice(0, 2).map((item) => {
-          const pct = item.status === "evolved" ? 100 : Math.max(8, Math.min(100, Math.round((item.conviction || 0) * 100)));
-          const tag = item.status === "evolved" ? "Shifted" : `${pct}%`;
-          return `
-            <div class="py-2.5 first:pt-0 last:pb-0 space-y-1.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#f4f2ff] font-medium capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
-                <span class="text-[11px] text-violet-200/85 tabular shrink-0">${tag}</span>
-              </div>
-              <div class="w-full h-1 rounded-full bg-violet-300/15 overflow-hidden">
-                <div class="h-full rounded-full bg-gradient-to-r from-violet-400 to-sky-300" style="width:${pct}%"></div>
-              </div>
-            </div>`;
-        }).join("");
-      } else {
-        dmnPrev.innerHTML = `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet.</div>`;
-      }
+      const dmnPrevHtml = items.length > 0
+        ? items.slice(0, 2).map((item) => {
+            const pct = item.status === "evolved" ? 100 : Math.max(8, Math.min(100, Math.round((item.conviction || 0) * 100)));
+            const tag = item.status === "evolved" ? "Shifted" : `${pct}%`;
+            return `
+              <div class="py-2.5 first:pt-0 last:pb-0 space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[#f4f2ff] font-medium capitalize truncate">${escapeHtml(item.slug.replaceAll("-", " "))}</span>
+                  <span class="text-[11px] text-violet-200/85 tabular shrink-0">${tag}</span>
+                </div>
+                <div class="w-full h-1 rounded-full bg-violet-300/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-gradient-to-r from-violet-400 to-sky-300" style="width:${pct}%"></div>
+                </div>
+              </div>`;
+          }).join("")
+        : `<div class="py-2 text-[12px] text-violet-200/60">No active obsessions yet.</div>`;
+      setHtmlIfChanged(dmnPrev, dmnPrevHtml);
     }
   }
 
@@ -901,15 +904,18 @@ function renderPlaylistTracklist(tracks) {
   if (cur && chipsEl) {
     const topList = (cur.top_interests || []).slice(0, 8);
     if (topicsLbl) topicsLbl.textContent = topList.length ? `Topics (${topList.length})` : "Topics";
-    chipsEl.innerHTML = "";
-    for (const item of topList) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ui-btn text-[11.5px] py-1 px-2.5";
-      btn.textContent = item.topic;
-      btn.title = `Explore ${item.topic}`;
-      btn.addEventListener("click", () => runCuriosityForage(item.topic, null));
-      chipsEl.appendChild(btn);
+    const topicsSig = topList.map((i) => i.topic).join("|");
+    if (!isSameDomSig(chipsEl, topicsSig)) {
+      chipsEl.innerHTML = "";
+      for (const item of topList) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ui-btn text-[11.5px] py-1 px-2.5";
+        btn.textContent = item.topic;
+        btn.title = `Explore ${item.topic}`;
+        btn.addEventListener("click", () => runCuriosityForage(item.topic, null));
+        chipsEl.appendChild(btn);
+      }
     }
   }
 
@@ -920,14 +926,13 @@ function renderPlaylistTracklist(tracks) {
     if (salSec && salList) {
       if (deltas.length > 0) {
         salSec.classList.remove("hidden");
-        salList.innerHTML = "";
-        for (const d of deltas) {
-          const row = document.createElement("div");
-          row.className = "py-2 flex items-center justify-between gap-2";
-          const sign = d.z_score >= 0 ? "+" : "";
-          row.innerHTML = `<span class="text-[#d4d4d8] truncate" title="${escapeHtml(d.detail)}">${escapeHtml(d.label)}</span><span class="tabular font-mono text-[11px] text-sky-300 shrink-0">${sign}${d.z_score.toFixed(1)}σ</span>`;
-          salList.appendChild(row);
-        }
+        const salHtml = deltas
+          .map((d) => {
+            const sign = d.z_score >= 0 ? "+" : "";
+            return `<div class="py-2 flex items-center justify-between gap-2"><span class="text-[#d4d4d8] truncate" title="${escapeHtml(d.detail)}">${escapeHtml(d.label)}</span><span class="tabular font-mono text-[11px] text-sky-300 shrink-0">${sign}${d.z_score.toFixed(1)}σ</span></div>`;
+          })
+          .join("");
+        setHtmlIfChanged(salList, salHtml);
       } else {
         salSec.classList.add("hidden");
       }

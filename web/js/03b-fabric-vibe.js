@@ -65,33 +65,32 @@ function renderFabricViews(fab) {
   if (horTenEl) horTenEl.textContent = hor?.anchor_tension ? `${Math.round(hor.anchor_tension * 100)}% open pull` : "";
   const beats = hor?.beats || [];
   if (horBeatsEl) {
-    horBeatsEl.innerHTML = beats.map((b) => `
+    setHtmlIfChanged(horBeatsEl, beats.map((b) => `
       <div class="py-1 space-y-0.5">
         <div class="text-[11px] text-[#8a8e9c]">${escapeHtml(b.window)}</div>
         <div class="text-[12.5px] font-medium text-[#eef0f6] leading-snug">${escapeHtml(b.label)}</div>
         <div class="text-[11px] text-sky-300/80 tabular">${Math.round((b.energy_est || 0) * 100)}% energy</div>
       </div>
-    `).join("");
+    `).join(""));
   }
   const miniPullEl = document.getElementById("mindHorizonPull");
   if (miniPullEl) miniPullEl.textContent = hor?.anchor_tension ? `${Math.round(hor.anchor_tension * 100)}% pull` : "";
   const miniBarsEl = document.getElementById("mindHorizonMiniBars");
   if (miniBarsEl) {
-    if (beats.length > 0) {
-      miniBarsEl.innerHTML = beats.slice(0, 4).map((b) => {
-        const pct = Math.max(14, Math.min(100, Math.round((b.energy_est || 0.2) * 100)));
-        const shortWin = String(b.window || "").split(/\s+/)[0] || "";
-        return `
-          <div class="flex flex-col items-center justify-end h-full gap-1.5 min-w-0">
-            <div class="w-full flex-1 flex items-end">
-              <div class="w-full rounded-t-md bg-gradient-to-t from-sky-500/35 via-sky-400/65 to-violet-300/85 transition-all" style="height:${pct}%"></div>
-            </div>
-            <span class="text-[10.5px] text-[#7c8090] truncate w-full text-center">${escapeHtml(shortWin)}</span>
-          </div>`;
-      }).join("");
-    } else {
-      miniBarsEl.innerHTML = `<div class="col-span-4 text-[12px] text-[#7a7a85] self-center">Waiting for day rhythm…</div>`;
-    }
+    const miniBarsHtml = beats.length > 0
+      ? beats.slice(0, 4).map((b) => {
+          const pct = Math.max(14, Math.min(100, Math.round((b.energy_est || 0.2) * 100)));
+          const shortWin = String(b.window || "").split(/\s+/)[0] || "";
+          return `
+            <div class="flex flex-col items-center justify-end h-full gap-1.5 min-w-0">
+              <div class="w-full flex-1 flex items-end">
+                <div class="w-full rounded-t-md bg-gradient-to-t from-sky-500/35 via-sky-400/65 to-violet-300/85 transition-all" style="height:${pct}%"></div>
+              </div>
+              <span class="text-[10.5px] text-[#7c8090] truncate w-full text-center">${escapeHtml(shortWin)}</span>
+            </div>`;
+        }).join("")
+      : `<div class="col-span-4 text-[12px] text-[#7a7a85] self-center">Waiting for day rhythm…</div>`;
+    setHtmlIfChanged(miniBarsEl, miniBarsHtml);
   }
   const tens = fab.open_tensions || [];
   const miniHorLine = document.getElementById("mindHorizonPreviewLine");
@@ -103,14 +102,14 @@ function renderFabricViews(fab) {
 
   const tenListEl = document.getElementById("fabricTensionsList");
   if (tenListEl) {
-    tenListEl.innerHTML = tens.length === 0
+    setHtmlIfChanged(tenListEl, tens.length === 0
       ? `<div class="py-2 text-[#7a7a85]">No multi-day unresolved tensions orbiting yet.</div>`
       : tens.map((c) => `
           <div class="py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] rounded-lg px-1" onclick="openFabricCellModal(${c.id})">
             <div class="text-[#eef0f6] leading-snug">${escapeHtml(c.label)}</div>
             <span class="text-[11.5px] text-amber-300 tabular shrink-0">${Math.round((c.tension || 0) * 100)}%</span>
           </div>
-        `).join("");
+        `).join(""));
   }
 
   const intents = fab.armed_intentions || [];
@@ -128,7 +127,7 @@ function renderFabricViews(fab) {
 
   const intEl = document.getElementById("fabricIntentionsList");
   if (intEl) {
-    intEl.innerHTML = intents.length === 0
+    setHtmlIfChanged(intEl, intents.length === 0
       ? `<div class="py-2 text-[#7a7a85]">No armed cue intentions right now.</div>`
       : intents.map((c) => `
           <div class="py-2.5 flex items-start justify-between gap-3">
@@ -138,12 +137,12 @@ function renderFabricViews(fab) {
             </div>
             <button type="button" class="ui-btn shrink-0" onclick="forgetFabricCell(${c.id})">Let go</button>
           </div>
-        `).join("");
+        `).join(""));
   }
 
   const skEl = document.getElementById("fabricSkillsList");
   if (skEl) {
-    skEl.innerHTML = skills.length === 0
+    setHtmlIfChanged(skEl, skills.length === 0
       ? `<div class="py-2 text-[#7a7a85]">No myelinated Studio tools graduated yet.</div>`
       : skills.map((c) => `
           <div class="py-2.5 flex items-start justify-between gap-3">
@@ -153,13 +152,13 @@ function renderFabricViews(fab) {
             </div>
             <button type="button" class="ui-btn shrink-0" onclick="openFabricCellModal(${c.id})">Inspect</button>
           </div>
-        `).join("");
+        `).join(""));
   }
 
   const people = fab.people_clusters || [];
   const pplChipsEl = document.getElementById("mindPeopleChips");
   if (pplChipsEl) {
-    pplChipsEl.innerHTML = people.length === 0
+    setHtmlIfChanged(pplChipsEl, people.length === 0
       ? `<span class="text-[12px] text-[#7a7a85]">Relational map forming…</span>`
       : people.slice(0, 6).map((p) => {
           const tone = p.valence >= 0.25
@@ -168,12 +167,12 @@ function renderFabricViews(fab) {
               ? "bg-rose-400/12 border-rose-300/28 text-rose-100"
               : "bg-sky-400/12 border-sky-300/25 text-sky-100";
           return `<span class="px-2.5 py-1 rounded-full text-[11.5px] font-medium border ${tone} truncate max-w-[150px]">${escapeHtml(p.label)}</span>`;
-        }).join("");
+        }).join(""));
   }
 
   const pplEl = document.getElementById("fabricPeopleList");
   if (pplEl) {
-    pplEl.innerHTML = people.length === 0
+    setHtmlIfChanged(pplEl, people.length === 0
       ? `<div class="py-2 text-[#7a7a85]">No relational clusters formed yet.</div>`
       : people.map((p) => {
           const warmth = p.valence >= 0.25 ? "warm" : p.valence <= -0.2 ? "guarded" : "neutral";
@@ -187,7 +186,7 @@ function renderFabricViews(fab) {
               <span class="text-[11.5px] text-sky-300 tabular">${Math.round((p.myelination || 0) * 100)}%</span>
             </div>
           `;
-        }).join("");
+        }).join(""));
   }
 
   const pull = fab.taste_pull || [];
@@ -198,14 +197,14 @@ function renderFabricViews(fab) {
     const tot = Math.max(1, pull.length + stale.length);
     const pullPct = (pull.length / tot) * 100;
     const stalePct = (stale.length / tot) * 100;
-    tasteBarEl.innerHTML = `
+    setHtmlIfChanged(tasteBarEl, `
       ${pull.length ? `<div class="h-full rounded-full bg-amber-400/85" style="width:${Math.max(8, pullPct).toFixed(1)}%"></div>` : ""}
       ${stale.length ? `<div class="h-full rounded-full bg-white/20" style="width:${Math.max(8, stalePct).toFixed(1)}%"></div>` : ""}
-    `;
-    tasteSumEl.innerHTML = `
+    `);
+    setHtmlIfChanged(tasteSumEl, `
       <span class="text-amber-300/90">${pull.length} pulling in</span>
       <span>${stale.length} satiated</span>
-    `;
+    `);
   }
 
   const tasteEl = document.getElementById("fabricTasteList");
@@ -227,7 +226,7 @@ function renderFabricViews(fab) {
         </div>
       `);
     }
-    tasteEl.innerHTML = rows.length ? rows.join("") : `<div class="py-2 text-[#7a7a85]">Taste gravity still forming.</div>`;
+    setHtmlIfChanged(tasteEl, rows.length ? rows.join("") : `<div class="py-2 text-[#7a7a85]">Taste gravity still forming.</div>`);
   }
 
   const bridges = fab.rem_bridges || [];
@@ -242,14 +241,14 @@ function renderFabricViews(fab) {
 
   const remEl = document.getElementById("fabricRemList");
   if (remEl) {
-    remEl.innerHTML = bridges.length === 0
+    setHtmlIfChanged(remEl, bridges.length === 0
       ? `<div class="py-2 text-[#7a7a85]">No overnight REM bridges yet. Press Dream or let quiet sleep run overnight.</div>`
       : bridges.map((b) => `
           <div class="py-3 space-y-1">
             <div class="text-[13px] text-[#eef0f6] leading-snug">${escapeHtml(b.insight)}</div>
             <div class="text-[11.5px] text-violet-300/80 leading-snug">Bridged "${escapeHtml(b.parent_a_label)}" with "${escapeHtml(b.parent_b_label)}"</div>
           </div>
-        `).join("");
+        `).join(""));
   }
 }
 

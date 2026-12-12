@@ -15,7 +15,7 @@ function renderThoughtsEntries(entries, append = false) {
     if (last?.id != null) thoughtsOldestId = Number(last.id);
   }
   if (thoughtsEntries.length === 0) {
-    monoList.innerHTML = `<div class="py-4 text-[12.5px] text-[#6e6e77]">Quiet inner pocket — click Think to peek inside.</div>`;
+    setHtmlIfChanged(monoList, `<div class="py-4 text-[12.5px] text-[#6e6e77]">Quiet inner pocket — click Think to peek inside.</div>`);
   } else {
     const thoughtIconMeta = (e) => {
       const act = String(e.impulse_action || "").toLowerCase();
@@ -68,7 +68,7 @@ function renderThoughtsEntries(entries, append = false) {
         svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
       };
     };
-    monoList.innerHTML = thoughtsEntries.map((e) => {
+    setHtmlIfChanged(monoList, thoughtsEntries.map((e) => {
       const ic = thoughtIconMeta(e);
       const ago = formatRelativeTime(e.timestamp);
       return `
@@ -77,25 +77,24 @@ function renderThoughtsEntries(entries, append = false) {
           <div class="flex-1 min-w-0 text-[#d8dae4] leading-relaxed">${escapeHtml(e.content)}</div>
           <span class="text-[11px] text-[#7a7a88] shrink-0 pt-1 tabular">${ago || ""}</span>
         </div>`;
-    }).join("");
+    }).join(""));
   }
   if (moreBtn) {
     moreBtn.classList.toggle("hidden", !thoughtsHasMore && thoughtsEntries.length < 4);
   }
   const prevThoughts = document.getElementById("mindThoughtsPreview");
   if (prevThoughts) {
-    if (thoughtsEntries.length === 0) {
-      prevThoughts.innerHTML = `<div class="py-2 text-[12px] text-[#7a7a85]">Quiet right now.</div>`;
-    } else {
-      prevThoughts.innerHTML = thoughtsEntries.slice(0, 2).map((e) => {
-        const ago = formatRelativeTime(e.timestamp);
-        return `
-          <div class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
-            <div class="text-[#cfd3df] leading-snug line-clamp-2 min-w-0">${escapeHtml(e.content)}</div>
-            <span class="text-[11px] text-[#7a7a88] shrink-0 tabular pt-0.5">${ago || ""}</span>
-          </div>`;
-      }).join("");
-    }
+    const prevThoughtsHtml = thoughtsEntries.length === 0
+      ? `<div class="py-2 text-[12px] text-[#7a7a85]">Quiet right now.</div>`
+      : thoughtsEntries.slice(0, 2).map((e) => {
+          const ago = formatRelativeTime(e.timestamp);
+          return `
+            <div class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+              <div class="text-[#cfd3df] leading-snug line-clamp-2 min-w-0">${escapeHtml(e.content)}</div>
+              <span class="text-[11px] text-[#7a7a88] shrink-0 tabular pt-0.5">${ago || ""}</span>
+            </div>`;
+        }).join("");
+    setHtmlIfChanged(prevThoughts, prevThoughtsHtml);
   }
 }
 
@@ -144,7 +143,7 @@ function renderActionsAuditEntries(entries, append = false) {
   }
   if (countEl) countEl.textContent = actionsEntries.length ? `${actionsEntries.length} shown` : "";
   if (actionsEntries.length === 0) {
-    list.innerHTML = `<div class="py-4 text-[12.5px] text-[#6e6e77]">No autonomous actions recorded yet.</div>`;
+    setHtmlIfChanged(list, `<div class="py-4 text-[12.5px] text-[#6e6e77]">No autonomous actions recorded yet.</div>`);
   } else {
     const actionIconMeta = (raw) => {
       const key = String(raw || "action").toLowerCase();
@@ -196,7 +195,7 @@ function renderActionsAuditEntries(entries, append = false) {
         svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
       };
     };
-    list.innerHTML = actionsEntries.map((a) => {
+    setHtmlIfChanged(list, actionsEntries.map((a) => {
       const ago = formatRelativeTime(a.timestamp);
       const stLow = String(a.status || "").toLowerCase();
       const ok = stLow === "executed" || stLow === "ok" || stLow === "sent";
@@ -211,25 +210,24 @@ function renderActionsAuditEntries(entries, append = false) {
           <div class="flex-1 min-w-0 text-[12.5px] text-[#d4d8e4] leading-snug pt-0.5">${escapeHtml(a.summary)}</div>
           <span class="text-[11px] text-[#7a7a88] shrink-0 pt-1 tabular">${ago || ""}</span>
         </div>`;
-    }).join("");
+    }).join(""));
   }
   if (moreBtn) {
     moreBtn.classList.toggle("hidden", !actionsHasMore && actionsEntries.length < 6);
   }
   const prevActions = document.getElementById("mindActionsPreview");
   if (prevActions) {
-    if (actionsEntries.length === 0) {
-      prevActions.innerHTML = `<div class="py-2 text-[12px] text-[#7a7a85]">No recent actions.</div>`;
-    } else {
-      prevActions.innerHTML = actionsEntries.slice(0, 3).map((a) => {
-        const ago = formatRelativeTime(a.timestamp);
-        return `
-          <div class="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-            <span class="text-[#cfd3df] truncate min-w-0">${escapeHtml(a.summary)}</span>
-            <span class="text-[11px] text-[#7a7a88] shrink-0 tabular">${ago || ""}</span>
-          </div>`;
-      }).join("");
-    }
+    const prevActionsHtml = actionsEntries.length === 0
+      ? `<div class="py-2 text-[12px] text-[#7a7a85]">No recent actions.</div>`
+      : actionsEntries.slice(0, 3).map((a) => {
+          const ago = formatRelativeTime(a.timestamp);
+          return `
+            <div class="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+              <span class="text-[#cfd3df] truncate min-w-0">${escapeHtml(a.summary)}</span>
+              <span class="text-[11px] text-[#7a7a88] shrink-0 tabular">${ago || ""}</span>
+            </div>`;
+        }).join("");
+    setHtmlIfChanged(prevActions, prevActionsHtml);
   }
 }
 

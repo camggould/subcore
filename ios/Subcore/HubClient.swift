@@ -58,6 +58,7 @@ final class HubClient: ObservableObject {
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
     @Published var sandboxes: [RegisteredSandbox] = []
     @Published var sandboxLivePorts: [Int] = []
+    @Published var activeConnections: [String: ConnectionRuleState] = [:]
     @Published var agents: [AgentProfileItem] = []
     @Published var activeAgentId: String {
         didSet {
@@ -194,6 +195,7 @@ final class HubClient: ObservableObject {
             await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
             await MusicController.shared.syncNowPlayingToHub()
             await refreshCheckins()
+            await refreshConnections()
             await refreshActuators()
             await refreshTotem()
             await refreshSandboxes()
@@ -774,7 +776,23 @@ final class HubClient: ObservableObject {
         return decoded
     }
 
+    func isConnectionEnabled(_ key: String) -> Bool {
+        guard let rule = activeConnections[key] else { return true }
+        return rule.enabled
+    }
+
+    func refreshConnections() async {
+        guard let url = try? endpoint("/api/connections") else { return }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let decoded = try JSONDecoder().decode(ConnectionsSnapshot.self, from: data)
+            self.activeConnections = decoded.connections
+        } catch {}
+    }
+
     func refreshWorldSenses() async {
+        await refreshConnections()
         if let url = try? endpoint("/api/bluesky"),
            let (data, resp) = try? await session.data(from: url),
            let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -1062,12 +1080,15 @@ final class HubClient: ObservableObject {
         activeAgentId = id
         olderChatMessages = []
         hasMoreChatHistory = true
+        bluesky = nil
+        vision = nil
         if let url = try? endpoint("/api/agents/\(id)/activate", scopedToAgent: false) {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             _ = try? await session.data(for: req)
         }
         await refreshAgents()
+        await refreshConnections()
         await refreshSnapshot()
         await refreshSandboxes()
         await refreshWorldSenses()

@@ -395,12 +395,12 @@ function renderBlueskyFeedList() {
   const moreBtn = document.getElementById("btnLoadMoreBsky");
   if (!listEl) return;
   if (allBskyPosts.length === 0) {
-    listEl.innerHTML = `<div class="py-4 text-[12px] text-[#7a7a85]">No recent Bluesky posts yet.</div>`;
+    setHtmlIfChanged(listEl, `<div class="py-4 text-[12px] text-[#7a7a85]">No recent Bluesky posts yet.</div>`);
     moreBtn?.classList.add("hidden");
     return;
   }
   const shown = allBskyPosts.slice(0, bskyVisibleCount);
-  listEl.innerHTML = shown.map((p) => {
+  setHtmlIfChanged(listEl, shown.map((p) => {
     const rkey = (p.uri || "").split("/").pop();
     const postUrl = rkey ? `https://bsky.app/profile/${bskyHandleCache}/post/${rkey}` : `https://bsky.app/profile/${bskyHandleCache}`;
     const ago = formatRelativeTime(p.created_at);
@@ -425,7 +425,7 @@ function renderBlueskyFeedList() {
           </div>
         </div>
       </div>`;
-  }).join("");
+  }).join(""));
   moreBtn?.classList.toggle("hidden", bskyVisibleCount >= allBskyPosts.length);
 }
 
@@ -628,9 +628,9 @@ async function refreshWorldSenses(force = false) {
         </div>
       `).join("");
       const statsGrid = document.getElementById("hubBskyStatsGrid");
-      if (statsGrid) statsGrid.innerHTML = statsHtml;
+      if (statsGrid) setHtmlIfChanged(statsGrid, statsHtml);
       const wdStats = document.getElementById("worldDashBskyStats");
-      if (wdStats) wdStats.innerHTML = statsHtml;
+      if (wdStats) setHtmlIfChanged(wdStats, statsHtml);
       const recent = bsky.recent_posts || [];
       allBskyPosts = recent;
       const lastTimeEl = document.getElementById("hubBskyLastTime");
@@ -643,8 +643,8 @@ async function refreshWorldSenses(force = false) {
       const previewMarkup = recent.length > 0
         ? `${recent[0].reply_to_handle ? `<div class="text-[10.5px] text-sky-300/80 mb-1">Replying to @${escapeHtml(recent[0].reply_to_handle)}</div>` : ""}<div class="line-clamp-2">${escapeHtml(recent[0].text)}</div>`
         : "Listening on Bluesky…";
-      if (prevEl) prevEl.innerHTML = previewMarkup;
-      if (wdPrevEl) wdPrevEl.innerHTML = previewMarkup;
+      if (prevEl) setHtmlIfChanged(prevEl, previewMarkup);
+      if (wdPrevEl) setHtmlIfChanged(wdPrevEl, previewMarkup);
       renderBlueskyFeedList();
     }
     if (auto) {
@@ -725,7 +725,13 @@ function renderScreenTimeCard(st) {
   }
   const catColorById = {};
   for (const c of st.categories || []) catColorById[c.id] = c.color || "#38bdf8";
-  if (barEl) {
+  const stSig = JSON.stringify({
+    range,
+    cats: (st.categories || []).map((c) => [c.id, Math.round(c.minutes || 0), c.actions]),
+    buckets: ((st.buckets && st.buckets.length) ? st.buckets : (st.hourly || [])).map((b) => [b.label || b.hour, Math.round(b.minutes || 0), b.events]),
+    axis: st.axis_labels || [],
+  });
+  if (barEl && !isSameDomSig(barEl, `stbar:${stSig}`)) {
     barEl.innerHTML = "";
     for (const c of st.categories || []) {
       if ((c.share_pct || 0) <= 0.4) continue;
@@ -736,7 +742,7 @@ function renderScreenTimeCard(st) {
       barEl.appendChild(seg);
     }
   }
-  if (hourlyEl) {
+  if (hourlyEl && !isSameDomSig(hourlyEl, `sthr:${stSig}`)) {
     hourlyEl.innerHTML = "";
     const buckets = (st.buckets && st.buckets.length) ? st.buckets : (st.hourly || []);
     const rawMax = Math.max(0, ...buckets.map((b) => b.minutes || 0));
@@ -768,11 +774,11 @@ function renderScreenTimeCard(st) {
     }
   }
   if (axisEl && st.axis_labels && st.axis_labels.length) {
-    axisEl.innerHTML = st.axis_labels
+    setHtmlIfChanged(axisEl, st.axis_labels
       .map((l) => `<span class="${range === "7d" ? "flex-1 text-center" : ""}">${escapeHtml(l)}</span>`)
-      .join("");
+      .join(""));
   }
-  if (catsEl) {
+  if (catsEl && !isSameDomSig(catsEl, `stcats:${stSig}`)) {
     catsEl.innerHTML = "";
     const shown = (st.categories || []).slice(0, 6);
     if (shown.length === 0) {

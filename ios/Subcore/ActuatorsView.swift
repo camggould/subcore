@@ -568,10 +568,18 @@ struct HomeAndVibeDetailView: View {
             VStack(spacing: 16) {
                 heroVibeCard
                 vibeMixCard
-                biometricsCard
-                totemLightsCard
-                ambientVisionCard
-                thalamusCard
+                if hub.isConnectionEnabled("physiology") {
+                    biometricsCard
+                }
+                if hub.isConnectionEnabled("room_lights") {
+                    totemLightsCard
+                }
+                if hub.isConnectionEnabled("ambient_vision") {
+                    ambientVisionCard
+                }
+                if hub.isConnectionEnabled("physiology") {
+                    thalamusCard
+                }
             }
             .padding(16)
         }

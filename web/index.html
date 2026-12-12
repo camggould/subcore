@@ -125,9 +125,9 @@
               <button type="button" data-hub-tab="sandboxes" class="hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0">Sandboxes</button>
             </nav>
 
-            <!-- Contextual Right Actions (Hub Customize / Edit Mode) -->
+            <!-- Contextual Right Actions (Customize / Edit Mode across all agent tabs) -->
             <div id="hubEditToolbar" class="flex items-center gap-2 shrink-0">
-              <button id="btnHubCustomize" type="button" title="Edit Hub layout" class="ui-btn px-2.5 py-1.5 text-[11.5px]">
+              <button id="btnHubCustomize" type="button" title="Customize layout" class="ui-btn px-2.5 py-1.5 text-[11.5px]">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
                   <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
@@ -137,22 +137,23 @@
                 <span>Customize</span>
               </button>
               <button id="btnHubAddWidget" type="button" class="hidden ui-btn text-[11.5px]">+ Add Widget</button>
+              <button id="btnHubResetLayout" type="button" class="hidden ui-btn text-[11.5px]">Reset</button>
               <button id="btnHubEditDone" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px]">Done</button>
             </div>
           </div>
 
-        <!-- HUB TAB 1: OVERVIEW (Apple Home Screen-Style Drag/Resize Canvas) -->
-        <section data-hub-panel="overview" class="pt-5 space-y-4">
-          <div id="hubEditHint" class="hidden rounded-xl bg-sky-500/[0.08] border border-sky-400/20 px-4 py-2 text-[12px] text-sky-200/90 flex items-center justify-between gap-3">
-            <span>Drag any widget into any slot, or pull its bottom-right corner to resize.</span>
+          <div id="hubEditHint" class="hidden mt-4 rounded-xl bg-sky-500/[0.08] border border-sky-400/20 px-4 py-2 text-[12px] text-sky-200/90 flex items-center justify-between gap-3">
+            <span>Drag any card into any slot, or pull its bottom-right corner to resize.</span>
             <button id="btnRemoveActiveAgentInline" type="button" class="hidden text-[11.5px] text-rose-300 hover:text-rose-200 cursor-pointer shrink-0">Remove agent</button>
           </div>
 
-          <div id="hubWidgetsGrid">
-            <div id="hubSnapGhost" class="hidden"></div>
+        <!-- HUB TAB 1: OVERVIEW (Apple Home Screen-Style Drag/Resize Canvas) -->
+        <section data-hub-panel="overview" class="pt-5 space-y-4">
+          <div id="hubWidgetsGrid" class="subcore-widget-grid">
+            <div class="hub-snap-ghost hidden"></div>
 
           <!-- Widget 1: Screen Time (Today / 24h / 7d / 30d) -->
-          <div id="screenTimeSection" data-hub-widget="screen_time" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+          <div id="screenTimeSection" data-grid-widget="screen_time" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Screen Time</h2>
@@ -187,7 +188,7 @@
           </div>
 
           <!-- Widget 2: Full-Bleed Harmonized Resonance & Drives -->
-          <div data-hub-widget="resonance" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative">
+          <div data-grid-widget="resonance" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative">
             <canvas id="energyAuraCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-85" width="560" height="320"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0d13]/75 via-[#0d0d13]/30 to-[#0c0c12]/90"></div>
 
@@ -215,7 +216,7 @@
           </div>
 
           <!-- Widget 3: The Mind Field (Refined Obsidian Pattern Fabric Topology) -->
-          <div id="brainMapSection" data-hub-widget="mind_field" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-3 overflow-hidden relative">
+          <div id="brainMapSection" data-grid-widget="mind_field" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-3 overflow-hidden relative">
             <canvas id="brainConstellationCanvas" class="absolute inset-0 w-full h-full block cursor-pointer"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0e14]/82 via-transparent to-[#0b0c12]/94"></div>
 
@@ -248,7 +249,7 @@
           </div>
 
           <!-- Widget 4: Bluesky Connection -->
-          <div data-hub-widget="bluesky" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
+          <div data-grid-widget="bluesky" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-3 min-w-0">
                 <span class="w-10 h-10 rounded-xl bg-[#0085ff]/18 border border-sky-400/25 flex items-center justify-center shrink-0">
@@ -272,7 +273,7 @@
           </div>
 
           <!-- Widget 5: Apple Music Connection -->
-          <div data-hub-widget="apple_music" class="music-shell rounded-2xl p-5 space-y-3.5">
+          <div data-grid-widget="apple_music" class="music-shell rounded-2xl p-5 space-y-3.5">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-3 min-w-0">
                 <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/20 border border-rose-400/30 flex items-center justify-center text-rose-300 text-[15px] shrink-0">♫</span>
@@ -289,7 +290,7 @@
           </div>
 
           <!-- Widget 6: Discoveries (Optional from Widget Gallery) -->
-          <div data-hub-widget="discoveries" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+          <div data-grid-widget="discoveries" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Discoveries</h3>
               <button type="button" data-jump-world="news" class="ui-btn shrink-0">Browse</button>
@@ -298,7 +299,7 @@
           </div>
 
           <!-- Widget 7: Sandboxes (Optional from Widget Gallery) -->
-          <div data-hub-widget="sandboxes" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
+          <div data-grid-widget="sandboxes" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Sandboxes</h3>
               <button type="button" onclick="document.querySelector('[data-hub-tab=&quot;sandboxes&quot;]')?.click()" class="ui-btn shrink-0">Open</button>
@@ -322,11 +323,12 @@
             </div>
           </div>
 
-          <!-- MIND DASHBOARD: High-Level Visual Bento -->
-          <div id="mindDashboardView" class="space-y-4">
-            <!-- Row 1: Obsessions Aurora + Vitality Engine -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div id="dmnSection" data-open-mind="obsessions" class="aurora-shell group p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-violet-400/30 transition-colors">
+          <!-- MIND DASHBOARD: Customizable 2D Bento Grid -->
+          <div id="mindDashboardView">
+            <div id="mindWidgetsGrid" class="subcore-widget-grid">
+              <div class="hub-snap-ghost hidden"></div>
+
+              <div id="dmnSection" data-grid-widget="obsessions" data-open-mind="obsessions" class="aurora-shell group p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-violet-400/30 transition-colors">
                 <canvas id="obsessionsAuroraCanvas" class="pointer-events-none absolute inset-0 w-full h-full opacity-55" width="520" height="320"></canvas>
                 <div class="relative z-10 space-y-4">
                   <div class="flex items-center justify-between gap-2">
@@ -343,7 +345,7 @@
                 </div>
               </div>
 
-              <div class="rounded-2xl bg-[#101118] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative">
+              <div data-grid-widget="vitality" class="rounded-2xl bg-[#101118] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative">
                 <canvas id="powerScopeCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-35 blur-[1.5px]" width="520" height="280"></canvas>
                 <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0f1018]/65 via-[#0f1018]/78 to-[#0f1018]/95"></div>
 
@@ -386,11 +388,8 @@
                   </div>
                 </div>
               </div>
-            </div>
 
-            <!-- Row 2: Day Horizon & Tensions + Intentions & Myelinated Skills -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div data-open-mind="horizon" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
+              <div data-grid-widget="horizon" data-open-mind="horizon" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Day Horizon</h3>
                   <div class="flex items-center gap-2 text-[11.5px]">
@@ -402,7 +401,7 @@
                 <div id="mindHorizonPreviewLine" class="text-[12px] text-[#8a8e9c] truncate pt-2.5 border-t border-white/[0.06]">Shaping today…</div>
               </div>
 
-              <div data-open-mind="skills" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
+              <div data-grid-widget="skills" data-open-mind="skills" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Intentions &amp; Skills</h3>
                   <span class="text-[12px] text-[#7a7a88] group-hover:text-[#e4e6f0] transition-colors">→</span>
@@ -419,11 +418,8 @@
                 </div>
                 <div id="mindSkillsPreview" class="text-[12px] text-[#8a8e9c] truncate pt-2.5 border-t border-white/[0.06]">No active cues yet.</div>
               </div>
-            </div>
 
-            <!-- Row 3: People & Taste Gravity + Overnight REM Bridges -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div data-open-mind="people" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
+              <div data-grid-widget="people" data-open-mind="people" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">People &amp; Taste</h3>
                   <span class="text-[12px] text-[#7a7a88] group-hover:text-[#e4e6f0] transition-colors">→</span>
@@ -435,7 +431,7 @@
                 </div>
               </div>
 
-              <div data-open-mind="rem" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors relative overflow-hidden">
+              <div data-grid-widget="rem" data-open-mind="rem" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors relative overflow-hidden">
                 <div class="flex items-center justify-between gap-2 relative z-10">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">REM Bridges</h3>
                   <div class="flex items-center gap-2 text-[11.5px]">
@@ -460,11 +456,8 @@
                 </div>
                 <div id="mindRemPreview" class="relative z-10 text-[12px] text-[#9aa0b4] line-clamp-2 pt-2.5 border-t border-white/[0.06]">Press Dream to form overnight memory bridges.</div>
               </div>
-            </div>
 
-            <!-- Row 4: Private Thoughts + Actions Audit -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div data-open-mind="thoughts" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors">
+              <div data-grid-widget="thoughts" data-open-mind="thoughts" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Private Thoughts</h3>
                   <span class="text-[12px] text-[#7a7a88] group-hover:text-[#e4e6f0] transition-colors">→</span>
@@ -472,7 +465,7 @@
                 <div id="mindThoughtsPreview" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
               </div>
 
-              <div data-open-mind="actions" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors">
+              <div data-grid-widget="actions" data-open-mind="actions" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-3 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Actions</h3>
                   <span class="text-[12px] text-[#7a7a88] group-hover:text-[#e4e6f0] transition-colors">→</span>
@@ -594,11 +587,13 @@
             <div id="interestsChips" class="flex flex-wrap gap-1.5"></div>
           </div>
 
-          <!-- WORLD DASHBOARD: Connection & Ability Bento Grid -->
-          <div id="worldDashboardView" class="space-y-4">
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- WORLD DASHBOARD: Customizable 2D Connection & Ability Bento Grid -->
+          <div id="worldDashboardView">
+            <div id="worldWidgetsGrid" class="subcore-widget-grid">
+              <div class="hub-snap-ghost hidden"></div>
+
               <!-- Connection Widget: Bluesky -->
-              <div data-open-world="bluesky" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-sky-400/25 p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
+              <div data-grid-widget="bluesky" data-open-world="bluesky" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-sky-400/25 p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors">
                 <div class="flex items-center justify-between gap-3">
                   <div class="flex items-center gap-3 min-w-0">
                     <span class="w-9 h-9 rounded-xl bg-[#0085ff]/18 border border-sky-400/28 flex items-center justify-center shrink-0">
@@ -619,7 +614,7 @@
               </div>
 
               <!-- Connection Widget: Apple Music -->
-              <div data-open-world="music" class="music-shell group rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-rose-400/35 transition-colors">
+              <div data-grid-widget="music" data-open-world="music" class="music-shell group rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer hover:border-rose-400/35 transition-colors">
                 <div class="flex items-center justify-between gap-3">
                   <div class="flex items-center gap-3 min-w-0">
                     <div class="vinyl-disc w-10 h-10 rounded-full shrink-0 flex items-center justify-center">
@@ -637,30 +632,30 @@
                 </div>
                 <div id="worldDashPlaylistPreview" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
               </div>
-            </div>
 
-            <!-- Full-Width Ability Widget: Discoveries -->
-            <div data-open-world="news" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 space-y-3.5 cursor-pointer transition-colors">
-              <div class="flex items-center justify-between gap-2">
-                <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Discoveries</h3>
-                <div class="flex items-center gap-2 text-[11.5px]">
-                  <span id="worldDashNewsCount" class="text-[#8a8e9c] tabular"></span>
-                  <span class="text-[#7a7a88] group-hover:text-[#e4e6f0]">→</span>
+              <!-- Ability Widget: Discoveries -->
+              <div data-grid-widget="news" data-open-world="news" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 space-y-3.5 cursor-pointer transition-colors">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Discoveries</h3>
+                  <div class="flex items-center gap-2 text-[11.5px]">
+                    <span id="worldDashNewsCount" class="text-[#8a8e9c] tabular"></span>
+                    <span class="text-[#7a7a88] group-hover:text-[#e4e6f0]">→</span>
+                  </div>
                 </div>
+                <div id="worldDashNewsPreview" class="grid grid-cols-1 md:grid-cols-3 gap-3.5"></div>
               </div>
-              <div id="worldDashNewsPreview" class="grid grid-cols-1 md:grid-cols-3 gap-3.5"></div>
-            </div>
 
-            <!-- Compact Full-Width Ability Strip: Creations / Builds -->
-            <div data-open-world="building" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 space-y-3 cursor-pointer transition-colors">
-              <div class="flex items-center justify-between gap-2">
-                <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Creations</h3>
-                <div class="flex items-center gap-2 text-[11.5px]">
-                  <span id="worldDashBuildingCount" class="text-[#8a8e9c] tabular"></span>
-                  <span class="text-[#7a7a88] group-hover:text-[#e4e6f0]">→</span>
+              <!-- Ability Widget: Creations / Builds -->
+              <div data-grid-widget="building" data-open-world="building" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 space-y-3 cursor-pointer transition-colors">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-[14.5px] font-semibold text-[#f0f0f2]">Creations</h3>
+                  <div class="flex items-center gap-2 text-[11.5px]">
+                    <span id="worldDashBuildingCount" class="text-[#8a8e9c] tabular"></span>
+                    <span class="text-[#7a7a88] group-hover:text-[#e4e6f0]">→</span>
+                  </div>
                 </div>
+                <div id="worldDashBuildingPreview" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12.5px]"></div>
               </div>
-              <div id="worldDashBuildingPreview" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12.5px]"></div>
             </div>
           </div>
 
@@ -743,15 +738,17 @@
           </div>
         </section>
 
-        <!-- HUB TAB 4: VIBE & SPACE -->
-        <section data-hub-panel="home" class="hidden pt-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="space-y-4">
-            <div class="rounded-2xl bg-[#111118] border border-white/[0.08] overflow-hidden relative">
-              <div class="relative w-full h-[215px] bg-[#080910] overflow-hidden">
+        <!-- HUB TAB 4: VIBE & SPACE (Customizable 2D Grid; Spacious First-Class Vision & Soundscape Cards) -->
+        <section data-hub-panel="home" class="hidden pt-5">
+          <div id="vibeWidgetsGrid" class="subcore-widget-grid">
+            <div class="hub-snap-ghost hidden"></div>
+
+            <div data-grid-widget="vibe_hero" class="rounded-2xl bg-[#111118] border border-white/[0.08] overflow-hidden relative flex flex-col">
+              <div class="relative w-full flex-1 min-h-[190px] bg-[#080910] overflow-hidden">
                 <canvas id="vibeHeroCanvas" class="w-full h-full block" width="540" height="220"></canvas>
                 <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#111118] to-transparent"></div>
               </div>
-              <div class="px-5 pb-5 pt-1 space-y-1.5 relative z-10">
+              <div class="px-5 pb-5 pt-1 space-y-1.5 relative z-10 shrink-0">
                 <div class="flex items-baseline justify-between gap-2">
                   <h2 id="heroVibe" class="text-[20px] font-semibold tracking-tight text-[#f4f4f6]">Clear</h2>
                   <span id="heroTone" class="text-[12px] font-medium text-[#93c5fd]">Low effort</span>
@@ -762,17 +759,15 @@
               </div>
             </div>
 
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
-              <div class="flex items-center justify-between">
+            <div data-grid-widget="vibe_spectrum" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+              <div class="flex items-center justify-between gap-2">
                 <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Vibe Spectrum</h2>
-                <span class="text-[11px] text-[#7a7a85]">Click any band to calibrate</span>
+                <span class="text-[11px] text-[#7a7a85] shrink-0">Click any band to calibrate</span>
               </div>
               <div id="vibeList" class="space-y-2.5"></div>
             </div>
-          </div>
 
-          <div class="space-y-4">
-            <div id="vibePhysiologyCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
+            <div id="vibePhysiologyCard" data-grid-widget="physiology" class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
               <!-- Heart Rate Full-Bleed Softly Blurred Background Header -->
               <div class="relative p-5 border-b border-white/[0.06] overflow-hidden">
                 <canvas id="ecgPulseCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-35 blur-[1.2px]" width="480" height="120"></canvas>
@@ -796,7 +791,7 @@
                 </div>
               </div>
 
-              <!-- Flush Physiology Grid: Recovery, Sleep, Stress (separate), Illustrative Mac Focus & Solar Phase -->
+              <!-- Flush Physiology Grid: Recovery, Sleep, Stress -->
               <div class="grid grid-cols-3 divide-x divide-white/[0.06] border-b border-white/[0.06]">
                 <div class="p-4 flex items-center gap-3">
                   <svg class="w-10 h-10 -rotate-90 shrink-0" viewBox="0 0 36 36">
@@ -847,7 +842,7 @@
                 </div>
               </div>
 
-              <!-- Kickass Latest Workout / Activity Showcase with Skeleton Shimmer Loader -->
+              <!-- Latest Workout / Activity Showcase -->
               <div id="workoutSummary" class="p-4 bg-gradient-to-r from-emerald-500/[0.06] via-transparent to-sky-500/[0.05]">
                 <div class="space-y-3" aria-label="Loading activity">
                   <div class="flex items-center gap-3">
@@ -871,13 +866,13 @@
               </div>
             </div>
 
-            <div id="vibeRoomLightsCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+            <div id="vibeRoomLightsCard" data-grid-widget="room_lights" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
               <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                  <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Room Lights</h2>
-                  <span id="hubTotemBadge" class="text-[11.5px] text-emerald-300">checking…</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <h2 class="text-[14px] font-semibold text-[#f0f0f2] truncate">Room Lights</h2>
+                  <span id="hubTotemBadge" class="text-[11.5px] text-emerald-300 shrink-0">checking…</span>
                 </div>
-                <button id="btnOpenSmartHomeSettings" type="button" title="Room lights settings" class="ui-btn px-2 py-1.5">
+                <button id="btnOpenSmartHomeSettings" type="button" title="Room lights settings" class="ui-btn px-2 py-1.5 shrink-0">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
                     <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
@@ -889,92 +884,89 @@
               <div id="hubTotemDevices" class="grid grid-cols-2 gap-2.5 text-[12px]"></div>
             </div>
 
-            <!-- Ambient Senses (Visual Glanceable Cards; Controls live in Senses Settings modal) -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div id="ambientVisionCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 relative overflow-hidden">
-                <div id="visionAmbientGlow" class="pointer-events-none absolute inset-x-0 top-0 h-20 opacity-25 transition-all duration-700" style="background: radial-gradient(circle at 30% 0%, rgba(56,189,248,0.35), transparent 72%);"></div>
-                <div class="relative z-10 flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span id="visionIconBadge" class="w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[#7a7e8c] flex items-center justify-center shrink-0">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                    </span>
-                    <div class="min-w-0 leading-tight">
-                      <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Vision</h2>
-                      <div id="visionStatusText" class="text-[11px] text-[#8a8e9c] truncate mt-0.5">Off</div>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-1.5 shrink-0">
-                    <button id="btnVisionGlanceNow" type="button" class="hidden ui-btn ui-btn-accent text-[11px] py-1 px-2.5">Glance</button>
-                    <button id="btnOpenSensesSettings" type="button" title="Senses settings" class="ui-btn px-2 py-1.5">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
-                        <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
-                        <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
-                        <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
-                      </svg>
-                    </button>
+            <!-- Ambient Vision (Spacious first-class 6-col card, zero overlapping controls) -->
+            <div id="ambientVisionCard" data-grid-widget="vision" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 relative overflow-hidden">
+              <div id="visionAmbientGlow" class="pointer-events-none absolute inset-x-0 top-0 h-24 opacity-25 transition-all duration-700" style="background: radial-gradient(circle at 25% 0%, rgba(56,189,248,0.35), transparent 72%);"></div>
+              <div class="relative z-10 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
+                  <span id="visionIconBadge" class="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[#7a7e8c] flex items-center justify-center shrink-0">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  </span>
+                  <div class="min-w-0 leading-tight">
+                    <h2 class="text-[14.5px] font-semibold text-[#f0f0f2] truncate">Vision</h2>
+                    <div id="visionStatusText" class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5">Off</div>
                   </div>
                 </div>
-
-                <div class="relative z-10 space-y-2.5">
-                  <div class="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden relative">
-                    <div id="visionLightFill" class="h-full rounded-full transition-all duration-700" style="width: 12%; background: linear-gradient(90deg, #38bdf8, #fbbf24); opacity: 0.25;"></div>
-                  </div>
-                  <div id="visionSceneReadout" class="text-[12px] text-[#9aa0b4] leading-snug line-clamp-2">
-                    Camera off
-                  </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button id="btnVisionGlanceNow" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Glance</button>
+                  <button id="btnOpenSensesSettings" type="button" title="Senses settings" class="ui-btn px-2 py-1.5">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                      <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                      <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                      <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+                    </svg>
+                  </button>
                 </div>
               </div>
 
-              <div id="ambientSoundscapeCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 relative overflow-hidden">
-                <div id="soundscapeAmbientGlow" class="pointer-events-none absolute inset-x-0 top-0 h-20 opacity-20 transition-all duration-700" style="background: radial-gradient(circle at 70% 0%, rgba(167,139,250,0.35), transparent 72%);"></div>
-                <div class="relative z-10 flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span id="soundscapeIconBadge" class="w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[#7a7e8c] flex items-center justify-center shrink-0">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4"/><path d="M6 6v12"/><path d="M10 3v18"/><path d="M14 8v8"/><path d="M18 5v14"/><path d="M22 10v4"/></svg>
-                    </span>
-                    <div class="min-w-0 leading-tight">
-                      <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Soundscape</h2>
-                      <div id="soundscapeCueText" class="text-[11px] text-[#8a8e9c] truncate mt-0.5">Off</div>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-1.5 shrink-0">
-                    <button id="btnSoundscapeSample" type="button" class="hidden ui-btn ui-btn-accent text-[11px] py-1 px-2.5">Listen</button>
-                    <button id="btnOpenSensesSettings2" type="button" title="Senses settings" class="ui-btn px-2 py-1.5">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
-                        <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
-                        <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
-                        <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
-                      </svg>
-                    </button>
-                  </div>
+              <div class="relative z-10 space-y-3 pt-1">
+                <div class="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden relative">
+                  <div id="visionLightFill" class="h-full rounded-full transition-all duration-700" style="width: 12%; background: linear-gradient(90deg, #38bdf8, #fbbf24); opacity: 0.25;"></div>
                 </div>
-
-                <div id="soundscapeControlsBody" class="relative z-10 grid grid-cols-3 gap-2.5 items-end h-[52px]">
-                  <div class="flex flex-col items-center justify-end h-full gap-1">
-                    <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
-                      <div id="ssLowBar" class="w-full rounded-[4px] bg-gradient-to-t from-violet-500/70 to-fuchsia-300/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
-                    </div>
-                    <div class="text-[10px] text-[#7c8090] tabular">Low <span id="ssLowVal" class="text-[#c4c8d6]">--</span></div>
-                  </div>
-                  <div class="flex flex-col items-center justify-end h-full gap-1">
-                    <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
-                      <div id="ssMidBar" class="w-full rounded-[4px] bg-gradient-to-t from-indigo-500/70 to-sky-300/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
-                    </div>
-                    <div class="text-[10px] text-[#7c8090] tabular">Mid <span id="ssMidVal" class="text-[#c4c8d6]">--</span></div>
-                  </div>
-                  <div class="flex flex-col items-center justify-end h-full gap-1">
-                    <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
-                      <div id="ssHighBar" class="w-full rounded-[4px] bg-gradient-to-t from-sky-500/70 to-cyan-200/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
-                    </div>
-                    <div class="text-[10px] text-[#7c8090] tabular">High <span id="ssHighVal" class="text-[#c4c8d6]">--</span></div>
-                  </div>
+                <div id="visionSceneReadout" class="text-[12.5px] text-[#9aa0b4] leading-relaxed line-clamp-2">
+                  Camera off
                 </div>
               </div>
             </div>
 
-            <!-- Legacy hidden events container removed -->
+            <!-- Ambient Soundscape (Spacious first-class 6-col card, zero overlapping controls) -->
+            <div id="ambientSoundscapeCard" data-grid-widget="soundscape" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 relative overflow-hidden">
+              <div id="soundscapeAmbientGlow" class="pointer-events-none absolute inset-x-0 top-0 h-24 opacity-20 transition-all duration-700" style="background: radial-gradient(circle at 75% 0%, rgba(167,139,250,0.35), transparent 72%);"></div>
+              <div class="relative z-10 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
+                  <span id="soundscapeIconBadge" class="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/[0.09] text-[#7a7e8c] flex items-center justify-center shrink-0">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v4"/><path d="M6 6v12"/><path d="M10 3v18"/><path d="M14 8v8"/><path d="M18 5v14"/><path d="M22 10v4"/></svg>
+                  </span>
+                  <div class="min-w-0 leading-tight">
+                    <h2 class="text-[14.5px] font-semibold text-[#f0f0f2] truncate">Soundscape</h2>
+                    <div id="soundscapeCueText" class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5">Off</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button id="btnSoundscapeSample" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Listen</button>
+                  <button id="btnOpenSensesSettings2" type="button" title="Senses settings" class="ui-btn px-2 py-1.5">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                      <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                      <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                      <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div id="soundscapeControlsBody" class="relative z-10 grid grid-cols-3 gap-3 items-end h-[64px]">
+                <div class="flex flex-col items-center justify-end h-full gap-1.5 min-w-0">
+                  <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
+                    <div id="ssLowBar" class="w-full rounded-[4px] bg-gradient-to-t from-violet-500/70 to-fuchsia-300/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
+                  </div>
+                  <div class="text-[10.5px] text-[#7c8090] tabular truncate">Low <span id="ssLowVal" class="text-[#c4c8d6]">--</span></div>
+                </div>
+                <div class="flex flex-col items-center justify-end h-full gap-1.5 min-w-0">
+                  <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
+                    <div id="ssMidBar" class="w-full rounded-[4px] bg-gradient-to-t from-indigo-500/70 to-sky-300/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
+                  </div>
+                  <div class="text-[10.5px] text-[#7c8090] tabular truncate">Mid <span id="ssMidVal" class="text-[#c4c8d6]">--</span></div>
+                </div>
+                <div class="flex flex-col items-center justify-end h-full gap-1.5 min-w-0">
+                  <div class="w-full flex-1 flex items-end bg-white/[0.04] rounded-md overflow-hidden p-0.5">
+                    <div id="ssHighBar" class="w-full rounded-[4px] bg-gradient-to-t from-sky-500/70 to-cyan-200/90 transition-all duration-500" style="height: 14%; opacity: 0.3;"></div>
+                  </div>
+                  <div class="text-[10.5px] text-[#7c8090] tabular truncate">High <span id="ssHighVal" class="text-[#c4c8d6]">--</span></div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -998,7 +990,7 @@
               </div>
             </div>
 
-            <div id="sandboxCardsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+            <div id="sandboxCardsGrid" class="subcore-widget-grid"></div>
           </div>
 
           <!-- VIEW 2: SANDBOX DETAIL -->

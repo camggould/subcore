@@ -48,26 +48,32 @@ struct VibeView: View {
                         }
                         .buttonStyle(.plain)
 
-                        NavigationLink {
-                            BlueskyDetailView(agentName: agentName)
-                        } label: {
-                            blueskyHubTile
+                        if hub.isConnectionEnabled("bluesky") {
+                            NavigationLink {
+                                BlueskyDetailView(agentName: agentName)
+                            } label: {
+                                blueskyHubTile
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
 
-                        NavigationLink {
-                            MusicDetailView()
-                        } label: {
-                            musicHubTile
+                        if hub.isConnectionEnabled("apple_music") {
+                            NavigationLink {
+                                MusicDetailView()
+                            } label: {
+                                musicHubTile
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
 
-                        NavigationLink {
-                            ExploreDetailView(agentName: agentName)
-                        } label: {
-                            exploreHubTile
+                        if hub.isConnectionEnabled("web_discovery") || hub.isConnectionEnabled("creative_builds") {
+                            NavigationLink {
+                                ExploreDetailView(agentName: agentName)
+                            } label: {
+                                exploreHubTile
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
 
                         NavigationLink {
                             HomeAndVibeDetailView()

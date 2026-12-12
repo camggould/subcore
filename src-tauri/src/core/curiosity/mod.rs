@@ -1,3 +1,4 @@
+mod content_gate;
 mod fetchers;
 mod forage;
 mod impulse;

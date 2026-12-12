@@ -1,5 +1,28 @@
 // Multi-agent routing: automatically scope all /api/* requests to the selected agent
 let activeAgentId = localStorage.getItem("subcore_active_agent") || "primary";
+
+// Non-destructive DOM update helpers: prevent periodic 2.5s/3s refreshes from
+// tearing down unchanged DOM nodes and resetting scroll positions or hover states.
+function setHtmlIfChanged(el, nextHtml, sig = null) {
+  if (!el) return false;
+  const key = sig != null ? String(sig) : String(nextHtml);
+  if (el._lastDomSig === key) return false;
+  const prevTop = el.scrollTop;
+  const prevLeft = el.scrollLeft;
+  el._lastDomSig = key;
+  el.innerHTML = nextHtml;
+  if (prevTop > 0) el.scrollTop = prevTop;
+  if (prevLeft > 0) el.scrollLeft = prevLeft;
+  return true;
+}
+
+function isSameDomSig(el, sig) {
+  if (!el) return true;
+  const key = String(sig);
+  if (el._lastDomSig === key) return true;
+  el._lastDomSig = key;
+  return false;
+}
 const _origFetch = window.fetch.bind(window);
 window.fetch = function(input, init) {
   let target = input;
@@ -183,8 +206,10 @@ function openMindDetail(section) {
     document.getElementById("btnMindBack")?.classList.add("hidden");
     const hdr = document.getElementById("mindHeaderTitle");
     if (hdr) hdr.textContent = "Mind";
+    if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
     return;
   }
+  if (typeof setHubEditMode === "function") setHubEditMode(false);
   activeMindSubtab = section;
   const meta = MIND_DETAIL_META[section];
   document.getElementById("mindDashboardView")?.classList.add("hidden");
@@ -197,13 +222,17 @@ function openMindDetail(section) {
   document.querySelectorAll("[data-mind-detail]").forEach((el) => {
     el.classList.toggle("hidden", el.dataset.mindDetail !== section);
   });
+  if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
   if (section === "thoughts") ensureThoughtsLoaded();
   if (section === "actions") ensureActionsAuditLoaded();
 }
 
 document.getElementById("btnMindBack")?.addEventListener("click", () => openMindDetail("overview"));
 document.querySelectorAll("[data-open-mind]").forEach((card) => {
-  card.addEventListener("click", () => openMindDetail(card.dataset.openMind));
+  card.addEventListener("click", () => {
+    if (typeof hubEditMode !== "undefined" && hubEditMode) return;
+    openMindDetail(card.dataset.openMind);
+  });
 });
 
 const btnToggleTopics = document.getElementById("btnToggleTopics");
@@ -216,7 +245,7 @@ btnToggleTopics?.addEventListener("click", () => {
 
 function setHubTab(tabName) {
   if (typeof setGlobalStage === "function") setGlobalStage("agent");
-  if (typeof setHubEditMode === "function" && tabName !== "overview") setHubEditMode(false);
+  if (typeof setHubEditMode === "function") setHubEditMode(false);
   activeHubTab = tabName;
   document.querySelectorAll("[data-hub-panel]").forEach((el) => {
     el.classList.toggle("hidden", el.dataset.hubPanel !== tabName);
@@ -227,7 +256,8 @@ function setHubTab(tabName) {
       ? "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer transition-colors shrink-0"
       : "hub-tab-btn px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors shrink-0";
   });
-  document.getElementById("hubEditToolbar")?.classList.toggle("hidden", tabName !== "overview");
+  if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
+  if (typeof applyTabGridLayout === "function") applyTabGridLayout(tabName);
   if (tabName === "home") loadHubTotemDevices();
   if (tabName === "world") {
     refreshWorldSenses(true);
@@ -263,84 +293,98 @@ function getSelectedSandbox() {
 
 function setSandboxViewMode(mode) {
   activeSandboxViewMode = mode;
+  if (mode !== "grid" && typeof setHubEditMode === "function") setHubEditMode(false);
   document.getElementById("sandboxGridView")?.classList.toggle("hidden", mode !== "grid");
   document.getElementById("sandboxDetailView")?.classList.toggle("hidden", mode !== "detail");
   document.getElementById("sandboxLiveAppView")?.classList.toggle("hidden", mode !== "app");
+  if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
 }
 
 function renderSandboxesGrid() {
   const grid = document.getElementById("sandboxCardsGrid");
   const emptyEl = document.getElementById("sandboxEmptyState");
   if (!grid) return;
+  const sbSig = JSON.stringify(
+    registeredSandboxes.map((s) => [s.id, s.name, s.description, s.repo, (s.apps || []).length, (s.shared_agents || []).map((a) => a.id)])
+  );
   if (!registeredSandboxes.length) {
     emptyEl?.classList.remove("hidden");
-    grid.innerHTML = "";
-    return;
-  }
-  emptyEl?.classList.add("hidden");
-  grid.innerHTML = registeredSandboxes
-    .map((sb) => {
-      const apps = Array.isArray(sb.apps) && sb.apps.length
-        ? sb.apps
-        : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` }];
-      const desc = sb.description || sb.repo || "";
-      const appMeta = apps.length > 1 ? `${apps.length} apps` : "";
-      const sharedAgents = Array.isArray(sb.shared_agents) ? sb.shared_agents : [];
-      const sharedHtml = sharedAgents.length > 1
-        ? `<div class="flex items-center -space-x-1.5" title="Shared with ${escapeHtml(sharedAgents.map((a) => a.name).join(", "))}">${sharedAgents.map((a) => {
-            const init = (a.name || "A").charAt(0).toUpperCase();
-            const acc = a.accent || "#38bdf8";
-            return a.avatar_url
-              ? `<img src="${escapeHtml(resolveHubAssetUrl(a.avatar_url, a.id))}" alt="" class="w-5 h-5 rounded-full object-cover ring-2 ring-[#121217] bg-[#14141a]" />`
-              : `<span class="w-5 h-5 rounded-full ring-2 ring-[#121217] text-[9.5px] font-semibold text-white flex items-center justify-center" style="background:${escapeHtml(acc)}55">${escapeHtml(init)}</span>`;
-          }).join("")}</div>`
-        : "";
-      return `
-        <div data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
-          <div class="space-y-1.5 min-w-0">
-            <div class="flex items-center justify-between gap-2 min-w-0">
-              <div class="text-[15px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
-              ${sharedHtml}
+    if (!isSameDomSig(grid, "empty")) grid.innerHTML = "";
+    if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
+  } else {
+    emptyEl?.classList.add("hidden");
+    if (!isSameDomSig(grid, sbSig)) {
+      grid.innerHTML = `<div class="hub-snap-ghost hidden"></div>` + registeredSandboxes
+        .map((sb) => {
+          const apps = Array.isArray(sb.apps) && sb.apps.length
+            ? sb.apps
+            : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` }];
+          const desc = sb.description || sb.repo || "";
+          const appMeta = apps.length > 1 ? `${apps.length} apps` : "";
+          const sharedAgents = Array.isArray(sb.shared_agents) ? sb.shared_agents : [];
+          const sharedHtml = sharedAgents.length > 1
+            ? `<div class="flex items-center -space-x-1.5" title="Shared with ${escapeHtml(sharedAgents.map((a) => a.name).join(", "))}">${sharedAgents.map((a) => {
+                const init = (a.name || "A").charAt(0).toUpperCase();
+                const acc = a.accent || "#38bdf8";
+                return a.avatar_url
+                  ? `<img src="${escapeHtml(resolveHubAssetUrl(a.avatar_url, a.id))}" alt="" class="w-5 h-5 rounded-full object-cover ring-2 ring-[#121217] bg-[#14141a]" />`
+                  : `<span class="w-5 h-5 rounded-full ring-2 ring-[#121217] text-[9.5px] font-semibold text-white flex items-center justify-center" style="background:${escapeHtml(acc)}55">${escapeHtml(init)}</span>`;
+              }).join("")}</div>`
+            : "";
+          return `
+            <div data-grid-widget="${escapeHtml(sb.id)}" data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
+              <div class="space-y-1.5 min-w-0">
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                  <div class="text-[15px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
+                  ${sharedHtml}
+                </div>
+                ${desc ? `<p class="text-[12.5px] text-[#9498a6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>` : ""}
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
+                <span class="text-[11.5px] text-[#7a7a85]">${escapeHtml(appMeta)}</span>
+                <button type="button" data-quick-launch-sandbox="${escapeHtml(sb.id)}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
+              </div>
             </div>
-            ${desc ? `<p class="text-[12.5px] text-[#9498a6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>` : ""}
-          </div>
-          <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
-            <span class="text-[11.5px] text-[#7a7a85]">${escapeHtml(appMeta)}</span>
-            <button type="button" data-quick-launch-sandbox="${escapeHtml(sb.id)}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+          `;
+        })
+        .join("");
 
-  grid.querySelectorAll("[data-open-sandbox-detail]").forEach((card) => {
-    card.addEventListener("click", () => openSandboxDetail(card.dataset.openSandboxDetail));
-  });
-  grid.querySelectorAll("[data-quick-launch-sandbox]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const sb = registeredSandboxes.find((s) => s.id === btn.dataset.quickLaunchSandbox);
-      if (sb) {
-        selectedSandboxId = sb.id;
-        const apps = Array.isArray(sb.apps) && sb.apps.length ? sb.apps : [{ label: "Main App", url: sb.entry_url }];
-        launchSandboxApp(sb, apps[0]);
-      }
-    });
-  });
+      grid.querySelectorAll("[data-open-sandbox-detail]").forEach((card) => {
+        card.addEventListener("click", () => {
+          if (typeof hubEditMode !== "undefined" && hubEditMode) return;
+          openSandboxDetail(card.dataset.openSandboxDetail);
+        });
+      });
+      grid.querySelectorAll("[data-quick-launch-sandbox]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          if (typeof hubEditMode !== "undefined" && hubEditMode) return;
+          e.stopPropagation();
+          const sb = registeredSandboxes.find((s) => s.id === btn.dataset.quickLaunchSandbox);
+          if (sb) {
+            selectedSandboxId = sb.id;
+            const apps = Array.isArray(sb.apps) && sb.apps.length ? sb.apps : [{ label: "Main App", url: sb.entry_url }];
+            launchSandboxApp(sb, apps[0]);
+          }
+        });
+      });
+    }
+    if (typeof applyTabGridLayout === "function") applyTabGridLayout("sandboxes");
+    if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
+  }
 
   const hubSbPrev = document.getElementById("hubSandboxesPreview");
   if (hubSbPrev) {
-    if (!registeredSandboxes.length) {
-      hubSbPrev.innerHTML = `<div class="py-2 text-[12px] text-[#7a7a85]">No sandboxes registered yet.</div>`;
-    } else {
-      hubSbPrev.innerHTML = registeredSandboxes.slice(0, 3).map((sb) => `
-        <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="text-[#eef0f6] font-medium truncate">${escapeHtml(sb.name || sb.id)}</div>
-            ${sb.description ? `<div class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5">${escapeHtml(sb.description)}</div>` : ""}
-          </div>
-          <button type="button" data-hub-sb-open="${escapeHtml(sb.id)}" class="ui-btn text-[11px] py-0.5 px-2.5 shrink-0">Open</button>
-        </div>`).join("");
+    const prevHtml = !registeredSandboxes.length
+      ? `<div class="py-2 text-[12px] text-[#7a7a85]">No sandboxes registered yet.</div>`
+      : registeredSandboxes.slice(0, 3).map((sb) => `
+          <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[#eef0f6] font-medium truncate">${escapeHtml(sb.name || sb.id)}</div>
+              ${sb.description ? `<div class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5">${escapeHtml(sb.description)}</div>` : ""}
+            </div>
+            <button type="button" data-hub-sb-open="${escapeHtml(sb.id)}" class="ui-btn text-[11px] py-0.5 px-2.5 shrink-0">Open</button>
+          </div>`).join("");
+    if (setHtmlIfChanged(hubSbPrev, prevHtml)) {
       hubSbPrev.querySelectorAll("[data-hub-sb-open]").forEach((b) => {
         b.addEventListener("click", () => {
           const id = b.dataset.hubSbOpen;
@@ -681,8 +725,10 @@ function openWorldDetail(section) {
     document.getElementById("btnWorldBack")?.classList.add("hidden");
     const hdr = document.getElementById("worldHeaderTitle");
     if (hdr) hdr.textContent = "World";
+    if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
     return;
   }
+  if (typeof setHubEditMode === "function") setHubEditMode(false);
   activeWorldSubtab = section;
   document.getElementById("worldDashboardView")?.classList.add("hidden");
   document.getElementById("worldDetailView")?.classList.remove("hidden");
@@ -692,12 +738,16 @@ function openWorldDetail(section) {
   document.querySelectorAll("[data-world-panel]").forEach((el) => {
     el.classList.toggle("hidden", el.dataset.worldPanel !== section);
   });
+  if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
   ensureWorldCategoryLoaded(section);
 }
 
 document.getElementById("btnWorldBack")?.addEventListener("click", () => openWorldDetail(null));
 document.querySelectorAll("[data-open-world]").forEach((card) => {
-  card.addEventListener("click", () => openWorldDetail(card.dataset.openWorld));
+  card.addEventListener("click", () => {
+    if (typeof hubEditMode !== "undefined" && hubEditMode) return;
+    openWorldDetail(card.dataset.openWorld);
+  });
 });
 document.querySelectorAll("[data-jump-world]").forEach((btn) => {
   btn.addEventListener("click", () => {
