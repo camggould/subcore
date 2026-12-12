@@ -1204,14 +1204,23 @@ async fn api_sandbox_exec(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
-const ORGANISM_TELEMETRY_KV_KEY: &str = "organism_telemetry_v1";
-
-fn organism_dir(state: &AppState) -> std::path::PathBuf {
-    state.settings.sandbox_dir.join("organism")
+fn resolve_registered_sandbox(
+    state: &AppState,
+    id: &str,
+) -> Option<(crate::config::SandboxAppConfig, std::path::PathBuf)> {
+    let slug = crate::config::sanitize_sandbox_slug(id);
+    let eff = state.settings.effective();
+    let cfg = eff.sandboxes.into_iter().find(|s| s.id == slug)?;
+    let dir = state.settings.sandbox_dir.join(&cfg.dir);
+    Some((cfg, dir))
 }
 
-/// Pure-Rust live physical sensor feed for `subcore-organism` (~0 ms, 0 tokens, zero mood labels).
-async fn api_organism_sensors(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+fn sandbox_telemetry_kv_key(id: &str) -> String {
+    format!("sandbox_telemetry_{}_v1", crate::config::sanitize_sandbox_slug(id))
+}
+
+/// Pure-Rust live physical sensor feed usable by ANY registered interactive sandbox (~0 ms, 0 tokens).
+async fn api_sandbox_sensors(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     use chrono::Timelike;
     let now_local = chrono::Local::now();
     let hour = now_local.hour() as f64 + (now_local.minute() as f64 / 60.0);
@@ -1253,9 +1262,89 @@ async fn api_organism_sensors(State(state): State<Arc<AppState>>) -> Json<serde_
     }))
 }
 
-/// Read persisted organism weights/state + latest falsifiable benchmark result.
-async fn api_organism_state_get(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let dir = organism_dir(&state);
+/// List all user-registered interactive sandboxes with live disk/bench/telemetry status.
+async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let eff = state.settings.effective();
+    let items: Vec<serde_json::Value> = eff
+        .sandboxes
+        .iter()
+        .map(|sb| {
+            let dir = state.settings.sandbox_dir.join(&sb.dir);
+            let installed = dir.is_dir()
+                && (dir.join("index.html").is_file()
+                    || sb.entry_url.starts_with("/sandbox-api/")
+                    || sb.entry_url.starts_with("http://")
+                    || sb.entry_url.starts_with("https://"));
+            let last_bench: Option<serde_json::Value> =
+                std::fs::read_to_string(dir.join("last_bench.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok());
+            let telemetry: Option<serde_json::Value> = state
+                .db
+                .get_kv(&sandbox_telemetry_kv_key(&sb.id))
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str(&s).ok());
+            serde_json::json!({
+                "id": sb.id,
+                "name": sb.name,
+                "description": sb.description,
+                "repo": sb.repo,
+                "dir": sb.dir,
+                "entry_url": sb.entry_url,
+                "bench_cmd": sb.bench_cmd,
+                "tick_cmd": sb.tick_cmd,
+                "instructions": sb.instructions,
+                "installed": installed,
+                "last_bench": last_bench,
+                "telemetry": telemetry,
+            })
+        })
+        .collect();
+    Json(serde_json::json!({ "sandboxes": items }))
+}
+
+/// Register or update a sandbox app in `data/subcore.config.json`.
+async fn api_sandboxes_upsert(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<crate::config::SandboxAppConfig>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let saved = crate::config::upsert_sandbox_config(
+        &state.settings.config_path,
+        &state.settings.sandbox_dir,
+        body,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "sandbox": saved })))
+}
+
+/// Unregister a sandbox from `data/subcore.config.json` (files on disk are preserved).
+async fn api_sandboxes_delete(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let removed = crate::config::remove_sandbox_config(&state.settings.config_path, &id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "removed": removed })))
+}
+
+#[derive(Deserialize)]
+struct SandboxStatePostPayload {
+    state: serde_json::Value,
+    #[serde(default)]
+    telemetry: Option<serde_json::Value>,
+}
+
+async fn read_sandbox_state_json(
+    state: &AppState,
+    id: &str,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (cfg, dir) = resolve_registered_sandbox(state, id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("sandbox '{id}' is not registered in config"),
+        )
+    })?;
     let state_val: Option<serde_json::Value> = std::fs::read_to_string(dir.join("state.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
@@ -1265,41 +1354,41 @@ async fn api_organism_state_get(State(state): State<Arc<AppState>>) -> Json<serd
             .and_then(|s| serde_json::from_str(&s).ok());
     let telemetry: Option<serde_json::Value> = state
         .db
-        .get_kv(ORGANISM_TELEMETRY_KV_KEY)
+        .get_kv(&sandbox_telemetry_kv_key(&cfg.id))
         .ok()
         .flatten()
         .and_then(|s| serde_json::from_str(&s).ok());
 
-    Json(serde_json::json!({
-        "repo": "camggould/subcore-organism",
-        "url": "/sandbox/organism/index.html",
-        "installed": dir.join("engine.js").is_file(),
+    Ok(Json(serde_json::json!({
+        "id": cfg.id,
+        "name": cfg.name,
+        "repo": cfg.repo,
+        "url": cfg.entry_url,
+        "installed": dir.is_dir(),
         "state": state_val,
         "telemetry": telemetry,
         "last_bench": last_bench,
-    }))
+    })))
 }
 
-#[derive(Deserialize)]
-struct OrganismStatePostPayload {
-    state: serde_json::Value,
-    #[serde(default)]
-    telemetry: Option<serde_json::Value>,
-}
-
-/// Atomically persist organism learned weights/state + raw telemetry snapshot.
-async fn api_organism_state_post(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<OrganismStatePostPayload>,
+async fn write_sandbox_state_json(
+    state: &AppState,
+    id: &str,
+    body: SandboxStatePostPayload,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let dir = organism_dir(&state);
+    let (cfg, dir) = resolve_registered_sandbox(state, id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("sandbox '{id}' is not registered in config"),
+        )
+    })?;
     let _ = ensure_dir(&dir);
     let serialized = serde_json::to_string(&body.state)
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("invalid state json: {e}")))?;
     if serialized.len() > 512 * 1024 {
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
-            "organism state exceeds 512 KB cap".to_string(),
+            "sandbox state exceeds 512 KB cap".to_string(),
         ));
     }
     let tmp = dir.join("state.json.tmp");
@@ -1311,30 +1400,40 @@ async fn api_organism_state_post(
 
     if let Some(ref tel) = body.telemetry {
         if let Ok(tel_json) = serde_json::to_string(tel) {
-            let _ = state.db.set_kv(ORGANISM_TELEMETRY_KV_KEY, &tel_json);
+            let _ = state.db.set_kv(&sandbox_telemetry_kv_key(&cfg.id), &tel_json);
         }
     }
     Ok(Json(serde_json::json!({ "ok": true, "bytes": serialized.len() })))
 }
 
-/// Run the falsifiable continual-learning benchmark (`node bench.mjs`) on `data/sandbox/organism`.
-async fn api_organism_bench(
-    State(state): State<Arc<AppState>>,
+async fn run_sandbox_bench_cmd(
+    state: &AppState,
+    id: &str,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let dir = organism_dir(&state);
-    let bench_path = dir.join("bench.mjs");
-    if !bench_path.is_file() {
+    let (cfg, dir) = resolve_registered_sandbox(state, id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("sandbox '{id}' is not registered in config"),
+        )
+    })?;
+    let bench_cmd = cfg.bench_cmd.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("sandbox '{}' has no bench_cmd configured", cfg.id),
+        )
+    })?;
+    if !dir.is_dir() {
         return Err((
             StatusCode::NOT_FOUND,
-            "data/sandbox/organism/bench.mjs not found".to_string(),
+            format!("sandbox directory {} not found", dir.display()),
         ));
     }
-    let mut cmd = tokio::process::Command::new("node");
-    cmd.arg("bench.mjs").current_dir(&dir).kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(15), cmd.output())
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.arg("-lc").arg(bench_cmd).current_dir(&dir).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(20), cmd.output())
         .await
-        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "bench.mjs timed out".to_string()))?
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("failed running node: {e}")))?;
+        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, format!("bench command timed out: {bench_cmd}")))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("failed running bench command: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let parsed: Option<serde_json::Value> = std::fs::read_to_string(dir.join("last_bench.json"))
@@ -1346,6 +1445,48 @@ async fn api_organism_bench(
         "stdout": stdout,
         "stderr": stderr,
     })))
+}
+
+async fn api_sandbox_state_get_by_id(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    read_sandbox_state_json(&state, &id).await
+}
+
+async fn api_sandbox_state_post_by_id(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<SandboxStatePostPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    write_sandbox_state_json(&state, &id, body).await
+}
+
+async fn api_sandbox_bench_by_id(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    run_sandbox_bench_cmd(&state, &id).await
+}
+
+// Backwards-compatible aliases for sandboxes that still target `/api/organism/*`
+async fn api_organism_state_get(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    read_sandbox_state_json(&state, "organism").await
+}
+
+async fn api_organism_state_post(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SandboxStatePostPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    write_sandbox_state_json(&state, "organism", body).await
+}
+
+async fn api_organism_bench(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    run_sandbox_bench_cmd(&state, "organism").await
 }
 
 /// Same-origin reverse proxy for full-stack HTTP backends running inside `subcore-playground`
@@ -1720,57 +1861,6 @@ async fn api_fabric_rem(
     }
 }
 
-async fn api_reframe_last() -> Json<serde_json::Value> {
-    Json(serde_json::Value::Null)
-}
-
-async fn api_export_lora_jsonl(
-    State(state): State<Arc<AppState>>,
-) -> Result<Response, (StatusCode, String)> {
-    let name = crate::load_agent_identity(&state.db).name;
-    let mut body = state
-        .db
-        .export_lora_jsonl(&name, 250)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    // Append high-myelination PatternFabric taste & grudges as synthetic anchor turns so LoRA preserves character!
-    let taste_lines: Vec<String> = {
-        let fab = state.fabric.lock().await;
-        fab.state
-            .cells
-            .iter()
-            .filter(|c| (c.kind == "taste" || c.kind == "bridge") && (c.myelination >= 0.45 || c.valence.abs() >= 0.50))
-            .take(40)
-            .map(|c| {
-                let stance = if c.valence <= -0.35 {
-                    "something that genuinely rubs you the wrong way"
-                } else {
-                    "something that deeply resonates with your taste"
-                };
-                serde_json::json!({
-                    "messages": [
-                        { "role": "system", "content": format!("You are {name}, an autonomous companion with distinct lived taste and opinions.") },
-                        { "role": "user", "content": format!("What's {stance} lately?") },
-                        { "role": "assistant", "content": c.label }
-                    ]
-                })
-                .to_string()
-            })
-            .collect()
-    };
-    if !taste_lines.is_empty() {
-        if !body.is_empty() && !body.ends_with('\n') {
-            body.push('\n');
-        }
-        body.push_str(&taste_lines.join("\n"));
-        body.push('\n');
-    }
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "application/x-ndjson; charset=utf-8")
-        .body(axum::body::Body::from(body))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
 #[derive(Deserialize)]
 struct ChatSearchQuery {
     q: String,
@@ -1787,111 +1877,6 @@ async fn api_chat_search(
         .search_chat_archive(&params.q, &[], lim)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn api_lora_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let name = crate::load_agent_identity(&state.db).name;
-    let chat_rows = state
-        .db
-        .export_lora_jsonl(&name, 500)
-        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
-        .unwrap_or(0);
-    let myelinated_cells = {
-        let fab = state.fabric.lock().await;
-        fab.state
-            .cells
-            .iter()
-            .filter(|c| c.myelination >= 0.45 || c.valence.abs() >= 0.50)
-            .count()
-    };
-    let dataset_dir = state
-        .settings
-        .db_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("data"))
-        .join("lora_dataset");
-    let train_ready = dataset_dir.join("train.jsonl").is_file();
-    Json(serde_json::json!({
-        "local_backend": crate::cortex::small_model::SmallModel::backend_label(&state.settings),
-        "small_llm_url_configured": state.settings.small_llm_url.is_some(),
-        "eligible_chat_examples": chat_rows,
-        "myelinated_fabric_anchors": myelinated_cells,
-        "dataset_dir": dataset_dir.to_string_lossy(),
-        "dataset_exported": train_ready,
-        "distill_script": "scripts/distill_lora.py"
-    }))
-}
-
-async fn api_lora_export_dataset(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let name = crate::load_agent_identity(&state.db).name;
-    let raw_chat = state
-        .db
-        .export_lora_jsonl(&name, 400)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let mut all_lines: Vec<String> = raw_chat
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    {
-        let fab = state.fabric.lock().await;
-        for c in fab
-            .state
-            .cells
-            .iter()
-            .filter(|c| (c.kind == "taste" || c.kind == "bridge") && (c.myelination >= 0.45 || c.valence.abs() >= 0.50))
-            .take(40)
-        {
-            let stance = if c.valence <= -0.35 {
-                "something that genuinely rubs you the wrong way"
-            } else {
-                "something that deeply resonates with your taste"
-            };
-            all_lines.push(
-                serde_json::json!({
-                    "messages": [
-                        { "role": "system", "content": format!("You are {name}, an autonomous companion with distinct lived taste and opinions.") },
-                        { "role": "user", "content": format!("What's {stance} lately?") },
-                        { "role": "assistant", "content": c.label }
-                    ]
-                })
-                .to_string(),
-            );
-        }
-    }
-    let dataset_dir = state
-        .settings
-        .db_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("data"))
-        .join("lora_dataset");
-    std::fs::create_dir_all(&dataset_dir)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let split_idx = ((all_lines.len() as f64) * 0.90).round() as usize;
-    let split_idx = split_idx.clamp(1.min(all_lines.len()), all_lines.len());
-    let train_str = all_lines[..split_idx].join("\n") + "\n";
-    let valid_str = if split_idx < all_lines.len() {
-        all_lines[split_idx..].join("\n") + "\n"
-    } else {
-        all_lines.last().cloned().unwrap_or_default() + "\n"
-    };
-    let train_path = dataset_dir.join("train.jsonl");
-    let valid_path = dataset_dir.join("valid.jsonl");
-    std::fs::write(&train_path, train_str)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    std::fs::write(&valid_path, valid_str)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "total_examples": all_lines.len(),
-        "train_examples": split_idx,
-        "valid_examples": all_lines.len().saturating_sub(split_idx).max(1),
-        "train_path": train_path.to_string_lossy(),
-        "valid_path": valid_path.to_string_lossy(),
-    })))
 }
 
 #[derive(Deserialize)]
@@ -2444,11 +2429,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/soundscape", get(api_soundscape))
         .route("/api/soundscape/toggle", post(api_soundscape_toggle))
         .route("/api/soundscape/sample", post(api_soundscape_sample))
-        .route("/api/reframe/last", get(api_reframe_last))
-        .route("/api/export/lora-jsonl", get(api_export_lora_jsonl))
         .route("/api/chat/search", get(api_chat_search))
-        .route("/api/lora/status", get(api_lora_status))
-        .route("/api/lora/export-dataset", post(api_lora_export_dataset))
         .route("/api/voice/turn", post(api_voice_turn))
         .route("/api/voice/speaker/rename", post(api_voice_speaker_rename))
         .route("/api/actuators", get(api_list_actuators))
@@ -2487,7 +2468,18 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/sandbox/status", get(api_sandbox_status))
         .route("/api/sandbox/run", post(api_sandbox_run))
         .route("/api/sandbox/exec", post(api_sandbox_exec))
-        .route("/api/organism/sensors", get(api_organism_sensors))
+        .route("/api/sandbox/sensors", get(api_sandbox_sensors))
+        .route(
+            "/api/sandboxes",
+            get(api_sandboxes_list).post(api_sandboxes_upsert),
+        )
+        .route("/api/sandboxes/{id}", delete(api_sandboxes_delete))
+        .route(
+            "/api/sandboxes/{id}/state",
+            get(api_sandbox_state_get_by_id).post(api_sandbox_state_post_by_id),
+        )
+        .route("/api/sandboxes/{id}/bench", post(api_sandbox_bench_by_id))
+        .route("/api/organism/sensors", get(api_sandbox_sensors))
         .route(
             "/api/organism/state",
             get(api_organism_state_get).post(api_organism_state_post),

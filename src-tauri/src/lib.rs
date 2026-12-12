@@ -2199,10 +2199,9 @@ fn is_creative_work_request(text: &str) -> bool {
         "canvas",
         "svg",
         "/workspace/site",
-        "/workspace/organism",
-        "subcore-organism",
-        "organism",
-        "creature",
+        "sandbox",
+        "simulation",
+        "lab",
         "learning rule",
         "research",
         "experiment",
@@ -2213,6 +2212,101 @@ fn is_creative_work_request(text: &str) -> bool {
         "go ham",
     ];
     CREATIVE_SIGNALS.iter().any(|kw| lower.contains(kw))
+}
+
+/// Hard guardrail: the agent may ONLY register a new sandbox via `<sandbox_register>`
+/// when the user explicitly asks to add/set up/create/register a sandbox or lab project.
+fn user_requested_sandbox_setup(user_text: &str) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    let mentions_sandbox = lower.contains("sandbox")
+        || lower.contains("new lab")
+        || lower.contains("co-dev")
+        || lower.contains("simulation tab")
+        || lower.contains("workspace tab");
+    let mentions_setup = lower.contains("add ")
+        || lower.contains("set up")
+        || lower.contains("setup")
+        || lower.contains("create ")
+        || lower.contains("register ")
+        || lower.contains("wire up")
+        || lower.contains("spin up")
+        || lower.contains("clone ")
+        || lower.contains("attach ")
+        || lower.contains("make a ")
+        || lower.contains("new ");
+    mentions_sandbox && mentions_setup
+}
+
+/// Parse `<sandbox_register id="slug" name="Title" dir="slug" entry="/sandbox/slug/index.html" repo="optional" bench="optional" tick="optional">optional protocol</sandbox_register>`.
+/// Strictly gated by `allow_register` (only true on direct user chat turns that requested sandbox setup).
+fn extract_and_apply_sandbox_register_tags(
+    reply: &str,
+    settings: &Settings,
+    allow_register: bool,
+) -> (String, Vec<crate::config::SandboxAppConfig>) {
+    let mut current = reply.to_string();
+    let mut registered = Vec::new();
+    for _ in 0..3 {
+        let Some(start) = current.find("<sandbox_register") else {
+            break;
+        };
+        let Some(tag_end) = find_xml_tag_end(&current, start) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let header = current[start..tag_end].to_string();
+        let (body, after) = if header.ends_with("/>") {
+            (String::new(), tag_end)
+        } else if let Some(rel_close) = current[tag_end..].find("</sandbox_register>") {
+            let b = current[tag_end..tag_end + rel_close].trim().to_string();
+            (b, tag_end + rel_close + "</sandbox_register>".len())
+        } else {
+            (String::new(), tag_end)
+        };
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !allow_register {
+            warn!("Ignored unprompted <sandbox_register> tag (user did not request sandbox setup).");
+            continue;
+        }
+        let id = parse_tag_attr(&header, "id").unwrap_or_default();
+        let name = parse_tag_attr(&header, "name").unwrap_or_else(|| id.clone());
+        let dir = parse_tag_attr(&header, "dir").unwrap_or_else(|| id.clone());
+        let entry_url = parse_tag_attr(&header, "entry")
+            .or_else(|| parse_tag_attr(&header, "entry_url"))
+            .unwrap_or_default();
+        let repo = parse_tag_attr(&header, "repo");
+        let bench_cmd = parse_tag_attr(&header, "bench").or_else(|| parse_tag_attr(&header, "bench_cmd"));
+        let tick_cmd = parse_tag_attr(&header, "tick").or_else(|| parse_tag_attr(&header, "tick_cmd"));
+        let description = parse_tag_attr(&header, "desc").or_else(|| parse_tag_attr(&header, "description"));
+        let instructions = if body.is_empty() { None } else { Some(body) };
+
+        let cfg = crate::config::SandboxAppConfig {
+            id,
+            name,
+            description,
+            repo,
+            dir,
+            entry_url,
+            bench_cmd,
+            tick_cmd,
+            instructions,
+        };
+        match crate::config::upsert_sandbox_config(&settings.config_path, &settings.sandbox_dir, cfg) {
+            Ok(saved) => {
+                info!("Registered user-requested sandbox '{}' at /workspace/{}", saved.id, saved.dir);
+                registered.push(saved);
+            }
+            Err(err) => warn!("Failed registering sandbox from tag: {err}"),
+        }
+    }
+    (current, registered)
 }
 
 async fn extract_and_apply_sandbox_tags_with_log(
@@ -7295,34 +7389,60 @@ impl AppState {
                     .map(|g| format!("\nLIVE `/workspace/site` GIT STATE:\n{g}\n"))
                     .unwrap_or_default();
 
-                // Live snapshot of the shared `subcore-organism` lab (git status + real learning telemetry + last bench)
-                let organism_block = {
-                    let org_dir = settings.sandbox_dir.join("organism");
-                    if org_dir.join("engine.js").is_file() {
-                        let tel_line = db
-                            .get_kv("organism_telemetry_v1")
-                            .ok()
-                            .flatten()
-                            .unwrap_or_else(|| "(no live telemetry yet)".to_string());
-                        let bench_line = std::fs::read_to_string(org_dir.join("last_bench.json"))
-                            .ok()
-                            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                            .map(|v| {
-                                let ok = v.get("passed").and_then(|p| p.as_bool()).unwrap_or(false);
-                                format!("passed={ok}")
-                            })
-                            .unwrap_or_else(|| "not run".to_string());
-                        format!(
-                            "\nLIVE ORGANISM RESEARCH LAB (`/workspace/organism` · `camggould/subcore-organism`):\n\
-                             - RESEARCH PROTOCOL: This is a careful, serious academic research project — NOT a quick tinker sketch. Read `/workspace/organism/README.md` and `/workspace/organism/EXPERIMENTS.md` first.\n\
-                             - Ground hypotheses in real continual-learning / computational-neuroscience / dynamical-systems literature (e-prop, predictive coding, RLS, eligibility traces, local Hebbian/Oja/BCM plasticity, active inference).\n\
-                             - Prototype & ablate candidates in `/workspace/organism/experiments/` across multiple seeds BEFORE modifying `engine.js`. Log every hypothesis + baseline vs. candidate metrics + keep/reject verdict in `/workspace/organism/EXPERIMENTS.md`.\n\
-                             - Bench gate: {bench_line} (MUST run `node /workspace/organism/bench.mjs` and exit 0 before committing/pushing any `engine.js` change; zero LLM and zero hardcoded emotion/mode strings).\n\
-                             - Latest live telemetry: {}\n",
-                            tel_line.chars().take(360).collect::<String>()
-                        )
-                    } else {
+                // Live snapshot of all user-registered interactive sandboxes (zero hardcoded repos!)
+                let sandboxes_block = {
+                    let eff_sandboxes = settings.effective().sandboxes;
+                    if eff_sandboxes.is_empty() {
                         String::new()
+                    } else {
+                        let mut blocks = Vec::new();
+                        for sb in &eff_sandboxes {
+                            let sb_dir = settings.sandbox_dir.join(&sb.dir);
+                            let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
+                            let tel_line = db
+                                .get_kv(&kv_key)
+                                .ok()
+                                .flatten()
+                                .or_else(|| {
+                                    if sb.id == "organism" {
+                                        db.get_kv("organism_telemetry_v1").ok().flatten()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_else(|| "(no live telemetry yet)".to_string());
+                            let bench_line = std::fs::read_to_string(sb_dir.join("last_bench.json"))
+                                .ok()
+                                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                                .map(|v| {
+                                    let ok = v.get("passed").and_then(|p| p.as_bool()).unwrap_or(false);
+                                    format!("passed={ok}")
+                                })
+                                .unwrap_or_else(|| "not run".to_string());
+                            let repo_str = sb
+                                .repo
+                                .as_deref()
+                                .map(|r| format!(" · `{r}`"))
+                                .unwrap_or_default();
+                            let bench_note = sb
+                                .bench_cmd
+                                .as_deref()
+                                .map(|c| format!("\n - Gate command (`{c}`): {bench_line} (must pass before committing/pushing changes)."))
+                                .unwrap_or_default();
+                            let instr_note = sb
+                                .instructions
+                                .as_deref()
+                                .map(|i| format!("\n - Protocol: {i}"))
+                                .unwrap_or_default();
+                            blocks.push(format!(
+                                "\nREGISTERED SANDBOX — {} (`/workspace/{}`{repo_str}, UI `{}`):{instr_note}{bench_note}\n - Latest telemetry: {}\n",
+                                sb.name,
+                                sb.dir,
+                                sb.entry_url,
+                                tel_line.chars().take(360).collect::<String>()
+                            ));
+                        }
+                        blocks.join("")
                     }
                 };
 
@@ -7354,7 +7474,7 @@ impl AppState {
                      STEP: {step}/{max_steps} (effort={effort})\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {initial_chat_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{organism_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
+                     {initial_chat_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -9497,12 +9617,23 @@ impl AppState {
         let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
         let after_private =
             extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
+        let (after_sb_reg, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
+            &after_private,
+            &self.settings,
+            user_requested_sandbox_setup(user_text),
+        );
+        for sb in &registered_sandboxes {
+            let _ = self.db.insert_episodic_event(
+                "sandbox_registered",
+                &serde_json::json!({ "id": sb.id, "name": sb.name, "dir": sb.dir, "entry_url": sb.entry_url }).to_string(),
+            );
+        }
 
-        // If a side-channel Studio Worker is already running, skip direct chat-thread sandbox writes
+        // If a side-channel Studio session is already running, skip direct chat-thread sandbox writes
         // to avoid file race conditions, and deliver any <studio_steer> notes cleanly to its inbox.
         let sandbox_res = if active_studio.active {
-            // Strip any accidental sandbox tags without executing them over the active worker
-            let mut stripped = after_private.clone();
+            // Strip any accidental sandbox tags without executing them over the active session
+            let mut stripped = after_sb_reg.clone();
             for (open_p, close_t) in [
                 ("<sandbox_write", "</sandbox_write>"),
                 ("<sandbox_create", "</sandbox_create>"),
@@ -9538,7 +9669,7 @@ impl AppState {
             }
         } else {
             extract_and_apply_sandbox_tags_with_log(
-                &after_private,
+                &after_sb_reg,
                 &self.settings.sandbox_dir,
                 &self.settings.gallery_dir,
             )
@@ -10614,32 +10745,31 @@ pub fn run() {
 
                 let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
                 let mut elapsed_since_coros: u64 = 0;
-                let mut elapsed_since_organism: u64 = 0;
+                let mut elapsed_since_sandbox_ticks: u64 = 0;
 
                 loop {
                     let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
                     tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
                     elapsed_since_coros += sleep_secs;
-                    elapsed_since_organism += sleep_secs;
+                    elapsed_since_sandbox_ticks += sleep_secs;
                     let should_poll_coros = elapsed_since_coros >= coros_every_secs;
                     if should_poll_coros {
                         elapsed_since_coros = 0;
                     }
                     bg_state.run_sensor_tick(should_poll_coros).await;
 
-                    // Keep `subcore-organism` living & learning from real ambient signals when UI is closed (~15ms, 0 MB idle)
-                    if elapsed_since_organism >= 180 {
-                        elapsed_since_organism = 0;
-                        let org_dir = bg_state.settings.sandbox_dir.join("organism");
-                        let stepper = org_dir.join("step_headless.mjs");
-                        let state_file = org_dir.join("state.json");
-                        let ui_active = state_file
-                            .metadata()
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| t.elapsed().ok())
-                            .is_some_and(|age| age.as_secs() < 45);
-                        if stepper.is_file() && !ui_active {
+                    // Run optional lightweight headless ticks for any user-registered sandboxes
+                    // that configured `tick_cmd` (skips if UI recently wrote `state.json`).
+                    if elapsed_since_sandbox_ticks >= 180 {
+                        elapsed_since_sandbox_ticks = 0;
+                        let ticked_sandboxes: Vec<_> = bg_state
+                            .settings
+                            .effective()
+                            .sandboxes
+                            .into_iter()
+                            .filter(|sb| sb.tick_cmd.as_deref().is_some_and(|c| !c.trim().is_empty()))
+                            .collect();
+                        if !ticked_sandboxes.is_empty() {
                             use chrono::Timelike;
                             let now_loc = chrono::Local::now();
                             let hour = now_loc.hour() as f64 + (now_loc.minute() as f64 / 60.0);
@@ -10670,30 +10800,52 @@ pub fn run() {
                                 "quietSec": 180
                             })
                             .to_string();
-                            let mut cmd = tokio::process::Command::new("node");
-                            cmd.arg("step_headless.mjs")
-                                .arg(&sig_json)
-                                .arg("4")
-                                .current_dir(&org_dir)
-                                .kill_on_drop(true);
-                            match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
-                                Ok(Ok(out)) if out.status.success() => {
-                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                                        if let Some(tel) = v.get("telemetry") {
-                                            if let Ok(s) = serde_json::to_string(tel) {
-                                                let _ = bg_state.db.set_kv("organism_telemetry_v1", &s);
+
+                            for sb in ticked_sandboxes {
+                                let Some(tick_cmd) = sb.tick_cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+                                    continue;
+                                };
+                                let sb_dir = bg_state.settings.sandbox_dir.join(&sb.dir);
+                                if !sb_dir.is_dir() {
+                                    continue;
+                                }
+                                let state_file = sb_dir.join("state.json");
+                                let ui_active = state_file
+                                    .metadata()
+                                    .ok()
+                                    .and_then(|m| m.modified().ok())
+                                    .and_then(|t| t.elapsed().ok())
+                                    .is_some_and(|age| age.as_secs() < 45);
+                                if ui_active {
+                                    continue;
+                                }
+                                let mut cmd = tokio::process::Command::new("sh");
+                                cmd.arg("-lc")
+                                    .arg(format!("{tick_cmd} \"$SUBCORE_SENSORS_JSON\" 4"))
+                                    .env("SUBCORE_SENSORS_JSON", &sig_json)
+                                    .current_dir(&sb_dir)
+                                    .kill_on_drop(true);
+                                match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+                                    Ok(Ok(out)) if out.status.success() => {
+                                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                                            if let Some(tel) = v.get("telemetry") {
+                                                if let Ok(s) = serde_json::to_string(tel) {
+                                                    let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
+                                                    let _ = bg_state.db.set_kv(&kv_key, &s);
+                                                }
                                             }
                                         }
                                     }
+                                    Ok(Ok(out)) => {
+                                        warn!(
+                                            "Sandbox '{}' headless tick failed: {}",
+                                            sb.id,
+                                            String::from_utf8_lossy(&out.stderr).trim()
+                                        );
+                                    }
+                                    Ok(Err(e)) => warn!("Sandbox '{}' headless tick spawn failed: {e}", sb.id),
+                                    Err(_) => warn!("Sandbox '{}' headless tick timed out", sb.id),
                                 }
-                                Ok(Ok(out)) => {
-                                    warn!(
-                                        "Organism headless step failed: {}",
-                                        String::from_utf8_lossy(&out.stderr).trim()
-                                    );
-                                }
-                                Ok(Err(e)) => warn!("Organism headless step spawn failed: {e}"),
-                                Err(_) => warn!("Organism headless step timed out"),
                             }
                         }
                     }

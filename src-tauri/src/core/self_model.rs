@@ -48,6 +48,8 @@ pub struct SelfModelSandboxStatus {
     pub proxy_ports: String,
     pub github_repo: Option<String>,
     pub deploy_url: Option<String>,
+    #[serde(default)]
+    pub sandboxes: Vec<crate::config::SandboxAppConfig>,
     pub deploy_screenshots_ready: bool,
     pub studio_active: bool,
     pub studio_title: Option<String>,
@@ -113,8 +115,6 @@ pub struct HarnessSelfModel {
     pub brain_stream_live: bool,
     #[serde(default)]
     pub small_model_backend: String,
-    #[serde(default)]
-    pub perceptual_reframe_ready: bool,
     pub push: SelfModelPushStatus,
     pub music: SelfModelMusicStatus,
     pub sandbox: SelfModelSandboxStatus,
@@ -177,18 +177,20 @@ impl HarnessSelfModel {
             playlist_unsynced_count: pl.unsynced_track_ids.len(),
         };
 
+        let eff_settings = settings.effective();
         let sandbox = SelfModelSandboxStatus {
             container_name: "subcore-playground".to_string(),
             workspace_mount: "/workspace".to_string(),
             proxy_ports: "9000..9009 via /sandbox-api/<port>/...".to_string(),
-            github_repo: settings.sandbox_github_repo.clone(),
-            deploy_url: settings.sandbox_deploy_url.clone(),
-            deploy_screenshots_ready: !settings.mock_hardware,
+            github_repo: eff_settings.sandbox_github_repo.clone(),
+            deploy_url: eff_settings.sandbox_deploy_url.clone(),
+            sandboxes: eff_settings.sandboxes.clone(),
+            deploy_screenshots_ready: !eff_settings.mock_hardware,
             studio_active: studio.active,
             studio_title: studio.title.clone(),
             studio_step: studio.step,
-            studio_max_steps: settings.creative_max_steps,
-            studio_effort: settings.creative_effort.clone(),
+            studio_max_steps: eff_settings.creative_max_steps,
+            studio_effort: eff_settings.creative_effort.clone(),
         };
 
         let smart_home = SelfModelSmartHomeStatus {
@@ -260,7 +262,6 @@ impl HarnessSelfModel {
             local_voice_ready: true,
             brain_stream_live: true,
             small_model_backend: SmallModel::backend_label(settings),
-            perceptual_reframe_ready: true,
             push,
             music,
             sandbox,
@@ -290,9 +291,8 @@ impl HarnessSelfModel {
             "private_internal_monologue".to_string(),
             "live_brain_activation_stream".to_string(),
             "local_voice_mode".to_string(),
-            "perceptual_worldview_reframe".to_string(),
-            "broca_malleable_voice_pass".to_string(),
             "pluggable_small_model_router".to_string(),
+            "extensible_sandbox_registry".to_string(),
             "side_channel_creative_studio".to_string(),
             "excitement_proactive_agency".to_string(),
         ];
@@ -355,15 +355,7 @@ impl HarnessSelfModel {
             self.music.playlist_unsynced_count
         );
 
-        let repo_line = match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
-            (Some(repo), Some(url)) => format!(
-                "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live interactive UI in the app's Lab tab at `/sandbox/organism/index.html`, real room/touch sensors via `/api/organism/sensors`, persisted weights in `state.json`, mandatory falsifiable benchmark gate `node /workspace/organism/bench.mjs` — zero LLM and zero hardcoded mood/mode labels inside the organism). Secondary site repo `{repo}` at `/workspace/site` -> `{url}`."
-            ),
-            (Some(repo), None) => format!(
-                "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live UI `/sandbox/organism/index.html`, bench gate `node /workspace/organism/bench.mjs`). Secondary repo `{repo}` at `/workspace/site`."
-            ),
-            _ => "Shared Organism Lab: `camggould/subcore-organism` at `/workspace/organism` (live UI `/sandbox/organism/index.html`, bench gate `node /workspace/organism/bench.mjs`).".to_string(),
-        };
+        let repo_line = self.format_sandboxes_summary(false);
 
         let user_name = crate::config::current_user_name();
         let site_note = self
@@ -532,18 +524,57 @@ impl HarnessSelfModel {
         )
     }
 
+    fn format_sandboxes_summary(&self, include_studio_details: bool) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.sandbox.sandboxes.is_empty() {
+            parts.push(
+                "Registered Sandboxes: none yet. The user can add sandboxes in the Sandboxes tab, or explicitly ask you to set one up with `<sandbox_register ...>` (NEVER register a new sandbox autonomously without a direct user request).".to_string()
+            );
+        } else {
+            let items: Vec<String> = self
+                .sandbox
+                .sandboxes
+                .iter()
+                .map(|sb| {
+                    let mut meta = vec![format!("`/workspace/{}`", sb.dir), format!("UI `{}`", sb.entry_url)];
+                    if let Some(ref r) = sb.repo {
+                        meta.push(format!("repo `{r}`"));
+                    }
+                    if let Some(ref b) = sb.bench_cmd {
+                        meta.push(format!("gate `{b}`"));
+                    }
+                    let mut line = format!("{} (`{}`: {})", sb.name, sb.id, meta.join(", "));
+                    if include_studio_details {
+                        if let Some(ref instr) = sb.instructions {
+                            line.push_str(&format!(" — {instr}"));
+                        }
+                    } else if let Some(ref desc) = sb.description {
+                        line.push_str(&format!(" — {desc}"));
+                    }
+                    line
+                })
+                .collect();
+            parts.push(format!(
+                "Registered Sandboxes (live sensor feed `/api/sandbox/sensors`, per-sandbox state `/api/sandboxes/<id>/state`): {}",
+                items.join(" | ")
+            ));
+        }
+        match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
+            (Some(repo), Some(url)) => parts.push(format!(
+                "Deploy site repo: `{repo}` at `/workspace/site` -> `{url}` (use `<sandbox_screenshot url=\"{url}\" viewport=\"both\" />` to inspect visual renders)."
+            )),
+            (Some(repo), None) => parts.push(format!(
+                "Deploy site repo: `{repo}` at `/workspace/site`."
+            )),
+            _ => {}
+        }
+        parts.join("\n")
+    }
+
     /// Studio-oriented self-model block when Mote is actively working hands-on in the Studio/Lab.
     pub fn to_studio_prompt_block(&self) -> String {
         let user_name = crate::config::current_user_name();
-        let repo_line = match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
-            (Some(repo), Some(url)) => format!(
-                "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live interactive app tab `/sandbox/organism/index.html` (wired to real room/touch sensors via `/api/organism/sensors` & `/api/organism/state`). RULE: Every change to `/workspace/organism/engine.js` MUST pass `node /workspace/organism/bench.mjs` (exit 0) — zero LLM, zero hardcoded emotion/mode strings, real online weight updates only.\nSecondary deploy repo: `{repo}` at `/workspace/site` -> `{url}` (use `<sandbox_screenshot url=\"{url}\" viewport=\"both\" />` to inspect visual renders)."
-            ),
-            (Some(repo), None) => format!(
-                "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live app tab `/sandbox/organism/index.html` (must pass `node /workspace/organism/bench.mjs`). Secondary repo: `{repo}` at `/workspace/site`."
-            ),
-            _ => "PRIMARY CO-DEV LAB: `camggould/subcore-organism` at `/workspace/organism` -> live app tab `/sandbox/organism/index.html` (must pass `node /workspace/organism/bench.mjs`).".to_string(),
-        };
+        let repo_line = self.format_sandboxes_summary(true);
         format!(
             "=== HARNESS SELF-MODEL (YOUR ACTIVE STUDIO / LAB SESSION) ===\n\
              {time_line}\n\
@@ -653,7 +684,7 @@ impl HarnessSelfModel {
         }
         if need_studio {
             tools.push(format!(
-                "- Studio & Media (site: {}, ceiling {} steps): `<studio_delegate title=\"...\" goal=\"...\">focus</studio_delegate>`, `<studio_steer>note</studio_steer>`, `<send_image path=\"/gallery/...\" />` (or `camera=\"true\"` or inline `<svg>`), `<sandbox_write path=\"...\">...</sandbox_write>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_screenshot url=\"...\" />`.",
+                "- Studio & Sandboxes (site: {}, ceiling {} steps): `<studio_delegate title=\"...\" goal=\"...\">focus</studio_delegate>`, `<studio_steer>note</studio_steer>`, `<sandbox_register id=\"slug\" name=\"Title\" dir=\"slug\" entry=\"/sandbox/slug/index.html\" repo=\"optional\" bench=\"optional\" tick=\"optional\">optional protocol</sandbox_register>` (ONLY when the user explicitly asks to add/set up a sandbox — NEVER autonomously), `<send_image path=\"/gallery/...\" />` (or `camera=\"true\"` or inline `<svg>`), `<sandbox_write path=\"...\">...</sandbox_write>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_screenshot url=\"...\" />`.",
                 self.sandbox.deploy_url.as_deref().unwrap_or("/sandbox"),
                 self.sandbox.studio_max_steps
             ));

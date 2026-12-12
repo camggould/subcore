@@ -55,6 +55,7 @@ final class HubClient: ObservableObject {
     @Published var fabric: FabricSnapshot?
     @Published var screenTime: ScreenTimeSnapshot?
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
+    @Published var sandboxes: [RegisteredSandbox] = []
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -161,6 +162,52 @@ final class HubClient: ObservableObject {
             await refreshCheckins()
             await refreshActuators()
             await refreshTotem()
+            await refreshSandboxes()
+        }
+    }
+
+    func refreshSandboxes() async {
+        do {
+            let url = try endpoint("/api/sandboxes")
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let decoded = try JSONDecoder().decode(SandboxesListResponse.self, from: data)
+            self.sandboxes = decoded.sandboxes
+        } catch {
+            // Keep existing list on transient error
+        }
+    }
+
+    func saveSandbox(
+        id: String,
+        name: String,
+        entryUrl: String,
+        description: String?,
+        repo: String?,
+        benchCmd: String?
+    ) async -> Bool {
+        do {
+            let url = try endpoint("/api/sandboxes")
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any?] = [
+                "id": id.isEmpty ? name : id,
+                "name": name,
+                "dir": id.isEmpty ? name : id,
+                "entry_url": entryUrl,
+                "description": (description?.isEmpty == false) ? description : nil,
+                "repo": (repo?.isEmpty == false) ? repo : nil,
+                "bench_cmd": (benchCmd?.isEmpty == false) ? benchCmd : nil,
+            ]
+            let compact = body.compactMapValues { $0 }
+            req.httpBody = try JSONSerialization.data(withJSONObject: compact)
+            let (_, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
+            await refreshSandboxes()
+            return true
+        } catch {
+            return false
         }
     }
 

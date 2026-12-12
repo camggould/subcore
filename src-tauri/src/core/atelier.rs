@@ -893,9 +893,20 @@ impl Atelier {
         }
 
         // 5. Subtle pull toward depth over throwaway sketches
+        let registered_dirs: Vec<String> = settings
+            .effective()
+            .sandboxes
+            .iter()
+            .map(|s| s.dir.clone())
+            .collect();
         let standalone_dirs = inventory
             .iter()
-            .filter(|it| it.is_dir && it.name != "site" && it.name != "studies" && it.name != "organism")
+            .filter(|it| {
+                it.is_dir
+                    && it.name != "site"
+                    && it.name != "studies"
+                    && !registered_dirs.iter().any(|d| d == &it.name)
+            })
             .count();
         if snap.habituated_warning || (snap.active_arcs.is_empty() && standalone_dirs >= 3) {
             lines.push(

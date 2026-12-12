@@ -1454,3 +1454,27 @@ enum RelativeTimeFormatter {
         return otherYearDate.string(from: date)
     }
 }
+
+struct RegisteredSandbox: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let description: String?
+    let repo: String?
+    let dir: String
+    let entryUrl: String
+    let benchCmd: String?
+    let tickCmd: String?
+    let instructions: String?
+    let installed: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, repo, dir, instructions, installed
+        case entryUrl = "entry_url"
+        case benchCmd = "bench_cmd"
+        case tickCmd = "tick_cmd"
+    }
+}
+
+struct SandboxesListResponse: Codable {
+    let sandboxes: [RegisteredSandbox]
+}

@@ -5,6 +5,71 @@ use std::sync::{OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
+/// User-configurable interactive sandbox / co-dev lab registered in `data/subcore.config.json`
+/// (gitignored). Keeps the open-source repo free of any hardcoded personal projects while letting
+/// users (or the companion, strictly on explicit user request) attach as many interactive sandboxes
+/// as they want.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SandboxAppConfig {
+    /// Safe URL/directory slug, e.g. `"organism"` or `"synth-lab"`.
+    pub id: String,
+    /// Human display name shown in the Sandboxes tab & iOS switcher.
+    pub name: String,
+    /// Short 1-line description of what lives in this sandbox.
+    pub description: Option<String>,
+    /// Optional git repo (e.g. `"owner/repo"`).
+    pub repo: Option<String>,
+    /// Subdirectory inside `data/sandbox/` (mounted at `/workspace/<dir>`).
+    pub dir: String,
+    /// Relative hub URL to embed/open, e.g. `"/sandbox/my-lab/index.html"` or `"/sandbox-api/9008/"`.
+    pub entry_url: String,
+    /// Optional verification/benchmark shell command run inside `data/sandbox/<dir>` (e.g. `"node bench.mjs"`).
+    pub bench_cmd: Option<String>,
+    /// Optional lightweight headless tick command run periodically when UI is closed (e.g. `"node step_headless.mjs"`).
+    pub tick_cmd: Option<String>,
+    /// Optional project protocol / rules shown to the companion when working in this sandbox.
+    pub instructions: Option<String>,
+}
+
+pub fn sanitize_sandbox_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_dash = false;
+        } else if (ch == '-' || ch == '_' || ch.is_whitespace()) && !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    trimmed.chars().take(48).collect()
+}
+
+pub fn sanitize_sandbox_entry_url(dir: &str, raw: Option<&str>) -> String {
+    let fallback = format!("/sandbox/{dir}/index.html");
+    let Some(s) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return fallback;
+    };
+    if s.starts_with("/sandbox/") || s.starts_with("/sandbox-api/") {
+        if s.contains("..") {
+            return fallback;
+        }
+        return s.to_string();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        return s.to_string();
+    }
+    let rel = s.trim_start_matches('/');
+    if rel.is_empty() || rel.contains("..") {
+        fallback
+    } else {
+        format!("/sandbox/{dir}/{rel}")
+    }
+}
+
 /// Persistent JSON configuration saved at `./data/subcore.config.json` (gitignored)
 /// and editable directly through the Mac app onboarding flow & Hub Settings.
 ///
@@ -79,6 +144,8 @@ pub struct SubcoreFileConfig {
     pub ios_ingest_token: Option<String>,
     #[serde(default)]
     pub apns_bundle_id: Option<String>,
+    #[serde(default)]
+    pub sandboxes: Vec<SandboxAppConfig>,
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();
@@ -131,6 +198,67 @@ pub fn save_file_config(path: &Path, cfg: &SubcoreFileConfig) -> Result<(), Stri
     fs::write(path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
     set_runtime_config(cfg.clone());
     Ok(())
+}
+
+pub fn upsert_sandbox_config(
+    config_path: &Path,
+    sandbox_root: &Path,
+    mut entry: SandboxAppConfig,
+) -> Result<SandboxAppConfig, String> {
+    let slug = sanitize_sandbox_slug(if entry.id.trim().is_empty() {
+        &entry.name
+    } else {
+        &entry.id
+    });
+    if slug.is_empty() {
+        return Err("Sandbox id/name must contain at least one letter or digit.".to_string());
+    }
+    let dir = sanitize_sandbox_slug(if entry.dir.trim().is_empty() {
+        &slug
+    } else {
+        &entry.dir
+    });
+    if dir.is_empty() || dir == "site" || dir == "studies" {
+        return Err(format!("Reserved or invalid sandbox directory: {dir:?}"));
+    }
+    let name = if entry.name.trim().is_empty() {
+        slug.clone()
+    } else {
+        entry.name.trim().chars().take(64).collect()
+    };
+    entry.id = slug.clone();
+    entry.name = name;
+    entry.dir = dir.clone();
+    entry.entry_url = sanitize_sandbox_entry_url(&dir, Some(&entry.entry_url));
+    entry.description = clean_opt(&entry.description);
+    entry.repo = clean_opt(&entry.repo);
+    entry.bench_cmd = clean_opt(&entry.bench_cmd);
+    entry.tick_cmd = clean_opt(&entry.tick_cmd);
+    entry.instructions = clean_opt(&entry.instructions);
+
+    let target_dir = sandbox_root.join(&dir);
+    let _ = fs::create_dir_all(&target_dir);
+
+    let mut cfg = load_file_config(config_path);
+    if let Some(existing) = cfg.sandboxes.iter_mut().find(|s| s.id == slug) {
+        *existing = entry.clone();
+    } else {
+        cfg.sandboxes.push(entry.clone());
+    }
+    save_file_config(config_path, &cfg)?;
+    Ok(entry)
+}
+
+pub fn remove_sandbox_config(config_path: &Path, id: &str) -> Result<bool, String> {
+    let slug = sanitize_sandbox_slug(id);
+    let mut cfg = load_file_config(config_path);
+    let before = cfg.sandboxes.len();
+    cfg.sandboxes.retain(|s| s.id != slug);
+    let removed = cfg.sandboxes.len() != before;
+    if removed {
+        save_file_config(config_path, &cfg)?;
+    }
+    Ok(removed)
 }
 
 fn clean_opt(s: &Option<String>) -> Option<String> {
@@ -204,6 +332,8 @@ pub struct Settings {
     pub bsky_app_password: Option<String>,
     pub bsky_pds_url: String,
     pub bsky_enabled: bool,
+    // Extensible user-registered sandboxes / interactive co-dev labs
+    pub sandboxes: Vec<SandboxAppConfig>,
 }
 
 impl Default for Settings {
@@ -263,6 +393,7 @@ impl Default for Settings {
             bsky_app_password: None,
             bsky_pds_url: "https://bsky.social".to_string(),
             bsky_enabled: true,
+            sandboxes: Vec::new(),
         }
     }
 }
@@ -585,6 +716,7 @@ impl Settings {
             bsky_app_password,
             bsky_pds_url,
             bsky_enabled,
+            sandboxes: file_cfg.sandboxes,
         }
     }
 
@@ -677,6 +809,7 @@ impl Settings {
         if let Some(v) = clean_opt(&rt.apns_bundle_id) {
             s.apns_bundle_id = v;
         }
+        s.sandboxes = rt.sandboxes;
         s
     }
 

@@ -409,35 +409,19 @@ struct ExploreDetailView: View {
                 }
 
                 // Action Bar
-                HStack(spacing: 10) {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.triggerCuriosityForage(topic: nil, mode: nil) }
-                    } label: {
-                        Label(hub.isExploring ? "Exploring…" : "Explore", systemImage: "safari")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(hex: 0x8AB4FF))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(SubcoreTheme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.accent.opacity(0.28), lineWidth: 1))
-                    }
-                    .disabled(hub.isExploring)
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.triggerCuriosityForage(topic: nil, mode: "sandbox_tinker") }
-                    } label: {
-                        Label("Tinker", systemImage: "hammer.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(hex: 0x6EE7B7))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(Color(hex: 0x10B981).opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(hex: 0x10B981).opacity(0.28), lineWidth: 1))
-                    }
-                    .disabled(hub.isExploring)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await hub.triggerCuriosityForage(topic: nil, mode: nil) }
+                } label: {
+                    Label(hub.isExploring ? "Exploring…" : "Explore", systemImage: "safari")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x8AB4FF))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(SubcoreTheme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.accent.opacity(0.28), lineWidth: 1))
                 }
+                .disabled(hub.isExploring)
 
                 // Playable Sandbox Toys
                 if !artifacts.isEmpty {

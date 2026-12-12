@@ -76,9 +76,9 @@ struct VibeView: View {
                         .buttonStyle(.plain)
 
                         NavigationLink {
-                            OrganismLiveView()
+                            SandboxesView()
                         } label: {
-                            organismHubTile
+                            sandboxesHubTile
                         }
                         .buttonStyle(.plain)
                     }
@@ -584,7 +584,7 @@ struct VibeView: View {
 
     private var exploreHubTile: some View {
         let finds = hub.snapshot?.curiosity?.recentExperiences.count ?? 0
-        let toys = (hub.snapshot?.curiosity?.sandboxArtifacts ?? []).filter(\.isPlayable).count
+        let interests = hub.snapshot?.curiosity?.topInterests.count ?? 0
 
         return hubTileShell(
             title: "Explore",
@@ -594,11 +594,11 @@ struct VibeView: View {
             Text("\(finds) finds")
                 .font(.title3.weight(.bold).monospacedDigit())
                 .foregroundStyle(SubcoreTheme.fg)
-            Text("\(toys) playable toys")
+            Text(interests > 0 ? "\(interests) active topics" : "Saved notes")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color(hex: 0x6EE7B7))
                 .lineLimit(1)
-            Text("Art, essays & sandbox")
+            Text("Reading & research")
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.secondary)
                 .lineLimit(1)
@@ -629,20 +629,24 @@ struct VibeView: View {
         }
     }
 
-    private var organismHubTile: some View {
-        hubTileShell(
-            title: "Organism Lab",
-            icon: "circle.circle",
+    private var sandboxesHubTile: some View {
+        let count = hub.sandboxes.count
+        let primary = hub.sandboxes.first
+
+        return hubTileShell(
+            title: "Sandboxes",
+            icon: "square.grid.2x2",
             tint: Color(hex: 0x38BDF8)
         ) {
-            Text("Live")
+            Text(count == 0 ? "None" : (count == 1 ? (primary?.name ?? "1 lab") : "\(count) active"))
                 .font(.title3.weight(.bold))
                 .foregroundStyle(SubcoreTheme.fg)
-            Text("subcore-organism")
+                .lineLimit(1)
+            Text(primary?.repo ?? (count == 0 ? "Tap to add" : "/workspace/\(primary?.dir ?? "")"))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color(hex: 0x38BDF8))
                 .lineLimit(1)
-            Text("Touch & sensor learner")
+            Text(primary?.description ?? "Extensible interactive labs")
                 .font(.caption)
                 .foregroundStyle(SubcoreTheme.secondary)
                 .lineLimit(1)
