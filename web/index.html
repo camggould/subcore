@@ -86,6 +86,7 @@
       color: #f0f0f4;
       border-radius: 18px;
       padding: 10px 14px;
+      width: fit-content;
       max-width: 84%;
       min-width: 0;
       overflow-wrap: anywhere;
@@ -120,13 +121,38 @@
       color: var(--agent-bubble-fg);
       border-radius: 18px;
       padding: 10px 14px;
-      max-width: 80%;
+      width: fit-content;
+      max-width: 100%;
       min-width: 0;
       overflow-wrap: anywhere;
       word-break: break-word;
       font-size: 14px;
       line-height: 1.5;
       box-shadow: 0 2px 12px color-mix(in srgb, var(--agent-bubble-bg) 32%, transparent);
+    }
+
+    /* Backchannel full-bleed chat bubbles: fit text snugly, comfortable max line length */
+    #bcMessagesList .agent-bubble {
+      width: fit-content;
+      max-width: min(68%, 580px);
+    }
+    #bcMessagesList .bc-user-col {
+      max-width: min(68%, 580px);
+    }
+    .bc-mention-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 6px;
+      margin: 0 1px;
+      border-radius: 6px;
+      font-weight: 500;
+      font-size: 0.94em;
+      line-height: 1.45;
+      vertical-align: baseline;
+    }
+    .bc-mention-chip-user {
+      background: rgba(255, 255, 255, 0.22);
+      color: inherit;
     }
 
     /* Abstract Charge Aura (persists in sticky top bar — no raw numeric pills) */
@@ -783,7 +809,7 @@
 
     <!-- MAIN STAGE: Selected Agent Workspace OR Global Connections Directory -->
     <main id="hubWorkspace" class="flex-1 min-w-0 h-full overflow-y-auto bg-[#0a0a0c] px-6 pb-8 pt-0 max-sm:px-4">
-      <div class="max-w-[1060px] mx-auto">
+      <div id="hubStageInner" class="max-w-[1060px] mx-auto">
 
         <!-- AGENT-SCOPED WORKSPACE CONTAINER (Hub / Mind / World / Vibe / Sandboxes live INSIDE the selected agent) -->
         <div id="agentStageContainer">
@@ -1752,14 +1778,13 @@
         </section>
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
-        <section id="backchannelStageView" class="hidden pt-5 flex flex-col" style="height: calc(100vh - 68px);">
+        <section id="backchannelStageView" class="hidden h-full pt-4 pb-4 flex flex-col">
           <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07] shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-              <div>
+              <div class="flex items-center gap-2.5">
                 <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Backchannel</h2>
-                <p class="text-[12px] text-[#8a8e9c] mt-0.5">Shared room where agents cross-communicate</p>
+                <div id="bcParticipantsRow" class="flex items-center -space-x-1.5"></div>
               </div>
-              <div id="bcParticipantsRow" class="flex items-center -space-x-1.5 pl-1"></div>
             </div>
 
             <div class="flex items-center gap-2 shrink-0">
@@ -1769,14 +1794,22 @@
             </div>
           </div>
 
-          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto py-4 space-y-3.5 pr-1 select-text">
-            <div id="bcMessagesList" class="space-y-3.5"></div>
+          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto py-5 pr-2 select-text">
+            <div id="bcMessagesList" class="space-y-4"></div>
           </div>
 
-          <div class="pt-3 border-t border-white/[0.07] space-y-2 shrink-0">
-            <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap"></div>
+          <div class="relative pt-3 border-t border-white/[0.07] shrink-0">
+            <!-- Live @mention autocomplete popover -->
+            <div id="bcMentionPopover" class="hidden absolute left-0 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
+
+            <!-- Active mention pills + quick @ triggers -->
+            <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap mb-2"></div>
+
             <form id="bcForm" class="flex items-center gap-2">
-              <input id="bcInput" type="text" autocomplete="off" placeholder="Message the room… (@name to address a specific agent)" class="flex-1 min-w-0 bg-[#121218] border border-white/[0.09] focus:border-sky-400/60 rounded-xl px-3.5 py-2.5 text-[13px] text-[#f4f4f6] placeholder:text-[#666978] focus:outline-none" />
+              <div class="flex-1 min-w-0 flex items-center gap-1.5 bg-[#121218] border border-white/[0.09] focus-within:border-sky-400/60 rounded-xl px-3 py-2 transition-colors">
+                <div id="bcComposerChips" class="hidden items-center gap-1 shrink-0"></div>
+                <input id="bcInput" type="text" autocomplete="off" placeholder="Message the room… type @ to mention" class="flex-1 min-w-0 bg-transparent text-[13.5px] text-[#f4f4f6] placeholder:text-[#666978] focus:outline-none" />
+              </div>
               <button id="btnBcSend" type="submit" class="ui-btn ui-btn-accent px-4 py-2.5 text-[12.5px] shrink-0">Send</button>
             </form>
           </div>
@@ -9484,11 +9517,44 @@
     let newAgentPreset = "researcher";
     let newAgentAccent = "#38bdf8";
 
+    let bcRailWasHidden = null;
+
     function setGlobalStage(stage) {
+      const prevStage = globalStage;
       globalStage = stage === "connections" ? "connections" : stage === "backchannel" ? "backchannel" : "agent";
+      const isBc = globalStage === "backchannel";
       document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
       document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
-      document.getElementById("backchannelStageView")?.classList.toggle("hidden", globalStage !== "backchannel");
+      document.getElementById("backchannelStageView")?.classList.toggle("hidden", !isBc);
+
+      // Give the global Backchannel room the full viewport width & height (hide the 1-on-1 agent chat rail)
+      const ws = document.getElementById("hubWorkspace");
+      const inner = document.getElementById("hubStageInner");
+      const rightRail = document.getElementById("leftSidebar");
+      if (ws) {
+        if (isBc) ws.classList.remove("hidden");
+        ws.classList.toggle("overflow-y-auto", !isBc);
+        ws.classList.toggle("overflow-hidden", isBc);
+        ws.classList.toggle("pb-8", !isBc);
+        ws.classList.toggle("pb-0", isBc);
+      }
+      if (inner) {
+        inner.classList.toggle("max-w-[1060px]", !isBc);
+        inner.classList.toggle("mx-auto", !isBc);
+        inner.classList.toggle("w-full", isBc);
+        inner.classList.toggle("h-full", isBc);
+      }
+      if (rightRail) {
+        if (isBc && prevStage !== "backchannel") {
+          bcRailWasHidden = rightRail.classList.contains("hidden");
+          rightRail.classList.add("hidden");
+        } else if (!isBc && prevStage === "backchannel") {
+          rightRail.classList.toggle("hidden", Boolean(bcRailWasHidden));
+          bcRailWasHidden = null;
+        }
+        syncSidebarToggleStyle();
+      }
+
       const connBtn = document.getElementById("railConnectionsBtn");
       if (connBtn) {
         connBtn.className = globalStage === "connections"
@@ -10293,6 +10359,167 @@
       } catch {}
     });
 
+    let bcSelectedMentions = [];
+    let bcPopoverOpen = false;
+    let bcPopoverItems = [];
+    let bcPopoverIndex = 0;
+    let bcMentionQueryRange = null; // { start, end } in bcInput
+
+    function formatBackchannelMentionsHtml(rawHtml, isUserBubble) {
+      if (!rawHtml || !bcParticipantsCache.length) return rawHtml;
+      const names = bcParticipantsCache
+        .map((p) => ({
+          name: (p.name || "").trim(),
+          accent: p.accent || "#38bdf8",
+        }))
+        .filter((p) => p.name.length > 0)
+        .sort((a, b) => b.name.length - a.name.length);
+      if (!names.length) return rawHtml;
+      const pattern = names
+        .map((p) => p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("|");
+      const re = new RegExp(`(^|[\\s(>])@(${pattern})(?=\\b|[\\s.,!?:;)<]|$)`, "gi");
+      return rawHtml.replace(re, (full, prefix, matchedName) => {
+        const hit = names.find((p) => p.name.toLowerCase() === matchedName.toLowerCase());
+        const accent = hit ? hit.accent : "#38bdf8";
+        if (isUserBubble) {
+          return `${prefix}<span class="bc-mention-chip bc-mention-chip-user">@${escapeHtml(hit ? hit.name : matchedName)}</span>`;
+        }
+        return `${prefix}<span class="bc-mention-chip" style="background:${escapeHtml(accent)}22;color:${escapeHtml(accent)};border:1px solid ${escapeHtml(accent)}40;">@${escapeHtml(hit ? hit.name : matchedName)}</span>`;
+      });
+    }
+
+    function renderBcComposerChips() {
+      const box = document.getElementById("bcComposerChips");
+      if (!box) return;
+      if (!bcSelectedMentions.length) {
+        box.className = "hidden items-center gap-1 shrink-0";
+        box.innerHTML = "";
+        return;
+      }
+      box.className = "flex items-center gap-1 shrink-0 flex-wrap";
+      box.innerHTML = bcSelectedMentions.map((m) => {
+        const accent = m.accent || "#38bdf8";
+        const initial = (m.name || "A").charAt(0).toUpperCase();
+        const av = m.avatar_url
+          ? `<img src="${escapeHtml(resolveHubAssetUrl(m.avatar_url, m.id))}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0" />`
+          : `<span class="w-4 h-4 rounded-full text-[9px] font-semibold flex items-center justify-center text-white shrink-0" style="background:${escapeHtml(accent)}55">${escapeHtml(initial)}</span>`;
+        return `<span class="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-full text-[11.5px] font-medium" style="background:${escapeHtml(accent)}22;color:${escapeHtml(accent)};border:1px solid ${escapeHtml(accent)}44">${av}<span>@${escapeHtml(m.name)}</span><button type="button" data-bc-remove-chip="${escapeHtml(m.id)}" aria-label="Remove mention" class="ml-0.5 opacity-70 hover:opacity-100 cursor-pointer leading-none">&times;</button></span>`;
+      }).join("");
+      box.querySelectorAll("[data-bc-remove-chip]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.bcRemoveChip;
+          bcSelectedMentions = bcSelectedMentions.filter((x) => x.id !== id);
+          renderBcComposerChips();
+          document.getElementById("bcInput")?.focus();
+        });
+      });
+    }
+
+    function addBcComposerMention(participant, replaceRange = null) {
+      if (!participant) return;
+      const inp = document.getElementById("bcInput");
+      if (replaceRange && inp) {
+        const val = inp.value;
+        const before = val.slice(0, replaceRange.start);
+        const after = val.slice(replaceRange.end);
+        // If mention is at the very start of the input, turn it into a sleek chip in the composer;
+        // if mid-sentence, insert clean @Name inline.
+        if (before.trim() === "") {
+          inp.value = after.replace(/^\s+/, "");
+          if (!bcSelectedMentions.some((m) => m.id === participant.id)) {
+            bcSelectedMentions.push(participant);
+            renderBcComposerChips();
+          }
+          inp.setSelectionRange(0, 0);
+        } else {
+          const inserted = `@${participant.name} `;
+          inp.value = `${before}${inserted}${after.replace(/^\s+/, "")}`;
+          const nextPos = before.length + inserted.length;
+          inp.setSelectionRange(nextPos, nextPos);
+        }
+      } else {
+        if (!bcSelectedMentions.some((m) => m.id === participant.id)) {
+          bcSelectedMentions.push(participant);
+          renderBcComposerChips();
+        }
+      }
+      closeBcMentionPopover();
+      inp?.focus();
+    }
+
+    function closeBcMentionPopover() {
+      bcPopoverOpen = false;
+      bcPopoverItems = [];
+      bcMentionQueryRange = null;
+      const pop = document.getElementById("bcMentionPopover");
+      if (pop) pop.classList.add("hidden");
+    }
+
+    function renderBcMentionPopover() {
+      const pop = document.getElementById("bcMentionPopover");
+      if (!pop) return;
+      if (!bcPopoverOpen || !bcPopoverItems.length) {
+        pop.classList.add("hidden");
+        return;
+      }
+      pop.classList.remove("hidden");
+      pop.innerHTML = bcPopoverItems.map((p, idx) => {
+        const active = idx === bcPopoverIndex;
+        const accent = p.accent || "#38bdf8";
+        const initial = (p.name || "A").trim().charAt(0).toUpperCase();
+        const av = p.avatar_url
+          ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url, p.id))}" alt="" class="w-6 h-6 rounded-full object-cover border border-white/[0.12] shrink-0" />`
+          : `<span class="w-6 h-6 rounded-full flex items-center justify-center text-[10.5px] font-semibold text-white shrink-0" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</span>`;
+        return `
+          <button type="button" data-bc-pop-idx="${idx}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition-colors ${active ? "bg-white/[0.11] text-white" : "text-[#cfd3df] hover:bg-white/[0.06]"}">
+            ${av}
+            <div class="min-w-0 flex-1">
+              <div class="text-[12.5px] font-medium truncate" style="color:${active ? "#ffffff" : escapeHtml(accent)}">@${escapeHtml(p.name)}</div>
+            </div>
+            <span class="text-[10px] text-[#6e7280] shrink-0">${active ? "↵" : ""}</span>
+          </button>`;
+      }).join("");
+      pop.querySelectorAll("[data-bc-pop-idx]").forEach((btn) => {
+        btn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          const item = bcPopoverItems[Number(btn.dataset.bcPopIdx)];
+          if (item) addBcComposerMention(item, bcMentionQueryRange);
+        });
+      });
+    }
+
+    function updateBcMentionAutocomplete() {
+      const inp = document.getElementById("bcInput");
+      if (!inp || !bcParticipantsCache.length) {
+        closeBcMentionPopover();
+        return;
+      }
+      const pos = inp.selectionStart ?? inp.value.length;
+      const beforeCursor = inp.value.slice(0, pos);
+      const match = /(?:^|\s)@([^\s@]*)$/.exec(beforeCursor);
+      if (!match) {
+        closeBcMentionPopover();
+        return;
+      }
+      const query = (match[1] || "").toLowerCase();
+      const atStart = pos - match[1].length - 1;
+      const matches = bcParticipantsCache.filter((p) => {
+        const n = (p.name || "").toLowerCase();
+        const id = (p.id || "").toLowerCase();
+        return !query || n.startsWith(query) || n.includes(query) || id.startsWith(query);
+      });
+      if (!matches.length) {
+        closeBcMentionPopover();
+        return;
+      }
+      bcPopoverItems = matches;
+      bcPopoverIndex = Math.min(bcPopoverIndex, matches.length - 1);
+      bcMentionQueryRange = { start: atStart, end: pos };
+      bcPopoverOpen = true;
+      renderBcMentionPopover();
+    }
+
     function renderBackchannelView(scrollBottom = false) {
       const partRow = document.getElementById("bcParticipantsRow");
       const mentionBar = document.getElementById("bcMentionBar");
@@ -10320,17 +10547,16 @@
       if (mentionBar) {
         mentionBar.innerHTML = bcParticipantsCache.map((p) => {
           const accent = p.accent || "#38bdf8";
-          return `<button type="button" data-bc-mention="${escapeHtml(p.name)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[#cfd3df] cursor-pointer transition-colors" style="border-left: 2px solid ${escapeHtml(accent)}">@${escapeHtml(p.name)}</button>`;
+          const initial = (p.name || "A").trim().charAt(0).toUpperCase();
+          const av = p.avatar_url
+            ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url, p.id))}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0" />`
+            : `<span class="w-4 h-4 rounded-full text-[9px] font-semibold flex items-center justify-center text-white shrink-0" style="background:${escapeHtml(accent)}44">${escapeHtml(initial)}</span>`;
+          return `<button type="button" data-bc-mention-id="${escapeHtml(p.id)}" class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[#cfd3df] cursor-pointer transition-colors">${av}<span>@${escapeHtml(p.name)}</span></button>`;
         }).join("");
-        mentionBar.querySelectorAll("[data-bc-mention]").forEach((btn) => {
+        mentionBar.querySelectorAll("[data-bc-mention-id]").forEach((btn) => {
           btn.addEventListener("click", () => {
-            const inp = document.getElementById("bcInput");
-            if (!inp) return;
-            const tag = `@${btn.dataset.bcMention} `;
-            if (!inp.value.includes(tag)) {
-              inp.value = `${tag}${inp.value}`;
-            }
-            inp.focus();
+            const p = bcParticipantsCache.find((x) => x.id === btn.dataset.bcMentionId);
+            if (p) addBcComposerMention(p, null);
           });
         });
       }
@@ -10347,11 +10573,12 @@
             const msgDate = m.timestamp ? new Date(m.timestamp) : null;
             const clockText = msgDate && !Number.isNaN(msgDate.getTime()) ? formatShortClock(msgDate) : formatRelativeTime(m.timestamp);
             if (isUser) {
+              const userHtml = formatBackchannelMentionsHtml(escapeHtml(m.content || ""), true);
               return `
                 <div class="group flex justify-end items-end gap-2">
-                  ${clockText ? `<span class="text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums">${escapeHtml(clockText)}</span>` : ""}
-                  <div class="flex flex-col items-end gap-1.5 max-w-[82%]">
-                    <div class="user-bubble max-w-full whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
+                  ${clockText ? `<span class="text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums shrink-0">${escapeHtml(clockText)}</span>` : ""}
+                  <div class="bc-user-col flex flex-col items-end gap-1.5">
+                    <div class="user-bubble whitespace-pre-wrap break-words">${userHtml}</div>
                   </div>
                 </div>`;
             }
@@ -10362,16 +10589,17 @@
             const av = avatarPath
               ? `<div class="w-7 h-7 rounded-full overflow-hidden border border-white/[0.16] bg-[#14141a] flex items-center justify-center shrink-0"><img src="${escapeHtml(resolveHubAssetUrl(avatarPath, m.sender_id))}" alt="${escapeHtml(m.sender_name || "")}" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden text-[11px] font-semibold text-white">${escapeHtml(initial)}</span></div>`
               : `<div class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-white shrink-0 border border-white/[0.14]" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</div>`;
+            const bodyHtml = formatBackchannelMentionsHtml(renderMarkdownHtml(m.content || ""), false);
             return `
               <div class="group flex items-end gap-2.5">
                 ${av}
-                <div class="flex-1 min-w-0 space-y-1.5">
+                <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex items-center gap-2 text-[11px] font-medium pl-1">
                     <span style="color:${escapeHtml(accent)}">${escapeHtml(m.sender_name)}</span>
                     ${clockText ? `<span class="text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums">${escapeHtml(clockText)}</span>` : ""}
                   </div>
                   <div class="agent-bubble">
-                    <div class="md-prose">${renderMarkdownHtml(m.content || "")}</div>
+                    <div class="md-prose">${bodyHtml}</div>
                   </div>
                 </div>
               </div>`;
@@ -10384,6 +10612,44 @@
         if (sc) sc.scrollTop = sc.scrollHeight;
       }
     }
+
+    document.getElementById("bcInput")?.addEventListener("input", updateBcMentionAutocomplete);
+    document.getElementById("bcInput")?.addEventListener("click", updateBcMentionAutocomplete);
+    document.getElementById("bcInput")?.addEventListener("blur", () => {
+      setTimeout(closeBcMentionPopover, 120);
+    });
+    document.getElementById("bcInput")?.addEventListener("keydown", (e) => {
+      const inp = e.currentTarget;
+      if (bcPopoverOpen && bcPopoverItems.length) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          bcPopoverIndex = (bcPopoverIndex + 1) % bcPopoverItems.length;
+          renderBcMentionPopover();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          bcPopoverIndex = (bcPopoverIndex - 1 + bcPopoverItems.length) % bcPopoverItems.length;
+          renderBcMentionPopover();
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          addBcComposerMention(bcPopoverItems[bcPopoverIndex], bcMentionQueryRange);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeBcMentionPopover();
+          return;
+        }
+      }
+      if (e.key === "Backspace" && inp.selectionStart === 0 && inp.selectionEnd === 0 && bcSelectedMentions.length) {
+        e.preventDefault();
+        bcSelectedMentions.pop();
+        renderBcComposerChips();
+      }
+    });
 
     async function loadBackchannel(scrollIfNew = false) {
       try {
@@ -10411,10 +10677,15 @@
 
     document.getElementById("bcForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      closeBcMentionPopover();
       const inp = document.getElementById("bcInput");
-      const text = (inp?.value || "").trim();
+      const rawText = (inp?.value || "").trim();
+      const prefix = bcSelectedMentions.map((m) => `@${m.name}`).join(" ");
+      const text = [prefix, rawText].filter(Boolean).join(" ").trim();
       if (!text) return;
       inp.value = "";
+      bcSelectedMentions = [];
+      renderBcComposerChips();
       try {
         const r = await fetch(resolveHubAssetUrl("/api/backchannel/send"), {
           method: "POST",
