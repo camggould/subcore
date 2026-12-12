@@ -131,7 +131,17 @@
       box-shadow: 0 2px 12px color-mix(in srgb, var(--agent-bubble-bg) 32%, transparent);
     }
 
-    /* Backchannel full-bleed chat bubbles: fit text snugly, comfortable max line length */
+    /* Backchannel full-bleed chat layout & bubbles */
+    #hubWorkspace.is-backchannel-mode {
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
+    #hubWorkspace.is-backchannel-mode > #hubStageInner {
+      max-width: none !important;
+      width: 100% !important;
+      height: 100% !important;
+      margin: 0 !important;
+    }
     #bcMessagesList .agent-bubble {
       width: fit-content;
       max-width: min(68%, 580px);
@@ -1778,8 +1788,8 @@
         </section>
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
-        <section id="backchannelStageView" class="hidden h-full pt-4 pb-4 flex flex-col">
-          <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07] shrink-0">
+        <section id="backchannelStageView" class="hidden h-full w-full flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-6 max-sm:px-4 py-3.5 border-b border-white/[0.07] shrink-0">
             <div class="flex items-center gap-3 min-w-0">
               <div class="flex items-center gap-2.5">
                 <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Backchannel</h2>
@@ -1794,13 +1804,13 @@
             </div>
           </div>
 
-          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto py-5 pr-2 select-text">
+          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 py-5 select-text">
             <div id="bcMessagesList" class="space-y-4"></div>
           </div>
 
-          <div class="relative pt-3 border-t border-white/[0.07] shrink-0">
+          <div class="relative px-6 max-sm:px-4 py-3 border-t border-white/[0.07] shrink-0">
             <!-- Live @mention autocomplete popover -->
-            <div id="bcMentionPopover" class="hidden absolute left-0 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
+            <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
 
             <!-- Active mention pills + quick @ triggers -->
             <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap mb-2"></div>
@@ -9529,20 +9539,10 @@
 
       // Give the global Backchannel room the full viewport width & height (hide the 1-on-1 agent chat rail)
       const ws = document.getElementById("hubWorkspace");
-      const inner = document.getElementById("hubStageInner");
       const rightRail = document.getElementById("leftSidebar");
       if (ws) {
         if (isBc) ws.classList.remove("hidden");
-        ws.classList.toggle("overflow-y-auto", !isBc);
-        ws.classList.toggle("overflow-hidden", isBc);
-        ws.classList.toggle("pb-8", !isBc);
-        ws.classList.toggle("pb-0", isBc);
-      }
-      if (inner) {
-        inner.classList.toggle("max-w-[1060px]", !isBc);
-        inner.classList.toggle("mx-auto", !isBc);
-        inner.classList.toggle("w-full", isBc);
-        inner.classList.toggle("h-full", isBc);
+        ws.classList.toggle("is-backchannel-mode", isBc);
       }
       if (rightRail) {
         if (isBc && prevStage !== "backchannel") {
