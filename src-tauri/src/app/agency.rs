@@ -1,87 +1,38 @@
-#![allow(unused_imports)]
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{Local, Utc};
-use serde::Serialize;
-use tauri::{Emitter, State};
-use tokio::sync::{broadcast, Mutex};
 use tracing::{info, warn};
 
-use crate::actuators::bluesky::{BlueskyClient, BskyReplyRef, ExternalScreenVerdict};
+use crate::actuators::bluesky::BlueskyClient;
 use crate::actuators::music::{
-    add_track_to_agent_playlist, dispatch_music_takeover, is_actively_listening, load_now_playing,
-    load_playlist_snapshot, read_mac_apple_music, remove_track_from_agent_playlist,
-    resolve_live_now_playing, save_now_playing, set_playlist_meta,
+    load_playlist_snapshot,
+    resolve_live_now_playing,
 };
-use crate::actuators::push_apns::try_send_apns_silent_music_poll;
-use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
+use crate::actuators::totem::TotemHubSnapshot;
 use crate::actuators::{ActuatorRequest, MotorCortex};
-use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
-use crate::core::autonomic::{AutonomicCommand, AutonomicContext, AutonomicMotorCortex};
-use crate::core::basal_ganglia::{BasalGanglia, BasalGangliaState};
-use crate::core::broca::Broca;
-use crate::core::chronos::TemporalCortex;
-use crate::core::curiosity::{CuriosityEngine, CuriosityState, InnerImpulseOutcome};
-use crate::core::dmn::{DefaultModeNetwork, DmnState};
-use crate::core::energy::EnergyMeter;
-use crate::core::fabric::PatternFabric;
-use crate::core::insula::{Insula, InsulaState};
-use crate::core::locus_coeruleus::{ComputeTier, LocusCoeruleus, LocusCoeruleusState};
-use crate::core::memory::{ensure_memory_initialized, retrieve_selective_context};
-use crate::core::monologue::{InternalMonologue, MonologueState};
-use crate::core::plasticity::PlasticityGate;
-use crate::core::predictive::{LearnedPatternState, PredictiveCore};
-use crate::core::sandbox::{
-    capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
-    write_sandbox_file,
-};
+use crate::core::curiosity::CuriosityEngine;
+use crate::core::dmn::DefaultModeNetwork;
+use crate::core::monologue::InternalMonologue;
 use crate::core::self_model::HarnessSelfModel;
-use crate::core::social_rhythm::{SocialRhythm, SocialRhythmState};
-use crate::core::style_learner::{StyleLearner, StyleLearnerState};
-use crate::core::thalamus::{Thalamus, ThalamusState};
-use crate::core::vibe_learner::{VibeLearner, VibeLearnerState};
-use crate::core::voice::{
-    decode_pcm16_base64, synthesize_local_speech_m4a, VoiceTurnRequest, VoiceTurnResponse,
-};
-use crate::cortex::agy::{
-    cleanup_agy_conversation, generate_with_agy, generate_with_agy_custom,
-    generate_with_agy_session, generate_with_agy_streaming_custom,
-};
-use crate::cortex::modulation::{
-    build_modulated_prompt_with_self_model, compute_modulation_policy,
-};
-use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
-use crate::cortex::small_model::SmallModel;
-use crate::db::EpisodicDb;
+use crate::core::style_learner::StyleLearner;
+use crate::core::vibe_learner::VibeLearner;
+use crate::cortex::agy::generate_with_agy;
+use crate::cortex::modulation::compute_modulation_policy;
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, AgentIdentity, BasalGangliaSnapshot, BrainActivationEvent,
-    CompiledSkill, CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse,
-    IosSignalPayload, LiveSnapshot, LocusCoeruleusSnapshot, MemoryTopic, ModulationPolicy,
-    MonologueEntry, NowPlayingState, ScheduledCheckin, SocialRhythmSnapshot, StateVector,
-    StudioLoopStatus, StudioStepLog, TelemetryTick, ThalamusSnapshot,
+    AgentExperience, BasalGangliaSnapshot, EnergySummary, LiveSnapshot, NowPlayingState,
 };
-use crate::sensors::coros_agy::poll_coros_via_agy;
-use crate::sensors::mac_telemetry::sample_mac_telemetry;
-use crate::sensors::soundscape::AmbientSoundscape;
-use crate::sensors::vision::AmbientVision;
-use crate::sensors::wiz_udp::{read_wiz_state, set_wiz_scene, WizSceneResult};
 
 use crate::{
-    AppState, ChatReply, StudioWorkingNote,
-    LEARNED_STATE_KV_KEY, RECENT_WORKOUTS_KV_KEY, THALAMUS_STATE_KV_KEY,
-    LOCUS_COERULEUS_KV_KEY, BASAL_GANGLIA_KV_KEY, VIBE_LEARNER_KV_KEY,
-    STYLE_LEARNER_KV_KEY, SOCIAL_RHYTHM_KV_KEY, CURIOSITY_STATE_KV_KEY,
-    INSULA_STATE_KV_KEY, DMN_STATE_KV_KEY, MONOLOGUE_STATE_KV_KEY,
-    AGENT_IDENTITY_KV_KEY,
+    AppState, BASAL_GANGLIA_KV_KEY, VIBE_LEARNER_KV_KEY,
+    STYLE_LEARNER_KV_KEY, CURIOSITY_STATE_KV_KEY,
+    INSULA_STATE_KV_KEY, DMN_STATE_KV_KEY,
 };
 
 use super::tags::*;
-use super::studio_tags::*;
 
 impl AppState {
     pub async fn build_snapshot(&self) -> Result<LiveSnapshot, String> {

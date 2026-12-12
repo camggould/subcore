@@ -190,6 +190,9 @@ html, body {
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, transform 100ms ease, color 140ms ease;
 }
+.ui-btn.hidden {
+  display: none !important;
+}
 .ui-btn:hover:not(:disabled) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.07));
   border-color: rgba(255, 255, 255, 0.20);
