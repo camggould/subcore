@@ -326,7 +326,7 @@ impl AppState {
         let today_local = now_local.format("%Y-%m-%d").to_string();
         let now_hhmm = now_local.format("%H:%M").to_string();
 
-        // Step Mote's own Insula + 4-D coupled EndocrineField (solar angle, Ambient Vision room luma,
+        // Step the agent's own Insula + 4-D coupled EndocrineField (solar angle, Ambient Vision room luma,
         // and user physiological friction -> melatonin, strain, bonding, drive & full PAD affect!)
         let studio_active_now = self.studio_status.lock().await.active;
         let room_luma_for_endo = {
@@ -1773,7 +1773,7 @@ impl AppState {
 
 
     /// Song-change brain signal: whenever a new song starts playing on iPhone or Mac,
-    /// log it into episodic memory + Interest Graph and give Mote a live, non-blocking
+    /// log it into episodic memory + Interest Graph and give the agent a live, non-blocking
     /// opportunity to stay quiet (heavy default), text a reaction, hijack/queue the aux,
     /// or quietly save a gem to its own Apple Music playlist!
     pub async fn on_music_state_updated(
@@ -1875,7 +1875,7 @@ impl AppState {
         let state_snapshot = self.current_state.lock().await.clone();
         let thalamus_snapshot = self.current_thalamus.lock().await.clone();
 
-        // Update Mote's own Insula on song change
+        // Update the agent's own Insula on song change
         let insula_snap_for_music = {
             let mut ins = self.insula.lock().await;
             ins.on_music_signal(Utc::now());

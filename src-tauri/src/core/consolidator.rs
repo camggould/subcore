@@ -1,9 +1,8 @@
 use chrono::{Local, Timelike, Utc};
 
-use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
 use crate::db::EpisodicDb;
-use crate::schemas::{BeliefRecord, MemoryTopic};
+use crate::schemas::BeliefRecord;
 
 #[derive(Debug, Clone)]
 pub struct ZeroTokenConsolidationReport {
@@ -18,9 +17,7 @@ pub struct ZeroTokenConsolidationReport {
 /// 1. Synaptic Homeostasis — decays all belief confidences (`x 0.92`) and prunes expired/weak beliefs.
 /// 2. Hebbian Numeric Mining — discovers Sleep->HRV sensitivity and typical Home Arrival time directly from SQLite.
 /// 3. Topic Dossier Synthesis — refreshes `memory_topics` from active structured beliefs + mined laws.
-/// 4. Deterministic Behavioral Core Rendering — compiles `persona_memory.md` with zero LLM authorship.
 pub fn run_zero_token_consolidation(
-    _settings: &Settings,
     db: &EpisodicDb,
     plasticity_locked: bool,
 ) -> Result<ZeroTokenConsolidationReport, String> {
@@ -123,8 +120,6 @@ pub fn run_zero_token_consolidation(
     // D. Consolidation persists strictly into SQLite beliefs & topics (zero static persona markdown!)
     let persona_rewritten = !plasticity_locked && (topics_updated > 0 || !mined_laws.is_empty());
 
-    let _ = MemoryTopic::default_unused_guard;
-
     Ok(ZeroTokenConsolidationReport {
         beliefs_decayed,
         beliefs_pruned,
@@ -134,14 +129,10 @@ pub fn run_zero_token_consolidation(
     })
 }
 
-trait MemoryTopicGuard {
-    fn default_unused_guard() {}
-}
-impl MemoryTopicGuard for MemoryTopic {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Settings;
     use crate::core::memory::ensure_memory_initialized;
     use crate::schemas::{IosSignalPayload, TelemetryTick};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -160,8 +151,6 @@ mod tests {
             mock_hardware: true,
             db_path: dir.join("subcortical.db"),
             dreams_path: dir.join("dreams.md"),
-            scratchpad_path: dir.join("scratchpad.md"),
-            persona_memory_path: dir.join("persona_memory.md"),
             inner_notebook_path: dir.join("inner_notebook.md"),
             sandbox_dir: dir.join("sandbox"),
             gallery_dir: dir.join("gallery"),
@@ -176,7 +165,7 @@ mod tests {
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);
         assert!(
-            !settings.persona_memory_path.exists(),
+            !dir.join("persona_memory.md").exists(),
             "fresh agents must not create static persona_memory.md files"
         );
 
@@ -203,7 +192,7 @@ mod tests {
             .unwrap();
         }
 
-        let report = run_zero_token_consolidation(&settings, &db, false).unwrap();
+        let report = run_zero_token_consolidation(&db, false).unwrap();
         assert_eq!(report.beliefs_pruned, 1, "weak belief 0.26*0.92 < 0.25 should be pruned");
         assert!(report.mined_laws.iter().any(|l| l.contains("Sleep <6.5h")));
         assert!(report.mined_laws.iter().any(|l| l.contains("Typical home arrival")));

@@ -12,21 +12,3 @@
 pub mod dynamics;
 pub mod manifold;
 pub mod policy;
-
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-
-/// Live introspection snapshot of the unified 3-substrate foundation (`GET /api/substrate`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SubstrateSnapshot {
-    pub active_capacities: BTreeMap<String, f64>,
-    pub overall_stamina: f64,
-    pub policy_arms: BTreeMap<String, f64>,
-    pub policy_updates: u64,
-    pub arousal_potential: f64,
-    pub arousal_threshold: f64,
-    pub basal_ganglia_decisions: u64,
-    pub manifold_engrams: usize,
-    pub manifold_memory_traces: usize,
-    pub doctrine: String,
-}

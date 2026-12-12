@@ -432,6 +432,7 @@ function setGlobalStage(stage) {
     loadConnectionsAndWidgets();
   } else if (globalStage === "backchannel") {
     setHubEditMode(false);
+    if (typeof renderBackchannelView === "function") renderBackchannelView(true);
     loadBackchannel(true);
   }
 }

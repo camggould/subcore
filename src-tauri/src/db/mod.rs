@@ -14,7 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::core::amygdala::{Amygdala, MemoryTrace};
 use crate::schemas::{
     ActuatorActionLog, AgentExperience, AgentPlaylistTrack, AssociativePrototype, BeliefRecord,
-    ChatArchiveHit, ChatMessage, CompiledSkill, DmnThread, EnergySummary, EpisodicEvent, FtsHit,
+    ChatArchiveHit, ChatMessage, DmnThread, EnergySummary, EpisodicEvent, FtsHit,
     InterestRecord, IosSignalPayload, MemoryTopic, MonologueEntry, ScheduledCheckin,
     SensoryEngram, StateVector, TelemetryTick, VoiceAnchor,
 };

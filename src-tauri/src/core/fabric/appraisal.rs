@@ -16,7 +16,7 @@ impl PatternFabric {
         use chrono::Timelike;
 
         // If no explicit high-tension cell exists yet, let the strongest myelinated taste/bridge
-        // naturally carry mild nascent tension so Mote always has an authentic personal pull.
+        // naturally carry mild nascent tension so the agent always has an authentic personal pull.
         if self.top_unresolved_tension().is_none() {
             if let Some(seed_cell) = self
                 .state

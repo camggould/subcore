@@ -24,7 +24,7 @@ pub const POLICY_CONJUNCTIVE_DIM: usize = 16;
 pub const POLICY_FEATURE_DIM: usize = POLICY_RAW_DIM + POLICY_CONJUNCTIVE_DIM;
 const POLICY_EXPANSION_SEED: u64 = 0x50BC_0AE1_C0A7_E211;
 
-/// The 8 fundamental autonomous actions scored by Mote's online learned value surface `Q(a | s)`.
+/// The 8 fundamental autonomous actions scored by the agent's online learned value surface `Q(a | s)`.
 pub const POLICY_ACTIONS: &[&str] = &[
     "rest",
     "monologue",
@@ -81,7 +81,7 @@ fn default_policy_weights() -> HashMap<String, Vec<f64>> {
 /// & Online Learned Action-Value Surface)**.
 ///
 /// Unifies biology and the Bitter Lesson:
-/// - **Energy-Desire Alignment:** Desires and metabolic energy are coupled so Mote never feels
+/// - **Energy-Desire Alignment:** Desires and metabolic energy are coupled so the agent never feels
 ///   contradictory ("1% energy with 100% creative itch"); low energy softens heavy urges into
 ///   cozy rest/revisiting, while high vitality amplifies curiosity and making.
 /// - **Muscle Strength & Atrophy:** Every practiced domain (`studio`, `curiosity`, `social`,
@@ -121,7 +121,7 @@ pub struct InsulaState {
     #[serde(default)]
     pub domain_fatigue: BTreeMap<String, f64>,
     /// Online learned rejuvenation sign per domain (-0.06 draining .. +0.09 rejuvenating),
-    /// learned via Rescorla-Wagner from lived outcomes so Mote discovers what recharges HIM.
+    /// learned via Rescorla-Wagner from lived outcomes so the agent discovers what recharges HIM.
     #[serde(default)]
     pub domain_rejuvenation: BTreeMap<String, f64>,
     #[serde(default)]
@@ -275,7 +275,7 @@ impl Insula {
     /// 2. **Complementary switching rejuvenation:** Switching from a fatigued domain to a fresh,
     ///    contrasting domain produces active recovery (+energy) instead of pure drain!
     /// 3. **Learned rejuvenation:** Domains whose lived outcomes consistently felt nourishing
-    ///    learn positive `domain_rejuvenation[domain]` and actively recharge Mote when fresh.
+    ///    learn positive `domain_rejuvenation[domain]` and actively recharge the agent when fresh.
     pub fn spend_domain_energy(&mut self, domain: &str, base_cost: f64) -> f64 {
         self.rollover_energy_day();
         let cost = self.effective_cost(domain, base_cost);
@@ -315,7 +315,7 @@ impl Insula {
             }
         }
 
-        // Learned rejuvenation: if Mote has learned that this domain restores him & it's fresh,
+        // Learned rejuvenation: if the agent has learned that this domain restores him & it's fresh,
         // doing it actually recharges his tank!
         if learned_rejuv > 0.0 && local_fat < 0.55 {
             net_delta += learned_rejuv * self.stamina();
@@ -659,7 +659,7 @@ impl Insula {
         reward
     }
 
-    /// Choose the highest-value autonomous action right now using Mote's learned reward curves.
+    /// Choose the highest-value autonomous action right now using the agent's learned reward curves.
     pub fn choose_autonomous_action(&mut self) -> (String, f64) {
         let x = self.policy_features();
         let ranked = self.score_actions();
@@ -708,7 +708,7 @@ impl Insula {
             self.state.policy_weights.insert(arm_name, clamped);
         }
         // Also update learned domain rejuvenation via Rescorla-Wagner:
-        // domains whose lived outcomes feel genuinely good learn to recharge Mote!
+        // domains whose lived outcomes feel genuinely good learn to recharge the agent!
         let (dom, _) = Self::action_metabolic_profile(action);
         if dom != "rest" {
             let cur_r = self
@@ -1022,7 +1022,7 @@ impl Insula {
     }
 
     /// Each Studio step costs domain-scaled energy (`BASE_COST_STUDIO_STEP / strength["studio"]`):
-    /// as Mote builds more, his maker muscle strengthens so builds flow with noticeably less fatigue.
+    /// as the agent builds more, his maker muscle strengthens so builds flow with noticeably less fatigue.
     pub fn on_studio_step(&mut self, now_utc: DateTime<Utc>) -> f64 {
         self.train_muscle("studio", 0.006, now_utc);
         self.spend_domain_energy("studio", BASE_COST_STUDIO_STEP);
@@ -1040,10 +1040,6 @@ impl Insula {
         self.spend_domain_energy("studio", 0.015);
         self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.14);
         self.state.boredom = Self::clamp01(self.state.boredom - 0.12);
-    }
-
-    pub fn on_studio_finished(&mut self, wrote_files: bool, now_utc: DateTime<Utc>) {
-        self.on_studio_finished_with_novelty(wrote_files, 0.75, false, now_utc);
     }
 
     /// Novelty- and compounding-aware Studio completion:
@@ -1067,7 +1063,7 @@ impl Insula {
             self.train_muscle("studio", 0.03 + 0.045 * nov * compound_boost, now_utc);
             self.state.creative_itch = Self::clamp01(self.state.creative_itch - 0.56 * relief);
             self.state.boredom = Self::clamp01(self.state.boredom - 0.36 * relief);
-            // Hollow repetitive builds leave curiosity debt higher so Mote seeks fresh input / synthesis
+            // Hollow repetitive builds leave curiosity debt higher so the agent seeks fresh input / synthesis
             let debt_delta = if nov < 0.45 && !compounded_arc {
                 0.20
             } else {
@@ -1120,12 +1116,6 @@ impl Insula {
         let sat_drag = (self.state.social_saturation - 0.68).max(0.0) * 0.70;
         let fatigue_drag = (0.42 - self.state.energy).max(0.0) * 1.35;
         (1.0 - boredom_pull - itch_pull + sat_drag + fatigue_drag).clamp(0.45, 1.80)
-    }
-
-    pub fn forage_pressure_boost(&self) -> f64 {
-        let b = (self.state.boredom - 0.50).max(0.0) * 0.32;
-        let d = (self.state.curiosity_debt - 0.50).max(0.0) * 0.40;
-        ((b + d) * self.state.energy).clamp(0.0, 0.38)
     }
 
     pub fn studio_urge(&self) -> f64 {

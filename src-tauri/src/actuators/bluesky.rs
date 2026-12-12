@@ -172,7 +172,7 @@ impl BlueskyClient {
     }
 
     /// Structured inline chat card marker rendered as a rich Bluesky Post Card in Web & iOS chat.
-    /// Supports both Mote's own published posts (`is_self = true`) and external posts he shares with you!
+    /// Supports both the agent's own published posts (`is_self = true`) and external posts he shares with you!
     pub fn format_chat_card_marker(
         handle: &str,
         text: &str,
@@ -214,8 +214,8 @@ impl BlueskyClient {
         format!("[[bsky_post:{}]]", payload)
     }
 
-    /// Fast 0-token refresh of Mote's Bluesky inbox (mentions, replies, likes, follows) & home feed
-    /// so Mote can actually SEE mentions and his feed live inside chat!
+    /// Fast 0-token refresh of the agent's Bluesky inbox (mentions, replies, likes, follows) & home feed
+    /// so the agent can actually SEE mentions and his feed live inside chat!
     pub async fn refresh_inbox_cache(
         &mut self,
         settings: &Settings,
@@ -234,7 +234,7 @@ impl BlueskyClient {
         Ok((notifs, feed))
     }
 
-    /// Live Bluesky feed & mention visibility block injected into Mote's SelfModel.
+    /// Live Bluesky feed & mention visibility block injected into the agent's SelfModel.
     pub fn format_prompt_block(settings: &Settings, db: &EpisodicDb) -> String {
         if !settings.bluesky_configured() || !settings.bsky_enabled {
             return String::new();
@@ -364,7 +364,7 @@ impl BlueskyClient {
     /// Zero-token **Anti-Hijacking & Generic-Assistant-Bait Firewall**.
     ///
     /// Runs BEFORE waking the cortical LLM on any external Bluesky mention/reply so strangers
-    /// trying to jailbreak or hijack Mote into acting like a generic Q&A bot get ignored at
+    /// trying to jailbreak or hijack the agent into acting like a generic Q&A bot get ignored at
     /// 0 tokens and lose Rescorla-Wagner trust immediately.
     pub fn screen_external_mention(
         author_handle: &str,
@@ -509,25 +509,9 @@ impl BlueskyClient {
         Ok(sess)
     }
 
-    /// Authenticate and verify credentials against Bluesky PDS.
-    pub async fn verify_login(
-        &mut self,
-        settings: &Settings,
-        db: &EpisodicDb,
-    ) -> Result<BskySession, String> {
-        self.session = None;
-        let sess = self.ensure_session(settings).await?;
-        let mut st = Self::load_state(db);
-        st.configured_handle = Some(sess.handle.clone());
-        st.did = Some(sess.did.clone());
-        st.enabled = settings.bsky_enabled;
-        Self::save_state(db, &st);
-        Ok(sess)
-    }
-
     /// Fetch parent post(s) and true thread root (`app.bsky.feed.getPostThread`) so when someone
-    /// tags Mote in a reply to another post, Mote actually sees what post they're pointing at AND
-    /// threads his reply cleanly onto the true root!
+    /// tags the agent in a reply to another post, it sees what post they're pointing at AND
+    /// threads its reply cleanly onto the true root.
     pub async fn fetch_thread_context(
         &mut self,
         settings: &Settings,
@@ -685,7 +669,7 @@ impl BlueskyClient {
             .map(|(posts, _)| posts)
     }
 
-    /// Fetch posts from Mote's home timeline with optional cursor pagination.
+    /// Fetch posts from the agent's home timeline with optional cursor pagination.
     pub async fn fetch_timeline_paged(
         &mut self,
         settings: &Settings,
@@ -1121,7 +1105,7 @@ impl BlueskyClient {
     }
 
     /// Resolve a local `/gallery/...` or `/sandbox/...` image path into uploadable `(bytes, mime)`.
-    /// Automatically rasterizes `.svg` files to crisp PNG via `rsvg-convert` (so Mote can upload
+    /// Automatically rasterizes `.svg` files to crisp PNG via `rsvg-convert` (so the agent can upload
     /// his custom SVG avatar or SVG banners straight to Bluesky!).
     pub async fn load_image_for_upload(
         settings: &Settings,
@@ -1185,7 +1169,7 @@ impl BlueskyClient {
         }
     }
 
-    /// Customize Mote's Bluesky profile (`displayName`, `description`/bio, `avatar`, `banner`)
+    /// Customize the agent's Bluesky profile (`displayName`, `description`/bio, `avatar`, `banner`)
     /// while safely preserving any existing fields that weren't specified!
     pub async fn update_profile(
         &mut self,
@@ -1359,7 +1343,7 @@ impl BlueskyClient {
         let target_did = self.resolve_handle(settings, handle).await?;
         let sess = self.ensure_session(settings).await?;
         let pds = settings.bsky_pds_url.trim_end_matches('/');
-        // Find the follow record rkey in Mote's own repo
+        // Find the follow record rkey in the agent's own repo
         let list_url = format!("{pds}/xrpc/com.atproto.repo.listRecords");
         let resp = self
             .http

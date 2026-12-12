@@ -5,7 +5,7 @@ use crate::schemas::{DmnSnapshot, InsulaSnapshot, StylePolicySnapshot, VoiceAnch
 /// **Broca's Area — Malleable Voice, Anti-Crutch Plasticity & Corporate-Drift Filter**.
 ///
 /// Solves two core LLM personality failure modes:
-/// 1. **Voice Calcification ("settling in"):** Scans Mote's recent messages for overused phrasing
+/// 1. **Voice Calcification ("settling in"):** Scans the agent's recent messages for overused phrasing
 ///    crutches (0 tokens) and bends syntax dynamically with live Metabolic Energy, Insula drives,
 ///    and active DMN obsessions so his voice keeps mutating organically.
 /// 2. **High-Effort Corporate Snap-Back:** When the cortical LLM runs at `medium`/`high` effort,
@@ -13,7 +13,7 @@ use crate::schemas::{DmnSnapshot, InsulaSnapshot, StylePolicySnapshot, VoiceAnch
 ///    walls, "worth noting", "from an architectural standpoint"). A 0-token detector spots this
 ///    drift and runs a fast local `SmallModel` **Voice Pass** (Apple 3B on Mac / Ollama on Linux)
 ///    that preserves 100% of the facts, links, and reasoning while translating the surface prose
-///    back into Mote's actual living voice.
+///    back into the agent's actual living voice.
 pub struct Broca;
 
 #[derive(Debug, Clone)]
@@ -25,7 +25,7 @@ pub struct VoicePassResult {
 }
 
 impl Broca {
-    /// Zero-token rolling anti-crutch detector: scans recent assistant replies so Mote notices
+    /// Zero-token rolling anti-crutch detector: scans recent assistant replies so the agent notices
     /// when he's leaning on the same rhetorical habits and rotates away from them naturally.
     pub fn detect_overused_tics(recent_assistant_msgs: &[String]) -> Vec<String> {
         if recent_assistant_msgs.is_empty() {
@@ -76,7 +76,7 @@ impl Broca {
     }
 
     /// Translate live Metabolic Energy, Insula drives, and active DMN mood into real syntactic
-    /// texture so Mote's writing shifts naturally across the day instead of staying static.
+    /// texture so the agent's writing shifts naturally across the day instead of staying static.
     pub fn describe_mood_syntax_drift(insula: &InsulaSnapshot, dmn: &DmnSnapshot) -> String {
         let energy_texture = if insula.energy <= 0.25 {
             "low-battery syntax: sparse, dry, lowercase-leaning, unhurried. Don't over-explain or perform high energy"
@@ -104,7 +104,7 @@ impl Broca {
         format!("{energy_texture}; {drive_texture}{obsession_tint}")
     }
 
-    /// Build a compact prompt block keeping Mote's voice alive, malleable, and anti-corporate.
+    /// Build a compact prompt block keeping the agent's voice alive, malleable, and anti-corporate.
     pub fn format_malleable_style_block(
         recent_assistant_msgs: &[String],
         insula: &InsulaSnapshot,

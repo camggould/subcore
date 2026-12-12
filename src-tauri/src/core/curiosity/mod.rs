@@ -83,7 +83,7 @@ pub enum InnerImpulseOutcome {
         reason: String,
     },
     /// Autonomous Creative Studio trigger: ship code/art to `/workspace/site` (`subcore-art`)
-    /// or build in the sandbox — works anytime, especially overnight while Cameron sleeps.
+    /// or build in the sandbox — works anytime, especially overnight while the user sleeps.
     StartStudio {
         title: String,
         goal: String,
@@ -371,7 +371,7 @@ impl CuriosityEngine {
         added
     }
 
-    /// Seed Mote's Interest Graph directly from Apple Music track changes so listening
+    /// Seed the agent's Interest Graph directly from Apple Music track changes so listening
     /// sessions organically spark music rabbit holes and playlist curation.
     pub fn absorb_music_seed(
         &mut self,
@@ -436,16 +436,6 @@ impl CuriosityEngine {
 
     /// Organic curiosity gate: no rigid 2/day wall or 3-hour lockouts — runs whenever
     /// curiosity pressure + Insula boredom/curiosity_debt crosses threshold and Mac isn't mid-keystroke.
-    pub fn should_autonomous_forage(
-        &self,
-        mac_idle_sec: Option<f64>,
-        now_local: DateTime<Local>,
-        now_utc: DateTime<Utc>,
-        mock_hardware: bool,
-    ) -> bool {
-        self.should_autonomous_forage_with_insula(mac_idle_sec, now_local, now_utc, mock_hardware, None)
-    }
-
     pub fn should_autonomous_forage_with_insula(
         &self,
         mac_idle_sec: Option<f64>,
@@ -570,9 +560,9 @@ mod tests {
         for _ in 0..200 {
             engine.step_pressure(60, Some(300.0), Local::now());
         }
-        assert!(engine.should_autonomous_forage(Some(300.0), Local::now(), Utc::now(), false));
+        assert!(engine.should_autonomous_forage_with_insula(Some(300.0), Local::now(), Utc::now(), false, None));
         // Never autonomously forages while user is actively typing on Mac
-        assert!(!engine.should_autonomous_forage(Some(10.0), Local::now(), Utc::now(), false));
+        assert!(!engine.should_autonomous_forage_with_insula(Some(10.0), Local::now(), Utc::now(), false, None));
 
         let _ = std::fs::remove_file(path);
     }

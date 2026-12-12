@@ -22,7 +22,7 @@ pub struct CameraDeviceInfo {
 pub struct VisionState {
     #[serde(default)]
     pub enabled: bool,
-    /// Allow Mote's language model to visually inspect a single rolling ephemeral JPEG (`data/latest_glance.jpg`)
+    /// Allow the agent's language model to visually inspect a single rolling ephemeral JPEG (`data/latest_glance.jpg`)
     /// when enabled (deleted immediately when vision or visual sharing is turned off).
     #[serde(default = "default_allow_llm_glances")]
     pub allow_llm_glances: bool,

@@ -70,7 +70,7 @@ struct FlowStudioCard: View {
             // the gradient, wave Canvas, and smoked-glass veil live in .background so they NEVER stretch height!
             VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
                 HStack(alignment: .center, spacing: 10) {
-                    // Glass Flow Orb + Mote PFP badge (compact when peeking, full when expanded)
+                    // Glass Flow Orb + the agent PFP badge (compact when peeking, full when expanded)
                     ZStack(alignment: .bottomTrailing) {
                         ZStack {
                             Circle()

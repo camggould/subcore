@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
@@ -10,59 +10,14 @@ use serde::Deserialize;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-use crate::core::associative::AssociativeMemory;
 use crate::core::monologue::InternalMonologue;
 use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
 use crate::schemas::{
-    AgentExperience, AssociativePrototype, AssociativeSnapshot,
-    BasalGangliaSnapshot, BrainActivationEvent, CompiledSkill, CuriositySnapshot, EnergySummary,
-    FtsHit, MemoryTopic, MonologueEntry, MonologueSnapshot,
-    SocialRhythmSnapshot, WorkingMemorySnapshot,
+    AgentExperience, BasalGangliaSnapshot, BrainActivationEvent, CuriositySnapshot,
+    MonologueEntry, MonologueSnapshot,
 };
 use crate::AppState;
 use super::chat_api::*;
-
-pub(super) async fn api_energy(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<EnergySummary>, (StatusCode, String)> {
-    let batt = *state.last_battery_watts.lock().await;
-    state
-        .db
-        .summarize_energy_24h(batt)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-pub(super) async fn api_memory_search(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<SearchQuery>,
-) -> Result<Json<Vec<FtsHit>>, (StatusCode, String)> {
-    state
-        .db
-        .search_past_experience(&q.q, 10)
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn api_memory_topics(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<MemoryTopic>>, (StatusCode, String)> {
-    state
-        .db
-        .list_memory_topics()
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-pub(super) async fn api_memory_skills(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<CompiledSkill>>, (StatusCode, String)> {
-    state
-        .db
-        .list_skills()
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
 
 pub(super) async fn api_feedback(
     State(state): State<Arc<AppState>>,
@@ -110,16 +65,6 @@ pub(super) async fn api_curiosity_forage(
 }
 
 
-pub(super) async fn api_social_rhythm(State(state): State<Arc<AppState>>) -> Json<SocialRhythmSnapshot> {
-    Json(state.social_rhythm.lock().await.snapshot(chrono::Local::now()))
-}
-
-#[derive(Deserialize)]
-pub(super) struct SpeakerRenamePayload {
-    key: String,
-    label: String,
-}
-
 pub(super) async fn api_brain_activations(
     State(state): State<Arc<AppState>>,
 ) -> Json<Vec<BrainActivationEvent>> {
@@ -160,16 +105,6 @@ pub(super) async fn api_monologue_think(
 
 pub(super) async fn api_stories(State(state): State<Arc<AppState>>) -> Json<crate::schemas::StoriesSnapshot> {
     Json(state.db.stories_snapshot(chrono::Utc::now()))
-}
-
-pub(super) async fn api_stories_trigger(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<crate::schemas::AgentStory>, (StatusCode, String)> {
-    state
-        .post_autonomous_story(None)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 pub(super) async fn api_story_view(
@@ -215,20 +150,6 @@ pub(super) async fn api_story_reply(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({ "ok": true, "reply": reply })))
-}
-
-pub(super) async fn api_working_memory(State(state): State<Arc<AppState>>) -> Json<WorkingMemorySnapshot> {
-    Json(state.fabric.lock().await.project_working_memory())
-}
-
-pub(super) async fn api_atelier(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::core::atelier::AtelierSnapshot> {
-    Json(crate::core::atelier::Atelier::snapshot(&state.db))
-}
-
-pub(super) async fn api_associative(State(state): State<Arc<AppState>>) -> Json<AssociativeSnapshot> {
-    Json(AssociativeMemory::snapshot(&state.db))
 }
 
 pub(super) async fn api_fabric(
@@ -383,24 +304,6 @@ pub(super) async fn api_fabric_rem(
 }
 
 #[derive(Deserialize)]
-pub(super) struct ChatSearchQuery {
-    q: String,
-    limit: Option<usize>,
-}
-
-pub(super) async fn api_chat_search(
-    State(state): State<Arc<AppState>>,
-    Query(params): Query<ChatSearchQuery>,
-) -> Result<Json<Vec<crate::schemas::ChatArchiveHit>>, (StatusCode, String)> {
-    let lim = params.limit.unwrap_or(8).clamp(1, 20);
-    state
-        .db
-        .search_chat_archive(&params.q, &[], lim)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-#[derive(Deserialize)]
 pub(super) struct PlayMacMusicPayload {
     #[serde(default)]
     track_id: Option<String>,
@@ -443,22 +346,5 @@ pub(super) async fn api_voice_turn(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn api_voice_speaker_rename(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SpeakerRenamePayload>,
-) -> Result<Json<AssociativePrototype>, (StatusCode, String)> {
-    if body.key.trim().is_empty() || body.label.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "key and label are required".to_string()));
-    }
-    AssociativeMemory::rename_speaker_prototype(
-        &state.db,
-        body.key.trim(),
-        body.label.trim(),
-        chrono::Utc::now(),
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::NOT_FOUND, e))
 }
 

@@ -46,7 +46,7 @@ pub struct FabricEdge {
     pub cofires: u32,
 }
 
-/// One living cell in Mote's **Conway-style Pattern Fabric** (~300–420 bytes in RAM).
+/// One living cell in the agent's **Conway-style Pattern Fabric** (~300–420 bytes in RAM).
 ///
 /// Every memory, speaker identity, taste cluster, armed prospective intention, overnight
 /// REM bridge, room habit, and graduated Studio skill is an instance of this single
@@ -129,7 +129,7 @@ pub struct RemBridgeRecord {
     pub created_at: DateTime<Utc>,
 }
 
-/// One simulated beat in Mote's forward-projected Day Horizon (4 beats across the day arc).
+/// One simulated beat in the agent's forward-projected Day Horizon (4 beats across the day arc).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DayHorizonBeat {
     pub window: String,
@@ -429,7 +429,7 @@ impl PatternFabric {
         Self::quantize_vec(&cur)
     }
 
-    /// Seed the Fabric once from Mote's existing SQLite memories, prototypes, beliefs, and
+    /// Seed the Fabric once from the agent's existing SQLite memories, prototypes, beliefs, and
     /// interests so zero lived personality or history is lost on upgrade.
     pub fn seed_from_legacy_db(&mut self, db: &EpisodicDb) {
         let now_local = Local::now();
@@ -831,14 +831,14 @@ mod tests {
         let now_utc = Utc::now();
 
         let id = fabric.open_tension(
-            "Build an unpolished multi-day living instrument on subcortical.org that risks being strange",
+            "Build an unpolished multi-day living instrument on example.org that risks being strange",
             0.84,
             now_local,
             now_utc,
         );
 
         // Partial Studio session relieves only a slice — tension survives across sleep cycles!
-        let v = vec_for("living instrument subcortical.org strange", None);
+        let v = vec_for("living instrument example.org strange", None);
         fabric.update_tension_after_studio(&v, true, false);
         let after_one = fabric.state.cells.iter().find(|c| c.id == id).unwrap().tension;
         assert!(

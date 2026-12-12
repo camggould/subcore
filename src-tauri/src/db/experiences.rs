@@ -527,7 +527,7 @@ impl EpisodicDb {
         Ok(())
     }
 
-    /// One-time zero-token backfill for pre-existing databases so Mote's lived history
+    /// One-time zero-token backfill for pre-existing databases so the agent's lived history
     /// immediately has emotional salience and real chronological age in `memory_traces`.
     pub fn backfill_memory_traces_if_empty(&self) -> usize {
         let Ok(conn) = self.conn.lock() else {

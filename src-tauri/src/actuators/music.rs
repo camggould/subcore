@@ -73,9 +73,9 @@ pub fn set_playlist_meta(
     db.set_kv(AGENT_PLAYLIST_META_KV_KEY, &json)
 }
 
-/// Resolves a track query via Apple's iTunes Search API, adds it to Mote's canonical SQLite
+/// Resolves a track query via Apple's iTunes Search API, adds it to the agent's canonical SQLite
 /// playlist, and quietly fires a silent APNs `playlist_sync` ping so the iPhone appends it to
-/// Mote's real Apple Music playlist.
+/// The agent's real Apple Music playlist.
 pub async fn add_track_to_agent_playlist(
     settings: &Settings,
     db: &EpisodicDb,
@@ -487,7 +487,7 @@ pub async fn resolve_apple_music_track(query: &str) -> Result<ResolvedAppleMusic
     })
 }
 
-/// Dispatches an Apple Music queue/swap takeover to Cameron's iPhone via APNs.
+/// Dispatches an Apple Music queue/swap takeover to the user's iPhone via APNs.
 /// Strictly honors:
 /// 1. User's `aux_mode` toggle (`off` blocks all takeovers).
 /// 2. Active-listening guardrail (`require_active_listening`: skips if not currently playing).

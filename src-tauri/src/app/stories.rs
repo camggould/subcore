@@ -104,7 +104,7 @@ impl AppState {
                 let frame_path = vision_latest_frame_path(&self.settings);
                 let mut vis = self.vision.lock().await;
                 if vis.state.enabled && vis.state.allow_llm_glances {
-                    // Reuse the exact frame Mote just saw in this turn if it's <= 25s fresh
+                    // Reuse the exact frame the agent just saw in this turn if it's <= 25s fresh
                     // (avoids a double camera flash and guarantees the caption matches the photo!).
                     let fresh_enough = frame_path.is_file()
                         && vis
@@ -210,7 +210,7 @@ impl AppState {
 
     /// Compose and publish one ephemeral 24h Story from the best live seed (unshared curiosity
     /// find, candid photo from Ambient Vision eyes, recent gallery/studio visual, or live fabric
-    /// strand) in Mote's real unfiltered voice. Low social cost, zero push interruption!
+    /// strand) in the agent's real unfiltered voice. Low social cost, zero push interruption!
     pub async fn post_autonomous_story(
         &self,
         preferred_exp: Option<&AgentExperience>,

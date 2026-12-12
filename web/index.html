@@ -974,7 +974,7 @@
               </div>
             </div>
 
-            <div id="eventsList" class="hidden"></div>
+            <!-- Legacy hidden events container removed -->
           </div>
         </section>
 
@@ -1104,19 +1104,24 @@
             <div id="bcMessagesList" class="space-y-4"></div>
           </div>
 
-          <div class="relative px-6 max-sm:px-4 py-3 border-t border-white/[0.07] shrink-0">
+          <div class="relative px-6 max-sm:px-4 pt-1 pb-3 shrink-0">
             <!-- Live @mention autocomplete popover -->
             <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
 
-            <!-- Active mention pills + quick @ triggers -->
-            <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap mb-2"></div>
-
-            <form id="bcForm" class="flex items-center gap-2">
-              <div class="flex-1 min-w-0 flex items-center gap-1.5 bg-[#121218] border border-white/[0.09] focus-within:border-sky-400/60 rounded-xl px-3 py-2 transition-colors">
-                <div id="bcComposerChips" class="hidden items-center gap-1 shrink-0"></div>
-                <input id="bcInput" type="text" autocomplete="off" placeholder="Message the room… type @ to mention" class="flex-1 min-w-0 bg-transparent text-[13.5px] text-[#f4f4f6] placeholder:text-[#666978] focus:outline-none" />
+            <!-- Reuses the exact same .dh-prompt composer shell as 1-on-1 DM chat -->
+            <form id="bcForm" class="dh-prompt dh-prompt-full">
+              <div id="bcComposerChips" class="hidden items-center gap-1 flex-wrap px-3 pt-2.5"></div>
+              <textarea id="bcInput" rows="1" placeholder="Message the room… type @ to mention" aria-label="Message the room"></textarea>
+              <div class="dh-prompt-bar">
+                <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap min-w-0"></div>
+                <span class="flex-1"></span>
+                <button id="btnBcSend" class="dh-prompt-send" type="submit" aria-label="Send" disabled>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path fill="currentColor" d="M8 2a1 1 0 0 1 .7.3l4 4a1 1 0 1 1-1.4 1.4L9 5.4V13a1 1 0 1 1-2 0V5.4L4.7 7.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 8 2Z" />
+                  </svg>
+                  <i aria-hidden="true"></i>
+                </button>
               </div>
-              <button id="btnBcSend" type="submit" class="ui-btn ui-btn-accent px-4 py-2.5 text-[12.5px] shrink-0">Send</button>
             </form>
           </div>
         </section>

@@ -705,8 +705,6 @@ pub struct Settings {
     pub mock_hardware: bool,
     pub db_path: PathBuf,
     pub dreams_path: PathBuf,
-    pub scratchpad_path: PathBuf,
-    pub persona_memory_path: PathBuf,
     pub inner_notebook_path: PathBuf,
     pub sandbox_dir: PathBuf,
     pub gallery_dir: PathBuf,
@@ -783,8 +781,6 @@ impl Default for Settings {
             mock_hardware: true,
             db_path: PathBuf::from("./data/subcortical.db"),
             dreams_path: PathBuf::from("./data/dreams.md"),
-            scratchpad_path: PathBuf::from("./data/scratchpad.md"),
-            persona_memory_path: PathBuf::from("./data/persona_memory.md"),
             inner_notebook_path: PathBuf::from("./data/inner_notebook.md"),
             sandbox_dir: PathBuf::from("./data/sandbox"),
             gallery_dir: PathBuf::from("./data/gallery"),
@@ -939,12 +935,6 @@ impl Settings {
         let dreams_path = env::var("DREAMS_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|_| data_dir.join("dreams.md"));
-        let scratchpad_path = env::var("SCRATCHPAD_PATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| data_dir.join("scratchpad.md"));
-        let persona_memory_path = env::var("PERSONA_MEMORY_PATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| data_dir.join("persona_memory.md"));
         let inner_notebook_path = env::var("INNER_NOTEBOOK_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|_| data_dir.join("inner_notebook.md"));
@@ -1112,8 +1102,6 @@ impl Settings {
             mock_hardware,
             db_path,
             dreams_path,
-            scratchpad_path,
-            persona_memory_path,
             inner_notebook_path,
             sandbox_dir,
             gallery_dir,
@@ -1199,8 +1187,6 @@ impl Settings {
         s.config_path = config_path;
         s.db_path = data_dir.join("subcortical.db");
         s.dreams_path = data_dir.join("dreams.md");
-        s.scratchpad_path = data_dir.join("scratchpad.md");
-        s.persona_memory_path = data_dir.join("persona_memory.md");
         s.inner_notebook_path = data_dir.join("inner_notebook.md");
         s.sandbox_dir = data_dir.join("sandbox");
         s.gallery_dir = data_dir.join("gallery");
@@ -1372,17 +1358,6 @@ impl Settings {
     pub fn bluesky_can_write_autonomous(&self) -> bool {
         let eff = self.effective();
         self.bluesky_configured() && eff.connections.bluesky.can_write_autonomous()
-    }
-
-    /// Derive a short repo label (e.g. `"my-site"` from `"user/my-site"`) if configured.
-    pub fn sandbox_repo_short_name(&self) -> Option<String> {
-        let eff = self.effective();
-        eff.sandbox_github_repo
-            .as_deref()
-            .and_then(|r| r.split('/').next_back())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
     }
 }
 

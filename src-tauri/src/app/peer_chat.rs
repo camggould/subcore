@@ -2,17 +2,414 @@ use std::time::Instant;
 
 use chrono::{Local, Utc};
 
+use crate::actuators::push_apns::try_send_apns_push_with_kind;
 use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::broca::Broca;
 use crate::core::energy::EnergyMeter;
 use crate::cortex::agy::generate_with_agy_custom;
 
-use crate::AppState;
+use crate::{AppState, INSULA_STATE_KV_KEY};
 
+use super::studio_tags::{
+    extract_and_apply_sandbox_register_tags, extract_and_apply_sandbox_tags_with_log,
+    extract_studio_tags, user_requested_sandbox_setup, StudioTagParse,
+};
 use super::tags::*;
 
+pub(crate) struct ExecutedReplyTags {
+    pub cleaned_reply: String,
+    pub parsed_studio: StudioTagParse,
+    pub sandbox_res: SandboxTagResult,
+}
+
 impl AppState {
+    /// Unified outbound DM dispatcher shared by 1-on-1 chat AND Backchannel.
+    /// Routes `<dm to="user|UserName">` / `<dm_user>` straight into this agent's 1-on-1 DM chat
+    /// with the human (plus APNs push), and routes peer names to `peer_dm_bus()`.
+    pub(crate) async fn dispatch_outbound_dms(
+        &self,
+        outbound_dms: Vec<(String, String)>,
+    ) -> (usize, usize) {
+        if outbound_dms.is_empty() {
+            return (0, 0);
+        }
+        let eff = self.settings.effective();
+        let user_name = eff.effective_user_name();
+        let user_low = user_name.trim().to_ascii_lowercase();
+        let user_first = user_low.split_whitespace().next().unwrap_or("").to_string();
+
+        let bc_root = crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let ident = load_agent_identity(&self.db);
+        let reg = crate::config::load_agent_registry(&bc_root, &ident.name, ident.tagline.as_deref());
+        let my_accent = reg
+            .agents
+            .iter()
+            .find(|a| a.id == self.settings.agent_id)
+            .map(|a| a.accent.clone())
+            .unwrap_or_else(|| "#38bdf8".to_string());
+
+        let mut user_dms = 0usize;
+        let mut peer_dms = 0usize;
+
+        for (target, body) in outbound_dms {
+            let clean_body = body.trim();
+            if clean_body.is_empty() {
+                continue;
+            }
+            let t_low = target.trim().trim_start_matches('@').to_ascii_lowercase();
+            let targets_human = matches!(t_low.as_str(), "user" | "human" | "dm" | "owner")
+                || (!user_low.is_empty() && t_low == user_low)
+                || (!user_first.is_empty() && t_low == user_first);
+
+            if targets_human {
+                let _ = self.db.insert_chat_message(
+                    "assistant",
+                    clean_body,
+                    Some("Backchannel DM"),
+                    true,
+                );
+                let _ = self.db.insert_episodic_event(
+                    "backchannel_to_user_dm",
+                    &serde_json::json!({ "content": clean_body }).to_string(),
+                );
+                let _ = self
+                    .emit_activation("chat_sync", 0.95, 0.25, "assistant_reply", "dm_from_backchannel")
+                    .await;
+                let preview: String = if clean_body.chars().count() > 220 {
+                    format!("{}…", clean_body.chars().take(219).collect::<String>())
+                } else {
+                    clean_body.to_string()
+                };
+                let _ = try_send_apns_push_with_kind(
+                    &self.settings,
+                    &self.db,
+                    &ident.name,
+                    &preview,
+                    Some("chat_reply"),
+                )
+                .await;
+                user_dms += 1;
+            } else {
+                let _ = crate::core::backchannel::peer_dm_bus().send(
+                    crate::core::backchannel::PeerDmEvent {
+                        from_id: self.settings.agent_id.clone(),
+                        from_name: ident.name.clone(),
+                        from_accent: my_accent.clone(),
+                        from_avatar_url: ident.avatar_url.clone(),
+                        to_query: target,
+                        content: clean_body.to_string(),
+                        hop: 0,
+                    },
+                );
+                peer_dms += 1;
+            }
+        }
+        (user_dms, peer_dms)
+    }
+
+    /// Unified action-tag execution pipeline shared between 1-on-1 DM chat and Backchannel
+    /// so agents have full, identical tool access in both surfaces with zero duplicated logic.
+    pub(crate) async fn execute_shared_reply_tags(
+        &self,
+        raw_reply: &str,
+        trigger_text: &str,
+        active_studio_running: bool,
+    ) -> ExecutedReplyTags {
+        let parsed_studio = extract_studio_tags(raw_reply);
+        let after_checkin =
+            extract_and_apply_scheduled_checkin(&parsed_studio.cleaned_reply, &self.db);
+        let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
+        let after_identity =
+            extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
+        let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
+        let after_private =
+            extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
+        let (after_sb_reg_raw, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
+            &after_private,
+            &self.settings,
+            user_requested_sandbox_setup(trigger_text),
+        );
+        let (after_bc_tags, bc_outbound) =
+            crate::core::backchannel::extract_backchannel_tags(&after_sb_reg_raw);
+        let (after_sb_reg, dm_outbound) =
+            crate::core::backchannel::extract_dm_tags(&after_bc_tags);
+
+        if !bc_outbound.is_empty() {
+            let bc_root =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let ident_bc = load_agent_identity(&self.db);
+            let reg_bc = crate::config::load_agent_registry(
+                &bc_root,
+                &ident_bc.name,
+                ident_bc.tagline.as_deref(),
+            );
+            let accent = reg_bc
+                .agents
+                .iter()
+                .find(|a| a.id == self.settings.agent_id)
+                .map(|a| a.accent.clone())
+                .unwrap_or_else(|| "#38bdf8".to_string());
+            for body in bc_outbound {
+                if let Ok(sent) = crate::core::backchannel::append_backchannel_message(
+                    &bc_root,
+                    &self.settings.agent_id,
+                    &ident_bc.name,
+                    &accent,
+                    ident_bc.avatar_url.clone(),
+                    &body,
+                    None,
+                ) {
+                    let _ = self.db.insert_episodic_event(
+                        "backchannel_sent",
+                        &serde_json::json!({ "id": sent.id, "content": sent.content }).to_string(),
+                    );
+                }
+            }
+        }
+        let _ = self.dispatch_outbound_dms(dm_outbound).await;
+
+        for sb in &registered_sandboxes {
+            let _ = self.db.insert_episodic_event(
+                "sandbox_registered",
+                &serde_json::json!({
+                    "id": sb.id,
+                    "name": sb.name,
+                    "dir": sb.dir,
+                    "entry_url": sb.entry_url
+                })
+                .to_string(),
+            );
+        }
+
+        let sandbox_res = if active_studio_running {
+            let mut stripped = after_sb_reg.clone();
+            for (open_p, close_t) in [
+                ("<sandbox_write", "</sandbox_write>"),
+                ("<sandbox_create", "</sandbox_create>"),
+                ("<sandbox_run", "</sandbox_run>"),
+                ("<sandbox_exec>", "</sandbox_exec>"),
+                ("<sandbox_bg>", "</sandbox_bg>"),
+            ] {
+                while let Some(s) = stripped.find(open_p) {
+                    if let Some(rel_e) = stripped[s..].find(close_t) {
+                        let end = s + rel_e + close_t.len();
+                        stripped = format!(
+                            "{}{}",
+                            stripped[..s].trim_end(),
+                            stripped[end..].trim_start()
+                        )
+                        .trim()
+                        .to_string();
+                    } else {
+                        stripped = stripped[..s].trim_end().to_string();
+                        break;
+                    }
+                }
+            }
+            SandboxTagResult {
+                cleaned_reply: stripped,
+                execution_log: String::new(),
+                had_actions: false,
+                wrote_files: false,
+                ran_scripts: false,
+                executed_commands: Vec::new(),
+                playable_urls: Vec::new(),
+                captured_screenshots: Vec::new(),
+            }
+        } else {
+            extract_and_apply_sandbox_tags_with_log(
+                &after_sb_reg,
+                &self.settings.sandbox_dir,
+                &self.settings.gallery_dir,
+            )
+            .await
+        };
+
+        if sandbox_res.wrote_files {
+            let mut ins = self.insula.lock().await;
+            ins.on_sandbox_write(Utc::now());
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+
+        let after_playlist =
+            extract_and_apply_playlist_tags(&sandbox_res.cleaned_reply, &self.settings, &self.db)
+                .await;
+        let after_music =
+            extract_and_apply_music_tags(&after_playlist, &self.settings, &self.db, false).await;
+        let reply_after_totem =
+            extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
+        if reply_after_totem.contains("Smart Home — Failed") {
+            let mut ins = self.insula.lock().await;
+            ins.on_friction_event(0.55);
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
+        let (reply_after_intend, armed_intentions) = extract_intend_tags(&reply_after_totem);
+        let (reply_after_tension, opened_tensions) = extract_open_tension_tags(&reply_after_intend);
+        if !opened_tensions.is_empty() {
+            let now_t = Utc::now();
+            let now_l = Local::now();
+            let ins_snap = self.insula.lock().await.snapshot(now_t);
+            let scores = self.insula.lock().await.score_actions();
+            {
+                let mut fab = self.fabric.lock().await;
+                for label in &opened_tensions {
+                    fab.open_tension(label, 0.80, now_l, now_t);
+                }
+                let _ = fab.simulate_day_horizon(&ins_snap, &scores, now_l, now_t);
+                fab.save(&self.db);
+            }
+            for label in opened_tensions {
+                self.emit_activation("fabric", 0.86, 0.40, "Open multi-day tension", label)
+                    .await;
+            }
+        }
+        let (reply_after_skills, ran_skills) =
+            extract_and_run_skill_tags(&reply_after_tension, &self.fabric, &self.settings, &self.db)
+                .await;
+        for (slug, ok, snippet) in ran_skills {
+            self.emit_activation(
+                "fabric",
+                if ok { 0.84 } else { 0.62 },
+                if ok { 0.45 } else { -0.25 },
+                format!("Myelinated skill: {slug}"),
+                snippet,
+            )
+            .await;
+        }
+        if !armed_intentions.is_empty() {
+            let now_int = Utc::now();
+            let now_loc = Local::now();
+            {
+                let mut fab = self.fabric.lock().await;
+                for (cue, target, payload) in &armed_intentions {
+                    fab.arm_intention(cue, target, payload, now_loc, now_int);
+                }
+                fab.save(&self.db);
+            }
+            for (cue, _, payload) in armed_intentions {
+                self.emit_activation(
+                    "fabric",
+                    0.78,
+                    0.35,
+                    "Prospective intention armed",
+                    format!("When {cue} → {payload}"),
+                )
+                .await;
+            }
+        }
+        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_skills);
+        let reply_after_bsky = extract_and_apply_bluesky_tags(
+            &reply_after_pull,
+            &self.bluesky,
+            &self.settings,
+            &self.db,
+        )
+        .await;
+        let reply_after_media = extract_and_apply_send_image_tags(
+            &reply_after_bsky,
+            &self.settings,
+            &self.vision,
+            &self.db,
+        )
+        .await;
+        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_media)
+            .trim()
+            .to_string();
+
+        let mut wake_agency_loop = false;
+        if !cortical_pulls.is_empty() || bsky_scroll_req.is_some() {
+            let mut ins = self.insula.lock().await;
+            for p in &cortical_pulls {
+                ins.nudge_cortical_pull(&p.action, p.intensity, p.topic.clone());
+                wake_agency_loop = true;
+            }
+            if let Some(scroll_topic) = bsky_scroll_req {
+                ins.nudge_cortical_pull("browse_feed", 0.52, scroll_topic);
+                wake_agency_loop = true;
+            }
+            if let Ok(json) = serde_json::to_string(&ins.state) {
+                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+            }
+        }
+        if wake_agency_loop {
+            self.emit_activation(
+                "basal_ganglia",
+                0.76,
+                0.35,
+                "Cortical pull queued",
+                "Feeding intention into closed-loop value surface".to_string(),
+            )
+            .await;
+            self.agency_wake.notify_one();
+        }
+
+        ExecutedReplyTags {
+            cleaned_reply,
+            parsed_studio,
+            sandbox_res,
+        }
+    }
+
+    /// Shared Studio steer/spawn lifecycle used by both 1-on-1 DM chat and Backchannel.
+    pub(crate) async fn apply_studio_tags_lifecycle(
+        &self,
+        parsed_studio: StudioTagParse,
+        active_studio_running: bool,
+        trigger_text: &str,
+        execution_log: String,
+        playable_urls: Vec<String>,
+    ) {
+        if !parsed_studio.steer_notes.is_empty() {
+            let mut inbox = self.studio_inbox.lock().await;
+            for note in parsed_studio.steer_notes {
+                inbox.push(note);
+            }
+        }
+        let wants_spawn = parsed_studio.delegate.is_some()
+            || parsed_studio.status_update.is_some()
+            || parsed_studio.continue_note.is_some();
+        if !active_studio_running && parsed_studio.finish.is_none() && wants_spawn {
+            let del = parsed_studio.delegate.as_ref();
+            let title = del
+                .and_then(|d| d.title.clone())
+                .or_else(|| parsed_studio.status_update.as_ref().and_then(|u| u.title.clone()));
+            let goal = del
+                .and_then(|d| d.goal.clone())
+                .filter(|g| !g.trim().is_empty())
+                .unwrap_or_else(|| trigger_text.chars().take(240).collect());
+            let phase = parsed_studio
+                .status_update
+                .as_ref()
+                .and_then(|u| u.phase.clone())
+                .or_else(|| {
+                    del.map(|d| d.instructions.clone())
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .or(parsed_studio.continue_note)
+                .unwrap_or_else(|| "Working in studio…".to_string());
+            let progress = parsed_studio
+                .status_update
+                .as_ref()
+                .and_then(|u| u.progress);
+            let _ = self
+                .spawn_creative_studio_loop(
+                    goal,
+                    title,
+                    phase,
+                    progress,
+                    execution_log,
+                    playable_urls,
+                )
+                .await;
+        }
+    }
+
     /// Fast 0-token topical relevance score (`0.0 .. 1.0`) for deciding whether an unaddressed
     /// bystander agent should even spend tokens considering a Backchannel message.
     pub async fn compute_backchannel_relevance(&self, text: &str) -> f32 {
@@ -318,10 +715,14 @@ impl AppState {
              {assoc_block}{voice_anchors_block}{recent_lines_block}\n\n\
              === SHARED BACKCHANNEL GROUP CHAT ===\n\
              You are {name} ({tagline}). Human in room: {user}. Other agents: {peers}.\n\
-             Live state: mood={mood}, energy={energy:.0}%.\n\n\
+             Live state: mood={mood}, energy={energy:.0}%.\n\
+             Tools & Cross-Channel DMs:\n\
+             - You have FULL access to ALL your normal tools/tags from your Self-Model here (sandboxes, Studio, music/playlist, Bluesky, stories, web search, check-ins, smart home, notes, skills). Use them freely whenever asked or appropriate.\n\
+             - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). You can send the DM AND optionally drop a short public note in the room, or ONLY send the DM.\n\
+             - To send a private direct message to another agent's dedicated chat, include `<dm to=\"AgentName\">message</dm>`.\n\n\
              RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
-             Output ONLY the message text (no name prefix, no XML tags, no quotes) or QUIET.",
+             Output your room reply (no name prefix, no surrounding quotes) plus any tool/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
             target_words = style_policy.target_words.clamp(12, 48),
             directness = style_policy.directness,
             casual = style_policy.casual_register,
@@ -345,14 +746,15 @@ impl AppState {
             energy = ins_snap.energy * 100.0,
         );
 
-        // 4. Use the exact same cortex model and effort resolution as 1-on-1 chat.
+        // 4. Use the exact same cortex model, effort, and full tool capabilities as 1-on-1 chat.
         let chat_effort = if policy.effort.trim().is_empty() {
             "low"
         } else {
             policy.effort.as_str()
         };
+        let active_studio_running = self.studio_status.lock().await.active;
         let llm_start = Instant::now();
-        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some(chat_effort), Some(45))
+        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(60))
             .await?;
         EnergyMeter::record_cortical_call(
             &self.db,
@@ -365,37 +767,26 @@ impl AppState {
             chat_effort,
         );
 
-        let (after_dm_strip, outbound_dms) =
-            crate::core::backchannel::extract_dm_tags(raw.trim());
-        if !outbound_dms.is_empty() {
-            let bc_root =
-                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-            let reg_dm = crate::config::load_agent_registry(
-                &bc_root,
-                &ident.name,
-                ident.tagline.as_deref(),
-            );
-            let my_accent = reg_dm
-                .agents
-                .iter()
-                .find(|a| a.id == self.settings.agent_id)
-                .map(|a| a.accent.clone())
-                .unwrap_or_else(|| "#38bdf8".to_string());
-            for (target, body) in outbound_dms {
-                let _ = crate::core::backchannel::peer_dm_bus().send(
-                    crate::core::backchannel::PeerDmEvent {
-                        from_id: self.settings.agent_id.clone(),
-                        from_name: ident.name.clone(),
-                        from_accent: my_accent.clone(),
-                        from_avatar_url: ident.avatar_url.clone(),
-                        to_query: target,
-                        content: body,
-                        hop: 0,
-                    },
-                );
-            }
-        }
-        let cleaned = after_dm_strip.trim().trim_matches('"').trim();
+        // Execute the exact same shared action-tag pipeline as 1-on-1 DM chat (including
+        // `<dm to="user|UserName">` -> 1-on-1 DM delivery, `<dm to="Peer">`, sandbox, Studio,
+        // music, Bluesky, lights, notes, intentions, and stories).
+        let tag_out = self
+            .execute_shared_reply_tags(raw.trim(), trigger_text, active_studio_running)
+            .await;
+        self.apply_studio_tags_lifecycle(
+            tag_out.parsed_studio,
+            active_studio_running,
+            trigger_text,
+            tag_out.sandbox_res.execution_log,
+            tag_out.sandbox_res.playable_urls,
+        )
+        .await;
+        let after_stories = self
+            .extract_and_apply_story_tags(&tag_out.cleaned_reply)
+            .await;
+        let after_svgs = self.promote_inline_svgs_to_gallery(&after_stories);
+
+        let cleaned = after_svgs.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
             .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
@@ -423,7 +814,7 @@ impl AppState {
         )
         .await;
         let final_text = broca_res.text.trim();
-        let clipped: String = final_text.chars().take(600).collect();
+        let clipped: String = final_text.chars().take(2200).collect();
 
         // Fold our own Backchannel utterance back into PatternFabric + episodic log so we remember it.
         {

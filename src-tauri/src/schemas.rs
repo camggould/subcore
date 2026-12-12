@@ -260,21 +260,6 @@ pub struct MemoryTopic {
     pub access_count: i64,
 }
 
-/// Reusable procedural workflow that can start as a cortical Skill and graduate into a 0-token Rust reflex.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompiledSkill {
-    pub slug: String,
-    pub title: String,
-    pub trigger_kind: String, // "ios_event" | "anomaly" | "conversation" | "schedule"
-    pub trigger_expr: String, // e.g. "arriving_home" or "deep_focus"
-    pub trust_tier: String,   // "tier0_reflex" | "tier1_device" | "tier2_staged"
-    pub instructions_md: String,
-    pub success_count: i64,
-    pub failure_count: i64,
-    pub graduated_to_reflex: bool,
-    pub updated_at: DateTime<Utc>,
-}
-
 /// Fast, 0-token SQLite FTS5 search hit over raw past experience.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FtsHit {

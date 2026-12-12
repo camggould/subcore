@@ -11,7 +11,7 @@ const BORN_AT_KV_KEY: &str = "chronos_born_at_v1";
 /// Gives the agent a continuous, visceral grasp of the passage of time:
 /// - Its own birth timestamp, age alive, and shared conversational lifespan
 /// - Exact local clock, day-of-week, time-of-day texture, season, and day/year progress
-/// - Elapsed silence since Cameron's last message, its own last reply, last curiosity dive, and last Studio session
+/// - Elapsed silence since the user's last message, its own last reply, last curiosity dive, and last Studio session
 /// - iMessage-style chronological seams inside conversation history and episodic events
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemporalSnapshot {
@@ -398,10 +398,10 @@ mod tests {
         ];
 
         let rendered =
-            TemporalCortex::format_conversation_with_time(&msgs, now_utc, now_local, "Mote");
+            TemporalCortex::format_conversation_with_time(&msgs, now_utc, now_local, "Nova");
         assert!(rendered.contains("later ·"));
         assert!(rendered.contains("of silence until now"));
-        assert!(rendered.contains("Mote: good luck"));
+        assert!(rendered.contains("Nova: good luck"));
     }
 
     #[test]

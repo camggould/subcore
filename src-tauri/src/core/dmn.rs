@@ -35,7 +35,7 @@ pub enum DmnDecision {
 ///
 /// Runs primarily on Apple's on-device 3B FoundationModel (0 cloud tokens) with low-effort
 /// cortical fallback: pulls temporally distant memories + current Insula drives + existing
-/// stances, stitches long-arc obsessions, and explicitly lets Mote *change its mind* about
+/// stances, stitches long-arc obsessions, and explicitly lets the agent *change its mind* about
 /// takes it held days or weeks ago—feeding evolving taste back into Curiosity, Studio, and Chat.
 pub struct DefaultModeNetwork {
     pub state: DmnState,
@@ -286,7 +286,7 @@ impl DefaultModeNetwork {
     }
 
     /// Biological habituation on thoughts: chewing on the same obsession past 4 revisions
-    /// naturally drains its novelty until Mote lets it go and opens room for unrelated ideas.
+    /// naturally drains its novelty until the agent lets it go and opens room for unrelated ideas.
     fn habituate_overchewed_threads(db: &EpisodicDb, now_utc: DateTime<Utc>) -> Vec<DmnThread> {
         let mut threads = db.list_dmn_threads(8).unwrap_or_default();
         for t in &mut threads {

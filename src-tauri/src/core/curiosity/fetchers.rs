@@ -592,7 +592,7 @@ impl CuriosityEngine {
             }
         }
 
-        // If no exact keyword overlap, pick the freshest unseen editorial piece so Mote organically discovers new art & music!
+        // If no exact keyword overlap, pick the freshest unseen editorial piece so the agent organically discovers new art & music!
         if let Some((source_name, title, link)) = fallback_candidate {
             let prose = Self::fetch_webpage_prose(client, &link).await;
             let excerpt = prose

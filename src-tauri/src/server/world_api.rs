@@ -5,13 +5,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 
-use crate::actuators::music::{
-    dispatch_music_takeover, is_actively_listening, resolve_live_now_playing,
-};
-use crate::actuators::push_apns::{
-    try_send_apns_push_with_kind,
-    try_send_apns_silent_music_poll,
-};
+use crate::actuators::push_apns::try_send_apns_push_with_kind;
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::schemas::ActuatorActionLog;
@@ -28,11 +22,6 @@ pub(super) struct TogglePayload {
     interval_sec: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
-pub(super) struct BskyPostPayload {
-    text: String,
-}
-
 pub(super) async fn api_bluesky_status(
     State(state): State<Arc<AppState>>,
 ) -> Json<crate::actuators::bluesky::BskySnapshot> {
@@ -47,67 +36,6 @@ pub(super) async fn api_bluesky_pulse(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     state
         .run_bluesky_world_pulse()
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct BskyProfilePayload {
-    name: Option<String>,
-    bio: Option<String>,
-    avatar: Option<String>,
-    banner: Option<String>,
-}
-
-pub(super) async fn api_bluesky_profile(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<BskyProfilePayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let avatar_resolved = match payload.avatar.as_deref() {
-        Some("current") | Some("self") | Some("pfp") => {
-            crate::load_agent_identity(&state.db).avatar_url
-        }
-        other => other.map(|s| s.to_string()),
-    };
-    let mut client = state.bluesky.lock().await;
-    client
-        .update_profile(
-            &state.settings,
-            payload.name.as_deref(),
-            payload.bio.as_deref(),
-            avatar_resolved.as_deref(),
-            payload.banner.as_deref(),
-        )
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub(super) struct BskyScrollPayload {
-    topic: Option<String>,
-}
-
-pub(super) async fn api_bluesky_scroll(
-    State(state): State<Arc<AppState>>,
-    body: Option<Json<BskyScrollPayload>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let topic = body.and_then(|Json(p)| p.topic);
-    state
-        .run_bluesky_scroll_session(topic.as_deref())
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn api_bluesky_post(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<BskyPostPayload>,
-) -> Result<Json<crate::actuators::bluesky::BskyPublishedPost>, (StatusCode, String)> {
-    let mut client = state.bluesky.lock().await;
-    client
-        .create_post(&state.settings, &state.db, &payload.text, None, None)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
@@ -185,48 +113,6 @@ pub(super) async fn api_screen_time(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-pub(super) async fn api_insula(State(state): State<Arc<AppState>>) -> Json<crate::schemas::InsulaSnapshot> {
-    let snap = state.insula.lock().await.snapshot(chrono::Utc::now());
-    Json(snap)
-}
-
-pub(super) async fn api_substrate(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::core::substrate::SubstrateSnapshot> {
-    let now = chrono::Utc::now();
-    let (active_capacities, overall_stamina, policy_arms, policy_updates) = {
-        let ins = state.insula.lock().await;
-        let arms: std::collections::BTreeMap<String, f64> =
-            ins.score_actions().into_iter().collect();
-        (
-            ins.state.muscle_strengths.clone(),
-            ins.stamina(),
-            arms,
-            ins.state.policy_updates,
-        )
-    };
-    let (arousal_potential, arousal_threshold) = {
-        let lc = state.locus_coeruleus.lock().await;
-        (lc.state.arousal, lc.state.spike_threshold)
-    };
-    let basal_ganglia_decisions = state.basal_ganglia.lock().await.state.decisions_total;
-    let manifold_engrams = crate::core::associative::AssociativeMemory::snapshot(&state.db).total_engrams;
-    let manifold_memory_traces = state.db.list_memory_traces(2000).unwrap_or_default().len();
-    let _ = now;
-    Json(crate::core::substrate::SubstrateSnapshot {
-        active_capacities,
-        overall_stamina,
-        policy_arms,
-        policy_updates,
-        arousal_potential,
-        arousal_threshold,
-        basal_ganglia_decisions,
-        manifold_engrams,
-        manifold_memory_traces,
-        doctrine: "PRINCIPLES.md: 3 unified general substrates (dynamics, policy, manifold) — emerge rather than hardwire".to_string(),
-    })
-}
-
 pub(super) async fn api_dmn(State(state): State<Arc<AppState>>) -> Json<crate::schemas::DmnSnapshot> {
     let snap = state.dmn.lock().await.snapshot(&state.db);
     Json(snap)
@@ -243,87 +129,6 @@ pub(super) async fn api_dmn_wander(
         "decision": decision,
         "dmn": snapshot,
     })))
-}
-
-pub(super) async fn api_memory_vitality(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::schemas::MemoryVitalitySnapshot> {
-    Json(crate::core::amygdala::Amygdala::vitality_snapshot(&state.db))
-}
-
-pub(super) async fn api_self_model(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::core::self_model::HarnessSelfModel> {
-    let live_music = match crate::actuators::music::load_now_playing(&state.db) {
-        Some(np) if crate::actuators::music::is_actively_listening(&np) => Some(np),
-        existing => crate::actuators::music::read_mac_apple_music()
-            .await
-            .or(existing),
-    };
-    let totem = if !state.settings.mock_hardware {
-        tokio::time::timeout(
-            std::time::Duration::from_millis(650),
-            crate::actuators::totem::read_totem_snapshot(&state.settings),
-        )
-        .await
-        .ok()
-    } else {
-        None
-    };
-    Json(
-        state
-            .build_self_model(live_music.as_ref(), totem.as_ref())
-            .await,
-    )
-}
-
-pub(super) async fn api_sandbox_screenshot(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<ScreenshotPayload>,
-) -> Result<Json<Vec<crate::core::sandbox::CapturedScreenshot>>, (StatusCode, String)> {
-    crate::core::sandbox::capture_webpage_screenshot(
-        &state.settings.gallery_dir,
-        &payload.url,
-        payload.viewport.as_deref().unwrap_or("both"),
-    )
-    .await
-    .map(Json)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn api_music_now_playing(
-    State(state): State<Arc<AppState>>,
-) -> Json<serde_json::Value> {
-    let np = resolve_live_now_playing(&state.db).await;
-    Json(serde_json::json!({
-        "now_playing": np,
-        "actively_listening": np.as_ref().is_some_and(is_actively_listening),
-    }))
-}
-
-pub(super) async fn api_actuator_music(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<MusicTakeoverPayload>,
-) -> Json<crate::actuators::music::MusicTakeoverResult> {
-    let mode = payload.mode.as_deref().unwrap_or("queue_next");
-    let res = dispatch_music_takeover(
-        &state.settings,
-        &state.db,
-        &payload.query,
-        mode,
-        payload.note.as_deref(),
-        payload.require_active_listening,
-    )
-    .await;
-    Json(res)
-}
-
-pub(super) async fn api_ios_music_poll(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let res = try_send_apns_silent_music_poll(&state.settings, &state.db).await;
-    Json(serde_json::json!({
-        "status": res.as_ref().map(|r| r.status.as_str()).unwrap_or("skipped"),
-        "detail": res.as_ref().map(|r| r.detail.as_str()).unwrap_or("No iPhone APNs device registered"),
-    }))
 }
 
 pub(super) async fn api_list_actuators(

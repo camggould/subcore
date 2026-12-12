@@ -141,7 +141,7 @@ final class MusicController: ObservableObject {
         )
     }
 
-    /// Executes an Apple Music queue or swap command from Mote.
+    /// Executes an Apple Music queue or swap command from the agent.
     /// Hard guardrail: unattended background takeovers ONLY fire when `playbackState == .playing`
     /// and the user's Aux Access toggle permits it.
     func handleTakeover(
@@ -196,7 +196,7 @@ final class MusicController: ObservableObject {
         }
     }
 
-    // MARK: - Mote's Real Apple Music Playlist Sync
+    // MARK: - the agent's Real Apple Music Playlist Sync
 
     private static let playlistUUIDMapKey = "subcore.agentPlaylistUUIDs"
 
@@ -224,7 +224,7 @@ final class MusicController: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    /// Creates or opens Mote's real Apple Music playlist on this iPhone (syncs via iCloud Music Library)
+    /// Creates or opens the agent's real Apple Music playlist on this iPhone (syncs via iCloud Music Library)
     /// and appends any unsynced Apple Music catalog track IDs sequentially with pacing & two-stage
     /// `MPMediaLibrary.addItem -> playlist.add(items)` fallback. Returns IDs successfully synced.
     func syncAgentPlaylist(
@@ -340,7 +340,7 @@ final class MusicController: ObservableObject {
         return synced
     }
 
-    /// Plays Mote's curated track list directly via Apple Music starting at `startAtIndex`.
+    /// Plays the agent's curated track list directly via Apple Music starting at `startAtIndex`.
     func playAgentPlaylist(trackIds: [String], startAtIndex: Int = 0) {
         refreshLocalState()
         guard authorizationStatus == .authorized, !trackIds.isEmpty else {

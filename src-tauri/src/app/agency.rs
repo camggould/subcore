@@ -626,7 +626,7 @@ impl AppState {
         totem: Option<&TotemHubSnapshot>,
     ) -> HarnessSelfModel {
         let identity = load_agent_identity(&self.db);
-        // Keep Bluesky mentions & timeline fresh in real time whenever Mote thinks or chats!
+        // Keep Bluesky mentions & timeline fresh in real time whenever the agent thinks or chats!
         if self.settings.bluesky_configured() && self.settings.bsky_enabled && !self.settings.mock_hardware {
             let st_bsky = BlueskyClient::load_state(&self.db);
             let stale = st_bsky

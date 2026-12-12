@@ -54,8 +54,8 @@ fn extract_json_object(raw: &str) -> Option<&str> {
 /// 1. Optional tiny on-device Apple FoundationModel (~3B ANE, 0 cloud tokens) extracts structured
 ///    `(topic_slug, text, ttl_days)` beliefs ONLY when novel user chat/notes occurred today.
 /// 2. Pure-Rust 0-Token Consolidator runs Synaptic Homeostasis (decay + TTL prune), Hebbian
-///    numeric correlation mining over SQLite telemetry/iOS history, Topic Dossier updates,
-///    and deterministic `persona_memory.md` compilation — zero frontier LLM authoring!
+///    numeric correlation mining over SQLite telemetry/iOS history, and Topic Dossier updates —
+///    zero frontier LLM authoring!
 pub async fn run_sleep_cycle(
     settings: &Settings,
     db: &EpisodicDb,
@@ -123,7 +123,7 @@ pub async fn run_sleep_cycle(
 
     // Step 2: 0-Token Pure-Rust Synaptic Homeostasis + Hebbian Correlation Mining + Deterministic Compilation
     let cons_start = Instant::now();
-    let report = run_zero_token_consolidation(settings, db, state.plasticity_locked)?;
+    let report = run_zero_token_consolidation(db, state.plasticity_locked)?;
     EnergyMeter::record_subcortical_op(
         db,
         settings,
@@ -139,13 +139,13 @@ pub async fn run_sleep_cycle(
             report.beliefs_decayed, report.beliefs_pruned
         ),
         format!(
-            "- **Compiled Outputs:** `persona_memory.md`={} · {} topic dossiers refreshed",
+            "- **Consolidated Memory:** {} topic dossiers refreshed ({})",
+            report.topics_updated,
             if report.persona_rewritten {
-                "rebuilt"
+                "updated"
             } else {
                 "frozen"
-            },
-            report.topics_updated
+            }
         ),
     ];
     for law in &report.mined_laws {

@@ -578,7 +578,7 @@ impl HarnessSelfModel {
         parts.join("\n")
     }
 
-    /// Studio-oriented self-model block when Mote is actively working hands-on in the Studio/Lab.
+    /// Studio-oriented self-model block when the agent is actively working hands-on in the Studio/Lab.
     pub fn to_studio_prompt_block(&self) -> String {
         let user_name = crate::config::current_user_name();
         let repo_line = self.format_sandboxes_summary(true);
@@ -737,8 +737,8 @@ mod tests {
         let db = EpisodicDb::open(&path).unwrap();
         let mut settings = Settings::load();
         settings.mock_hardware = true;
-        settings.sandbox_github_repo = Some("camggould/subcore-art".to_string());
-        settings.sandbox_deploy_url = Some("https://subcore-art-5npo.vercel.app".to_string());
+        settings.sandbox_github_repo = Some("example/subcore-sandbox".to_string());
+        settings.sandbox_deploy_url = Some("https://sandbox.example.com".to_string());
         settings.creative_max_steps = 40;
 
         let studio = StudioLoopStatus {
@@ -756,7 +756,7 @@ mod tests {
             artifacts: Vec::new(),
         };
         let identity = AgentIdentity {
-            name: "Mote".to_string(),
+            name: "Nova".to_string(),
             tagline: Some("quietly mutating".to_string()),
             avatar_url: Some("/gallery/avatar.svg".to_string()),
             updated_at: Utc::now(),
@@ -765,14 +765,14 @@ mod tests {
         let model = HarnessSelfModel::build(
             &settings, &db, identity, &studio, None, None, None, None, None, None,
         );
-        assert!(model.prompt_block.contains("Mote"));
+        assert!(model.prompt_block.contains("Nova"));
         assert!(model.prompt_block.contains("INSULA"));
         assert!(model.prompt_block.contains("DEFAULT MODE NETWORK"));
         assert!(model.prompt_block.contains("PREFRONTAL WORKING MEMORY"));
         assert!(model.prompt_block.contains("INTERNAL MONOLOGUE"));
         assert!(model.prompt_block.contains("<name_speaker"));
-        assert!(model.prompt_block.contains("camggould/subcore-art"));
-        assert!(model.prompt_block.contains("https://subcore-art-5npo.vercel.app"));
+        assert!(model.prompt_block.contains("example/subcore-sandbox"));
+        assert!(model.prompt_block.contains("https://sandbox.example.com"));
         assert!(model.prompt_block.contains("<sandbox_screenshot"));
         assert!(model.prompt_block.contains("<playlist_add"));
         assert!(model.prompt_block.contains("<studio_delegate"));
@@ -788,11 +788,11 @@ mod tests {
         assert!(!model.prompt_block.contains("PlasticCapacity"));
 
         let studio_block = model.to_studio_prompt_block();
-        assert!(studio_block.contains("https://subcore-art-5npo.vercel.app"));
+        assert!(studio_block.contains("https://sandbox.example.com"));
         assert!(studio_block.contains("<sandbox_screenshot"));
 
         let compact = model.to_compact_prompt_block();
-        assert!(compact.contains("Mote"));
+        assert!(compact.contains("Nova"));
         assert!(compact.contains("<playlist_add"));
 
         // Fabric-gated turn prompt slashes static tool bloat on casual chat while attaching tools on demand

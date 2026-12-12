@@ -170,7 +170,7 @@ impl AppState {
                             .await;
 
                             if replies_sent < 3 {
-                                // Fetch full parent/root thread context so Mote sees the post he was tagged on!
+                                // Fetch full parent/root thread context so the agent sees the post he was tagged on!
                                 let thread_ctx = {
                                     let mut client = self.bluesky.lock().await;
                                     client
@@ -183,7 +183,7 @@ impl AppState {
                                     .map(|p| format!("Parent post(s) in this thread:\n{p}\n\n"))
                                     .unwrap_or_default();
 
-                                // Read Mote's learned Associative familiarity/trust for this Bluesky author
+                                // Read the agent's learned Associative familiarity/trust for this Bluesky author
                                 // so his weights naturally shape how he recognizes familiar friends vs strangers!
                                 let author_feel = self
                                     .db
@@ -220,7 +220,7 @@ impl AppState {
                                 );
 
                                 // Use real cortical voice (low effort) for genuine firewall-cleared mentions
-                                // so Mote actually reacts with wit instead of getting silenced by 3B caution!
+                                // so the agent actually reacts with wit instead of getting silenced by 3B caution!
                                 let raw_opt = match generate_with_agy(
                                     &social_prompt,
                                     &self.settings,
@@ -483,7 +483,7 @@ impl AppState {
                     topic_posts.extend(found);
                 }
             } else {
-                // 1. Followed timeline (people Mote actually follows)
+                // 1. Followed timeline (people the agent actually follows)
                 if let Ok((tl, next_tl)) = client
                     .fetch_timeline_paged(&self.settings, 14, tl_cursor.as_deref())
                     .await
@@ -598,7 +598,7 @@ impl AppState {
             .join("\n");
 
         // Surface any familiar/trusted Bluesky friends from learned Associative prototypes
-        // so Mote can naturally recognize or tag them when something on his feed is right up their alley!
+        // so the agent can naturally recognize or tag them when something on his feed is right up their alley!
         let familiar_friends: Vec<String> = self
             .db
             .list_associative_prototypes(Some("source"), 24)
@@ -954,7 +954,7 @@ impl AppState {
 
     /// Run one independent Bluesky (ATProto) world pulse:
     /// 1. Ingest all incoming Bluesky notifications as live sensory inputs via `poll_bluesky_sensory_signals`.
-    /// 2. Browse live external posts (timeline or broad open-world search) so Mote breathes real
+    /// 2. Browse live external posts (timeline or broad open-world search) so the agent breathes real
     ///    outside culture and can organically like, repost, follow, unfollow, reply, or post.
     pub async fn run_bluesky_world_pulse(&self) -> Result<serde_json::Value, String> {
         if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
@@ -1037,7 +1037,7 @@ impl AppState {
             st.recent_feed = feed_posts.iter().take(10).cloned().collect();
         }
 
-        // Absorb fresh external posts into perception & let Mote choose any authentic social action:
+        // Absorb fresh external posts into perception & let the agent choose any authentic social action:
         // POST, LIKE, REPOST, REPLY, FOLLOW, UNFOLLOW, or QUIET!
         let feed_slice: Vec<_> = feed_posts.iter().take(9).cloned().collect();
         let feed_excerpt: String = feed_slice

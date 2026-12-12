@@ -3,11 +3,10 @@ use chrono::Utc;
 use crate::config::Settings;
 use crate::core::amygdala::Amygdala;
 use crate::db::EpisodicDb;
-use crate::schemas::{CompiledSkill, FtsHit, MemoryTopic, ThalamusSnapshot};
+use crate::schemas::{FtsHit, MemoryTopic, ThalamusSnapshot};
 
 pub struct RetrievedMemoryContext {
     pub topics: Vec<MemoryTopic>,
-    pub matched_skill: Option<CompiledSkill>,
     pub fts_hits: Vec<FtsHit>,
 }
 
@@ -76,27 +75,7 @@ pub fn retrieve_selective_context(
         })
         .collect();
 
-    // 2. Match at most 1 learned Compiled Skill
-    let matched_skill = db
-        .list_skills()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|sk| {
-            let terms: Vec<&str> = sk.trigger_expr.split_whitespace().collect();
-            let hits = terms
-                .iter()
-                .filter(|t| !t.is_empty() && query_bag.contains(&t.to_ascii_lowercase()))
-                .count();
-            if hits > 0 {
-                Some((hits, sk))
-            } else {
-                None
-            }
-        })
-        .max_by_key(|(hits, _)| *hits)
-        .map(|(_, sk)| sk);
-
-    // 3. Amygdala-weighted FTS5 recall with forgetting, blurring, and reconsolidation
+    // 2. Amygdala-weighted FTS5 recall with forgetting, blurring, and reconsolidation
     let (_, cur_val, cur_tag) = Amygdala::score_emotion(user_text, None);
     let fts_hits = Amygdala::recall_with_forgetting_and_reconsolidation(
         db,
@@ -107,9 +86,5 @@ pub fn retrieve_selective_context(
         Utc::now(),
     );
 
-    RetrievedMemoryContext {
-        topics,
-        matched_skill,
-        fts_hits,
-    }
+    RetrievedMemoryContext { topics, fts_hits }
 }

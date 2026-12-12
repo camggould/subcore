@@ -326,7 +326,7 @@ pub async fn try_send_apns_silent_music_poll(
     try_send_apns_custom_payload(settings, db, "background", "5", payload, "music_poll").await
 }
 
-/// Sends a silent background APNs ping telling the iPhone to append new tracks to Mote's Apple Music playlist.
+/// Sends a silent background APNs ping telling the iPhone to append new tracks to the agent's Apple Music playlist.
 pub async fn try_send_apns_playlist_sync(
     settings: &Settings,
     db: &EpisodicDb,

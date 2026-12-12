@@ -115,13 +115,33 @@ pub fn format_peer_dm_chat_content(
     format!("[[peer_dm:{meta}]]\n{}", content.trim())
 }
 
-/// Extract `<dm to="AgentName">message</dm>` tags from an agent reply so agents can message each
-/// other directly in their dedicated chats.
+/// Extract `<dm to="Name">message</dm>` and `<dm_user>message</dm_user>` tags from an agent reply
+/// so agents can message sibling agents OR the human user directly in their dedicated 1-on-1 chats.
 pub fn extract_dm_tags(reply: &str) -> (String, Vec<(String, String)>) {
     let mut current = reply.to_string();
     let mut extracted = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let lower = current.to_ascii_lowercase();
+        if let Some(start) = lower.find("<dm_user>") {
+            let open_end = start + "<dm_user>".len();
+            let lower_after = current[open_end..].to_ascii_lowercase();
+            let Some(rel_close) = lower_after.find("</dm_user>") else {
+                break;
+            };
+            let body = current[open_end..open_end + rel_close].trim().to_string();
+            let after = open_end + rel_close + "</dm_user>".len();
+            current = format!(
+                "{} {}",
+                current[..start].trim_end(),
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+            if !body.is_empty() {
+                extracted.push(("user".to_string(), body));
+            }
+            continue;
+        }
         let Some(start) = lower.find("<dm ") else {
             break;
         };
@@ -262,7 +282,7 @@ pub fn append_backchannel_message(
         sender_name: sender_name.to_string(),
         sender_accent: sender_accent.to_string(),
         sender_avatar_url,
-        content: clean.chars().take(1200).collect(),
+        content: clean.chars().take(2400).collect(),
         reply_to,
         timestamp: Utc::now().to_rfc3339(),
     };
@@ -386,7 +406,7 @@ mod tests {
         let m1 = append_backchannel_message(
             &dir,
             "primary",
-            "Mote",
+            "Nova",
             "#38bdf8",
             None,
             "hey anyone looking at memory decay?",
@@ -413,26 +433,29 @@ mod tests {
 
     #[test]
     fn extracts_dm_tags_and_respects_word_boundary_addressing() {
-        let raw = "Sure thing.\n<dm to=\"Cairn\">can you run bench on the shared lab?</dm>";
+        let raw = "Sure thing.\n<dm to=\"Cairn\">can you run bench on the shared lab?</dm>\n<dm_user>sending the link here</dm_user>";
         let (clean, dms) = extract_dm_tags(raw);
         assert_eq!(clean, "Sure thing.");
         assert_eq!(
             dms,
-            vec![("Cairn".to_string(), "can you run bench on the shared lab?".to_string())]
+            vec![
+                ("user".to_string(), "sending the link here".to_string()),
+                ("Cairn".to_string(), "can you run bench on the shared lab?".to_string()),
+            ]
         );
 
         let candidates = vec![
-            ("primary".to_string(), "Mote".to_string()),
+            ("primary".to_string(), "Nova".to_string()),
             ("inca".to_string(), "Cairn".to_string()),
         ];
-        // "remote" must NOT false-match "Mote"
-        assert!(detect_addressed_agent_ids("check the remote logs", &candidates).is_empty());
+        // "renovate" must NOT false-match "Nova"
+        assert!(detect_addressed_agent_ids("check the renovate logs", &candidates).is_empty());
         assert_eq!(
             detect_addressed_agent_ids("Cairn can you check the logs?", &candidates),
             vec!["inca".to_string()]
         );
         assert_eq!(
-            detect_addressed_agent_ids("@Mote and @Cairn sync up", &candidates),
+            detect_addressed_agent_ids("@Nova and @Cairn sync up", &candidates),
             vec!["primary".to_string(), "inca".to_string()]
         );
 

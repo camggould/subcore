@@ -213,21 +213,6 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func runSandboxBench(id: String) async -> Bool {
-        do {
-            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-            let url = try endpoint("/api/sandboxes/\(encoded)/bench")
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            await refreshSandboxes()
-            return ok
-        } catch {
-            return false
-        }
-    }
-
     func deleteSandbox(id: String) async -> Bool {
         do {
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
@@ -496,26 +481,6 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func triggerFocusMode(enabled: Bool) async {
-        do {
-            var req = URLRequest(url: try endpoint("/api/actuators/focus"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let body: [String: Any] = ["enabled": enabled, "reason": "Subcore iOS app"]
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
-            flashStatus("Focus (\(log.status))")
-            await refreshActuators()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
-    }
-
     func registerApnsDeviceToken(_ token: String, environment: String, deviceName: String) async -> Bool {
         do {
             var req = URLRequest(url: try endpoint("/api/ios/device-token"))
@@ -594,53 +559,6 @@ final class HubClient: ObservableObject {
             await markPlaylistSynced(synced)
             flashStatus("Synced \(synced.count) track\(synced.count == 1 ? "" : "s") to Apple Music")
             await refreshSnapshot()
-        }
-    }
-
-    func sendTestPush() async {
-        do {
-            let agentName = snapshot?.identity?.name ?? "Subcore"
-            var req = URLRequest(url: try endpoint("/api/actuators/push"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode([
-                "title": agentName,
-                "body": "Native iOS push is wired up — I can ping you directly now.",
-            ])
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
-            flashStatus("Push (\(log.status))")
-            await refreshActuators()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
-    }
-
-    func triggerWizScene(brightness: Int, colortemp: Int) async {
-        do {
-            var req = URLRequest(url: try endpoint("/api/actuators/wiz"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let body: [String: Any] = [
-                "brightness": brightness,
-                "colortemp": colortemp,
-                "reason": "Subcore iOS app",
-            ]
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
-            flashStatus("WiZ \(colortemp)K (\(log.status))")
-            await refreshActuators()
-        } catch {
-            self.lastError = error.localizedDescription
         }
     }
 
@@ -1084,14 +1002,6 @@ final class HubClient: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["cell_id": cellId])
-        _ = try? await session.data(for: req)
-        await fetchFabric()
-    }
-
-    func triggerFabricRem() async {
-        guard let url = try? endpoint("/api/fabric/rem") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
         _ = try? await session.data(for: req)
         await fetchFabric()
     }

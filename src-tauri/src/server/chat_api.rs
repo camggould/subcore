@@ -6,11 +6,10 @@ use axum::Json;
 use serde::Deserialize;
 
 use crate::actuators::music::{
-    add_track_to_agent_playlist, load_now_playing,
-    load_playlist_snapshot, read_mac_apple_music, save_now_playing,
+    load_now_playing, load_playlist_snapshot, read_mac_apple_music, save_now_playing,
 };
 use crate::actuators::push_apns::{
-    is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
+    is_apns_configured, register_apns_device, try_send_apns_push_with_kind,
 };
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
@@ -87,34 +86,8 @@ pub(super) struct IosMusicStatePayload {
 }
 
 #[derive(Deserialize)]
-pub(super) struct MusicTakeoverPayload {
-    pub(super) query: String,
-    pub(super) mode: Option<String>,
-    pub(super) note: Option<String>,
-    #[serde(default)]
-    pub(super) require_active_listening: bool,
-}
-
-#[derive(Deserialize)]
-pub(super) struct PlaylistAddPayload {
-    pub(super) query: String,
-    pub(super) note: Option<String>,
-}
-
-#[derive(Deserialize)]
 pub(super) struct PlaylistSyncedPayload {
     pub(super) track_ids: Vec<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ScreenshotPayload {
-    pub(super) url: String,
-    pub(super) viewport: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct SearchQuery {
-    pub(super) q: String,
 }
 
 #[derive(Deserialize)]
@@ -131,18 +104,6 @@ pub(super) struct VibeCorrectPayload {
 pub(super) struct ForagePayload {
     pub(super) topic: Option<String>,
     pub(super) mode: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct SandboxRunPayload {
-    pub(super) lang: String,
-    pub(super) filename: String,
-    pub(super) code: String,
-}
-
-#[derive(Deserialize)]
-pub(super) struct SandboxExecPayload {
-    pub(super) command: String,
 }
 
 #[derive(Deserialize)]
@@ -327,7 +288,7 @@ pub(super) async fn api_dream(
     let res = run_sleep_cycle(&state.settings, &state.db, &cur)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    // Sleep consolidation genuinely restores Mote's finite metabolic energy!
+    // Sleep consolidation genuinely restores the agent's finite metabolic energy!
     {
         let mut ins = state.insula.lock().await;
         ins.restore_energy(0.35);
@@ -425,27 +386,6 @@ pub(super) async fn api_register_ios_device_token(
     })))
 }
 
-pub(super) async fn api_ios_push_status(
-    State(state): State<Arc<AppState>>,
-) -> Json<serde_json::Value> {
-    let devices = load_apns_devices(&state.db);
-    let apns_configured = is_apns_configured(&state.settings);
-    let mode = if apns_configured && !devices.is_empty() {
-        "apns"
-    } else if state.settings.ntfy_topic_url.is_some() {
-        "ntfy"
-    } else {
-        "unconfigured"
-    };
-    Json(serde_json::json!({
-        "mode": mode,
-        "apns_configured": apns_configured,
-        "registered_devices": devices.len(),
-        "environment": devices.first().map(|d| d.environment.as_str()),
-        "ntfy_fallback": state.settings.ntfy_topic_url.is_some(),
-    }))
-}
-
 pub(super) async fn api_ios_music_state(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -486,16 +426,6 @@ pub(super) async fn api_playlist_get(
     State(state): State<Arc<AppState>>,
 ) -> Json<crate::schemas::AgentPlaylistSnapshot> {
     Json(load_playlist_snapshot(&state.db))
-}
-
-pub(super) async fn api_playlist_add(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<PlaylistAddPayload>,
-) -> Result<Json<crate::schemas::AgentPlaylistTrack>, (StatusCode, String)> {
-    add_track_to_agent_playlist(&state.settings, &state.db, &payload.query, payload.note.as_deref())
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn api_playlist_mark_synced(

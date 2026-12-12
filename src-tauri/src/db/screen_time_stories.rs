@@ -1,7 +1,7 @@
 use super::*;
 
 impl EpisodicDb {
-    /// Compute Mote's real 24-hour **Screen Time** dashboard across all lived activity tables
+    /// Compute the agent's real 24-hour **Screen Time** dashboard across all lived activity tables
     /// (`energy_ledger` wall-clock compute + `chat_messages`, `agent_experiences`, `inner_monologue`,
     /// Compute the agent's real wall-clock **Screen Time** dashboard for a requested range
     /// (`"today"`, `"24h"`, `"7d"`, or `"30d"`).
@@ -381,7 +381,6 @@ impl EpisodicDb {
                         "studio"
                     } else if cl.contains("dmn")
                         || cl.contains("monologue")
-                        || cl.contains("reframe")
                         || cl.contains("broca")
                         || cl.contains("inner_impulse")
                     {

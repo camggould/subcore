@@ -46,14 +46,6 @@ pub struct SandboxArtifact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SandboxStatus {
-    pub backend: String,
-    pub image: String,
-    pub network_isolated: bool,
-    pub artifacts: Vec<SandboxArtifact>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SandboxRunResult {
     pub backend: String,
     pub filename: String,
@@ -661,16 +653,6 @@ pub async fn exec_bg_in_sandbox(
     ))
 }
 
-pub async fn get_sandbox_status(sandbox_dir: &Path) -> SandboxStatus {
-    let backend = detect_sandbox_backend().await;
-    SandboxStatus {
-        backend: backend.as_str().to_string(),
-        image: SANDBOX_IMAGE.to_string(),
-        network_isolated: matches!(backend, SandboxBackend::MacSeatbelt),
-        artifacts: list_sandbox_artifacts(sandbox_dir, 24),
-    }
-}
-
 fn collect_artifacts_recursive(
     root: &Path,
     dir: &Path,
@@ -828,8 +810,8 @@ fn resolve_chrome_binary() -> Option<PathBuf> {
 }
 
 /// Captures a real headless-Chrome screenshot of any `http://` or `https://` URL
-/// (e.g. Mote's live Vercel deploy `https://subcore-art-5npo.vercel.app` or local sandbox preview)
-/// into `./data/gallery/` so Mote can visually inspect its own pixels with multimodal vision.
+/// (e.g. the agent's live Vercel deploy `https://sandbox.example.com` or local sandbox preview)
+/// into `./data/gallery/` so the agent can visually inspect its own pixels with multimodal vision.
 pub async fn capture_webpage_screenshot(
     gallery_dir: &Path,
     url: &str,

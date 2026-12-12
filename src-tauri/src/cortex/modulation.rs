@@ -158,40 +158,6 @@ pub fn compute_modulation_policy(
 /// - Real High-Engagement Voice Anchors from past exchanges that actually clicked
 /// - Thalamus Top-K Salience Deltas + Selective Non-Note Memory
 #[allow(clippy::too_many_arguments)]
-pub fn build_modulated_prompt(
-    user_text: &str,
-    state: &StateVector,
-    policy: &ModulationPolicy,
-    style: &StylePolicySnapshot,
-    thalamus: &ThalamusSnapshot,
-    memory: &RetrievedMemoryContext,
-    voice_anchors: &[VoiceAnchor],
-    relevant_experience: Option<&AgentExperience>,
-    tick: Option<&TelemetryTick>,
-    recent_workouts: &[String],
-    recent_events: &[EpisodicEvent],
-    recent_messages: &[ChatMessage],
-    mock_hardware: bool,
-) -> String {
-    build_modulated_prompt_with_self_model(
-        user_text,
-        state,
-        policy,
-        style,
-        thalamus,
-        memory,
-        voice_anchors,
-        relevant_experience,
-        tick,
-        recent_workouts,
-        recent_events,
-        recent_messages,
-        mock_hardware,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn build_modulated_prompt_with_self_model(
     user_text: &str,
     state: &StateVector,
@@ -456,13 +422,6 @@ pub fn build_modulated_prompt_with_self_model(
         sections.push(format!(
             "=== RETRIEVED TOPIC DOSSIERS ===\n{}",
             topic_lines.join("\n\n")
-        ));
-    }
-
-    if let Some(skill) = &memory.matched_skill {
-        sections.push(format!(
-            "=== MATCHED SKILL ({} · {}) ===\n{}",
-            skill.title, skill.trust_tier, skill.instructions_md
         ));
     }
 

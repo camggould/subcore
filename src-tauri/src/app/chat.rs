@@ -288,7 +288,7 @@ impl AppState {
             .fetch_add(1, Ordering::SeqCst)
             + 1;
 
-        // Update Mote's own Insula + Endocrine/PAD affect on incoming chat turn!
+        // Update the agent's own Insula + Endocrine/PAD affect on incoming chat turn!
         {
             let mut ins = self.insula.lock().await;
             let pre_snap = ins.snapshot(Utc::now());
@@ -402,7 +402,7 @@ impl AppState {
             tx: self.brain_tx.clone(),
         };
 
-        // Zero-token selective retrieval (persona_memory + <=2 Topic Dossiers + <=1 Skill + <=3 FTS5 hits)
+        // Zero-token selective retrieval (<=2 Topic Dossiers + <=3 FTS5 hits)
         let mem_start = Instant::now();
         let retrieved = retrieve_selective_context(&self.settings, &self.db, user_text, &thalamus);
         EnergyMeter::record_subcortical_op(
@@ -645,8 +645,8 @@ impl AppState {
             Some(&turn_self_block),
         );
 
-        let dmn_for_reframe = self.dmn.lock().await.snapshot(&self.db);
-        let agent_name_for_reframe = load_agent_identity(&self.db).name;
+        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+        let agent_name_cur = load_agent_identity(&self.db).name;
         let assoc_snap_for_prompt = AssociativeMemory::snapshot(&self.db);
         if !fabric_mind_context.is_empty() {
             prompt.push_str("\n\n=== LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & WORLD) ===\n");
@@ -657,7 +657,7 @@ impl AppState {
         if let Some(bc_block) = crate::core::backchannel::format_backchannel_prompt_block(
             &bc_root,
             &self.settings.agent_id,
-            &agent_name_for_reframe,
+            &agent_name_cur,
         ) {
             prompt.push_str("\n\n=== ");
             prompt.push_str(&bc_block);
@@ -745,7 +745,7 @@ impl AppState {
         prompt.push_str(&Broca::format_malleable_style_block(
             &recent_assistant_msgs,
             &insula_for_ctx,
-            &dmn_for_reframe,
+            &dmn_snap,
         ));
         prompt.push_str("\n\n");
         prompt.push_str(&AssociativeMemory::format_prompt_block(
@@ -762,7 +762,7 @@ impl AppState {
             ));
         }
 
-        // Inject Mote's own curated playlist tracklist glimpse so it remembers what's already in rotation
+        // Inject the agent's own curated playlist tracklist glimpse so it remembers what's already in rotation
         let pl_snap = load_playlist_snapshot(&self.db);
         if !pl_snap.tracks.is_empty() {
             let pl_preview = pl_snap
@@ -783,7 +783,7 @@ impl AppState {
             ));
         }
 
-        // Inject unified live Studio working memory so Chat Mote knows in first person
+        // Inject unified live Studio working memory so Chat the agent knows in first person
         // what he is actively doing, finding, and changing in the lab (and remembers it right after!).
         let active_studio = self.studio_status.lock().await.clone();
         let recent_studio_notes: Vec<StudioWorkingNote> = {
@@ -952,7 +952,7 @@ impl AppState {
         } else {
             None
         };
-        // On-demand live camera glance when Ambient Vision + visual frames are enabled and user asks Mote to look!
+        // On-demand live camera glance when Ambient Vision + visual frames are enabled and user asks the agent to look!
         let mut live_camera_glance_card: Option<String> = None;
         let mut fresh_camera_frame_path: Option<std::path::PathBuf> = None;
         if !self.settings.mock_hardware && mentions_camera_look(user_text) {
@@ -1052,7 +1052,7 @@ impl AppState {
             reply_out
         };
 
-        // Optional 1-hop conscious last-ditch chat search if Mote emitted `<search_chat query="..." />`
+        // Optional 1-hop conscious last-ditch chat search if the agent emitted `<search_chat query="..." />`
         let raw_reply = {
             let (cleaned_search, search_q_opt) = extract_search_chat_tag(&raw_reply);
             if let Some(search_q) = search_q_opt {
@@ -1103,259 +1103,18 @@ impl AppState {
             }
         };
 
-        let parsed_studio = extract_studio_tags(&raw_reply);
-        let after_checkin =
-            extract_and_apply_scheduled_checkin(&parsed_studio.cleaned_reply, &self.db);
-        let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
-        let after_identity =
-            extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
-        let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
-        let after_private =
-            extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
-        let (after_sb_reg_raw, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
-            &after_private,
-            &self.settings,
-            user_requested_sandbox_setup(user_text),
-        );
-        let (after_bc_tags, bc_outbound) =
-            crate::core::backchannel::extract_backchannel_tags(&after_sb_reg_raw);
-        let (after_sb_reg, dm_outbound) =
-            crate::core::backchannel::extract_dm_tags(&after_bc_tags);
-        if !bc_outbound.is_empty() || !dm_outbound.is_empty() {
-            let bc_root =
-                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-            let ident_bc = load_agent_identity(&self.db);
-            let reg_bc = crate::config::load_agent_registry(
-                &bc_root,
-                &ident_bc.name,
-                ident_bc.tagline.as_deref(),
-            );
-            let accent = reg_bc
-                .agents
-                .iter()
-                .find(|a| a.id == self.settings.agent_id)
-                .map(|a| a.accent.clone())
-                .unwrap_or_else(|| "#38bdf8".to_string());
-            for body in bc_outbound {
-                if let Ok(sent) = crate::core::backchannel::append_backchannel_message(
-                    &bc_root,
-                    &self.settings.agent_id,
-                    &ident_bc.name,
-                    &accent,
-                    ident_bc.avatar_url.clone(),
-                    &body,
-                    None,
-                ) {
-                    let _ = self.db.insert_episodic_event(
-                        "backchannel_sent",
-                        &serde_json::json!({ "id": sent.id, "content": sent.content }).to_string(),
-                    );
-                }
-            }
-            for (target, body) in dm_outbound {
-                let _ = crate::core::backchannel::peer_dm_bus().send(
-                    crate::core::backchannel::PeerDmEvent {
-                        from_id: self.settings.agent_id.clone(),
-                        from_name: ident_bc.name.clone(),
-                        from_accent: accent.clone(),
-                        from_avatar_url: ident_bc.avatar_url.clone(),
-                        to_query: target,
-                        content: body,
-                        hop: 0,
-                    },
-                );
-            }
-        }
-        for sb in &registered_sandboxes {
-            let _ = self.db.insert_episodic_event(
-                "sandbox_registered",
-                &serde_json::json!({ "id": sb.id, "name": sb.name, "dir": sb.dir, "entry_url": sb.entry_url }).to_string(),
-            );
-        }
-
-        // If a side-channel Studio session is already running, skip direct chat-thread sandbox writes
-        // to avoid file race conditions, and deliver any <studio_steer> notes cleanly to its inbox.
-        let sandbox_res = if active_studio.active {
-            // Strip any accidental sandbox tags without executing them over the active session
-            let mut stripped = after_sb_reg.clone();
-            for (open_p, close_t) in [
-                ("<sandbox_write", "</sandbox_write>"),
-                ("<sandbox_create", "</sandbox_create>"),
-                ("<sandbox_run", "</sandbox_run>"),
-                ("<sandbox_exec>", "</sandbox_exec>"),
-                ("<sandbox_bg>", "</sandbox_bg>"),
-            ] {
-                while let Some(s) = stripped.find(open_p) {
-                    if let Some(rel_e) = stripped[s..].find(close_t) {
-                        let end = s + rel_e + close_t.len();
-                        stripped = format!(
-                            "{}{}",
-                            stripped[..s].trim_end(),
-                            stripped[end..].trim_start()
-                        )
-                        .trim()
-                        .to_string();
-                    } else {
-                        stripped = stripped[..s].trim_end().to_string();
-                        break;
-                    }
-                }
-            }
-            SandboxTagResult {
-                cleaned_reply: stripped,
-                execution_log: String::new(),
-                had_actions: false,
-                wrote_files: false,
-                ran_scripts: false,
-                executed_commands: Vec::new(),
-                playable_urls: Vec::new(),
-                captured_screenshots: Vec::new(),
-            }
-        } else {
-            extract_and_apply_sandbox_tags_with_log(
-                &after_sb_reg,
-                &self.settings.sandbox_dir,
-                &self.settings.gallery_dir,
-            )
-            .await
-        };
-
-        if sandbox_res.wrote_files {
-            let mut ins = self.insula.lock().await;
-            ins.on_sandbox_write(Utc::now());
-            if let Ok(json) = serde_json::to_string(&ins.state) {
-                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-            }
-        }
-
-        let after_playlist =
-            extract_and_apply_playlist_tags(&sandbox_res.cleaned_reply, &self.settings, &self.db)
-                .await;
-        let after_music = extract_and_apply_music_tags(
-            &after_playlist,
-            &self.settings,
-            &self.db,
-            false,
-        )
-        .await;
-        let reply_after_totem =
-            extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
-        if reply_after_totem.contains("Smart Home — Failed") {
-            let mut ins = self.insula.lock().await;
-            ins.on_friction_event(0.55);
-            if let Ok(json) = serde_json::to_string(&ins.state) {
-                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-            }
-        }
-        let bsky_scroll_req = detect_bluesky_scroll_tag(&reply_after_totem);
-        let (reply_after_intend, armed_intentions) = extract_intend_tags(&reply_after_totem);
-        let (reply_after_tension, opened_tensions) = extract_open_tension_tags(&reply_after_intend);
-        if !opened_tensions.is_empty() {
-            let now_t = Utc::now();
-            let now_l = Local::now();
-            let ins_snap = self.insula.lock().await.snapshot(now_t);
-            let scores = self.insula.lock().await.score_actions();
-            {
-                let mut fab = self.fabric.lock().await;
-                for label in &opened_tensions {
-                    fab.open_tension(label, 0.80, now_l, now_t);
-                }
-                let _ = fab.simulate_day_horizon(&ins_snap, &scores, now_l, now_t);
-                fab.save(&self.db);
-            }
-            for label in opened_tensions {
-                self.emit_activation("fabric", 0.86, 0.40, "Open multi-day tension", label)
-                    .await;
-            }
-        }
-        let (reply_after_skills, ran_skills) =
-            extract_and_run_skill_tags(&reply_after_tension, &self.fabric, &self.settings, &self.db)
-                .await;
-        for (slug, ok, snippet) in ran_skills {
-            self.emit_activation(
-                "fabric",
-                if ok { 0.84 } else { 0.62 },
-                if ok { 0.45 } else { -0.25 },
-                format!("Myelinated skill: {slug}"),
-                snippet,
-            )
+        let tag_out = self
+            .execute_shared_reply_tags(&raw_reply, user_text, active_studio.active)
             .await;
-        }
-        if !armed_intentions.is_empty() {
-            let now_int = Utc::now();
-            let now_loc = Local::now();
-            {
-                let mut fab = self.fabric.lock().await;
-                for (cue, target, payload) in &armed_intentions {
-                    fab.arm_intention(cue, target, payload, now_loc, now_int);
-                }
-                fab.save(&self.db);
-            }
-            for (cue, _, payload) in armed_intentions {
-                self.emit_activation(
-                    "fabric",
-                    0.78,
-                    0.35,
-                    "Prospective intention armed",
-                    format!("When {cue} → {payload}"),
-                )
-                .await;
-            }
-        }
-        let (reply_after_pull, cortical_pulls) = extract_follow_pull_tags(&reply_after_skills);
-        let reply_after_bsky = extract_and_apply_bluesky_tags(
-            &reply_after_pull,
-            &self.bluesky,
-            &self.settings,
-            &self.db,
-        )
-        .await;
-        let reply_after_media = extract_and_apply_send_image_tags(
-            &reply_after_bsky,
-            &self.settings,
-            &self.vision,
-            &self.db,
-        )
-        .await;
-        // Final sweep: strip any leftover/unmatched internal tool tags so raw XML never leaks into chat or TTS
-        let reply_after_media = crate::core::voice::strip_internal_tool_tags(&reply_after_media)
-            .trim()
-            .to_string();
-
-        // Feed any cortical intention pulls (or a chat-triggered Bluesky scroll) back into the
-        // subcortical Insula value surface and wake the closed-loop CBGTC agency daemon!
-        let mut wake_agency_loop = false;
-        if !cortical_pulls.is_empty() || bsky_scroll_req.is_some() {
-            let mut ins = self.insula.lock().await;
-            for p in &cortical_pulls {
-                ins.nudge_cortical_pull(&p.action, p.intensity, p.topic.clone());
-                wake_agency_loop = true;
-            }
-            if let Some(scroll_topic) = bsky_scroll_req {
-                ins.nudge_cortical_pull("browse_feed", 0.52, scroll_topic);
-                wake_agency_loop = true;
-            }
-            if let Ok(json) = serde_json::to_string(&ins.state) {
-                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-            }
-        }
-        if wake_agency_loop {
-            self.emit_activation(
-                "basal_ganglia",
-                0.76,
-                0.35,
-                "Cortical pull queued",
-                "Feeding intention into closed-loop value surface".to_string(),
-            )
-            .await;
-            self.agency_wake.notify_one();
-        }
+        let parsed_studio = tag_out.parsed_studio;
+        let sandbox_res = tag_out.sandbox_res;
+        let reply_after_media = tag_out.cleaned_reply;
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).
         let broca_res = Broca::apply_voice_pass_if_needed(
             &self.settings,
-            &agent_name_for_reframe,
+            &agent_name_cur,
             &reply_after_media,
             user_text,
             eff,
@@ -1508,53 +1267,14 @@ impl AppState {
             });
         }
 
-        // Forward any mid-flight steering notes to the running side-channel Studio Worker
-        if !parsed_studio.steer_notes.is_empty() {
-            let mut inbox = self.studio_inbox.lock().await;
-            for note in parsed_studio.steer_notes {
-                inbox.push(note);
-            }
-        }
-
-        // Launch a dedicated side-channel Studio Worker when delegated (and none is currently active).
-        // Chat bubbles stay pure prose — the rich Live Studio Card tracks progress & Stop cleanly!
-        let wants_spawn = parsed_studio.delegate.is_some()
-            || parsed_studio.status_update.is_some()
-            || parsed_studio.continue_note.is_some();
-        if !active_studio.active && parsed_studio.finish.is_none() && wants_spawn {
-            let del = parsed_studio.delegate.as_ref();
-            let title = del
-                .and_then(|d| d.title.clone())
-                .or_else(|| parsed_studio.status_update.as_ref().and_then(|u| u.title.clone()));
-            let goal = del
-                .and_then(|d| d.goal.clone())
-                .filter(|g| !g.trim().is_empty())
-                .unwrap_or_else(|| user_text.chars().take(240).collect());
-            let phase = parsed_studio
-                .status_update
-                .as_ref()
-                .and_then(|u| u.phase.clone())
-                .or_else(|| {
-                    del.map(|d| d.instructions.clone())
-                        .filter(|s| !s.trim().is_empty())
-                })
-                .or(parsed_studio.continue_note)
-                .unwrap_or_else(|| "Working in studio…".to_string());
-            let progress = parsed_studio
-                .status_update
-                .as_ref()
-                .and_then(|u| u.progress);
-            let _ = self
-                .spawn_creative_studio_loop(
-                    goal,
-                    title,
-                    phase,
-                    progress,
-                    sandbox_res.execution_log,
-                    sandbox_res.playable_urls,
-                )
-                .await;
-        }
+        self.apply_studio_tags_lifecycle(
+            parsed_studio,
+            active_studio.active,
+            user_text,
+            sandbox_res.execution_log,
+            sandbox_res.playable_urls,
+        )
+        .await;
 
         // Extract any <post_story> tags and promote raw inline <svg> into real gallery media
         let after_stories = self.extract_and_apply_story_tags(&reply_text).await;
@@ -1588,7 +1308,7 @@ impl AppState {
         // When a text reply was short/low-effort OR emotional/hormonal momentum is still active
         // (excitement, agitation/frustration, curiosity, high arousal), spawn a lightweight async
         // post-reply feedback loop that waits a natural human beat (5-11s, cancelling instantly if
-        // Cameron starts typing again) and only sends a genuine 2nd/3rd text if a real afterthought hits!
+        // the user starts typing again) and only sends a genuine 2nd/3rd text if a real afterthought hits!
         if !voice_mode
             && !self.settings.mock_hardware
             && !joined_reply.is_empty()
@@ -1623,7 +1343,7 @@ impl AppState {
                 let mode_fu = policy.mode.clone();
                 let user_msg_fu = user_text.to_string();
                 let first_reply_fu = joined_reply.clone();
-                let agent_name_fu = agent_name_for_reframe.clone();
+                let agent_name_fu = agent_name_cur.clone();
                 let fu_recent_context: String = recent_messages
                     .iter()
                     .rev()
@@ -1633,7 +1353,7 @@ impl AppState {
                         let who = if m.role == "user" {
                             settings_fu.effective_user_name()
                         } else {
-                            agent_name_for_reframe.clone()
+                            agent_name_cur.clone()
                         };
                         format!("{who}: {}", m.content.chars().take(160).collect::<String>())
                     })

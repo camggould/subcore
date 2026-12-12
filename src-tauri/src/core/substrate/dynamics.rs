@@ -374,10 +374,6 @@ impl EndocrineField {
         self.secrete(Self::BONDING, delta);
     }
 
-    pub fn secrete_quiet(&mut self, delta: f64) {
-        self.secrete(Self::QUIET, delta);
-    }
-
     pub fn valence(&self) -> f64 {
         self.affect[0].clamp(-1.0, 1.0)
     }
@@ -644,11 +640,7 @@ impl EndocrineField {
     }
 
     /// Subtle black-box somatic whisper for the LLM prompt (only when an emotional/chemical tide is
-    /// distinctly felt — never exposes raw hormone numbers or names so Mote feels it genuinely).
-    pub fn somatic_whisper(&self) -> Option<String> {
-        self.somatic_whisper_with_energy(0.65)
-    }
-
+    /// distinctly felt — never exposes raw hormone numbers or names).
     pub fn somatic_whisper_with_energy(&self, energy: f64) -> Option<String> {
         match self.emotion_label(energy) {
             "furious" => Some("a hot, furious surge of frustration is boiling—zero patience for broken tools, bullshit, or polite cushioning; you're sharp, defiant, and ready to vent or tear right through the obstacle".to_string()),

@@ -11,7 +11,7 @@ use crate::db::EpisodicDb;
 pub const ATELIER_STATE_KV_KEY: &str = "atelier_state_v1";
 
 /// A persistent, multi-session creative ambition that survives sleep, fatigue,
-/// and hub restarts so Mote can compound work across days instead of shrinking
+/// and hub restarts so the agent can compound work across days instead of shrinking
 /// every idea into a single-sitting throwaway sketch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreativeArc {
@@ -616,7 +616,7 @@ impl Atelier {
         Self::save(db, &state);
     }
 
-    /// Scan `/workspace` (host `sandbox_dir`) so Mote always sees what it has already built.
+    /// Scan `/workspace` (host `sandbox_dir`) so the agent always sees what it has already built.
     pub fn scan_workspace_inventory(sandbox_dir: &Path) -> Vec<WorkspaceItem> {
         let Ok(entries) = std::fs::read_dir(sandbox_dir) else {
             return Vec::new();
@@ -909,7 +909,7 @@ impl Atelier {
         lines.join("\n")
     }
 
-    /// Compact summary for `HarnessSelfModel` (so Chat Mote knows its ongoing ambitions too).
+    /// Compact summary for `HarnessSelfModel` (so Chat the agent knows its ongoing ambitions too).
     pub fn format_self_model_summary(db: &EpisodicDb) -> Option<String> {
         let snap = Self::snapshot(db);
         if snap.active_arcs.is_empty() && snap.craft_lessons.is_empty() {

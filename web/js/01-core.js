@@ -91,56 +91,6 @@ async function invoke(cmd, args = {}) {
     if (!r.ok) throw new Error(await r.text());
     return null;
   }
-  if (cmd === "ingest_ios_signal") {
-    const r = await fetch("/api/ingest/ios", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(args.payload),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "trigger_focus_mode") {
-    const r = await fetch("/api/actuators/focus", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: args.enabled, reason: args.reason }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "send_test_push") {
-    const r = await fetch("/api/actuators/push", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: args.title, body: args.body }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "set_ambient_scene") {
-    const r = await fetch("/api/actuators/wiz", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ brightness: args.brightness, colortemp: args.colortemp }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "list_actuator_actions") {
-    const r = await fetch("/api/actuators");
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "record_feedback") {
-    const r = await fetch("/api/feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ positive: args.positive }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
   if (cmd === "correct_vibe") {
     const r = await fetch("/api/vibe/correct", {
       method: "POST",
@@ -251,10 +201,6 @@ function openMindDetail(section) {
   if (section === "actions") ensureActionsAuditLoaded();
 }
 
-function setMindSubtab(subtab) {
-  if (subtab === "fabric") openMindDetail("horizon");
-  else openMindDetail(subtab);
-}
 document.getElementById("btnMindBack")?.addEventListener("click", () => openMindDetail("overview"));
 document.querySelectorAll("[data-open-mind]").forEach((card) => {
   card.addEventListener("click", () => openMindDetail(card.dataset.openMind));
@@ -749,9 +695,6 @@ function openWorldDetail(section) {
   ensureWorldCategoryLoaded(section);
 }
 
-function setWorldSubtab(subtab) {
-  openWorldDetail(subtab);
-}
 document.getElementById("btnWorldBack")?.addEventListener("click", () => openWorldDetail(null));
 document.querySelectorAll("[data-open-world]").forEach((card) => {
   card.addEventListener("click", () => openWorldDetail(card.dataset.openWorld));
@@ -894,19 +837,35 @@ function clearPendingImage() {
 }
 btnClearPendingImage?.addEventListener("click", clearPendingImage);
 
-const fitPrompt = () => {
-  sendBtn.disabled = !textInput.value.trim() && !pendingImagePayload && !textForm.classList.contains("is-busy");
-  if (!CSS.supports("field-sizing", "content")) {
-    textInput.style.height = "auto";
-    textInput.style.height = textInput.scrollHeight + "px";
-  }
-};
-textInput.addEventListener("input", fitPrompt);
-textInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    textForm.requestSubmit();
-  }
+// Shared auto-resizing prompt composer controller reused by both 1-on-1 DM chat and Backchannel
+function wirePromptComposer({ form, input, sendBtn: btn, canSend, onKeyDown } = {}) {
+  const sync = () => {
+    if (btn && input) {
+      const allowed = canSend ? canSend() : Boolean(input.value.trim());
+      btn.disabled = !allowed && !form?.classList.contains("is-busy");
+    }
+    if (input && !CSS.supports("field-sizing", "content")) {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + "px";
+    }
+  };
+  input?.addEventListener("input", sync);
+  input?.addEventListener("keydown", (e) => {
+    if (onKeyDown && onKeyDown(e) === true) return;
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form?.requestSubmit();
+    }
+  });
+  sync();
+  return sync;
+}
+
+const fitPrompt = wirePromptComposer({
+  form: textForm,
+  input: textInput,
+  sendBtn,
+  canSend: () => Boolean(textInput.value.trim() || pendingImagePayload),
 });
 
 ttsChip.addEventListener("click", () => {
@@ -984,6 +943,19 @@ function escapeHtml(str) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+// Shared avatar badge renderer reused by 1-on-1 chat, Backchannel, agent rail, peer DMs, and feeds
+function renderAgentAvatarHtml(agent, sizeClass = "w-7 h-7", textClass = "text-[11px]", extraClass = "border border-white/[0.15]") {
+  const name = (agent?.name || "S").trim();
+  const initial = name.charAt(0).toUpperCase() || "S";
+  const accent = agent?.accent || "#38bdf8";
+  const path = agent?.avatar_url || agent?.avatarUrl || "";
+  const url = path ? resolveHubAssetUrl(path, agent?.id || null) : "";
+  if (url) {
+    return `<span class="${sizeClass} rounded-full overflow-hidden ${extraClass} bg-[#14141a] inline-flex items-center justify-center shrink-0"><img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden ${textClass} font-semibold text-white">${escapeHtml(initial)}</span></span>`;
+  }
+  return `<span class="${sizeClass} rounded-full ${extraClass} inline-flex items-center justify-center ${textClass} font-semibold text-white shrink-0" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</span>`;
 }
 
 function isSandboxPreviewHref(href) {

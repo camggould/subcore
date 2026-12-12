@@ -376,19 +376,6 @@ pub async fn generate_with_agy_session(
     Ok((stdout, conv_id))
 }
 
-pub async fn generate_with_agy_streaming<F>(
-    prompt: &str,
-    settings: &Settings,
-    allow_mcp_tools: bool,
-    effort_override: Option<&str>,
-    on_progress: F,
-) -> Result<String, String>
-where
-    F: FnMut(AgentProgressEvent),
-{
-    generate_with_agy_streaming_custom(prompt, settings, allow_mcp_tools, effort_override, None, on_progress).await
-}
-
 pub async fn generate_with_agy_streaming_custom<F>(
     prompt: &str,
     settings: &Settings,

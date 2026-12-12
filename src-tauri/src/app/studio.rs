@@ -44,7 +44,7 @@ impl AppState {
     }
 
     /// Launches an autonomous, high-effort multi-step Creative Studio Loop in the background.
-    /// Mote updates the rich Live Studio Card via `<studio_status title="..." phase="..." progress="0.5" />`
+    /// The agent updates the rich Live Studio Card via `<studio_status title="..." phase="..." progress="0.5" />`
     /// and keeps iterating until it explicitly calls `<studio_finish summary="...">final message</studio_finish>`.
     pub async fn spawn_creative_studio_loop(
         &self,
@@ -201,7 +201,7 @@ impl AppState {
                 };
 
                 // Pull any live chat messages exchanged while this studio session was running
-                // so Mote's hands immediately stay synced with his live conversation!
+                // so the agent's hands immediately stay synced with his live conversation!
                 let live_chat_delta_block = match db.get_chat_messages_after(last_seen_chat_id, 8) {
                     Ok(new_msgs) if !new_msgs.is_empty() => {
                         if let Some(max_id) = new_msgs.iter().filter_map(|m| m.id).max() {
@@ -325,7 +325,7 @@ impl AppState {
                     format!("\n=== BRAIN-IN-THE-LOOP STUDIO FEEDBACK ===\n{last_studio_brain_cue}\n")
                 };
 
-                // Automatically snapshot `/workspace/site` git state so Mote never wastes steps re-checking git
+                // Automatically snapshot `/workspace/site` git state so the agent never wastes steps re-checking git
                 let live_git_status = if settings.sandbox_github_repo.is_some() {
                     exec_in_sandbox(
                         &settings.sandbox_dir,
@@ -359,13 +359,6 @@ impl AppState {
                                 .get_kv(&kv_key)
                                 .ok()
                                 .flatten()
-                                .or_else(|| {
-                                    if sb.id == "organism" {
-                                        db.get_kv("organism_telemetry_v1").ok().flatten()
-                                    } else {
-                                        None
-                                    }
-                                })
                                 .unwrap_or_else(|| "(no live telemetry yet)".to_string());
                             let bench_line = std::fs::read_to_string(sb_dir.join("last_bench.json"))
                                 .ok()
@@ -758,7 +751,7 @@ impl AppState {
                         step_ledger.remove(0);
                     }
 
-                    // Publish concrete working-memory note so Main Chat Mote knows exact findings,
+                    // Publish concrete working-memory note so Main Chat the agent knows exact findings,
                     // numbers, and files touched in first person (never just a 5-word phase label).
                     let thought_clean: String = sb_res
                         .cleaned_reply
@@ -1109,8 +1102,8 @@ impl AppState {
                 );
                 // Honest metabolic & habituation feedback:
                 // - Fatigue crashes or zero-write spins yield NEGATIVE reward + mild frustration
-                //   so Mote never learns to launch builds on an empty tank!
-                // - Always apply closed-loop satiation after Studio so Mote naturally switches
+                //   so the agent never learns to launch builds on an empty tank!
+                // - Always apply closed-loop satiation after Studio so the agent naturally switches
                 //   activities or rests instead of grinding back-to-back all night!
                 let outcome_reward = if fatigue_aborted {
                     ins.on_friction_event(0.32);
@@ -1132,8 +1125,8 @@ impl AppState {
             };
 
             // Bind this Studio session as an action-linked sensory engram so later praise or
-            // critique from Cameron naturally performs delayed Hebbian reconsolidation back onto
-            // Mote's learned `build_studio` conjunctive weights!
+            // critique from the user naturally performs delayed Hebbian reconsolidation back onto
+            // The agent's learned `build_studio` conjunctive weights!
             {
                 let dir_note = last_touched_dir
                     .as_deref()

@@ -67,19 +67,6 @@ pub async fn resolve_or_build_apple_fm_helper() -> Option<PathBuf> {
     }
 }
 
-/// Checks whether Apple's on-device Foundation Model is available on this Mac.
-pub async fn is_apple_fm_available() -> bool {
-    let Some(bin) = resolve_or_build_apple_fm_helper().await else {
-        return false;
-    };
-    let out = timeout(
-        Duration::from_secs(5),
-        Command::new(&bin).arg("--check").output(),
-    )
-    .await;
-    matches!(out, Ok(Ok(o)) if o.status.success())
-}
-
 /// Runs fast, zero-cloud, Apple Neural Engine on-device inference via `FoundationModels`.
 pub async fn generate_with_apple_fm(
     prompt: &str,

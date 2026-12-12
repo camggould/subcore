@@ -1256,7 +1256,7 @@ pub(crate) struct SandboxTagResult {
 }
 
 /// Extract `<promote_skill name="slug" path="/workspace/tools/foo.py" desc="..." />` tags from Studio
-/// so Mote can graduate verified scripts into fast 1-step myelinated skills inside `PatternFabric`.
+/// so the agent can graduate verified scripts into fast 1-step myelinated skills inside `PatternFabric`.
 pub(crate) fn extract_promote_skill_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
     let mut current = reply.to_string();
     let mut out = Vec::new();
@@ -1318,7 +1318,7 @@ pub(crate) fn extract_promote_skill_tags(reply: &str) -> (String, Vec<(String, S
     (current, out)
 }
 
-/// Extract and execute `<run_skill name="slug" args="..." />` calls against Mote's myelinated
+/// Extract and execute `<run_skill name="slug" args="..." />` calls against the agent's myelinated
 /// procedural tools inside the isolated Docker sandbox (zero host secrets, 1 fast step!).
 pub(crate) async fn extract_and_run_skill_tags(
     reply: &str,
@@ -1541,7 +1541,7 @@ pub(crate) struct FollowPullCall {
 }
 
 /// Extract `<intend cue="..." target="optional">what to do when cue arrives</intend>` tags
-/// so Mote can arm cue-triggered Prospective Memory intentions directly inside `PatternFabric`.
+/// so the agent can arm cue-triggered Prospective Memory intentions directly inside `PatternFabric`.
 pub(crate) fn extract_intend_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
     let mut current = reply.to_string();
     let mut out = Vec::new();

@@ -40,17 +40,34 @@ function applyAgentBubbleColor(hex) {
   }
 })();
 
-function createAvatarNode(sizeClass = "w-7 h-7") {
-  if (currentAgentAvatarUrl) {
+function createAvatarNode(sizeClass = "w-7 h-7", sender = null) {
+  const name = sender ? (sender.name || "A") : (currentAgentName || "S");
+  const avatarPath = sender ? (sender.avatar_url || sender.avatarUrl || "") : currentAgentAvatarUrl;
+  const url = avatarPath ? (sender ? resolveHubAssetUrl(avatarPath, sender.id || null) : avatarPath) : "";
+  const accent = sender?.accent || "";
+  const initial = name.trim().slice(0, 1).toUpperCase() || "S";
+  if (url) {
+    const wrap = document.createElement("div");
+    wrap.className = `${sizeClass} rounded-full overflow-hidden border border-white/[0.16] bg-[#14141a] flex items-center justify-center shrink-0`;
     const img = document.createElement("img");
-    img.src = currentAgentAvatarUrl;
-    img.alt = currentAgentName;
-    img.className = `${sizeClass} rounded-full object-cover border border-white/[0.16] bg-[#14141a] shrink-0`;
-    return img;
+    img.src = url;
+    img.alt = name;
+    img.className = "w-full h-full object-cover";
+    const fb = document.createElement("span");
+    fb.className = "hidden text-[11px] font-semibold text-white";
+    fb.textContent = initial;
+    img.onerror = () => {
+      img.style.display = "none";
+      fb.classList.remove("hidden");
+    };
+    wrap.appendChild(img);
+    wrap.appendChild(fb);
+    return wrap;
   }
   const fallback = document.createElement("div");
-  fallback.className = `${sizeClass} rounded-full bg-[#1a1a22] border border-white/[0.12] text-[#9a9aa3] text-[11px] font-semibold flex items-center justify-center shrink-0`;
-  fallback.textContent = (currentAgentName || "S").slice(0, 1).toUpperCase();
+  fallback.className = `${sizeClass} rounded-full bg-[#1a1a22] border border-white/[0.12] text-[#e4e4e7] text-[11px] font-semibold flex items-center justify-center shrink-0`;
+  if (accent) fallback.style.background = `${accent}33`;
+  fallback.textContent = initial;
   return fallback;
 }
 
@@ -93,21 +110,27 @@ function formatImessageDivider(date) {
   return { lead: md, tail: `at ${clock}` };
 }
 
+function createTimeDividerElement(date) {
+  const parts = formatImessageDivider(date);
+  const sep = document.createElement("div");
+  sep.className = "flex justify-center items-center gap-1 pt-3 pb-1 text-[11px] text-[#7a7a85] select-none";
+  sep.innerHTML = `<span class="font-semibold">${parts.lead}</span><span>${parts.tail}</span>`;
+  return sep;
+}
+
+function shouldInsertTimeDivider(prevMs, date) {
+  const ms = date.getTime();
+  if (Number.isNaN(ms)) return false;
+  if (prevMs === null) return true;
+  const prev = new Date(prevMs);
+  return Math.abs(ms - prevMs) >= 15 * 60 * 1000 || prev.toDateString() !== date.toDateString();
+}
+
 function maybeInsertTimeDivider(date) {
   const ms = date.getTime();
   if (Number.isNaN(ms)) return;
-  let shouldShow = lastRenderedTimestampMs === null;
-  if (!shouldShow) {
-    const prev = new Date(lastRenderedTimestampMs);
-    const gapMs = Math.abs(ms - lastRenderedTimestampMs);
-    const diffDay = prev.toDateString() !== date.toDateString();
-    if (gapMs >= 15 * 60 * 1000 || diffDay) shouldShow = true;
-  }
-  if (shouldShow) {
-    const parts = formatImessageDivider(date);
-    const sep = document.createElement("div");
-    sep.className = "flex justify-center items-center gap-1 pt-3 pb-1 text-[11px] text-[#7a7a85] select-none";
-    sep.innerHTML = `<span class="font-semibold">${parts.lead}</span><span>${parts.tail}</span>`;
+  if (shouldInsertTimeDivider(lastRenderedTimestampMs, date)) {
+    const sep = createTimeDividerElement(date);
     if (remoteWorkingEl && remoteWorkingEl.parentNode === chatList) {
       chatList.insertBefore(sep, remoteWorkingEl);
     } else if (activeWorkingEl && activeWorkingEl.parentNode === chatList) {
@@ -879,12 +902,12 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const accent = m.peer_accent || "#38bdf8";
     const peerName = m.peer_name || m.peer_id || "Peer";
     const peerId = m.peer_id || "";
-    const initial = peerName.trim().charAt(0).toUpperCase();
-    const livePeer = cachedAgentsList.find((a) => a.id === peerId);
-    const avatarPath = (livePeer && livePeer.avatar_url) || m.peer_avatar_url || "";
-    const avHtml = avatarPath
-      ? `<img src="${escapeHtml(resolveHubAssetUrl(avatarPath, peerId))}" alt="" class="w-6 h-6 rounded-full object-cover border border-white/[0.15] shrink-0" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}55">${escapeHtml(initial)}</span>`
-      : `<span class="w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}55">${escapeHtml(initial)}</span>`;
+    const avHtml = renderAgentAvatarHtml(
+      { id: peerId, name: peerName, avatar_url: avatarPath, accent },
+      "w-6 h-6",
+      "text-[10px]",
+      "border border-white/[0.15]"
+    );
 
     el.className = "my-1";
     el.innerHTML = `
@@ -919,14 +942,14 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     el.className = "group flex justify-end items-end gap-2";
     if (clockText) {
       const ts = document.createElement("span");
-      ts.className = "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums";
+      ts.className = "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums shrink-0";
       ts.textContent = clockText;
       el.appendChild(ts);
     }
     const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
     const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
     const col = document.createElement("div");
-    col.className = "flex flex-col items-end gap-1.5 max-w-[82%]";
+    col.className = opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]";
     if (storyRef) {
       col.appendChild(createStoryReplyCard(storyRef));
     }
@@ -936,20 +959,28 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     if (userText) {
       const bubble = document.createElement("div");
       bubble.className = "user-bubble max-w-full whitespace-pre-wrap break-words";
-      bubble.textContent = userText;
+      if (opts.formatMentions && typeof formatBackchannelMentionsHtml === "function") {
+        bubble.innerHTML = formatBackchannelMentionsHtml(escapeHtml(userText), true);
+      } else {
+        bubble.textContent = userText;
+      }
       col.appendChild(bubble);
     }
     el.appendChild(col);
   } else {
+    const sender = opts.sender || null;
     el.className = "group flex items-end gap-2.5";
-    el.appendChild(createAvatarNode("w-7 h-7"));
+    el.appendChild(createAvatarNode("w-7 h-7", sender));
 
     const col = document.createElement("div");
     col.className = "flex-1 min-w-0 space-y-1.5";
 
     const meta = document.createElement("div");
     meta.className = "flex items-center gap-2 text-[11px] font-medium text-[#9a9aa3] pl-1";
-    meta.textContent = currentAgentName;
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = sender ? sender.name : currentAgentName;
+    if (sender?.accent) nameSpan.style.color = sender.accent;
+    meta.appendChild(nameSpan);
     if (clockText) {
       const ts = document.createElement("span");
       ts.className = "text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums";
@@ -969,7 +1000,11 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       bubble.className = "agent-bubble";
       const body = document.createElement("div");
       body.className = "md-prose";
-      body.innerHTML = renderMarkdownHtml(proseText);
+      const rendered = renderMarkdownHtml(proseText);
+      body.innerHTML =
+        opts.formatMentions && typeof formatBackchannelMentionsHtml === "function"
+          ? formatBackchannelMentionsHtml(rendered, false)
+          : rendered;
       wireFileLinks(body);
       bubble.appendChild(body);
       col.appendChild(bubble);

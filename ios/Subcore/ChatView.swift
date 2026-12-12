@@ -737,8 +737,6 @@ struct ChatView: View {
         } else if msg.role == "user" {
             let parsedStory = extractStoryReply(from: msg.content)
             let parsedImgs = extractChatImages(from: parsedStory.cleaned)
-            let userBubbleBg = hub.agentBubbleColor
-            let userBubbleFg = userBubbleBg.contrastingForeground
             HStack {
                 Spacer(minLength: 52)
                 VStack(alignment: .trailing, spacing: 6) {
@@ -749,12 +747,12 @@ struct ChatView: View {
                         chatMediaButton(mediaItem, maxDim: 230)
                     }
                     if !parsedImgs.cleaned.isEmpty {
-                        Text(parsedImgs.cleaned)
-                            .font(.system(size: 15.5 * hub.chatTextScale))
-                            .foregroundStyle(userBubbleFg)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(userBubbleBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        SubcoreMessageTextBubble(
+                            text: parsedImgs.cleaned,
+                            isUser: true,
+                            userColor: hub.agentBubbleColor,
+                            textScale: hub.chatTextScale
+                        )
                     }
                 }
             }
@@ -766,8 +764,6 @@ struct ChatView: View {
             let bskyCards = parsedBsky.cards
             let actionCards = parsedActions.actions
             let sandboxPaths = extractSandboxPaths(from: msg.content)
-            let bubbleBg = Color(hex: 0x1D1D24)
-            let bubbleFg = SubcoreTheme.fg
 
             HStack(alignment: .bottom, spacing: 8) {
                 if showAvatar {
@@ -793,30 +789,11 @@ struct ChatView: View {
                     }
 
                     if !cleaned.isEmpty {
-                        Group {
-                            if let md = try? AttributedString(
-                                markdown: cleaned,
-                                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                            ) {
-                                Text(md)
-                            } else {
-                                Text(cleaned)
-                            }
-                        }
-                        .font(.system(size: 15.5 * hub.chatTextScale))
-                        .lineSpacing(2.5)
-                        .foregroundStyle(bubbleFg)
-                        .tint(Color(hex: 0x7DD3FC))
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(bubbleBg)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        SubcoreMessageTextBubble(
+                            text: cleaned,
+                            isUser: false,
+                            userColor: hub.agentBubbleColor,
+                            textScale: hub.chatTextScale
                         )
                     }
 
@@ -1290,69 +1267,44 @@ struct ChatView: View {
                     .zIndex(0)
             }
 
-            HStack(alignment: .center, spacing: 8) {
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary)
-                        .frame(width: 34, height: 34)
-                        .background(SubcoreTheme.elevated, in: Circle())
-                }
-                .accessibilityLabel("Share a photo")
+            let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil) && !hub.isSending
 
-                TextField("Message \(agentName)…", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .font(.system(size: 15.5 * min(1.22, hub.chatTextScale)))
-                    .foregroundStyle(SubcoreTheme.fg)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 34)
-                    .focused($composerFocused)
-                    .submitLabel(.send)
-                    .onSubmit(submit)
-
-                let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil) && !hub.isSending
-
-                if !canSend && hub.isConfigured {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        composerFocused = false
-                        showVoiceSheet = true
-                    } label: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(SubcoreTheme.accent)
+            SubcoreComposerPill(
+                placeholder: "Message \(agentName)…",
+                draft: $draft,
+                focused: $composerFocused,
+                canSend: canSend,
+                accentColor: hub.agentBubbleColor,
+                textScale: hub.chatTextScale,
+                isHighlighted: isAgentThinking,
+                onSubmit: submit,
+                leading: {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary)
                             .frame(width: 34, height: 34)
-                            .background(SubcoreTheme.accent.opacity(0.16), in: Circle())
+                            .background(SubcoreTheme.elevated, in: Circle())
                     }
-                    .accessibilityLabel("Start hands-free voice session")
-                } else {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(
-                                canSend
-                                    ? hub.agentBubbleColor.contrastingForeground
-                                    : Color.white
-                            )
-                            .frame(width: 34, height: 34)
-                            .background(
-                                canSend
-                                    ? hub.agentBubbleColor
-                                    : SubcoreTheme.elevated,
-                                in: Circle()
-                            )
+                    .accessibilityLabel("Share a photo")
+                },
+                idleTrailing: {
+                    if hub.isConfigured {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            composerFocused = false
+                            showVoiceSheet = true
+                        } label: {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(SubcoreTheme.accent)
+                                .frame(width: 34, height: 34)
+                                .background(SubcoreTheme.accent.opacity(0.16), in: Circle())
+                        }
+                        .accessibilityLabel("Start hands-free voice session")
                     }
-                    .disabled(!canSend)
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color(hex: 0x161720).opacity(0.96), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(isAgentThinking ? hub.agentBubbleColor.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.48), radius: 14, y: 6)
             .zIndex(1)
         }
         .padding(.horizontal, 12)
@@ -2291,10 +2243,105 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 }
 
 /// Global multi-agent Backchannel group chat room for iOS.
+// MARK: - Shared Chat Composer & Message Bubble Components (reused by 1-on-1 DM & Backchannel)
+
+private struct SubcoreMessageTextBubble: View {
+    let text: String
+    let isUser: Bool
+    let userColor: Color
+    let textScale: Double
+
+    var body: some View {
+        let fg: Color = isUser ? userColor.contrastingForeground : SubcoreTheme.fg
+        let bg: Color = isUser ? userColor : Color(hex: 0x1D1D24)
+        Group {
+            if !isUser, let md = try? AttributedString(
+                markdown: text,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            ) {
+                Text(md)
+            } else {
+                Text(text)
+            }
+        }
+        .font(.system(size: 15.5 * textScale))
+        .lineSpacing(2.5)
+        .foregroundStyle(fg)
+        .tint(Color(hex: 0x7DD3FC))
+        .textSelection(.enabled)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(isUser ? Color.clear : Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+}
+
+private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
+    let placeholder: String
+    @Binding var draft: String
+    var focused: FocusState<Bool>.Binding
+    let canSend: Bool
+    let accentColor: Color
+    let textScale: Double
+    var isHighlighted: Bool = false
+    let onSubmit: () -> Void
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let idleTrailing: () -> IdleTrailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            leading()
+
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .lineLimit(1...5)
+                .font(.system(size: 15.5 * min(1.22, textScale)))
+                .foregroundStyle(SubcoreTheme.fg)
+                .padding(.vertical, 6)
+                .padding(.leading, Leading.self == EmptyView.self ? 6 : 0)
+                .frame(minHeight: 34)
+                .focused(focused)
+                .submitLabel(.send)
+                .onSubmit(onSubmit)
+
+            if !canSend && IdleTrailing.self != EmptyView.self {
+                idleTrailing()
+            } else {
+                Button(action: onSubmit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(canSend ? accentColor.contrastingForeground : Color.white)
+                        .frame(width: 34, height: 34)
+                        .background(canSend ? accentColor : SubcoreTheme.elevated, in: Circle())
+                }
+                .disabled(!canSend)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(hex: 0x161720).opacity(0.96), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(isHighlighted ? accentColor.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.48), radius: 14, y: 6)
+    }
+}
+
 struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
     @State private var draft: String = ""
     @State private var isSparking: Bool = false
+    @FocusState private var composerFocused: Bool
+
+    private func submitBackchannel() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        Task { _ = await hub.sendBackchannelMessage(text) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2313,9 +2360,15 @@ struct BackchannelRoomView: View {
                                     .id(msg.id)
                             }
                         }
+                        Color.clear.frame(height: 1).id("bc-bottom-anchor")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear {
+                    proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
                 }
                 .onChange(of: hub.backchannelMessages.last?.id) { _, newId in
                     if let newId {
@@ -2325,8 +2378,6 @@ struct BackchannelRoomView: View {
                     }
                 }
             }
-
-            Divider().overlay(SubcoreTheme.hairline)
 
             VStack(alignment: .leading, spacing: 8) {
                 if !hub.backchannelParticipants.isEmpty {
@@ -2338,6 +2389,7 @@ struct BackchannelRoomView: View {
                                     if !draft.contains(tag) {
                                         draft = tag + draft
                                     }
+                                    composerFocused = true
                                 } label: {
                                     HStack(spacing: 5) {
                                         Circle()
@@ -2355,33 +2407,25 @@ struct BackchannelRoomView: View {
                             }
                         }
                     }
+                    .padding(.horizontal, 4)
                 }
 
-                HStack(spacing: 8) {
-                    TextField("Message the room… (@name)", text: $draft, axis: .vertical)
-                        .lineLimit(1...4)
-                        .font(.subheadline)
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color(hex: 0x14141C), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
-
-                    Button {
-                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty else { return }
-                        draft = ""
-                        Task { _ = await hub.sendBackchannelMessage(text) }
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? SubcoreTheme.faint : hub.agentBubbleColor)
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                // Reuses the exact same SubcoreComposerPill component as 1-on-1 DM chat
+                SubcoreComposerPill(
+                    placeholder: "Message the room… (@name)",
+                    draft: $draft,
+                    focused: $composerFocused,
+                    canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    accentColor: hub.agentBubbleColor,
+                    textScale: hub.chatTextScale,
+                    onSubmit: submitBackchannel,
+                    leading: { EmptyView() },
+                    idleTrailing: { EmptyView() }
+                )
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
             .background(SubcoreTheme.canvas)
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
@@ -2421,15 +2465,14 @@ struct BackchannelRoomView: View {
     @ViewBuilder
     private func backchannelRow(_ msg: BackchannelMessageItem) -> some View {
         if msg.senderId == "user" {
-            let bg = hub.agentBubbleColor
             HStack {
                 Spacer(minLength: 52)
-                Text(msg.content)
-                    .font(.system(size: 15 * hub.chatTextScale))
-                    .foregroundStyle(bg.contrastingForeground)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(bg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                SubcoreMessageTextBubble(
+                    text: msg.content,
+                    isUser: true,
+                    userColor: hub.agentBubbleColor,
+                    textScale: hub.chatTextScale
+                )
             }
         } else {
             let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
@@ -2443,13 +2486,12 @@ struct BackchannelRoomView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(accent)
                         .padding(.leading, 4)
-                    Text(msg.content)
-                        .font(.system(size: 15 * hub.chatTextScale))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color(hex: 0x1D1D24), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    SubcoreMessageTextBubble(
+                        text: msg.content,
+                        isUser: false,
+                        userColor: hub.agentBubbleColor,
+                        textScale: hub.chatTextScale
+                    )
                 }
                 Spacer(minLength: 40)
             }

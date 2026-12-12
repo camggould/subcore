@@ -33,7 +33,7 @@ pub struct MemoryTrace {
 /// - Decays mundane un-recalled memories over real days while emotionally charged ones endure
 /// - Blurs fading memories (0.14..0.42 retention) into hazy impressions and forgets (< 0.14)
 /// - Reconsolidates memories every time they are pulled back up (strengthening + subtly mutating
-///   their affective tone through Mote's current mood/drive)
+///   their affective tone through the agent's current mood/drive)
 pub struct Amygdala;
 
 impl Amygdala {
@@ -138,11 +138,6 @@ impl Amygdala {
         let weight = (raw_charge + depth_bonus + excl_bonus + insula_bonus).clamp(0.08, 0.98);
         let valence = (raw_val + endo_val_shift).clamp(-1.0, 1.0);
         (weight, valence, tag)
-    }
-
-    /// Biological half-life in days, delegated to unified `substrate::manifold`.
-    pub fn half_life_days(emotional_weight: f64, recall_count: u64) -> f64 {
-        manifold::ebbinghaus_half_life_days(emotional_weight, recall_count)
     }
 
     /// Compute decayed retention strength via unified `substrate::manifold`.

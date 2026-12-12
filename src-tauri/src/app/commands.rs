@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{Local, Utc};
+use chrono::Utc;
 use serde::Serialize;
 use tauri::State;
 
@@ -8,31 +8,10 @@ use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
 use crate::schemas::{
-    ActuatorActionLog, AgentExperience, BasalGangliaSnapshot,
-    CompiledSkill, CuriositySnapshot, EnergySummary, FtsHit, HealthResponse, IosIngestResponse,
-    IosSignalPayload, LiveSnapshot, MemoryTopic, ScheduledCheckin, SocialRhythmSnapshot,
-};
-use crate::sensors::wiz_udp::{set_wiz_scene, WizSceneResult};
-
-use crate::{
-    AppState, ChatReply,
+    ActuatorActionLog, AgentExperience, LiveSnapshot, ScheduledCheckin,
 };
 
-
-#[tauri::command]
-pub async fn get_health(app_state: State<'_, Arc<AppState>>) -> Result<HealthResponse, String> {
-    let coros_status = app_state.coros_status.lock().await.clone();
-    Ok(HealthResponse {
-        status: "ok".to_string(),
-        runtime: "rust-tauri".to_string(),
-        llm_backend: "agy".to_string(),
-        mock_hardware: app_state.settings.mock_hardware,
-        coros_status,
-        wiz_bulbs_configured: app_state.settings.wiz_bulb_ips.len(),
-        timestamp: Utc::now().to_rfc3339(),
-    })
-}
-
+use crate::{AppState, ChatReply};
 
 #[tauri::command]
 pub async fn get_snapshot(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
@@ -62,137 +41,12 @@ pub async fn toggle_plasticity(app_state: State<'_, Arc<AppState>>) -> Result<bo
 }
 
 #[tauri::command]
-pub async fn set_ambient_scene(
-    brightness: i64,
-    colortemp: i64,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<WizSceneResult, String> {
-    let res = set_wiz_scene(&app_state.settings, brightness, colortemp).await;
-    let _ = app_state.db.insert_actuator_action(&ActuatorActionLog {
-        id: None,
-        timestamp: Utc::now(),
-        actuator: "wiz_lights".to_string(),
-        tier: "tier0_reflex".to_string(),
-        summary: format!(
-            "Manual WiZ scene {}K @ {:.0}%",
-            res.colortemp,
-            (res.brightness as f64 / 255.0) * 100.0
-        ),
-        status: res.status.clone(),
-        payload_json: serde_json::to_string(&res).unwrap_or_default(),
-        reversible: true,
-    });
-    Ok(res)
-}
-
-#[tauri::command]
-pub async fn ingest_ios_signal(
-    payload: IosSignalPayload,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<IosIngestResponse, String> {
-    app_state.ingest_ios_signal(payload).await
-}
-
-#[tauri::command]
-pub async fn trigger_focus_mode(
-    enabled: bool,
-    reason: Option<String>,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<ActuatorActionLog, String> {
-    Ok(MotorCortex::execute(
-        ActuatorRequest::FocusMode {
-            enabled,
-            reason: reason.unwrap_or_else(|| "manual trigger".to_string()),
-        },
-        &app_state.settings,
-        &app_state.db,
-    )
-    .await)
-}
-
-#[tauri::command]
-pub async fn send_test_push(
-    title: Option<String>,
-    body: Option<String>,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<ActuatorActionLog, String> {
-    Ok(MotorCortex::execute(
-        ActuatorRequest::PushNotify {
-            title: title.unwrap_or_else(|| "Subcore Connected".to_string()),
-            body: body.unwrap_or_else(|| {
-                "Your Mac Hub can now reach your iPhone proactively.".to_string()
-            }),
-            priority: 3,
-            tags: vec!["brain".to_string()],
-            reason: "manual test".to_string(),
-        },
-        &app_state.settings,
-        &app_state.db,
-    )
-    .await)
-}
-
-#[tauri::command]
-pub async fn list_actuator_actions(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<Vec<ActuatorActionLog>, String> {
-    app_state.db.get_recent_actuator_actions(20)
-}
-
-#[tauri::command]
-pub async fn get_energy_summary(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<EnergySummary, String> {
-    let batt = *app_state.last_battery_watts.lock().await;
-    app_state.db.summarize_energy_24h(batt)
-}
-
-#[tauri::command]
-pub async fn search_memory(
-    query: String,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<Vec<FtsHit>, String> {
-    app_state.db.search_past_experience(&query, 10)
-}
-
-#[tauri::command]
-pub async fn list_memory_topics(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<Vec<MemoryTopic>, String> {
-    app_state.db.list_memory_topics()
-}
-
-#[tauri::command]
-pub async fn list_skills(app_state: State<'_, Arc<AppState>>) -> Result<Vec<CompiledSkill>, String> {
-    app_state.db.list_skills()
-}
-
-#[tauri::command]
-pub async fn record_feedback(
-    positive: bool,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<BasalGangliaSnapshot, String> {
-    app_state.record_user_feedback(positive).await
-}
-
-#[tauri::command]
 pub async fn correct_vibe(
     vibe: String,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<LiveSnapshot, String> {
     let (_, snap) = app_state.correct_vibe(&vibe).await?;
     Ok(snap)
-}
-
-#[tauri::command]
-pub async fn get_curiosity(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<CuriositySnapshot, String> {
-    Ok(app_state.curiosity.lock().await.snapshot(
-        &app_state.db,
-        &app_state.settings.inner_notebook_path,
-        &app_state.settings.sandbox_dir,
-    ))
 }
 
 #[tauri::command]
@@ -204,13 +58,6 @@ pub async fn trigger_curiosity_forage(
     app_state
         .trigger_curiosity_forage(topic.as_deref(), mode.as_deref())
         .await
-}
-
-#[tauri::command]
-pub async fn get_social_rhythm(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<SocialRhythmSnapshot, String> {
-    Ok(app_state.social_rhythm.lock().await.snapshot(Local::now()))
 }
 
 #[tauri::command]

@@ -319,7 +319,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         .await?;
 
         // Open-ended multi-hop art & music rabbit-hole exploration:
-        // Mote inspects real pixels (artworks) or full essay/music catalog text, can quietly
+        // The agent inspects real pixels (artworks) or full essay/music catalog text, can quietly
         // add finds to its own playlist via `<playlist_add note="...">Artist - Song</playlist_add>`,
         // and can follow any lead organically via `<dig_deeper>query or url</dig_deeper>` until satisfied!
         let (final_hit, reflection) = if settings.mock_hardware {
@@ -344,7 +344,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 )
                 .await;
 
-                // Silently process any `<playlist_add note="...">query</playlist_add>` Mote chose
+                // Silently process any `<playlist_add note="...">query</playlist_add>` the agent chose
                 let mut rest = raw_out.as_str();
                 while let Some(open_idx) = rest.find("<playlist_add") {
                     let after_tag = &rest[open_idx..];
@@ -370,7 +370,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     rest = &body_start[close_idx + "</playlist_add>".len()..];
                 }
 
-                // Check if Mote wants to keep digging down a tangent
+                // Check if the agent wants to keep digging down a tangent
                 let next_lead = Self::extract_tag_inner(&raw_out, "dig_deeper");
                 let cleaned_take = Self::strip_curiosity_control_tags(&raw_out);
                 if !cleaned_take.is_empty() {

@@ -409,7 +409,7 @@ function renderBlueskyFeedList() {
       : "";
     return `
       <div class="py-3.5 flex gap-3">
-        <div class="shrink-0 pt-0.5">${currentAgentAvatarUrl ? `<img src="${escapeHtml(currentAgentAvatarUrl)}" alt="" class="w-8 h-8 rounded-full object-cover border border-white/[0.1]" />` : `<div class="w-8 h-8 rounded-full bg-sky-500/20 text-sky-200 flex items-center justify-center text-[11px] font-semibold">M</div>`}</div>
+        <div class="shrink-0 pt-0.5">${renderAgentAvatarHtml({ id: activeAgentId, name: currentAgentName, avatar_url: currentAgentAvatarUrl, accent: "#38bdf8" }, "w-8 h-8", "text-[11px]", "border border-white/[0.1]")}</div>
         <div class="flex-1 min-w-0 space-y-1">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-baseline gap-1.5 min-w-0">

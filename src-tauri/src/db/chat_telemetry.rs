@@ -610,11 +610,7 @@ impl EpisodicDb {
     }
 
     /// Retrieves real past (User -> Subcore) pairs weighted by engagement AND recency decay
-    /// (72h half-life) so Mote's voice keeps evolving instead of freezing on all-time winners.
-    pub fn get_top_voice_anchors(&self, limit: usize) -> Result<Vec<VoiceAnchor>, String> {
-        self.get_decayed_voice_anchors(limit, false)
-    }
-
+    /// (72h half-life) so the companion's voice keeps evolving instead of freezing on all-time winners.
     pub fn get_decayed_voice_anchors(
         &self,
         limit: usize,
@@ -664,7 +660,7 @@ impl EpisodicDb {
             let age_hours = DateTime::parse_from_rfc3339(&ts_raw)
                 .map(|dt| ((now - dt.with_timezone(&Utc)).num_seconds().max(0) as f64) / 3600.0)
                 .unwrap_or(24.0);
-            // Smooth 72-hour half-life so recent chemistry continuously rotates Mote's voice
+            // Smooth 72-hour half-life so recent chemistry continuously rotates the agent's voice
             let recency = 0.5_f64.powf(age_hours / 72.0).max(0.18);
             let words = content.split_whitespace().count();
             let register_fit = if prefer_deep_work {

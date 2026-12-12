@@ -14,44 +14,13 @@ use crate::actuators::music::{
     is_actively_listening, load_now_playing,
 };
 use crate::core::sandbox::{
-    ensure_dir, exec_in_sandbox, get_sandbox_status, list_sandbox_artifacts, run_sandbox_script,
-    SandboxArtifact, SandboxRunResult, SandboxStatus,
+    ensure_dir, list_sandbox_artifacts, SandboxArtifact,
 };
 use crate::AppState;
-use super::chat_api::*;
 use super::hub::{AgentHub, resolve_hub_agent_state};
 
 pub(super) async fn api_sandbox_list(State(state): State<Arc<AppState>>) -> Json<Vec<SandboxArtifact>> {
     Json(list_sandbox_artifacts(&state.settings.sandbox_dir, 20))
-}
-
-pub(super) async fn api_sandbox_status(State(state): State<Arc<AppState>>) -> Json<SandboxStatus> {
-    Json(get_sandbox_status(&state.settings.sandbox_dir).await)
-}
-
-pub(super) async fn api_sandbox_run(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SandboxRunPayload>,
-) -> Result<Json<SandboxRunResult>, (StatusCode, String)> {
-    run_sandbox_script(
-        &state.settings.sandbox_dir,
-        &body.lang,
-        &body.filename,
-        &body.code,
-    )
-    .await
-    .map(Json)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-pub(super) async fn api_sandbox_exec(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SandboxExecPayload>,
-) -> Result<Json<SandboxRunResult>, (StatusCode, String)> {
-    exec_in_sandbox(&state.settings.sandbox_dir, &body.command, "exec", "sh", 45)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 fn resolve_registered_sandbox(
@@ -394,26 +363,6 @@ pub(super) async fn api_sandbox_bench_by_id(
     run_sandbox_bench_cmd(&state, &id).await
 }
 
-// Backwards-compatible aliases for sandboxes that still target `/api/organism/*`
-pub(super) async fn api_organism_state_get(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    read_sandbox_state_json(&state, "organism").await
-}
-
-pub(super) async fn api_organism_state_post(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SandboxStatePostPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    write_sandbox_state_json(&state, "organism", body).await
-}
-
-pub(super) async fn api_organism_bench(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    run_sandbox_bench_cmd(&state, "organism").await
-}
-
 /// Same-origin reverse proxy for full-stack HTTP backends running inside `subcore-playground`
 /// on ports 9000..=9009. Works seamlessly on Mac desktop AND iPhone over Tailscale with zero CORS!
 async fn proxy_sandbox_port(
@@ -501,12 +450,6 @@ pub(super) async fn api_sandbox_proxy_path(
     body: Bytes,
 ) -> Result<Response, (StatusCode, String)> {
     proxy_sandbox_port(port, rest, method, uri, headers, body).await
-}
-
-pub(super) async fn api_studio_status(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::schemas::StudioLoopStatus> {
-    Json(state.studio_status.lock().await.clone())
 }
 
 pub(super) async fn api_studio_stop(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {

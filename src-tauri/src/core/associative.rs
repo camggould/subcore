@@ -1,7 +1,6 @@
 use std::f32::consts::PI;
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
-use serde::{Deserialize, Serialize};
 
 use crate::core::substrate::manifold;
 use crate::db::EpisodicDb;
@@ -39,17 +38,6 @@ pub struct SensoryContextInput {
 /// 4. **Spaced-Repetition Graduation:** Engrams reactivated across `>= 3` distinct calendar days
 ///    automatically graduate into permanent long-term semantic beliefs.
 pub struct AssociativeMemory;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConditionedBiasSummary {
-    pub prototype_key: String,
-    pub label: String,
-    pub familiarity: f64,
-    pub valence: f64,
-    pub arousal: f64,
-    pub trust: f64,
-    pub is_novel: bool,
-}
 
 impl AssociativeMemory {
     /// Deterministic FNV-1a signed feature hash into a slice of the 64-D context vector.

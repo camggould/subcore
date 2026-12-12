@@ -90,29 +90,9 @@ impl CuriosityEngine {
         false
     }
 
-    /// Decoupled wake gate: runs at ANY hour (including overnight while Cameron sleeps so Mote
-    /// can autonomously ship code to `/workspace/site` without waking Cameron with a ping!).
+    /// Decoupled wake gate: runs at ANY hour (including overnight while the user sleeps so the
+    /// companion can work in the sandbox without waking the user with a ping).
     /// High Insula boredom shrinks the wait interval by up to 58%, making boredom genuinely impatient.
-    pub fn should_run_inner_impulse(
-        &self,
-        now_local: DateTime<Local>,
-        now_utc: DateTime<Utc>,
-        last_user_chat_at: Option<DateTime<Utc>>,
-        thalamus: &ThalamusSnapshot,
-        unshared_finds: usize,
-        mock_hardware: bool,
-    ) -> bool {
-        self.should_run_inner_impulse_with_insula(
-            now_local,
-            now_utc,
-            last_user_chat_at,
-            thalamus,
-            unshared_finds,
-            mock_hardware,
-            None,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn should_run_inner_impulse_with_insula(
         &self,
@@ -243,7 +223,7 @@ impl CuriosityEngine {
     }
 
     /// Run one quiet-default Inner Impulse wake-up on Apple's on-device 3B chip (0 cloud tokens).
-    /// Most wake-ups stay silent, optionally jot a private note, rarely ping Cameron (only outside
+    /// Most wake-ups stay silent, optionally jot a private note, rarely ping the user (only outside
     /// sleep/DND), or autonomously launch a side-channel Creative Studio build (including overnight!).
     pub async fn evaluate_inner_impulse(
         &mut self,
@@ -412,7 +392,7 @@ impl CuriosityEngine {
             Err(_) => InnerImpulseOutcome::StayQuiet { private_note: None },
         };
 
-        // Hard safety guard: never wake Cameron during quiet hours / Sleep / DND
+        // Hard safety guard: never wake the user during quiet hours / Sleep / DND
         if !allow_ping {
             if let InnerImpulseOutcome::PingUser { bubbles, .. } = outcome {
                 outcome = InnerImpulseOutcome::StayQuiet {

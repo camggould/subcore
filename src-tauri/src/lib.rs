@@ -503,12 +503,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app::commands::get_health,
             app::commands::get_snapshot,
             app::commands::send_message,
             app::commands::sync_coros_now,
             app::commands::toggle_plasticity,
-            app::commands::set_ambient_scene,
             app::commands::trigger_sleep_cycle,
             app::commands::log_note,
             app::commands::read_workspace_file,
@@ -517,19 +515,8 @@ pub fn run() {
             app::commands::list_checkins,
             app::commands::upsert_checkin,
             app::commands::delete_checkin,
-            app::commands::ingest_ios_signal,
-            app::commands::trigger_focus_mode,
-            app::commands::send_test_push,
-            app::commands::list_actuator_actions,
-            app::commands::get_energy_summary,
-            app::commands::search_memory,
-            app::commands::list_memory_topics,
-            app::commands::list_skills,
-            app::commands::record_feedback,
             app::commands::correct_vibe,
-            app::commands::get_curiosity,
             app::commands::trigger_curiosity_forage,
-            app::commands::get_social_rhythm,
             app::commands::get_totem_status,
             app::commands::trigger_totem_action,
         ])
