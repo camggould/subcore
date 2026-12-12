@@ -1415,6 +1415,87 @@ document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click",
 });
 
 let latestUpdateDownloadUrl = null;
+let latestUpdateInPlace = false;
+let latestUpdateVersion = null;
+let updatePollTimer = null;
+
+function setUpdateButtonsBusy(busy, label = "") {
+  const dlBtn = document.getElementById("btnDownloadUpdate");
+  const railBtn = document.getElementById("railUpdateBtn");
+  const checkBtn = document.getElementById("btnCheckUpdates");
+  if (dlBtn) {
+    dlBtn.disabled = busy;
+    if (label) dlBtn.textContent = label;
+  }
+  if (railBtn) {
+    railBtn.disabled = busy;
+    const span = railBtn.querySelector("span");
+    if (span) span.textContent = busy ? (label.includes("%") ? label.replace(/[^0-9%]/g, "") : "…") : "Update";
+  }
+  if (checkBtn) checkBtn.disabled = busy;
+}
+
+async function startInPlaceAppUpdate() {
+  const statusEl = document.getElementById("cfgUpdateStatus");
+  if (!latestUpdateInPlace) {
+    if (latestUpdateDownloadUrl) openUrlExternally(latestUpdateDownloadUrl);
+    return;
+  }
+  setUpdateButtonsBusy(true, "Starting…");
+  if (statusEl) statusEl.textContent = `Starting update to v${latestUpdateVersion || "latest"}…`;
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/app/update/install"), { method: "POST" });
+    if (!r.ok) {
+      const msg = await r.text();
+      throw new Error(msg || `HTTP ${r.status}`);
+    }
+    if (updatePollTimer) clearInterval(updatePollTimer);
+    updatePollTimer = setInterval(async () => {
+      try {
+        const sr = await fetch(resolveHubAssetUrl("/api/app/update/status"), { cache: "no-store" });
+        const st = await sr.json();
+        if (statusEl && st.detail) statusEl.textContent = st.detail;
+        if (st.phase === "downloading") {
+          setUpdateButtonsBusy(true, `${st.progress_pct || 0}%`);
+        } else if (st.phase === "extracting") {
+          setUpdateButtonsBusy(true, "Extracting…");
+        } else if (st.phase === "verifying") {
+          setUpdateButtonsBusy(true, "Verifying…");
+        } else if (st.phase === "restarting") {
+          setUpdateButtonsBusy(true, "Restarting…");
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          // If viewed from a browser tab, reload once the new Subcore binary comes back up.
+          setTimeout(() => {
+            const waitBoot = setInterval(async () => {
+              try {
+                const ping = await fetch(resolveHubAssetUrl("/api/config"), { cache: "no-store" });
+                if (ping.ok) {
+                  clearInterval(waitBoot);
+                  window.location.reload();
+                }
+              } catch (_) {}
+            }, 1000);
+          }, 1500);
+        } else if (st.phase === "error") {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          latestUpdateInPlace = false;
+          setUpdateButtonsBusy(false, latestUpdateDownloadUrl ? "Download .dmg" : "Retry");
+          if (statusEl) statusEl.textContent = `Auto-update failed: ${st.detail || "unknown error"} — click to download .dmg`;
+        }
+      } catch (_) {
+        // Server went down for restart — keep waiting cleanly
+        setUpdateButtonsBusy(true, "Restarting…");
+      }
+    }, 400);
+  } catch (err) {
+    latestUpdateInPlace = false;
+    setUpdateButtonsBusy(false, latestUpdateDownloadUrl ? "Download .dmg" : "Retry");
+    if (statusEl) statusEl.textContent = `Could not auto-update (${err.message || err}) — click to download .dmg`;
+  }
+}
+
 async function checkForAppUpdates(silent = false) {
   const statusEl = document.getElementById("cfgUpdateStatus");
   const checkBtn = document.getElementById("btnCheckUpdates");
@@ -1427,19 +1508,25 @@ async function checkForAppUpdates(silent = false) {
     const data = await r.json();
     const cur = data.current_version ? `v${data.current_version}` : "";
     if (data.ok && data.update_available) {
-      const targetUrl = data.dmg_url || data.release_url;
-      latestUpdateDownloadUrl = targetUrl;
+      latestUpdateDownloadUrl = data.dmg_url || data.release_url;
+      latestUpdateInPlace = !!data.in_place_supported;
+      latestUpdateVersion = data.latest_version || null;
       if (statusEl) statusEl.textContent = `Update available: v${data.latest_version} (current ${cur})`;
       if (dlBtn) {
-        dlBtn.textContent = `Download v${data.latest_version}`;
+        dlBtn.textContent = latestUpdateInPlace
+          ? `Update to v${data.latest_version}`
+          : `Download v${data.latest_version}`;
         dlBtn.classList.remove("hidden");
       }
       if (railBtn) {
-        railBtn.title = `Download Subcore v${data.latest_version}`;
+        railBtn.title = latestUpdateInPlace
+          ? `Install Subcore v${data.latest_version} & restart`
+          : `Download Subcore v${data.latest_version}`;
         railBtn.classList.remove("hidden");
       }
     } else if (data.ok) {
       latestUpdateDownloadUrl = data.release_url || null;
+      latestUpdateInPlace = false;
       if (statusEl) statusEl.textContent = `Subcore ${cur} is up to date.`;
       if (dlBtn) dlBtn.classList.add("hidden");
       if (railBtn) railBtn.classList.add("hidden");
@@ -1456,10 +1543,6 @@ async function checkForAppUpdates(silent = false) {
 }
 
 document.getElementById("btnCheckUpdates")?.addEventListener("click", () => checkForAppUpdates(false));
-document.getElementById("btnDownloadUpdate")?.addEventListener("click", () => {
-  if (latestUpdateDownloadUrl) openUrlExternally(latestUpdateDownloadUrl);
-});
-document.getElementById("railUpdateBtn")?.addEventListener("click", () => {
-  if (latestUpdateDownloadUrl) openUrlExternally(latestUpdateDownloadUrl);
-});
+document.getElementById("btnDownloadUpdate")?.addEventListener("click", () => startInPlaceAppUpdate());
+document.getElementById("railUpdateBtn")?.addEventListener("click", () => startInPlaceAppUpdate());
 checkForAppUpdates(true);

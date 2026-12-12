@@ -150,6 +150,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         )
         .route("/api/config", get(api_get_config).post(api_set_config))
         .route("/api/app/update", get(api_check_app_update))
+        .route("/api/app/update/install", post(api_install_app_update))
+        .route("/api/app/update/status", get(api_app_update_status))
         .route("/api/connections", get(api_get_connections).post(api_set_connections))
         .route("/api/connections/{id}/configure", post(api_configure_connection))
         .route("/api/connections/{id}/test", post(api_test_connection))
