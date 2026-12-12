@@ -3860,8 +3860,114 @@ async fn api_backchannel_clear(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+async fn api_hub_gallery(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(rel_path): AxumPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let trimmed = rel_path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return (StatusCode::BAD_REQUEST, "invalid gallery path").into_response();
+    }
+
+    // Prefer the explicitly requested agent (`?agent=` / `X-Subcore-Agent` / active agent),
+    // then fall back across every registered agent's gallery_dir so cross-agent avatars
+    // (sidebar rail, Backchannel room, iOS app) never break regardless of active selection.
+    let preferred_id = params
+        .get("agent")
+        .map(String::as_str)
+        .or_else(|| headers.get("x-subcore-agent").and_then(|v| v.to_str().ok()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            hub.active_id
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "primary".to_string())
+        });
+
+    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(map) = hub.entries.read() {
+        if let Some(pref) = map.get(&preferred_id) {
+            candidate_dirs.push(pref.state.settings.gallery_dir.clone());
+        }
+        let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+        for id in order {
+            if id == preferred_id {
+                continue;
+            }
+            if let Some(entry) = map.get(&id) {
+                let d = entry.state.settings.gallery_dir.clone();
+                if !candidate_dirs.contains(&d) {
+                    candidate_dirs.push(d);
+                }
+            }
+        }
+        for (id, entry) in map.iter() {
+            if *id == preferred_id {
+                continue;
+            }
+            let d = entry.state.settings.gallery_dir.clone();
+            if !candidate_dirs.contains(&d) {
+                candidate_dirs.push(d);
+            }
+        }
+    }
+    if candidate_dirs.is_empty() {
+        candidate_dirs.push(hub.primary_state.settings.gallery_dir.clone());
+    }
+
+    let mut resolved: Option<PathBuf> = None;
+    for dir in candidate_dirs {
+        let candidate = dir.join(trimmed);
+        if candidate.is_file() {
+            resolved = Some(candidate);
+            break;
+        }
+    }
+    let Some(file_path) = resolved else {
+        return (StatusCode::NOT_FOUND, "gallery asset not found").into_response();
+    };
+
+    let bytes = match tokio::fs::read(&file_path).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::NOT_FOUND, "gallery asset unreadable").into_response(),
+    };
+    let mime = match file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("svg") => "image/svg+xml; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("avif") => "image/avif",
+        Some("ico") => "image/x-icon",
+        _ => "application/octet-stream",
+    };
+
+    let mut resp = Response::new(Body::from(bytes));
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    resp
+}
+
 pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
     Router::new()
+        .route("/gallery/{*path}", get(api_hub_gallery))
         .route("/api/agents", get(api_agents_list).post(api_agents_create))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
         .route("/api/agents/{id}", delete(api_agents_delete))

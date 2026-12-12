@@ -3497,20 +3497,23 @@
     let activeDrawerPath = null;
     let activeDrawerUrl = null;
 
-    function resolveHubAssetUrl(path) {
+    function resolveHubAssetUrl(path, ownerAgentId = null) {
       if (!path) return "";
       if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path;
       let clean = path.startsWith("/") ? path : "/" + path;
-      // Attach ?agent=... for non-header requests (SSE streams, sandbox iframes, gallery images)
+      // Attach ?agent=... for non-header requests (SSE streams, sandbox iframes, gallery images).
+      // When an explicit ownerAgentId is provided (e.g. sidebar rail or Backchannel room), ALWAYS
+      // target that owning agent so switching active agents never breaks another agent's avatar.
+      const targetAgent = ownerAgentId || activeAgentId;
       if (
-        activeAgentId &&
-        activeAgentId !== "primary" &&
+        targetAgent &&
+        (ownerAgentId || targetAgent !== "primary") &&
         !clean.includes("agent=") &&
         (clean.startsWith("/api/brain/stream") || clean.startsWith("/sandbox/") || clean.startsWith("/gallery/"))
       ) {
         const [base, hash] = clean.split("#");
         const sep = base.includes("?") ? "&" : "?";
-        clean = `${base}${sep}agent=${encodeURIComponent(activeAgentId)}${hash ? "#" + hash : ""}`;
+        clean = `${base}${sep}agent=${encodeURIComponent(targetAgent)}${hash ? "#" + hash : ""}`;
       }
       // In native Tauri desktop webview, served assets live on the local companion HTTP server
       if (window.__TAURI__?.core?.invoke) {
@@ -10128,7 +10131,7 @@
         const accent = ag.accent || "#38bdf8";
         const tip = ag.tagline ? `${ag.name} — ${ag.tagline}` : ag.name;
         const avHtml = ag.avatar_url
-          ? `<img src="${escapeHtml(resolveHubAssetUrl(ag.avatar_url))}" alt="" class="w-full h-full object-cover" />`
+          ? `<img src="${escapeHtml(resolveHubAssetUrl(ag.avatar_url, ag.id))}" alt="" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden text-[12.5px] font-semibold text-white">${escapeHtml(initial)}</span>`
           : `<span class="text-[12.5px] font-semibold text-white">${escapeHtml(initial)}</span>`;
         return `
           <button type="button" data-select-agent="${escapeHtml(ag.id)}" title="${escapeHtml(tip)}" class="relative w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shrink-0 cursor-pointer transition-all ${active ? "ring-2 ring-white/85 scale-[1.03]" : "opacity-65 hover:opacity-100 ring-1 ring-white/10"}" style="background:${escapeHtml(accent)}26">
@@ -10308,7 +10311,7 @@
           const initial = (p.name || "A").trim().charAt(0).toUpperCase();
           const accent = p.accent || "#38bdf8";
           const inner = p.avatar_url
-            ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url))}" alt="" class="w-full h-full object-cover" />`
+            ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url, p.id))}" alt="" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden text-[10.5px] font-semibold text-white">${escapeHtml(initial)}</span>`
             : `<span class="text-[10.5px] font-semibold text-white">${escapeHtml(initial)}</span>`;
           return `<span title="${escapeHtml(p.name)}" class="w-7 h-7 rounded-full overflow-hidden ring-2 ring-[#0a0a0c] flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}33">${inner}</span>`;
         }).join("");
@@ -10341,33 +10344,35 @@
         } else {
           list.innerHTML = bcMessagesCache.map((m) => {
             const isUser = m.sender_id === "user";
-            const ago = formatRelativeTime(m.timestamp);
+            const msgDate = m.timestamp ? new Date(m.timestamp) : null;
+            const clockText = msgDate && !Number.isNaN(msgDate.getTime()) ? formatShortClock(msgDate) : formatRelativeTime(m.timestamp);
             if (isUser) {
               return `
-                <div class="flex justify-end">
-                  <div class="max-w-[78%] rounded-2xl rounded-br-md bg-[#1a1f2e] border border-sky-400/20 px-4 py-2.5 space-y-1">
-                    <div class="flex items-center justify-end gap-2 text-[11px] text-[#8a8fa4]">
-                      <span>${escapeHtml(m.sender_name || "You")}</span>
-                      ${ago ? `<span class="tabular opacity-75">${ago}</span>` : ""}
-                    </div>
-                    <div class="text-[13.5px] text-[#f0f2f8] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
+                <div class="group flex justify-end items-end gap-2">
+                  ${clockText ? `<span class="text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums">${escapeHtml(clockText)}</span>` : ""}
+                  <div class="flex flex-col items-end gap-1.5 max-w-[82%]">
+                    <div class="user-bubble max-w-full whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
                   </div>
                 </div>`;
             }
             const accent = m.sender_accent || "#38bdf8";
             const initial = (m.sender_name || "A").trim().charAt(0).toUpperCase();
-            const av = m.sender_avatar_url
-              ? `<img src="${escapeHtml(resolveHubAssetUrl(m.sender_avatar_url))}" alt="" class="w-8 h-8 rounded-xl object-cover border border-white/[0.10] shrink-0 mt-0.5" />`
-              : `<div class="w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-semibold text-white shrink-0 mt-0.5 border border-white/[0.10]" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</div>`;
+            const liveParticipant = bcParticipantsCache.find((p) => p.id === m.sender_id);
+            const avatarPath = (liveParticipant && liveParticipant.avatar_url) || m.sender_avatar_url || "";
+            const av = avatarPath
+              ? `<div class="w-7 h-7 rounded-full overflow-hidden border border-white/[0.16] bg-[#14141a] flex items-center justify-center shrink-0"><img src="${escapeHtml(resolveHubAssetUrl(avatarPath, m.sender_id))}" alt="${escapeHtml(m.sender_name || "")}" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden text-[11px] font-semibold text-white">${escapeHtml(initial)}</span></div>`
+              : `<div class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-white shrink-0 border border-white/[0.14]" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</div>`;
             return `
-              <div class="flex items-start gap-3 max-w-[85%]">
+              <div class="group flex items-end gap-2.5">
                 ${av}
-                <div class="rounded-2xl rounded-tl-md bg-[#121218] border border-white/[0.07] px-4 py-2.5 space-y-1 min-w-0">
-                  <div class="flex items-center gap-2 text-[11.5px]">
-                    <span class="font-semibold" style="color:${escapeHtml(accent)}">${escapeHtml(m.sender_name)}</span>
-                    ${ago ? `<span class="text-[#727684] tabular text-[11px]">${ago}</span>` : ""}
+                <div class="flex-1 min-w-0 space-y-1.5">
+                  <div class="flex items-center gap-2 text-[11px] font-medium pl-1">
+                    <span style="color:${escapeHtml(accent)}">${escapeHtml(m.sender_name)}</span>
+                    ${clockText ? `<span class="text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums">${escapeHtml(clockText)}</span>` : ""}
                   </div>
-                  <div class="text-[13.5px] text-[#dfe3ee] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
+                  <div class="agent-bubble">
+                    <div class="md-prose">${renderMarkdownHtml(m.content || "")}</div>
+                  </div>
                 </div>
               </div>`;
           }).join("");
