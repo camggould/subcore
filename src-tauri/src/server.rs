@@ -1214,7 +1214,7 @@ fn resolve_registered_sandbox(
     let slug = crate::config::sanitize_sandbox_slug(id);
     let eff = state.settings.effective();
     let cfg = eff.sandboxes.into_iter().find(|s| s.id == slug)?;
-    let dir = state.settings.sandbox_dir.join(&cfg.dir);
+    let dir = cfg.resolve_dir(&state.settings.sandbox_dir);
     Some((cfg, dir))
 }
 
@@ -1286,7 +1286,7 @@ async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_js
         .sandboxes
         .iter()
         .map(|sb| {
-            let dir = state.settings.sandbox_dir.join(&sb.dir);
+            let dir = sb.resolve_dir(&state.settings.sandbox_dir);
             let installed = dir.is_dir()
                 && (dir.join("index.html").is_file()
                     || sb.entry_url.starts_with("/sandbox-api/")
@@ -1366,6 +1366,7 @@ async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Json<serde_js
                 "bench_cmd": sb.bench_cmd,
                 "tick_cmd": sb.tick_cmd,
                 "instructions": sb.instructions,
+                "shared_path": sb.shared_path,
                 "installed": installed,
                 "file_count": file_count,
                 "last_modified": last_modified,
@@ -3267,6 +3268,281 @@ impl AgentHub {
             crate::spawn_agent_background_loops(st, host);
         }
         Self::spawn_backchannel_relay(Arc::clone(self));
+        Self::spawn_autonomous_backchannel_impulses(Arc::clone(self));
+        Self::spawn_peer_dm_relay(Arc::clone(self));
+    }
+
+    /// Lightweight pure-Rust background impulse loop (~0 mW idle): periodically checks whether
+    /// any agent has strong internal energy/curiosity/social drive and wants to initiate a thought
+    /// in the shared Backchannel room on its own. Strictly rate-limited and defaults to QUIET.
+    fn spawn_autonomous_backchannel_impulses(hub: Arc<Self>) {
+        tokio::spawn(async move {
+            let mut last_agent_post: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
+            // Wait 8 minutes after boot so startup stays quiet and calm
+            tokio::time::sleep(Duration::from_secs(480)).await;
+            let mut ticker = tokio::time::interval(Duration::from_secs(360));
+            loop {
+                ticker.tick().await;
+                let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+                if !bc.auto_reply {
+                    continue;
+                }
+                let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+                if order.len() < 2 {
+                    continue;
+                }
+                let now = chrono::Utc::now();
+                // Don't interrupt an active room: require >= 25 min of room quiet before an autonomous drop-in
+                if let Some(last) = bc.messages.last() {
+                    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&last.timestamp) {
+                        if (now - ts.with_timezone(&chrono::Utc)).num_minutes() < 25 {
+                            continue;
+                        }
+                    }
+                }
+                let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
+                    .entries
+                    .read()
+                    .map(|map| {
+                        order
+                            .iter()
+                            .filter_map(|id| map.get(id).map(|e| (e.profile.clone(), Arc::clone(&e.state))))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                // Pick the single agent with the highest live internal impulse (energy + drive), respecting >= 45m cooldown
+                let mut best: Option<(f64, crate::config::AgentProfile, Arc<AppState>)> = None;
+                for (prof, st) in candidates {
+                    if let Some(prev) = last_agent_post.get(&prof.id) {
+                        if (now - *prev).num_minutes() < 45 {
+                            continue;
+                        }
+                    }
+                    let ins = st.insula.lock().await.snapshot(now);
+                    if ins.energy < 0.45 {
+                        continue;
+                    }
+                    let impulse = ins.energy * 0.40
+                        + ins.curiosity_debt * 0.25
+                        + ins.creative_itch * 0.25
+                        + (1.0 - ins.social_saturation) * 0.20;
+                    if impulse < 0.58 {
+                        continue;
+                    }
+                    if best.as_ref().is_none_or(|(b, _, _)| impulse > *b) {
+                        best = Some((impulse, prof, st));
+                    }
+                }
+                let Some((_score, prof, st)) = best else {
+                    continue;
+                };
+                let all_names: Vec<String> = hub
+                    .entries
+                    .read()
+                    .map(|map| {
+                        order
+                            .iter()
+                            .filter_map(|id| map.get(id).map(|e| crate::load_agent_identity(&e.state.db).name))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let ident = crate::load_agent_identity(&st.db);
+                let peers_line = all_names
+                    .iter()
+                    .filter(|n| **n != ident.name)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let peers_str = if peers_line.is_empty() {
+                    "none yet".to_string()
+                } else {
+                    peers_line
+                };
+                match st
+                    .compose_backchannel_reply(
+                        &peers_str,
+                        &bc.messages,
+                        crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse,
+                        &[],
+                    )
+                    .await
+                {
+                    Ok(Some(text)) => {
+                        if crate::core::backchannel::append_backchannel_message(
+                            &hub.root_data_dir,
+                            &prof.id,
+                            &ident.name,
+                            &prof.accent,
+                            ident.avatar_url.clone(),
+                            &text,
+                            None,
+                        )
+                        .is_ok()
+                        {
+                            last_agent_post.insert(prof.id.clone(), now);
+                            info!("Autonomous Backchannel impulse posted by '{}'", ident.name);
+                        }
+                    }
+                    Ok(None) => {
+                        last_agent_post.insert(prof.id.clone(), now);
+                    }
+                    Err(err) => warn!("Autonomous Backchannel impulse failed for '{}': {err}", prof.id),
+                }
+            }
+        });
+    }
+
+    /// Live event-driven relay for direct 1-on-1 agent-to-agent messages (`<dm to="Name">...</dm>`
+    /// or `POST /api/agents/dm`), delivering rich presence cards directly into both dedicated chats.
+    fn spawn_peer_dm_relay(hub: Arc<Self>) {
+        let mut rx = crate::core::backchannel::peer_dm_bus().subscribe();
+        tokio::spawn(async move {
+            while let Ok(ev) = rx.recv().await {
+                let hub_bg = Arc::clone(&hub);
+                tokio::spawn(async move {
+                    if let Err(err) = hub_bg.deliver_peer_dm(ev).await {
+                        warn!("Peer DM delivery skipped: {err}");
+                    }
+                });
+            }
+        });
+    }
+
+    fn resolve_agent_by_query(&self, query: &str, exclude_id: &str) -> Option<(crate::config::AgentProfile, Arc<AppState>)> {
+        let q = query.trim().trim_start_matches('@').to_ascii_lowercase();
+        if q.is_empty() {
+            return None;
+        }
+        let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
+        let map = self.entries.read().ok()?;
+        for id in &order {
+            if id == exclude_id {
+                continue;
+            }
+            if let Some(entry) = map.get(id) {
+                let ident_name = crate::load_agent_identity(&entry.state.db).name;
+                if id.eq_ignore_ascii_case(&q)
+                    || entry.profile.name.eq_ignore_ascii_case(&q)
+                    || ident_name.eq_ignore_ascii_case(&q)
+                {
+                    return Some((entry.profile.clone(), Arc::clone(&entry.state)));
+                }
+            }
+        }
+        // Prefix fallback
+        for id in &order {
+            if id == exclude_id {
+                continue;
+            }
+            if let Some(entry) = map.get(id) {
+                let ident_name = crate::load_agent_identity(&entry.state.db)
+                    .name
+                    .to_ascii_lowercase();
+                if ident_name.starts_with(&q) || id.to_ascii_lowercase().starts_with(&q) {
+                    return Some((entry.profile.clone(), Arc::clone(&entry.state)));
+                }
+            }
+        }
+        None
+    }
+
+    async fn deliver_peer_dm(
+        self: &Arc<Self>,
+        ev: crate::core::backchannel::PeerDmEvent,
+    ) -> Result<serde_json::Value, String> {
+        let clean_body = ev.content.trim();
+        if clean_body.is_empty() {
+            return Err("DM content is empty".to_string());
+        }
+        let Some((target_prof, target_state)) = self.resolve_agent_by_query(&ev.to_query, &ev.from_id) else {
+            return Err(format!("peer agent '{}' not found", ev.to_query));
+        };
+        let target_ident = crate::load_agent_identity(&target_state.db);
+        let sender_state = self
+            .entries
+            .read()
+            .ok()
+            .and_then(|m| m.get(&ev.from_id).map(|e| Arc::clone(&e.state)));
+
+        // 1. Record outgoing DM card in sender's dedicated chat so the human sees it there too
+        if let Some(ref s_st) = sender_state {
+            let out_content = crate::core::backchannel::format_peer_dm_chat_content(
+                "out",
+                &target_prof.id,
+                &target_ident.name,
+                &target_prof.accent,
+                target_ident.avatar_url.as_deref(),
+                clean_body,
+            );
+            let _ = s_st.db.insert_chat_message("assistant", &out_content, Some("peer_dm"), true);
+            let _ = s_st
+                .emit_activation(
+                    "chat_sync",
+                    0.9,
+                    0.1,
+                    format!("DM sent to {}", target_ident.name),
+                    clean_body.chars().take(90).collect::<String>(),
+                )
+                .await;
+        }
+
+        // 2. Deliver incoming DM card directly into recipient's dedicated chat with live presence
+        let in_content = crate::core::backchannel::format_peer_dm_chat_content(
+            "in",
+            &ev.from_id,
+            &ev.from_name,
+            &ev.from_accent,
+            ev.from_avatar_url.as_deref(),
+            clean_body,
+        );
+        let _ = target_state
+            .db
+            .insert_chat_message("assistant", &in_content, Some("peer_dm"), true);
+        let _ = target_state
+            .emit_activation(
+                "chat_sync",
+                0.95,
+                0.15,
+                format!("Direct message from {}", ev.from_name),
+                clean_body.chars().take(90).collect::<String>(),
+            )
+            .await;
+
+        // 3. Let the recipient reply directly back (strict anti-loop cap: max hop 2 = 3 total turns)
+        if ev.hop < 2 {
+            let recv_prof = target_prof.clone();
+            let recv_state = Arc::clone(&target_state);
+            let recv_ident = target_ident.clone();
+            let incoming = ev.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                match recv_state.compose_peer_dm_reply(&incoming).await {
+                    Ok(Some(reply_text)) => {
+                        let next_ev = crate::core::backchannel::PeerDmEvent {
+                            from_id: recv_prof.id.clone(),
+                            from_name: recv_ident.name.clone(),
+                            from_accent: recv_prof.accent.clone(),
+                            from_avatar_url: recv_ident.avatar_url.clone(),
+                            to_query: incoming.from_id.clone(),
+                            content: reply_text,
+                            hop: incoming.hop + 1,
+                        };
+                        let _ = crate::core::backchannel::peer_dm_bus().send(next_ev);
+                    }
+                    Ok(None) => {}
+                    Err(err) => warn!("Peer DM reply failed for '{}': {err}", recv_prof.id),
+                }
+            });
+        }
+
+        Ok(serde_json::json!({
+            "ok": true,
+            "from_id": ev.from_id,
+            "to_id": target_prof.id,
+            "to_name": target_ident.name,
+            "hop": ev.hop,
+        }))
     }
 
     fn spawn_backchannel_relay(hub: Arc<Self>) {
@@ -3314,7 +3590,7 @@ impl AgentHub {
 
     async fn handle_backchannel_trigger(&self, trigger: &crate::core::backchannel::BackchannelMessage) {
         let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
-        let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>)> = self
+        let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>, String)> = self
             .entries
             .read()
             .map(|map| {
@@ -3322,8 +3598,10 @@ impl AgentHub {
                     .iter()
                     .filter(|id| id.as_str() != trigger.sender_id.as_str())
                     .filter_map(|id| {
-                        map.get(id)
-                            .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
+                        map.get(id).map(|e| {
+                            let ident_name = crate::load_agent_identity(&e.state.db).name;
+                            (e.profile.clone(), Arc::clone(&e.state), ident_name)
+                        })
                     })
                     .collect()
             })
@@ -3332,29 +3610,103 @@ impl AgentHub {
             return;
         }
 
-        let lower_text = trigger.content.to_ascii_lowercase();
-        let mut ordered = Vec::new();
-        let mut rest = Vec::new();
-        for item in candidates {
-            let ident_name = crate::load_agent_identity(&item.1.db).name;
-            let n_low = ident_name.to_ascii_lowercase();
-            let id_low = item.0.id.to_ascii_lowercase();
-            let mentioned = (!n_low.is_empty()
-                && (lower_text.contains(&format!("@{n_low}")) || lower_text.contains(&n_low)))
-                || lower_text.contains(&format!("@{id_low}"));
-            if mentioned {
-                ordered.push(item);
-            } else {
-                rest.push(item);
+        // Stage 1 (0 tokens): detect explicitly addressed agents vs uninvolved bystanders.
+        let id_name_pairs: Vec<(String, String)> = candidates
+            .iter()
+            .map(|(p, _, name)| (p.id.clone(), name.clone()))
+            .collect();
+        let addressed_ids =
+            crate::core::backchannel::detect_addressed_agent_ids(&trigger.content, &id_name_pairs);
+        let addressed_names: Vec<String> = candidates
+            .iter()
+            .filter(|(p, _, _)| addressed_ids.contains(&p.id))
+            .map(|(_, _, n)| n.clone())
+            .collect();
+
+        // Build bounded consultation queue with explicit judgment role per agent so large rooms
+        // never turn into noisy pile-ons and uninvolved agents cost 0 tokens.
+        let mut plan: Vec<(
+            crate::config::AgentProfile,
+            Arc<AppState>,
+            crate::core::backchannel::BackchannelAddressMode,
+            Vec<String>,
+        )> = Vec::new();
+
+        if !addressed_ids.is_empty() {
+            // Directly addressed agents answer first.
+            for (prof, st, _) in &candidates {
+                if addressed_ids.contains(&prof.id) {
+                    plan.push((
+                        prof.clone(),
+                        Arc::clone(st),
+                        crate::core::backchannel::BackchannelAddressMode::Addressed,
+                        Vec::new(),
+                    ));
+                }
+            }
+            // Uninvolved bystanders are ONLY even consulted if their 0-token topical relevance
+            // against their sandboxes / DMN obsessions / active fabric is genuinely high (>= 0.38),
+            // and at most 1 bystander is ever checked — everyone else stays silent at 0 tokens!
+            let mut best_bystander: Option<(f32, crate::config::AgentProfile, Arc<AppState>)> = None;
+            for (prof, st, _) in &candidates {
+                if addressed_ids.contains(&prof.id) {
+                    continue;
+                }
+                let rel = st.compute_backchannel_relevance(&trigger.content).await;
+                if rel >= 0.38 && best_bystander.as_ref().is_none_or(|(b, _, _)| rel > *b) {
+                    best_bystander = Some((rel, prof.clone(), Arc::clone(st)));
+                }
+            }
+            if let Some((_rel, prof, st)) = best_bystander {
+                plan.push((
+                    prof,
+                    st,
+                    crate::core::backchannel::BackchannelAddressMode::Bystander,
+                    addressed_names.clone(),
+                ));
+            }
+        } else {
+            // Open room message (no specific agent named): score by 0-token topical relevance +
+            // recent conversational continuity, then consult at most 2 (human msg) or 1 (agent msg).
+            let bc_now = crate::core::backchannel::load_backchannel(&self.root_data_dir);
+            let recent_speakers: Vec<String> = bc_now
+                .messages
+                .iter()
+                .rev()
+                .take(4)
+                .map(|m| m.sender_id.clone())
+                .collect();
+            let mut scored: Vec<(f32, crate::config::AgentProfile, Arc<AppState>)> = Vec::new();
+            for (prof, st, _) in &candidates {
+                let mut rel = st.compute_backchannel_relevance(&trigger.content).await;
+                if recent_speakers.contains(&prof.id) {
+                    rel += 0.15;
+                }
+                scored.push((rel, prof.clone(), Arc::clone(st)));
+            }
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let consult_cap = if trigger.sender_id == "user" { 2 } else { 1 };
+            for (_rel, prof, st) in scored.into_iter().take(consult_cap) {
+                plan.push((
+                    prof,
+                    st,
+                    crate::core::backchannel::BackchannelAddressMode::OpenRoom,
+                    Vec::new(),
+                ));
             }
         }
-        // If someone was explicitly addressed, let them answer first; otherwise pick up to 2 on human message or 1 on agent message
+
         let max_responders = if trigger.sender_id == "user" {
-            if !ordered.is_empty() { ordered.len().min(2) } else { 2 }
+            if !addressed_ids.is_empty() {
+                (addressed_ids.len() + 1).min(3)
+            } else {
+                2
+            }
+        } else if !addressed_ids.is_empty() {
+            addressed_ids.len().min(2)
         } else {
             1
         };
-        ordered.extend(rest);
 
         let all_names: Vec<String> = self
             .entries
@@ -3368,7 +3720,7 @@ impl AgentHub {
             .unwrap_or_default();
 
         let mut responded = 0usize;
-        for (prof, st) in ordered {
+        for (prof, st, mode, others) in plan {
             if responded >= max_responders {
                 break;
             }
@@ -3386,7 +3738,7 @@ impl AgentHub {
                 peers_line
             };
             match st
-                .compose_backchannel_reply(&peers_str, &bc_state.messages, false)
+                .compose_backchannel_reply(&peers_str, &bc_state.messages, mode, &others)
                 .await
             {
                 Ok(Some(reply_text)) => {
@@ -3820,7 +4172,12 @@ async fn api_backchannel_spark(
     };
 
     let Some(text) = st
-        .compose_backchannel_reply(&peers_str, &bc.messages, true)
+        .compose_backchannel_reply(
+            &peers_str,
+            &bc.messages,
+            crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse,
+            &[],
+        )
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     else {
@@ -3965,10 +4322,415 @@ async fn api_hub_gallery(
     resp
 }
 
+async fn api_hub_sandbox_file(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(rel_path): AxumPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let trimmed = rel_path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return (StatusCode::BAD_REQUEST, "invalid sandbox path").into_response();
+    }
+
+    let preferred_id = params
+        .get("agent")
+        .map(String::as_str)
+        .or_else(|| headers.get("x-subcore-agent").and_then(|v| v.to_str().ok()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            hub.active_id
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "primary".to_string())
+        });
+
+    let (first_seg, rest_seg) = match trimmed.split_once('/') {
+        Some((a, b)) => (a, b),
+        None => (trimmed, "index.html"),
+    };
+
+    let mut ordered_states: Vec<Arc<AppState>> = Vec::new();
+    if let Ok(map) = hub.entries.read() {
+        if let Some(pref) = map.get(&preferred_id) {
+            ordered_states.push(Arc::clone(&pref.state));
+        }
+        let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+        for id in order {
+            if id == preferred_id {
+                continue;
+            }
+            if let Some(entry) = map.get(&id) {
+                ordered_states.push(Arc::clone(&entry.state));
+            }
+        }
+    }
+    if ordered_states.is_empty() {
+        ordered_states.push(Arc::clone(&hub.primary_state));
+    }
+
+    let mut resolved: Option<PathBuf> = None;
+    // 1. Check registered sandboxes (including shared_path co-working sandboxes!)
+    'outer: for st in &ordered_states {
+        let eff = st.settings.effective();
+        for sb in &eff.sandboxes {
+            if sb.dir == first_seg || sb.id == first_seg {
+                let base = sb.resolve_dir(&st.settings.sandbox_dir);
+                let mut candidate = base.join(rest_seg);
+                if candidate.is_dir() {
+                    candidate = candidate.join("index.html");
+                }
+                if candidate.is_file() {
+                    resolved = Some(candidate);
+                    break 'outer;
+                }
+            }
+        }
+        // 2. Direct lookup under this agent's sandbox_dir
+        let mut direct = st.settings.sandbox_dir.join(trimmed);
+        if direct.is_dir() {
+            direct = direct.join("index.html");
+        }
+        if direct.is_file() {
+            resolved = Some(direct);
+            break 'outer;
+        }
+    }
+
+    let Some(file_path) = resolved else {
+        return (StatusCode::NOT_FOUND, "sandbox asset not found").into_response();
+    };
+    let bytes = match tokio::fs::read(&file_path).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::NOT_FOUND, "sandbox asset unreadable").into_response(),
+    };
+    let mime = match file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("wasm") => "application/wasm",
+        Some("txt") | Some("md") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    let mut resp = Response::new(Body::from(bytes));
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
+}
+
+fn resolve_hub_agent_state(
+    hub: &AgentHub,
+    headers: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> (String, Arc<AppState>) {
+    let requested = params
+        .get("agent")
+        .map(String::as_str)
+        .or_else(|| headers.get("x-subcore-agent").and_then(|v| v.to_str().ok()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            hub.active_id
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "primary".to_string())
+        });
+    if let Ok(map) = hub.entries.read() {
+        if let Some(entry) = map.get(&requested) {
+            return (entry.profile.id.clone(), Arc::clone(&entry.state));
+        }
+        if let Some(primary) = map.get("primary") {
+            return (primary.profile.id.clone(), Arc::clone(&primary.state));
+        }
+    }
+    ("primary".to_string(), Arc::clone(&hub.primary_state))
+}
+
+async fn api_hub_sandboxes_list(
+    State(hub): State<Arc<AgentHub>>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
+    let (_agent_id, state) = resolve_hub_agent_state(&hub, &headers, &params);
+    let mut val = api_sandboxes_list(State(Arc::clone(&state))).await.0;
+
+    // Enrich each sandbox with live `shared_agents` (every agent whose config points at the exact
+    // same canonical directory on disk) so the UI displays co-workers and sharing state accurately.
+    let mut dir_to_agents: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+    if let Ok(map) = hub.entries.read() {
+        for id in &order {
+            if let Some(entry) = map.get(id) {
+                let ident = crate::load_agent_identity(&entry.state.db);
+                let eff = entry.state.settings.effective();
+                for sb in &eff.sandboxes {
+                    let key = sb.canonical_dir_key(&entry.state.settings.sandbox_dir);
+                    dir_to_agents.entry(key).or_default().push(serde_json::json!({
+                        "id": entry.profile.id,
+                        "name": ident.name,
+                        "accent": entry.profile.accent,
+                        "avatar_url": ident.avatar_url,
+                    }));
+                }
+            }
+        }
+    }
+
+    let eff = state.settings.effective();
+    if let Some(arr) = val.get_mut("sandboxes").and_then(|v| v.as_array_mut()) {
+        for item in arr.iter_mut() {
+            if let Some(sb_id) = item.get("id").and_then(|v| v.as_str()) {
+                if let Some(sb_cfg) = eff.sandboxes.iter().find(|s| s.id == sb_id) {
+                    let key = sb_cfg.canonical_dir_key(&state.settings.sandbox_dir);
+                    let shared_agents = dir_to_agents.get(&key).cloned().unwrap_or_default();
+                    let is_shared = shared_agents.len() > 1 || sb_cfg.shared_path.is_some();
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("shared_agents".to_string(), serde_json::Value::Array(shared_agents));
+                        obj.insert("is_shared".to_string(), serde_json::Value::Bool(is_shared));
+                    }
+                }
+            }
+        }
+    }
+    Json(val)
+}
+
+#[derive(Deserialize)]
+struct HubSandboxUpsertPayload {
+    #[serde(flatten)]
+    sandbox: crate::config::SandboxAppConfig,
+    #[serde(default)]
+    share_with: Vec<String>,
+}
+
+async fn api_hub_sandboxes_upsert(
+    State(hub): State<Arc<AgentHub>>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(body): Json<HubSandboxUpsertPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (owner_id, owner_state) = resolve_hub_agent_state(&hub, &headers, &params);
+    let mut saved = crate::config::upsert_sandbox_config(
+        &owner_state.settings.config_path,
+        &owner_state.settings.sandbox_dir,
+        body.sandbox,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+
+    if !body.share_with.is_empty() {
+        let abs_dir = saved.resolve_dir(&owner_state.settings.sandbox_dir);
+        let canonical = std::fs::canonicalize(&abs_dir)
+            .unwrap_or(abs_dir)
+            .to_string_lossy()
+            .to_string();
+        if saved.shared_path.is_none() {
+            saved.shared_path = Some(canonical.clone());
+            let _ = crate::config::upsert_sandbox_config(
+                &owner_state.settings.config_path,
+                &owner_state.settings.sandbox_dir,
+                saved.clone(),
+            );
+        }
+        for target_id in &body.share_with {
+            if target_id == &owner_id {
+                continue;
+            }
+            let target_opt = hub
+                .entries
+                .read()
+                .ok()
+                .and_then(|m| m.get(target_id).map(|e| Arc::clone(&e.state)));
+            if let Some(target_st) = target_opt {
+                let mut shared_copy = saved.clone();
+                shared_copy.shared_path = Some(canonical.clone());
+                let _ = crate::config::upsert_sandbox_config(
+                    &target_st.settings.config_path,
+                    &target_st.settings.sandbox_dir,
+                    shared_copy,
+                );
+            }
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "sandbox": saved })))
+}
+
+#[derive(Deserialize)]
+struct ShareSandboxPayload {
+    /// Complete list of peer agent IDs (excluding or including owner) that should have read/write
+    /// access to this sandbox.
+    agent_ids: Vec<String>,
+}
+
+async fn api_hub_sandbox_share(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(sandbox_id): AxumPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(body): Json<ShareSandboxPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (owner_id, owner_state) = resolve_hub_agent_state(&hub, &headers, &params);
+    let slug = crate::config::sanitize_sandbox_slug(&sandbox_id);
+    let owner_eff = owner_state.settings.effective();
+    let Some(mut source_sb) = owner_eff.sandboxes.into_iter().find(|s| s.id == slug) else {
+        return Err((StatusCode::NOT_FOUND, format!("sandbox '{slug}' not found")));
+    };
+
+    let resolved_dir = source_sb.resolve_dir(&owner_state.settings.sandbox_dir);
+    let _ = std::fs::create_dir_all(&resolved_dir);
+    let canonical_path = std::fs::canonicalize(&resolved_dir)
+        .unwrap_or(resolved_dir)
+        .to_string_lossy()
+        .to_string();
+
+    let desired_set: std::collections::HashSet<String> = body
+        .agent_ids
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Ensure the source sandbox keeps its canonical shared_path when shared with >= 1 peer
+    let has_other_peers = desired_set.iter().any(|id| id != &owner_id);
+    source_sb.shared_path = if has_other_peers {
+        Some(canonical_path.clone())
+    } else {
+        source_sb.shared_path
+    };
+    let _ = crate::config::upsert_sandbox_config(
+        &owner_state.settings.config_path,
+        &owner_state.settings.sandbox_dir,
+        source_sb.clone(),
+    );
+
+    let all_entries: Vec<(String, Arc<AppState>)> = hub
+        .entries
+        .read()
+        .map(|m| m.iter().map(|(id, e)| (id.clone(), Arc::clone(&e.state))).collect())
+        .unwrap_or_default();
+
+    let mut shared_with: Vec<String> = vec![owner_id.clone()];
+    for (peer_id, peer_state) in all_entries {
+        if peer_id == owner_id {
+            continue;
+        }
+        let want = desired_set.contains(&peer_id);
+        let peer_eff = peer_state.settings.effective();
+        let existing_same = peer_eff.sandboxes.iter().find(|s| {
+            s.canonical_dir_key(&peer_state.settings.sandbox_dir) == canonical_path
+                || s.id == source_sb.id
+        });
+        if want {
+            let mut copy = source_sb.clone();
+            copy.shared_path = Some(canonical_path.clone());
+            let _ = crate::config::upsert_sandbox_config(
+                &peer_state.settings.config_path,
+                &peer_state.settings.sandbox_dir,
+                copy,
+            );
+            shared_with.push(peer_id);
+        } else if let Some(ex) = existing_same {
+            if ex.canonical_dir_key(&peer_state.settings.sandbox_dir) == canonical_path {
+                let _ = crate::config::remove_sandbox_config(
+                    &peer_state.settings.config_path,
+                    &ex.id,
+                );
+            }
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "sandbox_id": source_sb.id,
+        "shared_path": canonical_path,
+        "shared_with": shared_with,
+    })))
+}
+
+#[derive(Deserialize)]
+struct PeerDmPayload {
+    from_agent_id: Option<String>,
+    to: String,
+    text: String,
+}
+
+async fn api_agents_dm(
+    State(hub): State<Arc<AgentHub>>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(body): Json<PeerDmPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (default_from_id, default_state) = resolve_hub_agent_state(&hub, &headers, &params);
+    let from_id = body
+        .from_agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(default_from_id);
+    let (from_prof, from_state) = hub
+        .entries
+        .read()
+        .ok()
+        .and_then(|m| m.get(&from_id).map(|e| (e.profile.clone(), Arc::clone(&e.state))))
+        .unwrap_or_else(|| {
+            let prof = crate::config::AgentProfile {
+                id: "primary".to_string(),
+                name: "Subcore".to_string(),
+                tagline: None,
+                accent: "#38bdf8".to_string(),
+                is_primary: true,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+            (prof, default_state)
+        });
+    let from_ident = crate::load_agent_identity(&from_state.db);
+    let ev = crate::core::backchannel::PeerDmEvent {
+        from_id: from_prof.id,
+        from_name: from_ident.name,
+        from_accent: from_prof.accent,
+        from_avatar_url: from_ident.avatar_url,
+        to_query: body.to,
+        content: body.text,
+        hop: 0,
+    };
+    let res = hub
+        .deliver_peer_dm(ev)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(res))
+}
+
 pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
     Router::new()
         .route("/gallery/{*path}", get(api_hub_gallery))
+        .route("/sandbox/{*path}", get(api_hub_sandbox_file))
+        .route(
+            "/api/sandboxes",
+            get(api_hub_sandboxes_list).post(api_hub_sandboxes_upsert),
+        )
+        .route("/api/sandboxes/{id}/share", post(api_hub_sandbox_share))
         .route("/api/agents", get(api_agents_list).post(api_agents_create))
+        .route("/api/agents/dm", post(api_agents_dm))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
         .route("/api/agents/{id}", delete(api_agents_delete))
         .route("/api/backchannel", get(api_backchannel_get))

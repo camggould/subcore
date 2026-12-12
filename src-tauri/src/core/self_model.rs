@@ -536,7 +536,14 @@ impl HarnessSelfModel {
                 .sandboxes
                 .iter()
                 .map(|sb| {
-                    let mut meta = vec![format!("`/workspace/{}`", sb.dir), format!("UI `{}`", sb.entry_url)];
+                    let mut meta = vec![
+                        if let Some(ref sp) = sb.shared_path {
+                            format!("shared path `{sp}` (read/write co-working)")
+                        } else {
+                            format!("`/workspace/{}`", sb.dir)
+                        },
+                        format!("UI `{}`", sb.entry_url),
+                    ];
                     if let Some(ref r) = sb.repo {
                         meta.push(format!("repo `{r}`"));
                     }

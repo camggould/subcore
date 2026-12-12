@@ -1715,11 +1715,15 @@
               <div class="flex items-center gap-2.5 min-w-0">
                 <button id="btnSandboxBackGrid" type="button" title="Back" aria-label="Back to sandboxes" class="w-8 h-8 rounded-lg bg-[#15151c] hover:bg-[#1e1e28] border border-white/[0.08] text-[#d4d8e4] flex items-center justify-center cursor-pointer shrink-0">←</button>
                 <div class="min-w-0">
-                  <h2 id="sbDetailTitle" class="text-[16px] font-semibold text-[#f4f4f6] truncate">Sandbox</h2>
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <h2 id="sbDetailTitle" class="text-[16px] font-semibold text-[#f4f4f6] truncate">Sandbox</h2>
+                    <div id="sbDetailSharedAvatars" class="hidden items-center -space-x-1.5 shrink-0"></div>
+                  </div>
                   <p id="sbDetailSub" class="text-[12px] text-[#8a8a96] truncate mt-0.5"></p>
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
+                <button id="btnSandboxShare" type="button" class="ui-btn text-[12px]">Share</button>
                 <button id="btnSandboxEdit" type="button" class="ui-btn text-[12px]">Edit</button>
               </div>
             </div>
@@ -2406,6 +2410,10 @@
           <span class="text-[11.5px] font-medium text-[#c8ccd8]">Notes for Companion (optional)</span>
           <textarea id="sbFormInstructions" rows="3" placeholder="Optional context or project guidelines" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]"></textarea>
         </label>
+        <div id="sbFormShareWrap" class="hidden space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Share read/write access</span>
+          <div id="sbFormShareList" class="flex flex-wrap gap-1.5"></div>
+        </div>
         <input id="sbFormBench" type="hidden" />
         <input id="sbFormTick" type="hidden" />
         <div id="sbFormError" class="hidden text-[12px] text-rose-300"></div>
@@ -2417,6 +2425,24 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Share Sandbox Modal -->
+  <div id="sandboxShareModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
+        <div>
+          <h2 id="sandboxShareTitle" class="text-[15px] font-semibold text-[#f4f4f6]">Share Sandbox</h2>
+          <p class="text-[12px] text-[#8a8e9c] mt-0.5">Grant full read/write co-working access.</p>
+        </div>
+        <button id="sandboxShareCloseBtn" type="button" aria-label="Close share modal" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+      <div id="sandboxShareAgentsList" class="p-5 space-y-2.5 max-h-[60vh] overflow-y-auto"></div>
+      <div class="px-5 py-3.5 border-t border-white/[0.06] flex items-center justify-end gap-2">
+        <button id="btnSandboxShareCancel" type="button" class="ui-btn">Cancel</button>
+        <button id="btnSandboxShareSave" type="button" class="ui-btn ui-btn-accent">Save Access</button>
+      </div>
     </div>
   </div>
 
@@ -3047,10 +3073,23 @@
             : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` }];
           const desc = sb.description || sb.repo || "";
           const appMeta = apps.length > 1 ? `${apps.length} apps` : "";
+          const sharedAgents = Array.isArray(sb.shared_agents) ? sb.shared_agents : [];
+          const sharedHtml = sharedAgents.length > 1
+            ? `<div class="flex items-center -space-x-1.5" title="Shared with ${escapeHtml(sharedAgents.map((a) => a.name).join(", "))}">${sharedAgents.map((a) => {
+                const init = (a.name || "A").charAt(0).toUpperCase();
+                const acc = a.accent || "#38bdf8";
+                return a.avatar_url
+                  ? `<img src="${escapeHtml(resolveHubAssetUrl(a.avatar_url, a.id))}" alt="" class="w-5 h-5 rounded-full object-cover ring-2 ring-[#121217] bg-[#14141a]" />`
+                  : `<span class="w-5 h-5 rounded-full ring-2 ring-[#121217] text-[9.5px] font-semibold text-white flex items-center justify-center" style="background:${escapeHtml(acc)}55">${escapeHtml(init)}</span>`;
+              }).join("")}</div>`
+            : "";
           return `
             <div data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
               <div class="space-y-1.5 min-w-0">
-                <div class="text-[15px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                  <div class="text-[15px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
+                  ${sharedHtml}
+                </div>
                 ${desc ? `<p class="text-[12.5px] text-[#9498a6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>` : ""}
               </div>
               <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
@@ -3113,6 +3152,28 @@
 
       document.getElementById("sbDetailTitle").textContent = sb.name || sb.id;
       document.getElementById("sbDetailSub").textContent = sb.description || "";
+      const sharedAvEl = document.getElementById("sbDetailSharedAvatars");
+      const sharedAgents = Array.isArray(sb.shared_agents) ? sb.shared_agents : [];
+      if (sharedAvEl) {
+        if (sharedAgents.length > 1) {
+          sharedAvEl.className = "flex items-center -space-x-1.5 shrink-0";
+          sharedAvEl.title = `Shared with ${sharedAgents.map((a) => a.name).join(", ")}`;
+          sharedAvEl.innerHTML = sharedAgents.map((a) => {
+            const init = (a.name || "A").charAt(0).toUpperCase();
+            const acc = a.accent || "#38bdf8";
+            return a.avatar_url
+              ? `<img src="${escapeHtml(resolveHubAssetUrl(a.avatar_url, a.id))}" alt="" class="w-5 h-5 rounded-full object-cover ring-2 ring-[#0a0a0c] bg-[#14141a]" />`
+              : `<span class="w-5 h-5 rounded-full ring-2 ring-[#0a0a0c] text-[9.5px] font-semibold text-white flex items-center justify-center" style="background:${escapeHtml(acc)}55">${escapeHtml(init)}</span>`;
+          }).join("");
+        } else {
+          sharedAvEl.className = "hidden items-center -space-x-1.5 shrink-0";
+          sharedAvEl.innerHTML = "";
+        }
+      }
+      const shareBtn = document.getElementById("btnSandboxShare");
+      if (shareBtn) {
+        shareBtn.classList.toggle("hidden", cachedAgentsList.length < 2);
+      }
 
       const apps = Array.isArray(sb.apps) && sb.apps.length
         ? sb.apps
@@ -3224,12 +3285,96 @@
       document.getElementById("sbFormError").classList.add("hidden");
       const delBtn = document.getElementById("btnSandboxDelete");
       if (delBtn) delBtn.classList.toggle("hidden", !editingSb);
+      const shareWrap = document.getElementById("sbFormShareWrap");
+      const shareList = document.getElementById("sbFormShareList");
+      const peers = cachedAgentsList.filter((a) => a.id !== activeAgentId);
+      if (shareWrap && shareList) {
+        if (!editingSb && peers.length > 0) {
+          shareWrap.classList.remove("hidden");
+          shareList.innerHTML = peers.map((p) => `
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#15151d] border border-white/[0.09] text-[11.5px] text-[#cfd3df] cursor-pointer hover:border-white/[0.2]">
+              <input type="checkbox" value="${escapeHtml(p.id)}" class="sb-form-share-cb accent-sky-400" />
+              <span>${escapeHtml(p.name)}</span>
+            </label>`).join("");
+        } else {
+          shareWrap.classList.add("hidden");
+          shareList.innerHTML = "";
+        }
+      }
       modal.classList.remove("hidden");
     }
 
     function closeSandboxModal() {
       document.getElementById("sandboxManageModal")?.classList.add("hidden");
     }
+
+    let sharingSandboxId = null;
+    function openSandboxShareModal(sb) {
+      if (!sb) return;
+      sharingSandboxId = sb.id;
+      const modal = document.getElementById("sandboxShareModal");
+      const title = document.getElementById("sandboxShareTitle");
+      const list = document.getElementById("sandboxShareAgentsList");
+      if (!modal || !list) return;
+      if (title) title.textContent = `Share ${sb.name || sb.id}`;
+      const currentSharedIds = new Set((sb.shared_agents || []).map((a) => a.id));
+      const peers = cachedAgentsList.filter((a) => a.id !== activeAgentId);
+      if (!peers.length) {
+        list.innerHTML = `<div class="text-[12.5px] text-[#8a8e9c] py-3">Create another agent with + in the left rail to co-work on this sandbox.</div>`;
+      } else {
+        list.innerHTML = peers.map((p) => {
+          const checked = currentSharedIds.has(p.id);
+          const init = (p.name || "A").charAt(0).toUpperCase();
+          const acc = p.accent || "#38bdf8";
+          const av = p.avatar_url
+            ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url, p.id))}" alt="" class="w-8 h-8 rounded-full object-cover border border-white/[0.12] shrink-0" />`
+            : `<span class="w-8 h-8 rounded-full text-[12px] font-semibold text-white flex items-center justify-center shrink-0" style="background:${escapeHtml(acc)}44">${escapeHtml(init)}</span>`;
+          return `
+            <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#15151d] border border-white/[0.07] hover:border-white/[0.15] cursor-pointer transition-colors">
+              <div class="flex items-center gap-2.5 min-w-0">
+                ${av}
+                <div class="min-w-0">
+                  <div class="text-[13px] font-medium text-[#f0f2f8] truncate">${escapeHtml(p.name)}</div>
+                  <div class="text-[11px] text-[#7c8090] truncate">Read &amp; write access</div>
+                </div>
+              </div>
+              <input type="checkbox" value="${escapeHtml(p.id)}" ${checked ? "checked" : ""} class="sb-share-modal-cb w-4 h-4 accent-sky-400 cursor-pointer" />
+            </label>`;
+        }).join("");
+      }
+      modal.classList.remove("hidden");
+    }
+
+    function closeSandboxShareModal() {
+      document.getElementById("sandboxShareModal")?.classList.add("hidden");
+      sharingSandboxId = null;
+    }
+
+    document.getElementById("btnSandboxShare")?.addEventListener("click", () => {
+      const sb = getSelectedSandbox();
+      if (sb) openSandboxShareModal(sb);
+    });
+    document.getElementById("sandboxShareCloseBtn")?.addEventListener("click", closeSandboxShareModal);
+    document.getElementById("btnSandboxShareCancel")?.addEventListener("click", closeSandboxShareModal);
+    document.getElementById("sandboxShareModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "sandboxShareModal") closeSandboxShareModal();
+    });
+    document.getElementById("btnSandboxShareSave")?.addEventListener("click", async () => {
+      if (!sharingSandboxId) return;
+      const checkedIds = Array.from(document.querySelectorAll(".sb-share-modal-cb:checked")).map((el) => el.value);
+      try {
+        const res = await fetch(resolveHubAssetUrl(`/api/sandboxes/${encodeURIComponent(sharingSandboxId)}/share`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agent_ids: checkedIds }),
+        });
+        if (res.ok) {
+          closeSandboxShareModal();
+          await refreshSandboxesRegistry(false);
+          if (selectedSandboxId) openSandboxDetail(selectedSandboxId);
+        }
+      } catch {}
+    });
 
     document.getElementById("btnSandboxAdd")?.addEventListener("click", () => openSandboxModal(null));
     document.getElementById("btnSandboxAddEmpty")?.addEventListener("click", () => openSandboxModal(null));
@@ -3267,6 +3412,7 @@
         bench_cmd: document.getElementById("sbFormBench").value.trim() || null,
         tick_cmd: document.getElementById("sbFormTick").value.trim() || null,
         instructions: document.getElementById("sbFormInstructions").value.trim() || null,
+        share_with: Array.from(document.querySelectorAll(".sb-form-share-cb:checked")).map((el) => el.value),
       };
       try {
         const res = await fetch(resolveHubAssetUrl("/api/sandboxes"), {
@@ -4599,6 +4745,18 @@
       return chip;
     }
 
+    function extractPeerDmMeta(rawText) {
+      const s = String(rawText || "");
+      const m = /^\[\[peer_dm:(\{[\s\S]*?\})\]\]\s*/.exec(s);
+      if (!m) return null;
+      try {
+        const meta = JSON.parse(m[1]);
+        return { meta, body: s.slice(m[0].length).trim() };
+      } catch {
+        return null;
+      }
+    }
+
     function buildMessageElement(role, text, mode, proactive = false, timestamp = null, opts = {}) {
       const msgDate = timestamp ? new Date(timestamp) : new Date();
       const clockText = Number.isNaN(msgDate.getTime()) ? "" : formatShortClock(msgDate);
@@ -4611,6 +4769,51 @@
         el.dataset.msgId = String(opts.msgId);
         el.dataset.msgRole = role;
         el.dataset.msgRaw = (text || "").trim();
+      }
+
+      // Rich presence card for agent-to-agent Direct Messages inside a dedicated chat
+      const peerDm = extractPeerDmMeta(text);
+      if (peerDm && peerDm.meta) {
+        const m = peerDm.meta;
+        const isIncoming = m.direction !== "out";
+        const accent = m.peer_accent || "#38bdf8";
+        const peerName = m.peer_name || m.peer_id || "Peer";
+        const peerId = m.peer_id || "";
+        const initial = peerName.trim().charAt(0).toUpperCase();
+        const livePeer = cachedAgentsList.find((a) => a.id === peerId);
+        const avatarPath = (livePeer && livePeer.avatar_url) || m.peer_avatar_url || "";
+        const avHtml = avatarPath
+          ? `<img src="${escapeHtml(resolveHubAssetUrl(avatarPath, peerId))}" alt="" class="w-6 h-6 rounded-full object-cover border border-white/[0.15] shrink-0" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}55">${escapeHtml(initial)}</span>`
+          : `<span class="w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}55">${escapeHtml(initial)}</span>`;
+
+        el.className = "my-1";
+        el.innerHTML = `
+          <div class="rounded-2xl p-3.5 space-y-2 transition-colors" style="background: linear-gradient(135deg, ${escapeHtml(accent)}14, #14141c 65%); border: 1px solid ${escapeHtml(accent)}3a;">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                ${avHtml}
+                <div class="text-[11.5px] text-[#aeb3c2] truncate">
+                  <span>${isIncoming ? "Direct message from" : "Direct message to"}</span>
+                  <span class="font-semibold ml-1" style="color:${escapeHtml(accent)}">${escapeHtml(peerName)}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${clockText ? `<span class="text-[10px] text-[#787c8a] tabular-nums">${escapeHtml(clockText)}</span>` : ""}
+                ${peerId ? `<button type="button" data-jump-peer="${escapeHtml(peerId)}" title="Open ${escapeHtml(peerName)}" class="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[#d4d8e6] cursor-pointer transition-colors">→</button>` : ""}
+              </div>
+            </div>
+            <div class="md-prose text-[13.5px] text-[#eceef6] leading-relaxed pl-8">${renderMarkdownHtml(peerDm.body)}</div>
+          </div>`;
+        const jumpBtn = el.querySelector("[data-jump-peer]");
+        if (jumpBtn) {
+          jumpBtn.addEventListener("click", () => {
+            setGlobalStage("agent");
+            if (jumpBtn.dataset.jumpPeer && jumpBtn.dataset.jumpPeer !== activeAgentId) {
+              switchActiveAgent(jumpBtn.dataset.jumpPeer);
+            }
+          });
+        }
+        return el;
       }
       if (role === "user") {
         el.className = "group flex justify-end items-end gap-2";

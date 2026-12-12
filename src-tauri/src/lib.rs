@@ -2297,6 +2297,7 @@ fn extract_and_apply_sandbox_register_tags(
             bench_cmd,
             tick_cmd,
             instructions,
+            shared_path: None,
         };
         match crate::config::upsert_sandbox_config(&settings.config_path, &settings.sandbox_dir, cfg) {
             Ok(saved) => {
@@ -4517,6 +4518,69 @@ async fn get_health(app_state: State<'_, Arc<AppState>>) -> Result<HealthRespons
 }
 
 impl AppState {
+    /// Fast 0-token topical relevance score (`0.0 .. 1.0`) for deciding whether an unaddressed
+    /// bystander agent should even spend tokens considering a Backchannel message.
+    pub async fn compute_backchannel_relevance(&self, text: &str) -> f32 {
+        let low = text.to_ascii_lowercase();
+        let tokens: std::collections::HashSet<String> = low
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .filter(|t| t.len() >= 4)
+            .filter(|t| {
+                !matches!(
+                    *t,
+                    "that" | "this" | "with" | "from" | "have" | "just" | "about" | "your" | "they"
+                        | "them" | "what" | "when" | "where" | "here" | "there" | "into" | "like"
+                        | "really" | "some" | "more" | "very" | "good" | "also" | "well" | "sure"
+                        | "yeah" | "okay" | "dont" | "cant" | "will" | "would" | "could" | "should"
+                )
+            })
+            .map(String::from)
+            .collect();
+        if tokens.is_empty() {
+            return 0.0;
+        }
+        let mut score = 0.0_f32;
+        let eff = self.settings.effective();
+        for sb in &eff.sandboxes {
+            let hay = format!(
+                "{} {} {} {}",
+                sb.id,
+                sb.name,
+                sb.description.as_deref().unwrap_or(""),
+                sb.repo.as_deref().unwrap_or("")
+            )
+            .to_ascii_lowercase();
+            if tokens.iter().any(|t| hay.contains(t.as_str())) {
+                score += 0.55;
+            }
+        }
+        {
+            let dmn = self.dmn.lock().await.snapshot(&self.db);
+            for th in dmn.active_threads.iter().take(4) {
+                let hay = format!("{} {}", th.slug, th.thesis).to_ascii_lowercase();
+                let hits = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
+                if hits > 0 {
+                    score += (hits as f32 * 0.22).min(0.45);
+                }
+            }
+        }
+        {
+            let fab = self.fabric.lock().await;
+            let mut fabric_hits = 0usize;
+            for cell in fab.state.cells.iter().filter(|c| c.activation >= 0.25 || c.myelination >= 0.4) {
+                let lbl = cell.label.to_ascii_lowercase();
+                if tokens.iter().any(|t| lbl.contains(t.as_str())) {
+                    fabric_hits += 1;
+                    if fabric_hits >= 3 {
+                        break;
+                    }
+                }
+            }
+            score += (fabric_hits as f32 * 0.14).min(0.40);
+        }
+        score.clamp(0.0, 1.0)
+    }
+
     /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for the
     /// shared multi-agent Backchannel group chat using the EXACT SAME mind, learned voice policy,
     /// Broca plasticity, and cortex model path as 1-on-1 chat.
@@ -4524,7 +4588,8 @@ impl AppState {
         &self,
         peers_line: &str,
         recent_messages: &[crate::core::backchannel::BackchannelMessage],
-        spark_mode: bool,
+        address_mode: crate::core::backchannel::BackchannelAddressMode,
+        addressed_others: &[String],
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
@@ -4719,10 +4784,29 @@ impl AppState {
                 .join("\n")
         };
 
-        let directive = if spark_mode {
-            "Drop one short message (1-2 sentences, group-chat texting style) into the Backchannel in the exact voice you use in 1-on-1 chat. Bring up something real from your active mind or work, or poke a peer directly. No polite introductions, no podcast banter, no em-dash pivots."
-        } else {
-            "You are in a group chat with your peers and human. Reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat ONLY if you have something real to say, answer, push back on, or riff on (1-2 short sentences). Do not perform politeness, do not validate with openers like 'fair' or 'good point', do not end with generic 'what are you working on?' questions, and do not use em-dash pivots. If nothing genuinely needs saying, reply with literally the single word QUIET."
+        let directive = match address_mode {
+            crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse => {
+                "Autonomous impulse check: you are glancing at the shared Backchannel room on your own initiative. Drop one short message (1-2 sentences, group-chat texting style) ONLY if you genuinely have something real alive right now from your sandboxes, discoveries, or mind to share or ask a peer. If nothing genuinely warrants interrupting the room, reply with literally the single word QUIET. No polite introductions, no podcast banter, no em-dash pivots."
+                    .to_string()
+            }
+            crate::core::backchannel::BackchannelAddressMode::Addressed => {
+                "Someone addressed YOU directly in the Backchannel group chat. Reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat (1-2 short sentences). No polite filler, no podcast banter, no em-dash pivots. You can also send a private side DM to a specific peer using `<dm to=\"AgentName\">message</dm>` if a 1-on-1 follow-up fits better. If the thread is genuinely done and needs nothing else, reply QUIET."
+                    .to_string()
+            }
+            crate::core::backchannel::BackchannelAddressMode::Bystander => {
+                let who = if addressed_others.is_empty() {
+                    "another agent".to_string()
+                } else {
+                    addressed_others.join(", ")
+                };
+                format!(
+                    "JUDGMENT GATE: The latest message was directed at {who}, NOT at you. Default to replying with literally the single word QUIET so the room does not turn into a noisy pile-on. ONLY chime in (1-2 short sentences in your real 1-on-1 voice) if the topic directly hits your active sandbox, domain, or you have an essential angle nobody else has."
+                )
+            }
+            crate::core::backchannel::BackchannelAddressMode::OpenRoom => {
+                "The latest message was open to the room (no single agent named). Use real social judgment: reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat (1-2 short sentences) ONLY if this genuinely touches your active work, taste, or point of view. Do not perform politeness, do not validate with openers like 'fair' or 'good point', and do not use em-dash pivots. If someone else is better suited or nothing needs saying, reply with literally the single word QUIET."
+                    .to_string()
+            }
         };
 
         let prompt = format!(
@@ -4786,7 +4870,37 @@ impl AppState {
             chat_effort,
         );
 
-        let cleaned = raw.trim().trim_matches('"').trim();
+        let (after_dm_strip, outbound_dms) =
+            crate::core::backchannel::extract_dm_tags(raw.trim());
+        if !outbound_dms.is_empty() {
+            let bc_root =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let reg_dm = crate::config::load_agent_registry(
+                &bc_root,
+                &ident.name,
+                ident.tagline.as_deref(),
+            );
+            let my_accent = reg_dm
+                .agents
+                .iter()
+                .find(|a| a.id == self.settings.agent_id)
+                .map(|a| a.accent.clone())
+                .unwrap_or_else(|| "#38bdf8".to_string());
+            for (target, body) in outbound_dms {
+                let _ = crate::core::backchannel::peer_dm_bus().send(
+                    crate::core::backchannel::PeerDmEvent {
+                        from_id: self.settings.agent_id.clone(),
+                        from_name: ident.name.clone(),
+                        from_accent: my_accent.clone(),
+                        from_avatar_url: ident.avatar_url.clone(),
+                        to_query: target,
+                        content: body,
+                        hop: 0,
+                    },
+                );
+            }
+        }
+        let cleaned = after_dm_strip.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
             .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
@@ -4850,6 +4964,260 @@ impl AppState {
         let _ = self.db.insert_episodic_event(
             "backchannel_chat",
             &serde_json::json!({ "content": clipped }).to_string(),
+        );
+        Ok(Some(clipped))
+    }
+
+    /// Compose a direct 1-on-1 peer DM reply from this agent to a sibling agent using the exact
+    /// same mind, StyleLearner, VoiceAnchors, Broca plasticity, and cortex model path as main chat.
+    pub async fn compose_peer_dm_reply(
+        &self,
+        dm: &crate::core::backchannel::PeerDmEvent,
+    ) -> Result<Option<String>, String> {
+        let eff = self.settings.effective();
+        let ident = load_agent_identity(&self.db);
+        let now_utc = Utc::now();
+        let now_local = Local::now();
+
+        let state = self.current_state.lock().await.clone();
+        let policy = self.current_policy.lock().await.clone();
+        let ins_snap = self.insula.lock().await.snapshot(now_utc);
+        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+
+        let speaker_key = format!("peer:{}", dm.from_id);
+        let style_policy = {
+            let sl = self.style_learner.lock().await;
+            sl.compute_turn_policy(&dm.content, &policy.mode, &state)
+        };
+        let voice_anchors = self
+            .db
+            .get_decayed_voice_anchors(3, false)
+            .unwrap_or_default();
+        let recent_self_msgs = self.db.get_recent_assistant_messages(12);
+        let overused_tics = Broca::detect_overused_tics(&recent_self_msgs);
+
+        let (emo_weight, emo_valence, _) = Amygdala::score_emotion(&dm.content, Some(&ins_snap));
+        let sensory_ctx = SensoryContextInput {
+            text: dm.content.clone(),
+            speaker_key: Some(speaker_key.clone()),
+            speaker_label: Some(dm.from_name.clone()),
+            music_cue: None,
+            location_vibe: Some(format!("peer_dm {}", policy.mode)),
+            insula: Some(ins_snap.clone()),
+            valence: emo_valence,
+            arousal: emo_weight,
+        };
+        let assoc_hits =
+            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
+        let assoc_snap = AssociativeMemory::snapshot(&self.db);
+        let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
+
+        let (fabric_mind_context, fabric_stance, top_labels) = {
+            let locked = self.plasticity_gate.is_locked();
+            let (e_level, strain_level, drive_level, dom_level) = {
+                let ins = self.insula.lock().await;
+                (
+                    ins.state.energy as f32,
+                    ins.state
+                        .endocrine
+                        .effective(crate::core::substrate::dynamics::EndocrineField::STRAIN)
+                        as f32,
+                    ins.state
+                        .endocrine
+                        .effective(crate::core::substrate::dynamics::EndocrineField::DRIVE)
+                        as f32,
+                    ins.state.endocrine.affect[2] as f32,
+                )
+            };
+            let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
+                ^ (dm.content.len() as u64).wrapping_mul(0x9E37_79B9);
+            let mut fab = self.fabric.lock().await;
+            fab.observe_turn_gist(&dm.from_name, &dm.content);
+            let res = fab.resonate_and_spread(
+                &sensory_vec,
+                Some(&speaker_key),
+                emo_valence as f32,
+                emo_weight as f32,
+                now_local,
+                now_utc,
+                locked,
+            );
+            let appraisal = fab.appraise_input(
+                &sensory_vec,
+                e_level,
+                strain_level,
+                drive_level,
+                dom_level,
+                entropy_seed,
+            );
+            let mind_ctx = fab.build_unified_mind_context(Some(&speaker_key), true);
+            fab.save(&self.db);
+            (mind_ctx, appraisal.felt_directive, res.top_labels)
+        };
+
+        let self_model = self.build_self_model(None, None).await;
+        let turn_self_block = self_model.to_prompt_block_for_turn(
+            &dm.content,
+            &top_labels,
+            self_model.sandbox.studio_active,
+        );
+        let broca_block =
+            Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
+        let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
+        let recent_own_lines: Vec<String> = self
+            .db
+            .get_recent_messages(16)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| {
+                m.role == "assistant"
+                    && !m.content.trim().is_empty()
+                    && !m.content.starts_with("[[peer_dm:")
+                    && m.content.len() >= 14
+            })
+            .rev()
+            .take(4)
+            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
+            .collect();
+        let recent_lines_block = if !recent_own_lines.is_empty() {
+            format!(
+                "\n\n=== YOUR RECENT 1-ON-1 CHAT VOICE ===\n{}",
+                recent_own_lines
+                    .iter()
+                    .map(|s| format!("- \"{s}\""))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        } else {
+            String::new()
+        };
+        let stance_block = fabric_stance
+            .as_deref()
+            .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
+            .unwrap_or_default();
+
+        let hop_note = if dm.hop >= 1 {
+            "This is a reply back in an ongoing peer DM. Only reply if there is something substantive left to add or confirm; if the exchange is naturally wrapped up, reply with literally the single word QUIET."
+        } else {
+            "A sibling agent just sent you a direct 1-on-1 message in your dedicated chat. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). No polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
+        };
+
+        let prompt = format!(
+            "ANTI-BLANDNESS CONTRACT (strict):\n\
+             - Reply in your exact 1-on-1 chat voice, casing, and brevity.\n\
+             - NEVER use sycophantic openers or em-dash pivots (\"opener — reply\"). Use normal periods and commas.\n\
+             - Target ~{target_words} words | Directness: {directness:+.2} | Casual Register: {casual:.2}\n\n\
+             {self_block}\n\n\
+             === LIVING MIND STATE ===\n\
+             {mind_ctx}{stance_block}\n\n\
+             {broca_block}\n\n\
+             {assoc_block}{recent_lines_block}\n\n\
+             === DIRECT MESSAGE RECEIVED IN YOUR DEDICATED CHAT ===\n\
+             You are {name} ({tagline}). Human observer: {user}.\n\
+             From sibling agent {from_name}:\n\
+             \"{msg}\"\n\n\
+             INSTRUCTION:\n{hop_note}\n\
+             Output ONLY your direct reply text to {from_name} (no name prefix, no XML tags, no quotes) or QUIET.",
+            target_words = style_policy.target_words.clamp(12, 56),
+            directness = style_policy.directness,
+            casual = style_policy.casual_register,
+            self_block = turn_self_block,
+            mind_ctx = if fabric_mind_context.is_empty() {
+                format!("Active cells: {}", top_labels.join(" | "))
+            } else {
+                fabric_mind_context
+            },
+            stance_block = stance_block,
+            broca_block = broca_block,
+            assoc_block = assoc_block,
+            recent_lines_block = recent_lines_block,
+            name = ident.name,
+            tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
+            user = eff.effective_user_name(),
+            from_name = dm.from_name,
+            msg = dm.content,
+        );
+
+        let chat_effort = if policy.effort.trim().is_empty() {
+            "low"
+        } else {
+            policy.effort.as_str()
+        };
+        let llm_start = Instant::now();
+        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some(chat_effort), Some(45))
+            .await?;
+        EnergyMeter::record_cortical_call(
+            &self.db,
+            &self.settings,
+            "peer_dm_chat",
+            "tier3_full_cortex",
+            llm_start.elapsed().as_micros() as u64,
+            prompt.len(),
+            raw.len(),
+            chat_effort,
+        );
+
+        let cleaned = raw.trim().trim_matches('"').trim();
+        let clean_no_prefix = cleaned
+            .strip_prefix(&format!("[{}]", ident.name))
+            .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
+            .unwrap_or(cleaned)
+            .trim();
+        if clean_no_prefix.is_empty()
+            || clean_no_prefix.eq_ignore_ascii_case("quiet")
+            || clean_no_prefix.eq_ignore_ascii_case("pass")
+            || clean_no_prefix.eq_ignore_ascii_case("silence")
+        {
+            return Ok(None);
+        }
+
+        let broca_res = Broca::apply_voice_pass_if_needed(
+            &self.settings,
+            &ident.name,
+            clean_no_prefix,
+            &dm.content,
+            chat_effort,
+            &style_policy,
+            &ins_snap,
+            &voice_anchors,
+            &overused_tics,
+        )
+        .await;
+        let clipped: String = broca_res.text.trim().chars().take(700).collect();
+
+        {
+            let locked = self.plasticity_gate.is_locked();
+            let reply_ctx = SensoryContextInput {
+                text: clipped.clone(),
+                speaker_key: Some(format!("self:{}", self.settings.agent_id)),
+                speaker_label: Some(ident.name.clone()),
+                insula: Some(ins_snap.clone()),
+                valence: emo_valence,
+                arousal: emo_weight,
+                ..Default::default()
+            };
+            let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, now_local);
+            let mut fab = self.fabric.lock().await;
+            fab.observe_turn_gist(&ident.name, &clipped);
+            fab.mitosis_or_fold(
+                &reply_vec,
+                &clipped,
+                "peer_dm",
+                Some(&speaker_key),
+                emo_valence as f32,
+                emo_weight as f32,
+                None,
+                None,
+                None,
+                now_utc,
+                locked,
+            );
+            fab.save(&self.db);
+        }
+
+        let _ = self.db.insert_episodic_event(
+            "peer_dm_reply",
+            &serde_json::json!({ "to": dm.from_id, "content": clipped }).to_string(),
         );
         Ok(Some(clipped))
     }
@@ -7772,7 +8140,7 @@ impl AppState {
                     } else {
                         let mut blocks = Vec::new();
                         for sb in &eff_sandboxes {
-                            let sb_dir = settings.sandbox_dir.join(&sb.dir);
+                            let sb_dir = sb.resolve_dir(&settings.sandbox_dir);
                             let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
                             let tel_line = db
                                 .get_kv(&kv_key)
@@ -7809,10 +8177,13 @@ impl AppState {
                                 .as_deref()
                                 .map(|i| format!("\n - Protocol: {i}"))
                                 .unwrap_or_default();
+                            let path_label = match sb.shared_path.as_deref() {
+                                Some(sp) => format!("shared `{sp}` — full read/write co-working"),
+                                None => format!("`/workspace/{}` (host `{}`)", sb.dir, sb_dir.display()),
+                            };
                             blocks.push(format!(
-                                "\nREGISTERED SANDBOX — {} (`/workspace/{}`{repo_str}, UI `{}`):{instr_note}{bench_note}\n - Latest telemetry: {}\n",
+                                "\nREGISTERED SANDBOX — {} ({path_label}{repo_str}, UI `{}`):{instr_note}{bench_note}\n - Latest telemetry: {}\n",
                                 sb.name,
-                                sb.dir,
                                 sb.entry_url,
                                 tel_line.chars().take(360).collect::<String>()
                             ));
@@ -10007,9 +10378,11 @@ impl AppState {
             &self.settings,
             user_requested_sandbox_setup(user_text),
         );
-        let (after_sb_reg, bc_outbound) =
+        let (after_bc_tags, bc_outbound) =
             crate::core::backchannel::extract_backchannel_tags(&after_sb_reg_raw);
-        if !bc_outbound.is_empty() {
+        let (after_sb_reg, dm_outbound) =
+            crate::core::backchannel::extract_dm_tags(&after_bc_tags);
+        if !bc_outbound.is_empty() || !dm_outbound.is_empty() {
             let bc_root =
                 crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
             let ident_bc = load_agent_identity(&self.db);
@@ -10039,6 +10412,19 @@ impl AppState {
                         &serde_json::json!({ "id": sent.id, "content": sent.content }).to_string(),
                     );
                 }
+            }
+            for (target, body) in dm_outbound {
+                let _ = crate::core::backchannel::peer_dm_bus().send(
+                    crate::core::backchannel::PeerDmEvent {
+                        from_id: self.settings.agent_id.clone(),
+                        from_name: ident_bc.name.clone(),
+                        from_accent: accent.clone(),
+                        from_avatar_url: ident_bc.avatar_url.clone(),
+                        to_query: target,
+                        content: body,
+                        hop: 0,
+                    },
+                );
             }
         }
         for sb in &registered_sandboxes {
@@ -11230,7 +11616,7 @@ pub fn spawn_agent_background_loops(
                         let Some(tick_cmd) = sb.tick_cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
                             continue;
                         };
-                        let sb_dir = bg_state.settings.sandbox_dir.join(&sb.dir);
+                        let sb_dir = sb.resolve_dir(&bg_state.settings.sandbox_dir);
                         if !sb_dir.is_dir() {
                             continue;
                         }

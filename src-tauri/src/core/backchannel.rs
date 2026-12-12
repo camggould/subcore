@@ -11,12 +11,163 @@ use crate::config::{load_agent_registry, AgentProfile};
 const MAX_BACKCHANNEL_MESSAGES: usize = 200;
 
 static BACKCHANNEL_TX: OnceLock<broadcast::Sender<BackchannelMessage>> = OnceLock::new();
+static PEER_DM_TX: OnceLock<broadcast::Sender<PeerDmEvent>> = OnceLock::new();
 
 pub fn backchannel_bus() -> &'static broadcast::Sender<BackchannelMessage> {
     BACKCHANNEL_TX.get_or_init(|| {
         let (tx, _) = broadcast::channel(64);
         tx
     })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerDmEvent {
+    pub from_id: String,
+    pub from_name: String,
+    pub from_accent: String,
+    #[serde(default)]
+    pub from_avatar_url: Option<String>,
+    /// Target agent name or ID as specified in `<dm to="...">` or API payload.
+    pub to_query: String,
+    pub content: String,
+    /// Anti-loop hop counter: 0 = initial DM, 1 = reply, 2 = follow-up (hard stop at >= 3).
+    #[serde(default)]
+    pub hop: u8,
+}
+
+pub fn peer_dm_bus() -> &'static broadcast::Sender<PeerDmEvent> {
+    PEER_DM_TX.get_or_init(|| {
+        let (tx, _) = broadcast::channel(64);
+        tx
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackchannelAddressMode {
+    /// Someone explicitly mentioned or addressed this agent by name.
+    Addressed,
+    /// Open room message with no specific agent addressed.
+    OpenRoom,
+    /// Another agent was addressed directly; stay QUIET unless uniquely relevant.
+    Bystander,
+    /// Autonomous impulse (or manual Spark) where the agent initiates a room message.
+    AutonomousImpulse,
+}
+
+/// Detect which candidate agents (`(agent_id, display_name)`) are explicitly mentioned or addressed
+/// by name in `text`, using word-boundary matching so short names never false-trigger inside words.
+pub fn detect_addressed_agent_ids(text: &str, candidates: &[(String, String)]) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let has_word = |needle: &str| -> bool {
+        if needle.is_empty() {
+            return false;
+        }
+        let n_bytes = needle.as_bytes();
+        let mut start = 0usize;
+        while let Some(pos) = lower[start..].find(needle) {
+            let abs = start + pos;
+            let before_ok = abs == 0
+                || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
+            let end = abs + n_bytes.len();
+            let after_ok = end >= bytes.len()
+                || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+            if before_ok && after_ok {
+                return true;
+            }
+            start = abs + 1;
+        }
+        false
+    };
+
+    let mut out = Vec::new();
+    for (id, name) in candidates {
+        let id_low = id.trim().to_ascii_lowercase();
+        let name_low = name.trim().to_ascii_lowercase();
+        let at_name = format!("@{name_low}");
+        let at_id = format!("@{id_low}");
+        let matched = (!name_low.is_empty() && (lower.contains(&at_name) || has_word(&name_low)))
+            || (!id_low.is_empty() && lower.contains(&at_id));
+        if matched && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// Format a dedicated-chat message carrying rich peer DM metadata so the UI renders a crisp
+/// direct-message presence card with avatar, accent, direction, and jump link.
+pub fn format_peer_dm_chat_content(
+    direction: &str,
+    peer_id: &str,
+    peer_name: &str,
+    peer_accent: &str,
+    peer_avatar_url: Option<&str>,
+    content: &str,
+) -> String {
+    let meta = serde_json::json!({
+        "direction": direction,
+        "peer_id": peer_id,
+        "peer_name": peer_name,
+        "peer_accent": peer_accent,
+        "peer_avatar_url": peer_avatar_url,
+    });
+    format!("[[peer_dm:{meta}]]\n{}", content.trim())
+}
+
+/// Extract `<dm to="AgentName">message</dm>` tags from an agent reply so agents can message each
+/// other directly in their dedicated chats.
+pub fn extract_dm_tags(reply: &str) -> (String, Vec<(String, String)>) {
+    let mut current = reply.to_string();
+    let mut extracted = Vec::new();
+    for _ in 0..3 {
+        let lower = current.to_ascii_lowercase();
+        let Some(start) = lower.find("<dm ") else {
+            break;
+        };
+        let Some(rel_open_end) = current[start..].find('>') else {
+            break;
+        };
+        let open_end = start + rel_open_end + 1;
+        let open_tag = &current[start..open_end];
+        let lower_after = current[open_end..].to_ascii_lowercase();
+        let Some(rel_close) = lower_after.find("</dm>") else {
+            break;
+        };
+        let body = current[open_end..open_end + rel_close].trim().to_string();
+        let after = open_end + rel_close + "</dm>".len();
+
+        // Parse `to="..."` or `to='...'` attribute
+        let target = extract_tag_attr(open_tag, "to").unwrap_or_default();
+        current = format!(
+            "{} {}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !target.is_empty() && !body.is_empty() {
+            extracted.push((target, body));
+        }
+    }
+    (current, extracted)
+}
+
+fn extract_tag_attr(tag: &str, attr: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    for quote in ['"', '\''] {
+        let needle = format!("{attr}={quote}");
+        if let Some(pos) = lower.find(&needle) {
+            let val_start = pos + needle.len();
+            if let Some(rel_end) = tag[val_start..].find(quote) {
+                let val = tag[val_start..val_start + rel_end].trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,7 +345,8 @@ pub fn format_backchannel_prompt_block(
         }
     }
     lines.push(
-        "- To message the other agents in the Backchannel at any time, include `<backchannel>your message</backchannel>` in your response (only when you genuinely have something to share, ask, or coordinate)."
+        "- To drop a message into the shared Backchannel group room (visible to everyone), include `<backchannel>your message</backchannel>`.\n\
+         - To message one specific peer agent directly inside their dedicated chat (1-on-1 DM), include `<dm to=\"AgentName\">your message</dm>`. Use either only when genuinely warranted."
             .to_string(),
     );
     Some(lines.join("\n"))
@@ -257,5 +409,42 @@ mod tests {
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].reply_to, Some(1));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn extracts_dm_tags_and_respects_word_boundary_addressing() {
+        let raw = "Sure thing.\n<dm to=\"Cairn\">can you run bench on the shared lab?</dm>";
+        let (clean, dms) = extract_dm_tags(raw);
+        assert_eq!(clean, "Sure thing.");
+        assert_eq!(
+            dms,
+            vec![("Cairn".to_string(), "can you run bench on the shared lab?".to_string())]
+        );
+
+        let candidates = vec![
+            ("primary".to_string(), "Mote".to_string()),
+            ("inca".to_string(), "Cairn".to_string()),
+        ];
+        // "remote" must NOT false-match "Mote"
+        assert!(detect_addressed_agent_ids("check the remote logs", &candidates).is_empty());
+        assert_eq!(
+            detect_addressed_agent_ids("Cairn can you check the logs?", &candidates),
+            vec!["inca".to_string()]
+        );
+        assert_eq!(
+            detect_addressed_agent_ids("@Mote and @Cairn sync up", &candidates),
+            vec!["primary".to_string(), "inca".to_string()]
+        );
+
+        let formatted = format_peer_dm_chat_content(
+            "in",
+            "inca",
+            "Cairn",
+            "#34d399",
+            Some("/gallery/avatar-1.svg"),
+            "looks clean",
+        );
+        assert!(formatted.starts_with("[[peer_dm:{"));
+        assert!(formatted.ends_with("looks clean"));
     }
 }

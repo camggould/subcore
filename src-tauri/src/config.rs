@@ -377,6 +377,37 @@ pub struct SandboxAppConfig {
     pub tick_cmd: Option<String>,
     /// Optional project protocol / rules shown to the companion when working in this sandbox.
     pub instructions: Option<String>,
+    /// Optional shared workspace directory path on disk so multiple agents can co-work with full
+    /// read/write access to the exact same sandbox folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_path: Option<String>,
+}
+
+impl SandboxAppConfig {
+    /// Resolve the real directory on disk for this sandbox: uses `shared_path` when set (shared
+    /// co-working sandbox across agents), otherwise `default_sandbox_dir/<dir>`.
+    pub fn resolve_dir(&self, default_sandbox_dir: &Path) -> PathBuf {
+        if let Some(ref raw) = self.shared_path {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !trimmed.contains('\0') {
+                let p = PathBuf::from(trimmed);
+                if !p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                    return p;
+                }
+            }
+        }
+        default_sandbox_dir.join(&self.dir)
+    }
+
+    /// Canonical key used to detect whether two agents' sandbox configs point to the exact same
+    /// shared directory on disk.
+    pub fn canonical_dir_key(&self, default_sandbox_dir: &Path) -> String {
+        let raw = self.resolve_dir(default_sandbox_dir);
+        fs::canonicalize(&raw)
+            .unwrap_or(raw)
+            .to_string_lossy()
+            .to_string()
+    }
 }
 
 pub fn sanitize_sandbox_slug(raw: &str) -> String {
@@ -628,8 +659,9 @@ pub fn upsert_sandbox_config(
     entry.bench_cmd = clean_opt(&entry.bench_cmd);
     entry.tick_cmd = clean_opt(&entry.tick_cmd);
     entry.instructions = clean_opt(&entry.instructions);
+    entry.shared_path = clean_opt(&entry.shared_path);
 
-    let target_dir = sandbox_root.join(&dir);
+    let target_dir = entry.resolve_dir(sandbox_root);
     let _ = fs::create_dir_all(&target_dir);
 
     let mut cfg = load_file_config(config_path);
@@ -1442,5 +1474,27 @@ mod tests {
 
         clear_runtime_config_cache();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn shared_sandbox_resolves_shared_path_and_rejects_parent_traversal() {
+        let default_dir = PathBuf::from("/tmp/agent_b/sandbox");
+        let shared = SandboxAppConfig {
+            id: "lab".to_string(),
+            name: "Shared Lab".to_string(),
+            dir: "lab".to_string(),
+            shared_path: Some("/tmp/primary/sandbox/lab".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(shared.resolve_dir(&default_dir), PathBuf::from("/tmp/primary/sandbox/lab"));
+
+        let unsafe_sb = SandboxAppConfig {
+            id: "bad".to_string(),
+            name: "Bad".to_string(),
+            dir: "bad".to_string(),
+            shared_path: Some("/tmp/../etc/passwd".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(unsafe_sb.resolve_dir(&default_dir), PathBuf::from("/tmp/agent_b/sandbox/bad"));
     }
 }
