@@ -309,10 +309,73 @@ impl AppState {
             }
         }
 
-        // Zero-token Conversational Closure Gate: let the user naturally have the last word
-        // on terminal acknowledgments/sign-offs in text chat (in live voice calls, always respond!).
+        // Check actual latest assistant message in SQLite too (covers proactive messages & restarts)
+        let last_asst_msg = self
+            .db
+            .get_recent_messages(6)
+            .ok()
+            .and_then(|msgs| msgs.into_iter().rev().find(|m| m.role == "assistant"));
+        let db_recent_asst = last_asst_msg
+            .as_ref()
+            .map(|m| (Utc::now() - m.timestamp).num_minutes().abs() <= 45)
+            .unwrap_or(false);
+        let had_recent_assistant = had_recent_assistant || db_recent_asst;
+        let last_asst_asked_question = last_asst_msg
+            .as_ref()
+            .map(|m| m.content.trim().ends_with('?'))
+            .unwrap_or(false);
+
+        // Two-stage Conversational Closure Gate (0 cloud tokens):
+        // Stage 1: pure-Rust 0ms check for explicit no-reply, emoji reactions, and short acks.
+        // Stage 2: fast on-device SmallModel (~150ms) cadence check for short ambiguous closers.
         let closure_start = Instant::now();
-        if !voice_mode && StyleLearner::is_terminal_closure(user_text, had_recent_assistant) {
+        let stage1_close = !voice_mode
+            && StyleLearner::is_terminal_closure_with_context(
+                user_text,
+                had_recent_assistant,
+                last_asst_asked_question,
+            );
+        let mut closure_reason = if stage1_close {
+            Some("conversational_closure_gate")
+        } else {
+            None
+        };
+        if closure_reason.is_none()
+            && !voice_mode
+            && had_recent_assistant
+            && !last_asst_asked_question
+            && StyleLearner::is_ambiguous_short_closure_candidate(user_text)
+        {
+            let eff_gate = self.settings.effective();
+            if !eff_gate.mock_hardware {
+                let prev_asst = last_asst_msg
+                    .as_ref()
+                    .map(|m| m.content.chars().take(200).collect::<String>())
+                    .unwrap_or_default();
+                let gate_prompt = format!(
+                    "Previous companion message: \"{prev_asst}\"\n\
+                     User's short message: \"{user_text}\"\n\n\
+                     Does the user expect a reply?\n\
+                     - Output `SILENT` if the user's message is just an acknowledgment, laugh, reaction, agreement, banter wind-down, or sign-off where letting the user have the last word feels more human.\n\
+                     - Output `REPLY` if it asks anything, requests an action, introduces a new topic/observation, or clearly invites a response back.\n\
+                     When unsure, output `REPLY`."
+                );
+                if let Ok((verdict, _)) = SmallModel::generate(
+                    &eff_gate,
+                    &gate_prompt,
+                    "Output exactly one word: SILENT or REPLY.",
+                    3,
+                )
+                .await
+                {
+                    let v = verdict.trim().to_ascii_uppercase();
+                    if v == "SILENT" || v.starts_with("SILENT") {
+                        closure_reason = Some("subcortical_closure_gate");
+                    }
+                }
+            }
+        }
+        if let Some(gate_kind) = closure_reason {
             let _ = self.db.insert_chat_message("user", user_text, None, false);
             let _ = self
                 .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
@@ -320,10 +383,10 @@ impl AppState {
             EnergyMeter::record_blocked_wakeup(
                 &self.db,
                 &self.settings,
-                "conversational_closure_gate",
+                gate_kind,
                 closure_start.elapsed().as_micros() as u64,
             );
-            info!("Conversational Closure Gate: terminal ack detected — letting user have the last word (0 tokens).");
+            info!("Conversational Closure Gate ({gate_kind}): letting user have the last word (0 cortex tokens).");
             return Ok(ChatReply {
                 text: String::new(),
                 bubbles: Vec::new(),

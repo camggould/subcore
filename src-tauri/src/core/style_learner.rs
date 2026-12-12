@@ -175,12 +175,89 @@ impl StyleLearner {
         false
     }
 
-    /// Zero-token Conversational Closure Gate:
-    /// Detects natural terminal acknowledgments / sign-offs right after an assistant reply
-    /// (e.g. "lol you're funny! Of course I will", "sounds good", "got it thanks", "night!")
-    /// so Subcore lets the user have the last word instead of forcing a robotic reply.
+    /// Explicit user signal that no reply is needed (always honored even after an assistant question).
+    pub fn is_explicit_no_reply(text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.contains('?') || trimmed.split_whitespace().count() > 10 {
+            return false;
+        }
+        let norm = trimmed
+            .to_ascii_lowercase()
+            .replace('’', "'")
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '\'' || c.is_whitespace() { c } else { ' ' })
+            .collect::<String>();
+        let joined = format!(
+            " {} ",
+            norm.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        [
+            " you don't have to reply ",
+            " you dont have to reply ",
+            " you do not have to reply ",
+            " you don't need to reply ",
+            " you dont need to reply ",
+            " you do not need to reply ",
+            " no need to reply ",
+            " no need to respond ",
+            " don't reply ",
+            " dont reply ",
+            " do not reply ",
+            " no reply needed ",
+            " don't bother replying ",
+            " dont bother replying ",
+        ]
+        .iter()
+        .any(|p| joined.contains(p))
+    }
+
+    fn has_needs_reply_cue(lower: &str) -> bool {
+        let needs_reply_cues = [
+            "what ", "how ", "why ", "when ", "where ", "who ", "which ",
+            "can you", "could you", "would you", "should i", "do you",
+            "tell me", "remind", "schedule", "check ", "help", "fix",
+            "find ", "show ", "think ", "plan", "order", "set ", "turn ",
+            "actually", "wait", "but ", "though", "also ", "btw",
+            "tired", "exhausted", "stressed", "hurt", "sore", "sick",
+            "http://", "https://", "[[image:",
+        ];
+        needs_reply_cues.iter().any(|c| lower.contains(c))
+    }
+
+    /// True when a short non-question user turn right after a non-question assistant message
+    /// didn't hit a hard 0-token rule but may still be a conversational closer/backchannel
+    /// worth checking with the fast on-device SmallModel (~150 ms, 0 cloud tokens).
+    pub fn is_ambiguous_short_closure_candidate(text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains('?') {
+            return false;
+        }
+        let words = trimmed.split_whitespace().count();
+        if words == 0 || words > 8 {
+            return false;
+        }
+        let lower = trimmed.to_ascii_lowercase().replace('’', "'");
+        !Self::has_needs_reply_cue(&lower)
+    }
+
+    /// Zero-token Conversational Closure Gate (backwards-compatible wrapper assuming no open question).
     pub fn is_terminal_closure(text: &str, had_recent_assistant_reply: bool) -> bool {
-        if !had_recent_assistant_reply {
+        Self::is_terminal_closure_with_context(text, had_recent_assistant_reply, false)
+    }
+
+    /// Context-aware Zero-token Conversational Closure Gate:
+    /// Detects natural terminal acknowledgments, emoji reactions, and sign-offs right after an
+    /// assistant statement (never swallowing answers when the assistant just asked a question,
+    /// unless the user explicitly said no reply is needed).
+    pub fn is_terminal_closure_with_context(
+        text: &str,
+        had_recent_assistant_reply: bool,
+        assistant_asked_question: bool,
+    ) -> bool {
+        if Self::is_explicit_no_reply(text) {
+            return true;
+        }
+        if !had_recent_assistant_reply || assistant_asked_question {
             return false;
         }
         let trimmed = text.trim();
@@ -195,17 +272,22 @@ impl StyleLearner {
             .to_ascii_lowercase()
             .replace('’', "'");
 
-        // Never swallow requests, questions, or substantive new topics
-        let needs_reply_cues = [
-            "what ", "how ", "why ", "when ", "where ", "who ", "which ",
-            "can you", "could you", "would you", "should i", "do you",
-            "tell me", "remind", "schedule", "check ", "help", "fix",
-            "find ", "show ", "think ", "plan", "order", "set ", "turn ",
-            "actually", "wait", "but ", "though", "also ", "btw",
-            "tired", "exhausted", "stressed", "hurt", "sore", "sick",
-        ];
-        if needs_reply_cues.iter().any(|c| lower.contains(c)) {
+        if Self::has_needs_reply_cue(&lower) {
             return false;
+        }
+
+        let norm_words: Vec<String> = words
+            .iter()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                    .to_ascii_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+
+        // Pure emoji / reaction-only messages (e.g. "🤣", "👍", "😂😂", "❤️") right after a statement.
+        if norm_words.is_empty() && trimmed.chars().any(|c| !c.is_ascii() && !c.is_whitespace()) {
+            return true;
         }
 
         let multi_word_closures = [
@@ -213,12 +295,24 @@ impl StyleLearner {
             "will do",
             "sounds good",
             "sounds great",
+            "good call",
+            "good point",
+            "fair point",
+            "good stuff",
             "got it",
             "makes sense",
             "fair enough",
             "for sure",
             "all good",
+            "all set",
             "no worries",
+            "no problem",
+            "my bad",
+            "i'm good",
+            "im good",
+            "love it",
+            "love that",
+            "uh huh",
             "appreciate it",
             "thank you",
             "good night",
@@ -231,23 +325,17 @@ impl StyleLearner {
             "youre funny",
         ];
         let short_exact_acks = [
+            "yeah", "yea", "ya", "yup", "yep", "mhm", "mmhm", "uh", "huh",
             "gotcha", "thanks", "thx", "ty", "goodnight", "night", "ttyl",
             "bet", "word", "cool", "nice", "awesome", "sweet", "ok", "okay",
-            "k", "yup", "yep", "alright", "aight", "bye", "haha", "lol", "lmao",
+            "k", "kk", "alright", "aight", "bye", "haha", "hahaha", "lol",
+            "lmao", "lmfao", "hehe", "fair", "true", "same", "facts",
+            "valid", "noted", "rip", "mood", "np", "dope", "sick", "rad",
         ];
 
-        // Single-word acks ONLY match when the entire message is 1-2 ack words (never
-        // substring-matching "k" in "like"/"fucking" or "word" in "words"!).
-        let norm_words: Vec<String> = words
-            .iter()
-            .map(|w| {
-                w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
-                    .to_ascii_lowercase()
-            })
-            .filter(|w| !w.is_empty())
-            .collect();
+        // Short 1-3 word pure acks (never substring-matching "k" in "like" or "word" in "words"!).
         if !norm_words.is_empty()
-            && norm_words.len() <= 2
+            && norm_words.len() <= 3
             && norm_words
                 .iter()
                 .all(|w| short_exact_acks.contains(&w.as_str()))
@@ -682,6 +770,17 @@ mod tests {
         ));
         assert!(StyleLearner::is_terminal_closure("sounds good, thanks!", true));
         assert!(StyleLearner::is_terminal_closure("gotcha", true));
+        assert!(StyleLearner::is_terminal_closure("Yeah", true));
+        assert!(StyleLearner::is_terminal_closure("Mhm", true));
+        assert!(StyleLearner::is_terminal_closure("Good call", true));
+        assert!(StyleLearner::is_terminal_closure("🤣", true));
+        assert!(StyleLearner::is_terminal_closure("You do not have to reply", true));
+        // Must NOT swallow "Yeah" / "Good call" / "👍" when assistant just asked a question
+        assert!(!StyleLearner::is_terminal_closure_with_context("Yeah", true, true));
+        assert!(!StyleLearner::is_terminal_closure_with_context("Good call", true, true));
+        assert!(!StyleLearner::is_terminal_closure_with_context("👍", true, true));
+        // Explicit no-reply ALWAYS closes, even after a question
+        assert!(StyleLearner::is_terminal_closure_with_context("You do not have to reply", true, true));
         // Must NOT swallow without a recent assistant turn
         assert!(!StyleLearner::is_terminal_closure("sounds good", false));
         // Must NOT swallow questions, requests, or normal sentences containing 'k'/'word'/'ok'
