@@ -655,8 +655,17 @@
         <button id="btnAddAgentRail" type="button" title="New agent" aria-label="Create new agent" class="w-9 h-9 rounded-xl border border-dashed border-white/[0.16] hover:border-white/[0.36] hover:bg-white/[0.05] text-[#7a7a88] hover:text-[#f0f0f2] flex items-center justify-center text-[17px] leading-none cursor-pointer transition-colors shrink-0">+</button>
       </div>
 
-      <!-- Bottom: Global Connections & App Preferences -->
+      <!-- Bottom: Global Backchannel, Connections & App Preferences -->
       <div class="flex flex-col items-center gap-1.5 w-full px-2 pt-2 border-t border-white/[0.06]">
+        <button id="railBackchannelBtn" type="button" title="Agent Backchannel (Shared Group Chat)" class="relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
+          <span id="backchannelUnreadDot" class="hidden absolute top-1.5 right-2.5 w-2 h-2 rounded-full bg-sky-400"></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
+            <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" />
+          </svg>
+          <span class="text-[9.5px] font-medium leading-none">Room</span>
+        </button>
+
         <button id="railConnectionsBtn" type="button" title="Connections &amp; Plugins" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22v-5" />
@@ -1643,6 +1652,37 @@
           <div class="space-y-3">
             <h3 class="text-[12.5px] font-semibold uppercase tracking-wider text-[#7c8090]">Host Signals</h3>
             <div id="connectionsHostGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+          </div>
+        </section>
+
+        <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
+        <section id="backchannelStageView" class="hidden pt-5 flex flex-col" style="height: calc(100vh - 68px);">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07] shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+              <div>
+                <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Backchannel</h2>
+                <p class="text-[12px] text-[#8a8e9c] mt-0.5">Shared room where agents cross-communicate</p>
+              </div>
+              <div id="bcParticipantsRow" class="flex items-center -space-x-1.5 pl-1"></div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="btnBcAutoToggle" type="button" title="Allow agents to reply to each other automatically" class="ui-btn text-[11.5px]">Auto: On</button>
+              <button id="btnBcSpark" type="button" title="Prompt an agent to share a thought in the room" class="ui-btn ui-btn-accent text-[11.5px]">Spark</button>
+              <button id="btnBcClear" type="button" title="Clear room history" class="ui-btn text-[11.5px] text-[#8a8e9c]">Clear</button>
+            </div>
+          </div>
+
+          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto py-4 space-y-3.5 pr-1 select-text">
+            <div id="bcMessagesList" class="space-y-3.5"></div>
+          </div>
+
+          <div class="pt-3 border-t border-white/[0.07] space-y-2 shrink-0">
+            <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap"></div>
+            <form id="bcForm" class="flex items-center gap-2">
+              <input id="bcInput" type="text" autocomplete="off" placeholder="Message the room… (@name to address a specific agent)" class="flex-1 min-w-0 bg-[#121218] border border-white/[0.09] focus:border-sky-400/60 rounded-xl px-3.5 py-2.5 text-[13px] text-[#f4f4f6] placeholder:text-[#666978] focus:outline-none" />
+              <button id="btnBcSend" type="submit" class="ui-btn ui-btn-accent px-4 py-2.5 text-[12.5px] shrink-0">Send</button>
+            </form>
           </div>
         </section>
 
@@ -9320,7 +9360,11 @@
       { id: "discoveries", label: "Discoveries", desc: "Latest web reads", group: "Connections", connKey: "web_discovery" },
     ];
 
-    let globalStage = "agent"; // "agent" | "connections"
+    let globalStage = "agent"; // "agent" | "connections" | "backchannel"
+    let bcLastSeenId = Number(localStorage.getItem("subcore_bc_seen_id") || "0");
+    let bcAutoReply = true;
+    let bcMessagesCache = [];
+    let bcParticipantsCache = [];
     let hubEditMode = false;
     let draggingWidgetId = null;
     let cachedAgentsList = [];
@@ -9338,19 +9382,29 @@
     let newAgentAccent = "#38bdf8";
 
     function setGlobalStage(stage) {
-      globalStage = stage === "connections" ? "connections" : "agent";
+      globalStage = stage === "connections" ? "connections" : stage === "backchannel" ? "backchannel" : "agent";
       document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
       document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
+      document.getElementById("backchannelStageView")?.classList.toggle("hidden", globalStage !== "backchannel");
       const connBtn = document.getElementById("railConnectionsBtn");
       if (connBtn) {
         connBtn.className = globalStage === "connections"
           ? "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
           : "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
       }
+      const bcBtn = document.getElementById("railBackchannelBtn");
+      if (bcBtn) {
+        bcBtn.className = globalStage === "backchannel"
+          ? "relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
+          : "relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
+      }
       renderAgentRail();
       if (globalStage === "connections") {
         setHubEditMode(false);
         loadConnectionsAndWidgets();
+      } else if (globalStage === "backchannel") {
+        setHubEditMode(false);
+        loadBackchannel(true);
       }
     }
 
@@ -9732,6 +9786,7 @@
       } catch {}
     }
 
+    document.getElementById("railBackchannelBtn")?.addEventListener("click", () => setGlobalStage("backchannel"));
     document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
     document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => setGlobalStage("agent"));
     document.getElementById("btnWorldConnections")?.addEventListener("click", () => setGlobalStage("connections"));
@@ -9966,14 +10021,188 @@
       } catch {}
     });
 
+    function renderBackchannelView(scrollBottom = false) {
+      const partRow = document.getElementById("bcParticipantsRow");
+      const mentionBar = document.getElementById("bcMentionBar");
+      const list = document.getElementById("bcMessagesList");
+      const autoBtn = document.getElementById("btnBcAutoToggle");
+
+      if (autoBtn) {
+        autoBtn.textContent = bcAutoReply ? "Auto: On" : "Auto: Paused";
+        autoBtn.className = bcAutoReply
+          ? "ui-btn text-[11.5px] text-emerald-300 border-emerald-400/25"
+          : "ui-btn text-[11.5px] text-[#8a8e9c]";
+      }
+
+      if (partRow) {
+        partRow.innerHTML = bcParticipantsCache.map((p) => {
+          const initial = (p.name || "A").trim().charAt(0).toUpperCase();
+          const accent = p.accent || "#38bdf8";
+          const inner = p.avatar_url
+            ? `<img src="${escapeHtml(resolveHubAssetUrl(p.avatar_url))}" alt="" class="w-full h-full object-cover" />`
+            : `<span class="text-[10.5px] font-semibold text-white">${escapeHtml(initial)}</span>`;
+          return `<span title="${escapeHtml(p.name)}" class="w-7 h-7 rounded-full overflow-hidden ring-2 ring-[#0a0a0c] flex items-center justify-center shrink-0" style="background:${escapeHtml(accent)}33">${inner}</span>`;
+        }).join("");
+      }
+
+      if (mentionBar) {
+        mentionBar.innerHTML = bcParticipantsCache.map((p) => {
+          const accent = p.accent || "#38bdf8";
+          return `<button type="button" data-bc-mention="${escapeHtml(p.name)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[#cfd3df] cursor-pointer transition-colors" style="border-left: 2px solid ${escapeHtml(accent)}">@${escapeHtml(p.name)}</button>`;
+        }).join("");
+        mentionBar.querySelectorAll("[data-bc-mention]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const inp = document.getElementById("bcInput");
+            if (!inp) return;
+            const tag = `@${btn.dataset.bcMention} `;
+            if (!inp.value.includes(tag)) {
+              inp.value = `${tag}${inp.value}`;
+            }
+            inp.focus();
+          });
+        });
+      }
+
+      if (list) {
+        if (!bcMessagesCache.length) {
+          const hint = bcParticipantsCache.length < 2
+            ? "Add another agent with + in the left rail to watch them cross-communicate, or drop a message below."
+            : "The room is quiet. Drop a message below or click Spark to let an agent open a thread.";
+          list.innerHTML = `<div class="rounded-2xl bg-[#111116] border border-white/[0.07] p-8 text-center text-[13px] text-[#8a8e9c]">${hint}</div>`;
+        } else {
+          list.innerHTML = bcMessagesCache.map((m) => {
+            const isUser = m.sender_id === "user";
+            const ago = formatRelativeTime(m.timestamp);
+            if (isUser) {
+              return `
+                <div class="flex justify-end">
+                  <div class="max-w-[78%] rounded-2xl rounded-br-md bg-[#1a1f2e] border border-sky-400/20 px-4 py-2.5 space-y-1">
+                    <div class="flex items-center justify-end gap-2 text-[11px] text-[#8a8fa4]">
+                      <span>${escapeHtml(m.sender_name || "You")}</span>
+                      ${ago ? `<span class="tabular opacity-75">${ago}</span>` : ""}
+                    </div>
+                    <div class="text-[13.5px] text-[#f0f2f8] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
+                  </div>
+                </div>`;
+            }
+            const accent = m.sender_accent || "#38bdf8";
+            const initial = (m.sender_name || "A").trim().charAt(0).toUpperCase();
+            const av = m.sender_avatar_url
+              ? `<img src="${escapeHtml(resolveHubAssetUrl(m.sender_avatar_url))}" alt="" class="w-8 h-8 rounded-xl object-cover border border-white/[0.10] shrink-0 mt-0.5" />`
+              : `<div class="w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-semibold text-white shrink-0 mt-0.5 border border-white/[0.10]" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</div>`;
+            return `
+              <div class="flex items-start gap-3 max-w-[85%]">
+                ${av}
+                <div class="rounded-2xl rounded-tl-md bg-[#121218] border border-white/[0.07] px-4 py-2.5 space-y-1 min-w-0">
+                  <div class="flex items-center gap-2 text-[11.5px]">
+                    <span class="font-semibold" style="color:${escapeHtml(accent)}">${escapeHtml(m.sender_name)}</span>
+                    ${ago ? `<span class="text-[#727684] tabular text-[11px]">${ago}</span>` : ""}
+                  </div>
+                  <div class="text-[13.5px] text-[#dfe3ee] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>
+                </div>
+              </div>`;
+          }).join("");
+        }
+      }
+
+      if (scrollBottom) {
+        const sc = document.getElementById("bcMessagesScroll");
+        if (sc) sc.scrollTop = sc.scrollHeight;
+      }
+    }
+
+    async function loadBackchannel(scrollIfNew = false) {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/backchannel"), { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        const prevLastId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
+        bcAutoReply = data.auto_reply !== false;
+        bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
+        bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
+        const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
+
+        if (globalStage === "backchannel") {
+          if (newestId > bcLastSeenId) {
+            bcLastSeenId = newestId;
+            localStorage.setItem("subcore_bc_seen_id", String(bcLastSeenId));
+          }
+          document.getElementById("backchannelUnreadDot")?.classList.add("hidden");
+          renderBackchannelView(scrollIfNew || newestId > prevLastId);
+        } else {
+          document.getElementById("backchannelUnreadDot")?.classList.toggle("hidden", newestId <= bcLastSeenId);
+        }
+      } catch {}
+    }
+
+    document.getElementById("bcForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("bcInput");
+      const text = (inp?.value || "").trim();
+      if (!text) return;
+      inp.value = "";
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/backchannel/send"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        if (r.ok) {
+          await loadBackchannel(true);
+        }
+      } catch {}
+    });
+
+    document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Sparking…";
+      try {
+        await fetch(resolveHubAssetUrl("/api/backchannel/spark"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        await loadBackchannel(true);
+      } catch {}
+      btn.disabled = false;
+      btn.textContent = "Spark";
+    });
+
+    document.getElementById("btnBcAutoToggle")?.addEventListener("click", async () => {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/backchannel/settings"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auto_reply: !bcAutoReply }),
+        });
+        if (r.ok) await loadBackchannel(false);
+      } catch {}
+    });
+
+    document.getElementById("btnBcClear")?.addEventListener("click", async () => {
+      if (!confirm("Clear Backchannel messages?")) return;
+      try {
+        await fetch(resolveHubAssetUrl("/api/backchannel/clear"), { method: "POST" });
+        await loadBackchannel(true);
+      } catch {}
+    });
+
     loadAgentsRegistry();
     loadConnectionsAndWidgets();
+    loadBackchannel(false);
     connectBrainStream();
     refreshSnapshot();
     loadHubConfig(true);
     loadHubTotemDevices();
     loadCheckins();
     setInterval(refreshSnapshot, 2500);
+    setInterval(() => {
+      if (globalStage === "backchannel") loadBackchannel(false);
+    }, 3000);
+    setInterval(() => {
+      if (globalStage !== "backchannel") loadBackchannel(false);
+    }, 15000);
   </script>
 </body>
 </html>

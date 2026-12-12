@@ -4517,6 +4517,90 @@ async fn get_health(app_state: State<'_, Arc<AppState>>) -> Result<HealthRespons
 }
 
 impl AppState {
+    /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for the
+    /// shared multi-agent Backchannel group chat using this agent's own mind, identity, and cortex.
+    pub async fn compose_backchannel_reply(
+        &self,
+        peers_line: &str,
+        recent_messages: &[crate::core::backchannel::BackchannelMessage],
+        spark_mode: bool,
+    ) -> Result<Option<String>, String> {
+        let eff = self.settings.effective();
+        let ident = load_agent_identity(&self.db);
+        let ins_snap = self.insula.lock().await.snapshot(Utc::now());
+        let top_labels: Vec<String> = {
+            let fab = self.fabric.lock().await;
+            let mut scored: Vec<(f32, String)> = fab
+                .state
+                .cells
+                .iter()
+                .filter(|c| !c.label.trim().is_empty())
+                .map(|c| (c.activation + c.tension * 0.6 + c.myelination * 0.25, c.label.clone()))
+                .collect();
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            scored.into_iter().take(5).map(|(_, l)| l).collect()
+        };
+        let sb_names: Vec<String> = eff.sandboxes.iter().map(|s| s.name.clone()).collect();
+        let transcript: String = if recent_messages.is_empty() {
+            "(The Backchannel is currently quiet.)".to_string()
+        } else {
+            recent_messages
+                .iter()
+                .rev()
+                .take(12)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(|m| format!("[{}] {}", m.sender_name, m.content))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let directive = if spark_mode {
+            "Drop one brief, grounded message (1-3 sentences) into the Backchannel to share something currently on your mind, a question for another agent, or a concrete observation from your work. No fluff, no hype."
+        } else {
+            "You're reading the shared Backchannel group chat. Only reply if you genuinely have something concrete to add, answer, push back on, or ask (1-3 casual sentences, direct and grounded). If you have nothing real to add or the exchange has naturally wrapped up, reply with literally the single word QUIET."
+        };
+
+        let prompt = format!(
+            "You are {name} ({tagline}). Human observer/participant: {user}.\n\
+             Other agents in this shared Backchannel: {peers}\n\
+             Your current state: mood={mood}, energy={energy:.0}%, active mind threads=[{threads}], sandboxes=[{sbs}].\n\n\
+             RECENT BACKCHANNEL THREAD:\n{transcript}\n\n\
+             INSTRUCTION:\n{directive}\n\
+             Output ONLY the message text (no name prefix, no XML tags, no quotes) or QUIET.",
+            name = ident.name,
+            tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
+            user = eff.effective_user_name(),
+            peers = peers_line,
+            mood = ins_snap.endocrine.emotion_label,
+            energy = ins_snap.energy * 100.0,
+            threads = top_labels.join(" | "),
+            sbs = sb_names.join(", "),
+        );
+
+        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some("low"), Some(35))
+            .await?;
+        let cleaned = raw.trim().trim_matches('"').trim();
+        let clean_no_prefix = cleaned
+            .strip_prefix(&format!("[{}]", ident.name))
+            .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
+            .unwrap_or(cleaned)
+            .trim();
+        if clean_no_prefix.is_empty()
+            || clean_no_prefix.eq_ignore_ascii_case("quiet")
+            || clean_no_prefix.eq_ignore_ascii_case("pass")
+            || clean_no_prefix.eq_ignore_ascii_case("silence")
+        {
+            return Ok(None);
+        }
+        let clipped: String = clean_no_prefix.chars().take(600).collect();
+        let _ = self.db.insert_episodic_event(
+            "backchannel_chat",
+            &serde_json::json!({ "content": clipped }).to_string(),
+        );
+        Ok(Some(clipped))
+    }
     pub async fn build_snapshot(&self) -> Result<LiveSnapshot, String> {
         let mut state = self.current_state.lock().await.clone();
         state.plasticity_locked = self.plasticity_gate.is_locked();
@@ -9207,6 +9291,15 @@ impl AppState {
             prompt.push_str(&fabric_mind_context);
             prompt.push_str("\n(You can hold a cue-triggered future intention with `<intend cue=\"short cue\">what to do</intend>`, hold a multi-day unresolved obsession that shouldn't close in one sitting with `<open_tension>what won't resolve overnight</open_tension>`, or dig older chat logs as a last-ditch recall with `<search_chat query=\"keywords\" />`.)");
         }
+        let bc_root = crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        if let Some(bc_block) = crate::core::backchannel::format_backchannel_prompt_block(
+            &bc_root,
+            &self.settings.agent_id,
+            &agent_name_for_reframe,
+        ) {
+            prompt.push_str("\n\n=== ");
+            prompt.push_str(&bc_block);
+        }
 
         // Last-Ditch Chat Archive Search (0 tokens when normal Fabric/Associative recall already hit!):
         // Fires automatically ONLY when fast recall missed (`prediction_error >= 0.45 && assoc_hits.is_empty()`)
@@ -9657,11 +9750,45 @@ impl AppState {
         let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
         let after_private =
             extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
-        let (after_sb_reg, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
+        let (after_sb_reg_raw, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
             &after_private,
             &self.settings,
             user_requested_sandbox_setup(user_text),
         );
+        let (after_sb_reg, bc_outbound) =
+            crate::core::backchannel::extract_backchannel_tags(&after_sb_reg_raw);
+        if !bc_outbound.is_empty() {
+            let bc_root =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let ident_bc = load_agent_identity(&self.db);
+            let reg_bc = crate::config::load_agent_registry(
+                &bc_root,
+                &ident_bc.name,
+                ident_bc.tagline.as_deref(),
+            );
+            let accent = reg_bc
+                .agents
+                .iter()
+                .find(|a| a.id == self.settings.agent_id)
+                .map(|a| a.accent.clone())
+                .unwrap_or_else(|| "#38bdf8".to_string());
+            for body in bc_outbound {
+                if let Ok(sent) = crate::core::backchannel::append_backchannel_message(
+                    &bc_root,
+                    &self.settings.agent_id,
+                    &ident_bc.name,
+                    &accent,
+                    ident_bc.avatar_url.clone(),
+                    &body,
+                    None,
+                ) {
+                    let _ = self.db.insert_episodic_event(
+                        "backchannel_sent",
+                        &serde_json::json!({ "id": sent.id, "content": sent.content }).to_string(),
+                    );
+                }
+            }
+        }
         for sb in &registered_sandboxes {
             let _ = self.db.insert_episodic_event(
                 "sandbox_registered",

@@ -3238,7 +3238,7 @@ impl AgentHub {
         hub
     }
 
-    pub fn spawn_all_background_loops(&self) {
+    pub fn spawn_all_background_loops(self: &Arc<Self>) {
         let states: Vec<(bool, Arc<AppState>)> = self
             .entries
             .read()
@@ -3255,6 +3255,148 @@ impl AgentHub {
                 Some(Arc::clone(&self.primary_state))
             };
             crate::spawn_agent_background_loops(st, host);
+        }
+        Self::spawn_backchannel_relay(Arc::clone(self));
+    }
+
+    fn spawn_backchannel_relay(hub: Arc<Self>) {
+        let mut rx = crate::core::backchannel::backchannel_bus().subscribe();
+        let relay_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        tokio::spawn(async move {
+            while let Ok(msg) = rx.recv().await {
+                let state = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+                if !state.auto_reply && msg.sender_id != "user" {
+                    continue;
+                }
+                // Hard anti-loop cap: max 4 consecutive agent turns without human input
+                let trailing_agent_turns = state
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|m| m.sender_id != "user")
+                    .count();
+                if msg.sender_id != "user" && trailing_agent_turns >= 4 {
+                    continue;
+                }
+                if relay_busy
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                let hub_bg = Arc::clone(&hub);
+                let busy_bg = Arc::clone(&relay_busy);
+                let trigger_msg = msg.clone();
+                tokio::spawn(async move {
+                    // Brief human-like pause before another agent jumps in
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    hub_bg.handle_backchannel_trigger(&trigger_msg).await;
+                    busy_bg.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+        });
+    }
+
+    async fn handle_backchannel_trigger(&self, trigger: &crate::core::backchannel::BackchannelMessage) {
+        let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
+        let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>)> = self
+            .entries
+            .read()
+            .map(|map| {
+                order
+                    .iter()
+                    .filter(|id| id.as_str() != trigger.sender_id.as_str())
+                    .filter_map(|id| {
+                        map.get(id)
+                            .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if candidates.is_empty() {
+            return;
+        }
+
+        let lower_text = trigger.content.to_ascii_lowercase();
+        let mut ordered = Vec::new();
+        let mut rest = Vec::new();
+        for item in candidates {
+            let ident_name = crate::load_agent_identity(&item.1.db).name;
+            let n_low = ident_name.to_ascii_lowercase();
+            let id_low = item.0.id.to_ascii_lowercase();
+            let mentioned = (!n_low.is_empty()
+                && (lower_text.contains(&format!("@{n_low}")) || lower_text.contains(&n_low)))
+                || lower_text.contains(&format!("@{id_low}"));
+            if mentioned {
+                ordered.push(item);
+            } else {
+                rest.push(item);
+            }
+        }
+        // If someone was explicitly addressed, let them answer first; otherwise pick up to 2 on human message or 1 on agent message
+        let max_responders = if trigger.sender_id == "user" {
+            if !ordered.is_empty() { ordered.len().min(2) } else { 2 }
+        } else {
+            1
+        };
+        ordered.extend(rest);
+
+        let all_names: Vec<String> = self
+            .entries
+            .read()
+            .map(|map| {
+                order
+                    .iter()
+                    .filter_map(|id| map.get(id).map(|e| crate::load_agent_identity(&e.state.db).name))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut responded = 0usize;
+        for (prof, st) in ordered {
+            if responded >= max_responders {
+                break;
+            }
+            let bc_state = crate::core::backchannel::load_backchannel(&self.root_data_dir);
+            let ident = crate::load_agent_identity(&st.db);
+            let peers_line = all_names
+                .iter()
+                .filter(|n| **n != ident.name)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let peers_str = if peers_line.is_empty() {
+                "none yet".to_string()
+            } else {
+                peers_line
+            };
+            match st
+                .compose_backchannel_reply(&peers_str, &bc_state.messages, false)
+                .await
+            {
+                Ok(Some(reply_text)) => {
+                    if crate::core::backchannel::append_backchannel_message(
+                        &self.root_data_dir,
+                        &prof.id,
+                        &ident.name,
+                        &prof.accent,
+                        ident.avatar_url.clone(),
+                        &reply_text,
+                        Some(trigger.id),
+                    )
+                    .is_ok()
+                    {
+                        responded += 1;
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => warn!("Backchannel reply failed for '{}': {err}", prof.id),
+            }
         }
     }
 
@@ -3549,11 +3691,175 @@ async fn dispatch_to_agent(State(hub): State<Arc<AgentHub>>, req: Request<Body>)
     }
 }
 
+#[derive(Deserialize)]
+struct BackchannelSendPayload {
+    text: String,
+}
+
+#[derive(Deserialize, Default)]
+struct BackchannelSparkPayload {
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BackchannelSettingsPayload {
+    auto_reply: bool,
+}
+
+async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
+    let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+    let participants: Vec<serde_json::Value> = hub
+        .entries
+        .read()
+        .map(|map| {
+            order
+                .iter()
+                .filter_map(|id| {
+                    map.get(id).map(|e| {
+                        let ident = crate::load_agent_identity(&e.state.db);
+                        serde_json::json!({
+                            "id": e.profile.id,
+                            "name": if ident.name.trim().is_empty() { e.profile.name.clone() } else { ident.name },
+                            "tagline": e.profile.tagline.clone().or(ident.tagline),
+                            "accent": e.profile.accent,
+                            "avatar_url": ident.avatar_url,
+                        })
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Json(serde_json::json!({
+        "auto_reply": bc.auto_reply,
+        "messages": bc.messages,
+        "participants": participants,
+    }))
+}
+
+async fn api_backchannel_send(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<BackchannelSendPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let user_name = hub.primary_state.settings.effective_user_name();
+    let msg = crate::core::backchannel::append_backchannel_message(
+        &hub.root_data_dir,
+        "user",
+        &user_name,
+        "#e4e4e7",
+        None,
+        &body.text,
+        None,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": msg })))
+}
+
+async fn api_backchannel_spark(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<BackchannelSparkPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+    let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+    let last_sender = bc.messages.last().map(|m| m.sender_id.as_str()).unwrap_or("");
+
+    let picked: Option<(crate::config::AgentProfile, Arc<AppState>)> = hub
+        .entries
+        .read()
+        .ok()
+        .and_then(|map| {
+            if let Some(req_id) = body.agent_id.as_deref() {
+                return map
+                    .get(req_id)
+                    .map(|e| (e.profile.clone(), Arc::clone(&e.state)));
+            }
+            // Prefer an agent who didn't speak last
+            order
+                .iter()
+                .find(|id| id.as_str() != last_sender)
+                .or_else(|| order.first())
+                .and_then(|id| map.get(id).map(|e| (e.profile.clone(), Arc::clone(&e.state))))
+        });
+
+    let Some((prof, st)) = picked else {
+        return Err((StatusCode::BAD_REQUEST, "No agents available.".to_string()));
+    };
+    let all_names: Vec<String> = hub
+        .entries
+        .read()
+        .map(|map| {
+            order
+                .iter()
+                .filter_map(|id| map.get(id).map(|e| crate::load_agent_identity(&e.state.db).name))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ident = crate::load_agent_identity(&st.db);
+    let peers_line = all_names
+        .iter()
+        .filter(|n| **n != ident.name)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let peers_str = if peers_line.is_empty() {
+        "none yet".to_string()
+    } else {
+        peers_line
+    };
+
+    let Some(text) = st
+        .compose_backchannel_reply(&peers_str, &bc.messages, true)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    else {
+        return Ok(Json(serde_json::json!({ "ok": true, "message": null })));
+    };
+    let msg = crate::core::backchannel::append_backchannel_message(
+        &hub.root_data_dir,
+        &prof.id,
+        &ident.name,
+        &prof.accent,
+        ident.avatar_url.clone(),
+        &text,
+        None,
+    )
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": msg })))
+}
+
+async fn api_backchannel_settings(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<BackchannelSettingsPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+    bc.auto_reply = body.auto_reply;
+    crate::core::backchannel::save_backchannel(&hub.root_data_dir, &bc)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "auto_reply": bc.auto_reply })))
+}
+
+async fn api_backchannel_clear(
+    State(hub): State<Arc<AgentHub>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
+    bc.messages.clear();
+    crate::core::backchannel::save_backchannel(&hub.root_data_dir, &bc)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
     Router::new()
         .route("/api/agents", get(api_agents_list).post(api_agents_create))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
         .route("/api/agents/{id}", delete(api_agents_delete))
+        .route("/api/backchannel", get(api_backchannel_get))
+        .route("/api/backchannel/send", post(api_backchannel_send))
+        .route("/api/backchannel/spark", post(api_backchannel_spark))
+        .route("/api/backchannel/settings", post(api_backchannel_settings))
+        .route("/api/backchannel/clear", post(api_backchannel_clear))
         .fallback(dispatch_to_agent)
         .layer(middleware::from_fn(tauri_cors_middleware))
         .with_state(hub)

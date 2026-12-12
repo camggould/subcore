@@ -2,6 +2,7 @@ pub mod amygdala;
 pub mod associative;
 pub mod atelier;
 pub mod autonomic;
+pub mod backchannel;
 pub mod basal_ganglia;
 pub mod broca;
 pub mod chronos;
