@@ -14,11 +14,11 @@ function renderDiagnosticsRows(container, diag) {
   if (!container || !diag) return;
   const items = [
     { label: "Antigravity CLI (agy)", ok: !!diag.agy_installed, detail: diag.agy_installed ? "Detected" : "Optional" },
+    { label: "OpenAI Codex CLI (codex)", ok: !!diag.codex_installed, detail: diag.codex_installed ? "Detected" : "Optional" },
+    { label: "Claude Code CLI (claude)", ok: !!diag.claude_installed, detail: diag.claude_installed ? "Detected" : "Optional" },
     { label: "Apple ~3B Reflex Model", ok: !!diag.apple_fm_available, detail: diag.apple_fm_available ? "On-device macOS" : "Use Ollama URL" },
     { label: "Local Ollama (:11434)", ok: !!diag.ollama_reachable, detail: diag.ollama_reachable ? "Running" : "Not running" },
-    { label: "Docker Sandbox", ok: !!diag.docker_installed, detail: diag.docker_installed ? "Ready" : "Optional" },
     { label: "Camera (ffmpeg)", ok: !!diag.ffmpeg_installed, detail: diag.ffmpeg_installed ? "Ready" : "Optional" },
-    { label: "Kokoro Neural Voice", ok: !!diag.kokoro_reachable, detail: diag.kokoro_reachable ? "Warm on :8089" : "Falls back to say" },
   ];
   container.innerHTML = items.map((it) => `
     <div class="flex items-center justify-between py-1.5 px-2.5 rounded-xl bg-white/[0.025] border border-white/[0.05]">
@@ -40,8 +40,8 @@ function syncObProviderUI() {
   });
   const apiFields = document.getElementById("obApiFields");
   const presets = document.getElementById("obApiPresets");
-  const isAgy = obSelectedProvider === "agy";
-  if (apiFields) apiFields.classList.toggle("hidden", isAgy);
+  const isCli = obSelectedProvider === "agy" || obSelectedProvider === "codex_cli" || obSelectedProvider === "claude_cli";
+  if (apiFields) apiFields.classList.toggle("hidden", isCli);
   if (presets) presets.classList.toggle("hidden", obSelectedProvider !== "openai_compat");
   const urlInp = document.getElementById("obCortexUrl");
   const modelInp = document.getElementById("obCortexModel");
@@ -113,12 +113,26 @@ function populateConfigFields(cfg) {
   if (omt) omt.setAttribute("aria-checked", obMockVal ? "true" : "false");
   const agyHint = document.getElementById("obAgyDetectHint");
   if (agyHint && cfg.diagnostics) {
-    agyHint.textContent = cfg.diagnostics.agy_installed ? "Detected on this Mac" : "Install agy CLI or pick API";
+    agyHint.textContent = cfg.diagnostics.agy_installed ? "Detected on this Mac" : "Install agy CLI";
+  }
+  const codexHint = document.getElementById("obCodexDetectHint");
+  if (codexHint && cfg.diagnostics) {
+    codexHint.textContent = cfg.diagnostics.codex_installed ? "Detected on this Mac" : "Install codex CLI";
+  }
+  const claudeHint = document.getElementById("obClaudeDetectHint");
+  if (claudeHint && cfg.diagnostics) {
+    claudeHint.textContent = cfg.diagnostics.claude_installed ? "Detected on this Mac" : "Install claude CLI";
   }
   if (cfg.cortex_provider && cfg.cortex_provider !== "auto") {
     obSelectedProvider = cfg.cortex_provider;
   } else {
-    obSelectedProvider = cfg.diagnostics?.agy_installed ? "agy" : "openai_compat";
+    obSelectedProvider = cfg.diagnostics?.agy_installed
+      ? "agy"
+      : cfg.diagnostics?.codex_installed
+        ? "codex_cli"
+        : cfg.diagnostics?.claude_installed
+          ? "claude_cli"
+          : "openai_compat";
   }
   syncObProviderUI();
   renderDiagnosticsRows(document.getElementById("obDiagnosticsGrid"), cfg.diagnostics);

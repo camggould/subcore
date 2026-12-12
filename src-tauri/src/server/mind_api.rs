@@ -49,6 +49,67 @@ pub(super) async fn api_curiosity(State(state): State<Arc<AppState>>) -> Json<Cu
     ))
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct InterestUpsertPayload {
+    topic: String,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    salience: Option<f64>,
+}
+
+pub(super) async fn api_curiosity_add_interest(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<InterestUpsertPayload>,
+) -> Result<Json<CuriositySnapshot>, (StatusCode, String)> {
+    let clean = body.topic.trim();
+    if clean.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "topic is required".to_string()));
+    }
+    let slug = crate::core::curiosity::CuriosityEngine::slugify(clean);
+    if slug.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "invalid topic".to_string()));
+    }
+    let cat = body
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if clean.starts_with("http://") || clean.starts_with("https://") {
+                "docs".to_string()
+            } else {
+                crate::core::curiosity::CuriosityEngine::categorize_topic(clean).to_string()
+            }
+        });
+    let sal = body.salience.unwrap_or(0.90).clamp(0.25, 1.0);
+    state
+        .db
+        .upsert_interest(&slug, clean, &cat, sal)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(state.curiosity.lock().await.snapshot(
+        &state.db,
+        &state.settings.inner_notebook_path,
+        &state.settings.sandbox_dir,
+    )))
+}
+
+pub(super) async fn api_curiosity_delete_interest(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(slug): axum::extract::Path<String>,
+) -> Result<Json<CuriositySnapshot>, (StatusCode, String)> {
+    state
+        .db
+        .delete_interest(&slug)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(state.curiosity.lock().await.snapshot(
+        &state.db,
+        &state.settings.inner_notebook_path,
+        &state.settings.sandbox_dir,
+    )))
+}
+
 pub(super) async fn api_curiosity_forage(
     State(state): State<Arc<AppState>>,
     body: Option<Json<ForagePayload>>,

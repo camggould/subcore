@@ -11,7 +11,9 @@ impl EpisodicDb {
         let clean_slug = slug.trim();
         let clean_topic = topic.trim();
         let lower_t = clean_topic.to_ascii_lowercase();
-        let looks_like_harness_junk = clean_topic.chars().count() > 48
+        let is_url = lower_t.starts_with("http://") || lower_t.starts_with("https://");
+        let max_len = if is_url { 240 } else { 96 };
+        let looks_like_harness_junk = clean_topic.chars().count() > max_len
             || lower_t.contains("build_studio")
             || lower_t.contains("explore_novelty")
             || lower_t.contains("state.json")
@@ -93,6 +95,18 @@ impl EpisodicDb {
             out.push(item.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    pub fn delete_interest(&self, slug: &str) -> Result<bool, String> {
+        let clean = slug.trim();
+        if clean.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let n = conn
+            .execute("DELETE FROM interests WHERE slug = ?1 OR LOWER(topic) = LOWER(?1)", params![clean])
+            .map_err(|e| e.to_string())?;
+        Ok(n > 0)
     }
 
     pub fn mark_interest_explored(&self, slug: &str, now: DateTime<Utc>) -> Result<(), String> {

@@ -189,6 +189,9 @@ impl CuriosityEngine {
                 continue;
             }
             let prose = full_page_text.as_deref().unwrap_or("");
+            if !content_gate::is_relevant_to_query(&clean_q, title, prose) {
+                continue;
+            }
             let excerpt: String = prose.chars().take(420).collect();
             return Some(RawForageHit {
                 source: "hacker_news".to_string(),
@@ -320,6 +323,9 @@ impl CuriosityEngine {
                 .unwrap_or("")
                 .trim();
             if !content_gate::gate_wikipedia_extract(title, extract) {
+                continue;
+            }
+            if !content_gate::is_relevant_to_query(&clean_q, title, extract) {
                 continue;
             }
             let canonical_url = sum_json
@@ -536,7 +542,6 @@ impl CuriosityEngine {
             .collect();
 
         let start_idx = (forage_count as usize) % feeds.len();
-        let mut fallback_candidate: Option<(String, String, String)> = None;
 
         for offset in 0..feeds.len() {
             let (source_name, feed_url) = feeds[(start_idx + offset) % feeds.len()];
@@ -593,59 +598,216 @@ impl CuriosityEngine {
                         shareability: 0.85,
                     });
                 }
-                if fallback_candidate.is_none() {
-                    fallback_candidate = Some((source_name.to_string(), title, link));
-                }
             }
-        }
-
-        // If no exact keyword overlap, pick the freshest unseen editorial piece so the agent organically discovers new art & music!
-        if let Some((source_name, title, link)) = fallback_candidate {
-            let prose = Self::fetch_webpage_prose(client, &link).await;
-            let excerpt = prose
-                .as_deref()
-                .unwrap_or(&title)
-                .chars()
-                .take(440)
-                .collect();
-            return Some(RawForageHit {
-                source: source_name,
-                mode: if category == "music" {
-                    "music_dig".to_string()
-                } else {
-                    "essay_critique".to_string()
-                },
-                title: title.chars().take(120).collect(),
-                url: Some(link),
-                image_url: None,
-                local_image_path: None,
-                excerpt,
-                full_page_text: prose,
-                shareability: 0.82,
-            });
         }
         None
     }
 
-    async fn fetch_direct_url_hit(client: &reqwest::Client, url: &str) -> Option<RawForageHit> {
-        let prose = Self::fetch_webpage_prose(client, url).await?;
-        let title_guess = url
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .chars()
-            .take(96)
-            .collect::<String>();
-        Some(RawForageHit {
-            source: "open_web".to_string(),
-            mode: "essay_critique".to_string(),
-            title: title_guess,
-            url: Some(url.to_string()),
-            image_url: None,
-            local_image_path: None,
-            excerpt: prose.chars().take(440).collect(),
-            full_page_text: Some(prose),
-            shareability: 0.80,
-        })
+    fn extract_html_title(html: &str) -> Option<String> {
+        let low = html.to_ascii_lowercase();
+        let s = low.find("<title")?;
+        let gt = low[s..].find('>')? + s + 1;
+        let e = low[gt..].find("</title>")? + gt;
+        let raw = html[gt..e]
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—");
+        let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.is_empty() { None } else { Some(clean) }
+    }
+
+    /// Parse `<a href="...">` links from HTML that stay within the same origin + subdirectory scope.
+    fn extract_scoped_child_links(html: &str, base_url: &str, scope_prefix: &str) -> Vec<String> {
+        let Some((scheme_host, base_path)) = Self::split_url_origin_path(base_url) else {
+            return Vec::new();
+        };
+        let base_dir = match base_path.rfind('/') {
+            Some(idx) => &base_path[..=idx],
+            None => "/",
+        };
+        let scope_norm = scope_prefix.trim_end_matches('/');
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut rest = html;
+        while let Some(pos) = rest.find("href=") {
+            rest = &rest[pos + 5..];
+            let quote = rest.chars().next();
+            let raw_href = match quote {
+                Some('"') | Some('\'') => {
+                    let q = quote.unwrap();
+                    let inner = &rest[1..];
+                    match inner.find(q) {
+                        Some(end) => {
+                            rest = &inner[end + 1..];
+                            &inner[..end]
+                        }
+                        None => break,
+                    }
+                }
+                _ => continue,
+            };
+            let href = raw_href.trim();
+            if href.is_empty()
+                || href.starts_with('#')
+                || href.starts_with("mailto:")
+                || href.starts_with("javascript:")
+            {
+                continue;
+            }
+            let no_frag = href.split('#').next().unwrap_or(href).trim();
+            if no_frag.is_empty() {
+                continue;
+            }
+            let resolved = if no_frag.starts_with("http://") || no_frag.starts_with("https://") {
+                no_frag.to_string()
+            } else if no_frag.starts_with("//") {
+                let scheme = scheme_host.split("://").next().unwrap_or("https");
+                format!("{scheme}:{no_frag}")
+            } else if no_frag.starts_with('/') {
+                format!("{scheme_host}{no_frag}")
+            } else {
+                format!("{scheme_host}{base_dir}{no_frag}")
+            };
+            let clean = resolved.split('?').next().unwrap_or(&resolved).trim_end_matches('/').to_string();
+            let low = clean.to_ascii_lowercase();
+            if !clean.starts_with(scope_norm) || clean == scope_norm {
+                continue;
+            }
+            if [
+                ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".ico",
+                ".pdf", ".zip", ".mp4", ".mp3", "/login", "/logout", "/edit", "/delete",
+            ]
+            .iter()
+            .any(|bad| low.ends_with(bad) || low.contains(bad))
+            {
+                continue;
+            }
+            if seen.insert(clean.clone()) {
+                out.push(clean);
+                if out.len() >= 32 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    fn split_url_origin_path(url: &str) -> Option<(String, String)> {
+        let scheme_end = url.find("://")? + 3;
+        let rest = &url[scheme_end..];
+        let (host, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        Some((format!("{}{}", &url[..scheme_end], host), path.to_string()))
+    }
+
+    async fn fetch_html_and_prose(client: &reqwest::Client, url: &str) -> Option<(String, Option<String>, String)> {
+        let resp = client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !ct.is_empty() && !ct.contains("text/html") && !ct.contains("text/plain") {
+            return None;
+        }
+        let bytes = resp.bytes().await.ok()?;
+        let slice = &bytes[..bytes.len().min(320 * 1024)];
+        let html = String::from_utf8_lossy(slice).to_string();
+        let title = Self::extract_html_title(&html);
+        let prose = extract_readable_text_from_html(&html, 3200);
+        if prose.len() >= 160 {
+            Some((html, title, prose))
+        } else {
+            None
+        }
+    }
+
+    /// Scoped URL / subdirectory crawler: when a focus topic points at a docs/wiki/Confluence URL,
+    /// reads the root page first, then organically walks unseen child pages under that same prefix
+    /// on subsequent forage cycles.
+    async fn fetch_scoped_url_hit(
+        client: &reqwest::Client,
+        root_url: &str,
+        db: &EpisodicDb,
+    ) -> Option<RawForageHit> {
+        let clean_root = root_url.trim().trim_end_matches(|c: char| matches!(c, ')' | ']' | '.' | ','));
+        let (root_html, root_title, root_prose) = Self::fetch_html_and_prose(client, clean_root).await?;
+        let display_root_title = root_title.unwrap_or_else(|| {
+            clean_root
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .chars()
+                .take(96)
+                .collect()
+        });
+
+        // 1. If the root page itself hasn't been read yet, return it first
+        if !db.has_experience_title_or_url(&display_root_title, Some(clean_root)) {
+            return Some(RawForageHit {
+                source: "scoped_docs".to_string(),
+                mode: "essay_critique".to_string(),
+                title: display_root_title.chars().take(120).collect(),
+                url: Some(clean_root.to_string()),
+                image_url: None,
+                local_image_path: None,
+                excerpt: root_prose.chars().take(440).collect(),
+                full_page_text: Some(root_prose),
+                shareability: 0.84,
+            });
+        }
+
+        // 2. Otherwise walk unseen child links within the same subdirectory scope
+        let child_links = Self::extract_scoped_child_links(&root_html, clean_root, clean_root);
+        for child_url in child_links.into_iter().take(14) {
+            if db.has_experience_title_or_url("", Some(&child_url)) {
+                continue;
+            }
+            if let Some((_, child_title, child_prose)) =
+                Self::fetch_html_and_prose(client, &child_url).await
+            {
+                let title = child_title.unwrap_or_else(|| {
+                    child_url
+                        .trim_start_matches("https://")
+                        .trim_start_matches("http://")
+                        .chars()
+                        .take(96)
+                        .collect()
+                });
+                if db.has_experience_title_or_url(&title, Some(&child_url)) {
+                    continue;
+                }
+                return Some(RawForageHit {
+                    source: "scoped_docs".to_string(),
+                    mode: "essay_critique".to_string(),
+                    title: title.chars().take(120).collect(),
+                    url: Some(child_url),
+                    image_url: None,
+                    local_image_path: None,
+                    excerpt: child_prose.chars().take(440).collect(),
+                    full_page_text: Some(child_prose),
+                    shareability: 0.84,
+                });
+            }
+        }
+        None
+    }
+
+    pub(super) fn extract_first_url(text: &str) -> Option<String> {
+        for word in text.split_whitespace() {
+            let trimmed = word.trim_matches(|c: char| matches!(c, '(' | ')' | '<' | '>' | '"' | '\'' | ',' | ';'));
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                return Some(trimmed.trim_end_matches('.').to_string());
+            }
+        }
+        None
     }
 
     pub(super) async fn fetch_web_artifact(
@@ -682,18 +844,21 @@ impl CuriosityEngine {
             .map_err(|e| format!("http client init failed: {e}"))?;
 
         let trimmed_topic = topic.trim();
-        if trimmed_topic.starts_with("http://") || trimmed_topic.starts_with("https://") {
-            if let Some(hit) = Self::fetch_direct_url_hit(&client, trimmed_topic).await {
+        if let Some(target_url) = Self::extract_first_url(trimmed_topic) {
+            if let Some(hit) = Self::fetch_scoped_url_hit(&client, &target_url, db).await {
                 return Ok(hit);
             }
+            return Err(format!("No new unseen pages found under '{target_url}'"));
         }
 
-        let prefer_music = mode_hint == Some("music_dig")
-            || (mode_hint.is_none() && (category == "music" || forage_count % 5 == 1));
+        let music_allowed = settings.effective().connections.apple_music.can_read();
+        let prefer_music = music_allowed
+            && (mode_hint == Some("music_dig")
+                || (mode_hint.is_none() && category == "music"));
         let prefer_art = mode_hint == Some("visual_art")
             || (mode_hint.is_none() && category == "art");
         let prefer_hn = mode_hint == Some("essay_critique")
-            || (mode_hint.is_none() && (category == "tech" || category == "science" || category == "ideas"));
+            || (mode_hint.is_none() && (category == "tech" || category == "science" || category == "ideas" || category == "docs"));
 
         if prefer_music {
             if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
@@ -705,6 +870,7 @@ impl CuriosityEngine {
             {
                 return Ok(hit);
             }
+            return Err(format!("No new unseen music match found for '{topic}'"));
         }
         if prefer_art {
             if let Some(hit) =
@@ -719,11 +885,15 @@ impl CuriosityEngine {
                 return Ok(hit);
             }
         }
+        let low_topic = trimmed_topic.to_ascii_lowercase();
         let prefer_science = category == "science"
-            || trimmed_topic.to_ascii_lowercase().contains("learning")
-            || trimmed_topic.to_ascii_lowercase().contains("dynamical")
-            || trimmed_topic.to_ascii_lowercase().contains("predictive")
-            || trimmed_topic.to_ascii_lowercase().contains("neural");
+            || low_topic.contains("learning")
+            || low_topic.contains("dynamical")
+            || low_topic.contains("predictive")
+            || low_topic.contains("neural")
+            || low_topic.contains("subtraction")
+            || low_topic.contains("cognitive")
+            || low_topic.contains("research");
         if prefer_science {
             if let Some(hit) = Self::fetch_arxiv(&client, trimmed_topic, db).await {
                 return Ok(hit);
@@ -737,37 +907,45 @@ impl CuriosityEngine {
         if let Some(hit) = Self::fetch_wikipedia(&client, trimmed_topic, db).await {
             return Ok(hit);
         }
-        if !prefer_music {
-            if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
-                return Ok(hit);
-            }
-        }
         if !prefer_hn {
             if let Some(hit) = Self::fetch_hacker_news(&client, trimmed_topic, db).await {
                 return Ok(hit);
             }
         }
-        if let Some(hit) =
-            Self::fetch_culture_rss_essay(&client, trimmed_topic, category, forage_count, db).await
-        {
-            return Ok(hit);
-        }
-
-        let short_q: String = trimmed_topic
-            .split_whitespace()
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(" ");
-        if short_q != trimmed_topic && !short_q.is_empty() {
-            if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
+        if !prefer_science {
+            if let Some(hit) = Self::fetch_arxiv(&client, trimmed_topic, db).await {
                 return Ok(hit);
             }
-            if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
+        }
+        if category == "culture" || category == "art" {
+            if let Some(hit) =
+                Self::fetch_culture_rss_essay(&client, trimmed_topic, category, forage_count, db).await
+            {
                 return Ok(hit);
             }
         }
 
-        Err(format!("No new unseen web artifact found for '{topic}'"))
+        // Focused 2-3 word query retry (only on sanitized topic words — never falls back to iTunes!)
+        if let Some(clean_q) = content_gate::sanitize_query(trimmed_topic, false) {
+            let short_q: String = clean_q
+                .split_whitespace()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if short_q != clean_q && short_q.split_whitespace().count() >= 2 {
+                if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
+                    return Ok(hit);
+                }
+                if let Some(hit) = Self::fetch_arxiv(&client, &short_q, db).await {
+                    return Ok(hit);
+                }
+                if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
+                    return Ok(hit);
+                }
+            }
+        }
+
+        Err(format!("No new unseen on-topic artifact found for '{topic}'"))
     }
 
 }

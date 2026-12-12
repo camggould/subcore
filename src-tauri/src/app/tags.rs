@@ -1244,6 +1244,146 @@ pub(crate) fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::
     current
 }
 
+/// Extract `<focus_interest category="docs|science|tech|ideas|music|art">topic or URL</focus_interest>`
+/// and `<drop_interest>topic</drop_interest>` so agents can update their curiosity objectives
+/// directly from user conversation.
+pub(crate) fn extract_and_apply_focus_interest_tags(reply: &str, db: &EpisodicDb) -> String {
+    let mut current = reply.to_string();
+    for _ in 0..5 {
+        let Some(start) = current.find("<focus_interest") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</focus_interest>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let header = current[start..body_start].to_string();
+        let topic = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        if !topic.is_empty() {
+            let cat = parse_tag_attr(&header, "category")
+                .map(|c| c.trim().to_ascii_lowercase())
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| {
+                    if topic.starts_with("http://") || topic.starts_with("https://") {
+                        "docs".to_string()
+                    } else {
+                        CuriosityEngine::categorize_topic(&topic).to_string()
+                    }
+                });
+            let slug = CuriosityEngine::slugify(&topic);
+            if !slug.is_empty() {
+                let _ = db.upsert_interest(&slug, &topic, &cat, 0.90);
+            }
+        }
+    }
+
+    for _ in 0..5 {
+        let Some(start) = current.find("<drop_interest>") else {
+            break;
+        };
+        let body_start = start + "<drop_interest>".len();
+        let close_tag = "</drop_interest>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let target = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        if !target.is_empty() {
+            let slug = CuriosityEngine::slugify(&target);
+            let _ = db.delete_interest(&target);
+            if !slug.is_empty() {
+                let _ = db.delete_interest(&slug);
+            }
+        }
+    }
+    current
+}
+
+/// Extract `<save_discovery title="..." url="..." source="..." topic="...">takeaway</save_discovery>`
+/// so substantive research done during chat or studio lands directly in Discoveries.
+pub(crate) fn extract_and_apply_save_discovery_tags(reply: &str, db: &EpisodicDb) -> String {
+    let mut current = reply.to_string();
+    for _ in 0..4 {
+        let Some(start) = current.find("<save_discovery") else {
+            break;
+        };
+        let Some(rel_gt) = current[start..].find('>') else {
+            break;
+        };
+        let body_start = start + rel_gt + 1;
+        let close_tag = "</save_discovery>";
+        let Some(rel_end) = current[body_start..].find(close_tag) else {
+            break;
+        };
+        let header = current[start..body_start].to_string();
+        let summary = current[body_start..body_start + rel_end].trim().to_string();
+        let after = body_start + rel_end + close_tag.len();
+        current = format!(
+            "{}{}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+
+        let title = parse_tag_attr(&header, "title").unwrap_or_default().trim().to_string();
+        let url = parse_tag_attr(&header, "url")
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+        let source = parse_tag_attr(&header, "source")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "research".to_string());
+        let topic = parse_tag_attr(&header, "topic")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| title.clone());
+
+        if !title.is_empty()
+            && !summary.is_empty()
+            && !db.has_experience_title_or_url(&title, url.as_deref())
+        {
+            let slug = CuriosityEngine::slugify(&topic);
+            let exp = crate::schemas::AgentExperience {
+                id: None,
+                created_at: Utc::now(),
+                topic_slug: if slug.is_empty() { "research".to_string() } else { slug },
+                source,
+                mode: "essay_critique".to_string(),
+                title: title.chars().take(120).collect(),
+                url,
+                image_url: None,
+                excerpt: summary.chars().take(360).collect(),
+                reflection: summary.chars().take(480).collect(),
+                shareability: 0.85,
+                shared_at: Some(Utc::now()),
+            };
+            let _ = db.insert_agent_experience(&exp);
+        }
+    }
+    current
+}
+
 pub(crate) struct SandboxTagResult {
     pub(crate) cleaned_reply: String,
     pub(crate) execution_log: String,

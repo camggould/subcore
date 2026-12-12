@@ -241,6 +241,22 @@ const topicsBtnChev = document.getElementById("topicsBtnChev");
 btnToggleTopics?.addEventListener("click", () => {
   const hidden = topicsTray?.classList.toggle("hidden");
   if (topicsBtnChev) topicsBtnChev.textContent = hidden ? "▾" : "▴";
+  if (!hidden) document.getElementById("addTopicInput")?.focus();
+});
+document.getElementById("addTopicForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("addTopicInput");
+  const topic = (inp?.value || "").trim();
+  if (!topic) return;
+  if (inp) inp.value = "";
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/curiosity/interests"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic, salience: 0.90 }),
+    });
+    if (r.ok) refreshSnapshot();
+  } catch {}
 });
 
 function setHubTab(tabName) {

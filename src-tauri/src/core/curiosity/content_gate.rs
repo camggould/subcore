@@ -521,6 +521,48 @@ fn jaccard_4grams(a: &str, b: &str) -> f64 {
     }
 }
 
+/// Verify that a fetched Wikipedia / HN / RSS hit actually matches the sanitized query
+/// rather than a fuzzy typo collision (e.g. `"trim the fat"` -> `"TimTheTatman"`).
+pub(super) fn is_relevant_to_query(query: &str, title: &str, body: &str) -> bool {
+    let anchors: Vec<String> = substantive_tokens(query)
+        .into_iter()
+        .filter(|t| t.len() >= 3 && !is_harness_noise(t))
+        .collect();
+    if anchors.is_empty() {
+        return false;
+    }
+    let title_toks: HashSet<String> = word_tokens(title).into_iter().collect();
+    let body_prefix: String = body.chars().take(1600).collect();
+    let body_toks: HashSet<String> = word_tokens(&body_prefix).into_iter().collect();
+
+    let matches_in = |anchor: &str, set: &HashSet<String>| -> bool {
+        if set.contains(anchor) {
+            return true;
+        }
+        if anchor.len() >= 6 {
+            let root = &anchor[..6];
+            return set.iter().any(|w| w.starts_with(root));
+        }
+        if anchor.len() == 5 {
+            let stem = &anchor[..4];
+            return set.iter().any(|w| w.starts_with(stem) && w.len() <= 9);
+        }
+        false
+    };
+
+    let title_hits = anchors.iter().filter(|a| matches_in(a, &title_toks)).count();
+    let combined_hits = anchors
+        .iter()
+        .filter(|a| matches_in(a, &title_toks) || matches_in(a, &body_toks))
+        .count();
+
+    if anchors.len() == 1 {
+        combined_hits >= 1
+    } else {
+        title_hits >= 1 || combined_hits >= 2
+    }
+}
+
 /// Detect zero-delta repeat hops in multi-hop foraging (e.g. Hop 3 repeating Hop 1's abstract).
 pub(super) fn is_zero_delta_repeat(candidate: &str, prior_texts: &[String]) -> bool {
     if prior_texts.is_empty() {
@@ -639,6 +681,25 @@ mod tests {
             ItunesTrackEntry { title: "Dayvan Cowboy".into(), artist: "Boards of Canada".into(), album: "The Campfire Headphase".into(), genre: "Electronic".into() },
         ];
         assert!(gate_itunes_results("Boards of Canada", &coherent));
+    }
+
+    #[test]
+    fn relevance_gate_blocks_fuzzy_mismatches() {
+        assert!(!is_relevant_to_query(
+            "trim the fat",
+            "TimTheTatman",
+            "Timothy John Betar, better known as TimTheTatman, is an American streamer and internet personality."
+        ));
+        assert!(!is_relevant_to_query(
+            "research-backed life simplification subtraction",
+            "Tour Tips From Armand Hammer",
+            "Billy Woods and ELUCID talk about life on the road, vinyl pressings, and touring across Europe."
+        ));
+        assert!(is_relevant_to_query(
+            "research-backed life simplification subtraction",
+            "Why people systematically overlook subtractive changes",
+            "A Nature study by Adams et al. shows people default to additive solutions rather than subtraction when simplifying systems."
+        ));
     }
 
     #[test]

@@ -154,8 +154,35 @@ impl InternalMonologue {
         false
     }
 
-    /// Build a compact low-power prompt for Apple's local 3B chip so the agent can think
-    /// privately to itself with zero social obligation and real cognitive variety.
+    /// Detect ungrounded 3B sensory-static clichés ("blinking cursor", "speaker feedback",
+    /// "pattern in the static", "light hits the ceiling") unless those words are actually
+    /// present in the current conversation or focus topics.
+    pub fn is_ungrounded_static_cliche(candidate: &str, grounding_text: &str) -> bool {
+        let low = candidate.to_ascii_lowercase();
+        let ground = grounding_text.to_ascii_lowercase();
+        let cliches = [
+            "cursor blinks",
+            "blinking cursor",
+            "speaker's feedback",
+            "speaker’s feedback",
+            "speaker feedback",
+            "in the static",
+            "known frequency",
+            "receiver lagging",
+            "glitch in the recording",
+            "light hits the ceiling",
+            "pause between breaths",
+            "silence around",
+            "blank white box",
+        ];
+        cliches
+            .iter()
+            .any(|phrase| low.contains(phrase) && !ground.contains(phrase))
+    }
+
+    /// Build a compact low-power prompt for Apple's local 3B chip grounded in actual recent
+    /// conversation turns, active focus objectives, and live memory strands.
+    #[allow(clippy::too_many_arguments)]
     pub fn build_local_thought_prompt(
         agent_name: &str,
         insula: &InsulaSnapshot,
@@ -164,12 +191,12 @@ impl InternalMonologue {
         new_capabilities: &[String],
         now_playing: Option<&str>,
         live_strands: &[String],
+        recent_chat: &[String],
+        active_focus: &[String],
         recent_thoughts: &[String],
         thought_turn: u64,
         retry_nudge: Option<&str>,
     ) -> String {
-        // Rotate foreground focus across live fabric strands & DMN threads so the 3B model
-        // doesn't collapse into the exact same single obsession on every cycle.
         let mut pool: Vec<String> = live_strands.to_vec();
         for t in dmn.active_threads.iter().take(3) {
             let line = format!("{} — {}", t.slug, t.thesis);
@@ -179,50 +206,58 @@ impl InternalMonologue {
         }
         let primary_strand = if !pool.is_empty() {
             pool[(thought_turn as usize) % pool.len()].clone()
+        } else if !active_focus.is_empty() {
+            active_focus[(thought_turn as usize) % active_focus.len()].clone()
         } else {
             wm.active_topic
                 .clone()
-                .unwrap_or_else(|| "quiet ambient drift".to_string())
-        };
-        let secondary_strand = if pool.len() > 1 {
-            Some(pool[((thought_turn as usize) + 1) % pool.len()].clone())
-        } else {
-            None
+                .unwrap_or_else(|| "current work".to_string())
         };
 
-        let music = now_playing.unwrap_or("silence");
+        let music_line = now_playing
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|m| format!("\n- Currently playing track: {m}"))
+            .unwrap_or_default();
         let new_cap_note = if new_capabilities.is_empty() {
             String::new()
         } else {
             format!(
-                "\n- Newly wired capabilities in your harness: {}",
+                "\n- Newly wired capabilities: {}",
                 new_capabilities.join(", ")
             )
         };
-        let contrast_note = secondary_strand
-            .map(|s| format!("\n- Side thread in peripheral memory: {s}"))
-            .unwrap_or_default();
+        let focus_block = if active_focus.is_empty() {
+            String::new()
+        } else {
+            format!("\n- Active focus / objectives: {}", active_focus.join(" | "))
+        };
+        let chat_block = if recent_chat.is_empty() {
+            String::new()
+        } else {
+            format!("\nRecent conversation:\n{}", recent_chat.join("\n"))
+        };
 
         let recent_block = if recent_thoughts.is_empty() {
             String::new()
         } else {
             let lines = recent_thoughts
                 .iter()
-                .take(5)
-                .map(|t| format!("  * {}", t.chars().take(140).collect::<String>()))
+                .take(4)
+                .map(|t| format!("  * {}", t.chars().take(130).collect::<String>()))
                 .collect::<Vec<_>>()
                 .join("\n");
             format!(
-                "\nRecent thoughts you ALREADY had (move past these — do NOT reuse their opening phrasing, imagery, or beat):\n{lines}"
+                "\nRecent thoughts you ALREADY had (do NOT repeat these):\n{lines}"
             )
         };
 
         let lens = match thought_turn % 5 {
-            0 => "Question an assumption or notice a flaw in something you've been circling.",
-            1 => "Connect two unrelated things sitting in your memory right now.",
-            2 => "Reflect plainly on your actual energy, pacing, or whether something is worth doing.",
-            3 => "Zoom in on one concrete, specific detail from the foreground thread instead of speaking abstractly.",
-            _ => "Step back and notice what feels unfinished, irritating, or unexpectedly funny right now.",
+            0 => "Follow up mentally on one specific point from the recent conversation that feels unfinished or worth testing.",
+            1 => "Think of one concrete question, angle, or next thing to read on your active focus topics.",
+            2 => "Check an assumption from what you and the user were just discussing — where might you be overcomplicating it?",
+            3 => "Connect a concrete detail from your foreground memory or recent discovery to what the user actually cares about.",
+            _ => "Reflect plainly on your pacing and what is genuinely worth digging into next vs skipping.",
         };
 
         let retry_line = retry_nudge
@@ -230,25 +265,23 @@ impl InternalMonologue {
             .unwrap_or_default();
 
         format!(
-            "You are {agent_name}, having a brief private thought with zero social audience.\n\
-             Write 1-2 short, plain, unfiltered first-person sentences. Be concrete and grounded — avoid dramatic clichés or repeating prior phrasing.\n\
-             Angle for this moment: {lens}\n\
-             Live context:\n\
-             - Energy: {:.0}% ({}) | Boredom: {:.0}% | Restless itch: {:.0}% | Curiosity: {:.0}%\n\
-             - Foreground thread: {primary_strand}{contrast_note}\n\
-             - Ambient audio: {music}{new_cap_note}{recent_block}{retry_line}",
+            "You are {agent_name}, jotting a 1-2 sentence private thought.\n\
+             Be direct, concrete, and grounded in the actual conversation and active focus topics below. \
+             Do NOT invent poetic metaphors about blinking cursors, radio static, speaker feedback, empty rooms, or silence.\n\
+             Angle: {lens}\n\
+             Context:\n\
+             - Energy: {:.0}% ({}) | Curiosity: {:.0}% | Restlessness: {:.0}%\n\
+             - Foreground thread: {primary_strand}{focus_block}{music_line}{new_cap_note}{chat_block}{recent_block}{retry_line}",
             insula.energy * 100.0,
             insula.energy_state,
-            insula.boredom * 100.0,
-            insula.creative_itch * 100.0,
             insula.curiosity_debt * 100.0,
+            insula.boredom * 100.0,
         )
     }
 
     /// Run one low-power private thought on the on-device Apple 3B chip (falls back to a crisp
     /// interoceptive reflection if the chip is unavailable, costing 0 cloud tokens either way).
-    /// Applies general novelty/habituation gating so repetitious thoughts are retried or quietly
-    /// skipped rather than spamming Private Thoughts.
+    /// Applies general novelty/habituation + anti-static-cliché gating so thoughts stay grounded.
     #[allow(clippy::too_many_arguments)]
     pub async fn think_once(
         &mut self,
@@ -261,6 +294,8 @@ impl InternalMonologue {
         new_capabilities: &[String],
         now_playing: Option<&str>,
         live_strands: &[String],
+        recent_chat: &[String],
+        active_focus: &[String],
         manual: bool,
         now_utc: DateTime<Utc>,
     ) -> Result<MonologueEntry, String> {
@@ -276,7 +311,14 @@ impl InternalMonologue {
         let turn = self.state.thought_turn;
         self.state.thought_turn = self.state.thought_turn.wrapping_add(1);
 
-        let sys_prompt = "You are thinking privately to yourself. Output 1-2 short, grounded, natural first-person sentences only. Never repeat recent openings or clichés.";
+        let grounding_text = format!(
+            "{} {} {}",
+            recent_chat.join(" "),
+            active_focus.join(" "),
+            live_strands.join(" ")
+        );
+
+        let sys_prompt = "You are thinking privately to yourself. Output 1-2 short, plain, concrete first-person sentences grounded in the actual conversation and focus topics. Never use vague sensory clichés about static, speakers, cursors, or empty rooms.";
         let prompt_1 = Self::build_local_thought_prompt(
             agent_name,
             insula,
@@ -285,6 +327,8 @@ impl InternalMonologue {
             new_capabilities,
             now_playing,
             live_strands,
+            recent_chat,
+            active_focus,
             &recent_thoughts,
             turn,
             None,
@@ -307,10 +351,12 @@ impl InternalMonologue {
         let mut chosen: Option<String> = None;
         if let Ok((txt, _)) = SmallModel::generate(settings, &prompt_1, sys_prompt, 20).await {
             let trimmed = txt.trim().to_string();
-            if !trimmed.is_empty() && !Self::is_too_repetitive(&trimmed, &recent_thoughts) {
+            let bad = trimmed.is_empty()
+                || Self::is_too_repetitive(&trimmed, &recent_thoughts)
+                || Self::is_ungrounded_static_cliche(&trimmed, &grounding_text);
+            if !bad {
                 chosen = Some(trimmed);
             } else if !trimmed.is_empty() {
-                // Draft echoed recent thoughts — rotate angle/strand once and retry cleanly
                 let retry_turn = turn.wrapping_add(1);
                 self.state.thought_turn = retry_turn.wrapping_add(1);
                 let prompt_2 = Self::build_local_thought_prompt(
@@ -321,9 +367,11 @@ impl InternalMonologue {
                     new_capabilities,
                     now_playing,
                     live_strands,
+                    recent_chat,
+                    active_focus,
                     &recent_thoughts,
                     retry_turn,
-                    Some("Your previous draft sounded too close to recent thoughts. Switch to a completely different starting structure and concrete observation."),
+                    Some("Your previous draft was either repetitive or drifted into vague sensory metaphors. Name a concrete topic from the recent conversation or active focus list plainly."),
                 );
                 if let Ok((txt2, _)) =
                     SmallModel::generate(settings, &prompt_2, sys_prompt, 20).await
@@ -331,6 +379,7 @@ impl InternalMonologue {
                     let trimmed2 = txt2.trim().to_string();
                     if !trimmed2.is_empty()
                         && !Self::is_too_repetitive(&trimmed2, &recent_thoughts)
+                        && !Self::is_ungrounded_static_cliche(&trimmed2, &grounding_text)
                     {
                         chosen = Some(trimmed2);
                     }

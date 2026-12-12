@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -16,34 +16,45 @@ pub struct AgentProgressEvent {
     pub label: String, // e.g. "Thinking…", "Using coros:queryDailyHealthData…"
 }
 
-pub fn resolve_agy_binary(configured: &str) -> Option<PathBuf> {
-    let trimmed = configured.trim();
-    let candidate = if trimmed.is_empty() { "agy" } else { trimmed };
-
-    if let Ok(found) = which::which(candidate) {
+pub fn resolve_cli_binary(name: &str) -> Option<PathBuf> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(found) = which::which(trimmed) {
         return Some(found);
     }
-
-    let direct = PathBuf::from(candidate);
+    let direct = PathBuf::from(trimmed);
     if direct.is_file() {
         return Some(direct);
     }
-
     if let Ok(home) = std::env::var("HOME") {
-        let local_bin = PathBuf::from(home).join(".local/bin/agy");
+        let local_bin = PathBuf::from(home).join(".local/bin").join(trimmed);
         if local_bin.is_file() {
             return Some(local_bin);
         }
     }
-
-    for fallback in ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"] {
-        let p = PathBuf::from(fallback);
+    for prefix in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let p = PathBuf::from(prefix).join(trimmed);
         if p.is_file() {
             return Some(p);
         }
     }
-
     None
+}
+
+pub fn resolve_agy_binary(configured: &str) -> Option<PathBuf> {
+    let trimmed = configured.trim();
+    let candidate = if trimmed.is_empty() { "agy" } else { trimmed };
+    resolve_cli_binary(candidate)
+}
+
+pub fn resolve_codex_binary() -> Option<PathBuf> {
+    resolve_cli_binary("codex")
+}
+
+pub fn resolve_claude_binary() -> Option<PathBuf> {
+    resolve_cli_binary("claude")
 }
 
 pub async fn generate_with_agy(
@@ -90,11 +101,17 @@ pub fn resolve_cortex_provider(settings: &Settings) -> String {
         "openai_compat" | "openai" | "openrouter" | "ollama" | "local" => {
             "openai_compat".to_string()
         }
+        "codex" | "codex_cli" | "chatgpt" => "codex_cli".to_string(),
+        "claude_code" | "claude_cli" => "claude_cli".to_string(),
         "anthropic" | "claude" => "anthropic".to_string(),
         "agy" => "agy".to_string(),
         _ => {
             if resolve_agy_binary(&eff.agy_bin).is_some() {
                 "agy".to_string()
+            } else if resolve_codex_binary().is_some() {
+                "codex_cli".to_string()
+            } else if resolve_claude_binary().is_some() {
+                "claude_cli".to_string()
             } else if eff.cortex_api_url.is_some()
                 || std::env::var("OPENAI_API_KEY")
                     .ok()
@@ -113,6 +130,128 @@ pub fn resolve_cortex_provider(settings: &Settings) -> String {
             }
         }
     }
+}
+
+async fn generate_with_codex_cli(
+    prompt: &str,
+    settings: &Settings,
+    timeout_sec: u64,
+) -> Result<String, String> {
+    let bin = resolve_codex_binary().ok_or_else(|| {
+        "OpenAI Codex CLI (`codex`) not found on PATH. Install Codex CLI or choose OpenAI API in Setup.".to_string()
+    })?;
+    let out_file = std::env::temp_dir().join(format!(
+        "subcore_codex_{}_{}.txt",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let mut cmd = Command::new(&bin);
+    cmd.arg("exec")
+        .arg("--ephemeral")
+        .arg("--skip-git-repo-check")
+        .arg("--output-last-message")
+        .arg(&out_file);
+    if let Some(m) = settings
+        .cortex_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.arg("-m").arg(m);
+    }
+    cmd.arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn codex CLI: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(prompt.as_bytes()).await;
+    }
+    let output = timeout(
+        Duration::from_secs(timeout_sec.max(15)),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| format!("Codex CLI timed out after {timeout_sec}s"))?
+    .map_err(|e| format!("Codex CLI execution failed: {e}"))?;
+
+    let from_file = std::fs::read_to_string(&out_file).ok();
+    let _ = std::fs::remove_file(&out_file);
+    if let Some(text) = from_file.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        return Ok(text);
+    }
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !stdout.is_empty() {
+            return Ok(stdout);
+        }
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() {
+        format!("Codex CLI exited with status {}", output.status)
+    } else {
+        format!("Codex CLI failed: {stderr}")
+    })
+}
+
+async fn generate_with_claude_cli(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    timeout_sec: u64,
+) -> Result<String, String> {
+    let bin = resolve_claude_binary().ok_or_else(|| {
+        "Claude Code CLI (`claude`) not found on PATH. Install Claude Code or choose Anthropic API in Setup.".to_string()
+    })?;
+    let mut cmd = Command::new(&bin);
+    cmd.arg("-p")
+        .arg("--output-format")
+        .arg("text")
+        .arg("--no-session-persistence");
+    if let Some(m) = settings
+        .cortex_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.arg("--model").arg(m);
+    }
+    if allow_mcp_tools {
+        cmd.arg("--dangerously-skip-permissions");
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn claude CLI: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(prompt.as_bytes()).await;
+    }
+    let output = timeout(
+        Duration::from_secs(timeout_sec.max(15)),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| format!("Claude Code CLI timed out after {timeout_sec}s"))?
+    .map_err(|e| format!("Claude Code CLI execution failed: {e}"))?;
+
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !stdout.is_empty() {
+            return Ok(stdout);
+        }
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() {
+        format!("Claude Code CLI exited with status {}", output.status)
+    } else {
+        format!("Claude Code CLI failed: {stderr}")
+    })
 }
 
 async fn generate_with_openai_compat(
@@ -290,6 +429,16 @@ pub async fn generate_with_agy_session(
                 .await
                 .map(|r| (r, None));
         }
+        "codex_cli" => {
+            return generate_with_codex_cli(prompt, &eff, timeout_sec)
+                .await
+                .map(|r| (r, None));
+        }
+        "claude_cli" => {
+            return generate_with_claude_cli(prompt, &eff, allow_mcp_tools, timeout_sec)
+                .await
+                .map(|r| (r, None));
+        }
         _ => {}
     }
 
@@ -408,6 +557,30 @@ where
                 label: "Thinking…".to_string(),
             });
             let res = generate_with_anthropic(prompt, &eff, timeout_sec).await;
+            on_progress(AgentProgressEvent {
+                kind: "done".to_string(),
+                label: "Done".to_string(),
+            });
+            return res;
+        }
+        "codex_cli" => {
+            on_progress(AgentProgressEvent {
+                kind: "thinking".to_string(),
+                label: "Thinking (Codex)…".to_string(),
+            });
+            let res = generate_with_codex_cli(prompt, &eff, timeout_sec).await;
+            on_progress(AgentProgressEvent {
+                kind: "done".to_string(),
+                label: "Done".to_string(),
+            });
+            return res;
+        }
+        "claude_cli" => {
+            on_progress(AgentProgressEvent {
+                kind: "thinking".to_string(),
+                label: "Thinking (Claude Code)…".to_string(),
+            });
+            let res = generate_with_claude_cli(prompt, &eff, allow_mcp_tools, timeout_sec).await;
             on_progress(AgentProgressEvent {
                 kind: "done".to_string(),
                 label: "Done".to_string(),

@@ -898,23 +898,39 @@ function renderPlaylistTracklist(tracks) {
     renderThoughtsEntries(mono.recent_entries || [], false);
   }
 
-  // Collapsible Recent Topics tray (clickable buttons to trigger exploration!)
+  // Collapsible Recent Topics & Focus tray (click to explore, × to drop, form above to steer)
   const chipsEl = document.getElementById("interestsChips");
   const topicsLbl = document.getElementById("topicsBtnLabel");
   if (cur && chipsEl) {
-    const topList = (cur.top_interests || []).slice(0, 8);
+    const topList = (cur.top_interests || []).slice(0, 10);
     if (topicsLbl) topicsLbl.textContent = topList.length ? `Topics (${topList.length})` : "Topics";
-    const topicsSig = topList.map((i) => i.topic).join("|");
+    const topicsSig = topList.map((i) => `${i.slug}:${i.topic}`).join("|");
     if (!isSameDomSig(chipsEl, topicsSig)) {
       chipsEl.innerHTML = "";
       for (const item of topList) {
+        const wrap = document.createElement("span");
+        wrap.className = "inline-flex items-center rounded-lg bg-[#181822] border border-white/[0.08] overflow-hidden";
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "ui-btn text-[11.5px] py-1 px-2.5";
+        btn.className = "px-2.5 py-1 text-[11.5px] text-[#d8dce8] hover:text-white hover:bg-white/[0.05] cursor-pointer transition-colors max-w-[240px] truncate";
         btn.textContent = item.topic;
         btn.title = `Explore ${item.topic}`;
         btn.addEventListener("click", () => runCuriosityForage(item.topic, null));
-        chipsEl.appendChild(btn);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "px-1.5 py-1 text-[11px] text-[#6e7280] hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer transition-colors";
+        del.textContent = "×";
+        del.title = `Remove "${item.topic}"`;
+        del.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            await fetch(resolveHubAssetUrl(`/api/curiosity/interests/${encodeURIComponent(item.slug)}`), { method: "DELETE" });
+            refreshSnapshot();
+          } catch {}
+        });
+        wrap.appendChild(btn);
+        wrap.appendChild(del);
+        chipsEl.appendChild(wrap);
       }
     }
   }

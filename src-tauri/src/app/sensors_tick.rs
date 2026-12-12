@@ -93,16 +93,48 @@ impl AppState {
         }
         let self_model = self.build_self_model(None, None).await;
         let current_caps = self_model.capability_names();
-        let np_text = load_now_playing(&self.db).and_then(|np| {
-            if np.is_playing {
-                np.title.map(|t| match np.artist {
-                    Some(a) => format!("{t} — {a}"),
-                    None => t,
-                })
-            } else {
-                None
-            }
-        });
+        let music_enabled = self.settings.effective().connections.apple_music.can_read();
+        let np_text = if music_enabled {
+            load_now_playing(&self.db).and_then(|np| {
+                if np.is_playing {
+                    np.title.map(|t| match np.artist {
+                        Some(a) => format!("{t} — {a}"),
+                        None => t,
+                    })
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        // Ground private thoughts in actual recent conversation + active focus topics
+        let recent_chat: Vec<String> = self
+            .db
+            .get_recent_messages(4)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let speaker = if m.role == "user" { "User" } else { "You" };
+                let snippet: String = m
+                    .content
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(160)
+                    .collect();
+                format!("  {speaker}: {snippet}")
+            })
+            .collect();
+        let active_focus: Vec<String> = self
+            .db
+            .list_interests(4)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|i| i.topic)
+            .collect();
 
         let entry = {
             let mut mono = self.monologue.lock().await;
@@ -118,6 +150,8 @@ impl AppState {
                     &new_caps,
                     np_text.as_deref(),
                     &live_strands,
+                    &recent_chat,
+                    &active_focus,
                     manual,
                     now_utc,
                 )
@@ -1822,8 +1856,8 @@ impl AppState {
             .to_string(),
         );
 
-        // Seed artist into Curiosity Engine's Interest Graph & Living Pattern Fabric (drifting music taste!)
-        {
+        // Seed artist into Curiosity Engine's Interest Graph & Living Pattern Fabric (only if Apple Music is enabled)
+        if self.settings.effective().connections.apple_music.can_read() {
             let locked = self.plasticity_gate.is_locked();
             let mut cur = self.curiosity.lock().await;
             let _ = cur.absorb_music_seed(&self.db, artist, title, locked);

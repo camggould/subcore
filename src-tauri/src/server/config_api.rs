@@ -95,6 +95,8 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
     let onboarding_completed = file_cfg.onboarding_completed || has_existing_history;
 
     let agy_resolved = crate::cortex::agy::resolve_agy_binary(&eff.agy_bin);
+    let codex_resolved = crate::cortex::agy::resolve_codex_binary();
+    let claude_resolved = crate::cortex::agy::resolve_claude_binary();
     let resolved_provider = crate::cortex::agy::resolve_cortex_provider(&eff);
     let docker_installed = which::which("docker").is_ok();
     let ffmpeg_installed = which::which("ffmpeg").is_ok();
@@ -107,6 +109,19 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         probe_local_http("http://127.0.0.1:11434/api/tags"),
         probe_local_http("http://127.0.0.1:8089/health"),
     );
+
+    let diagnostics = serde_json::json!({
+        "agy_installed": agy_resolved.is_some(),
+        "agy_path": agy_resolved.map(|p| p.display().to_string()),
+        "codex_installed": codex_resolved.is_some(),
+        "claude_installed": claude_resolved.is_some(),
+        "apple_fm_available": cfg!(target_os = "macos"),
+        "docker_installed": docker_installed,
+        "ffmpeg_installed": ffmpeg_installed,
+        "totem_installed": totem_installed,
+        "ollama_reachable": ollama_reachable,
+        "kokoro_reachable": kokoro_reachable,
+    });
 
     serde_json::json!({
         "onboarding_completed": onboarding_completed,
@@ -140,16 +155,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "sandbox_deploy_url": eff.sandbox_deploy_url,
         "ntfy_topic_url": eff.ntfy_topic_url,
         "apns_bundle_id": eff.apns_bundle_id,
-        "diagnostics": {
-            "agy_installed": agy_resolved.is_some(),
-            "agy_path": agy_resolved.map(|p| p.display().to_string()),
-            "apple_fm_available": cfg!(target_os = "macos"),
-            "docker_installed": docker_installed,
-            "ffmpeg_installed": ffmpeg_installed,
-            "totem_installed": totem_installed,
-            "ollama_reachable": ollama_reachable,
-            "kokoro_reachable": kokoro_reachable,
-        }
+        "diagnostics": diagnostics,
     })
 }
 

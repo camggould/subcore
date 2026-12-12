@@ -155,6 +155,11 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/vibe/correct", post(api_vibe_correct))
         .route("/api/curiosity", get(api_curiosity))
         .route("/api/curiosity/forage", post(api_curiosity_forage))
+        .route("/api/curiosity/interests", post(api_curiosity_add_interest))
+        .route(
+            "/api/curiosity/interests/{slug}",
+            delete(api_curiosity_delete_interest),
+        )
         .route("/api/sandbox", get(api_sandbox_list))
         .route("/api/sandbox/sensors", get(api_sandbox_sensors))
         .route(

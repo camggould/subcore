@@ -280,21 +280,44 @@ impl CuriosityEngine {
         let lower = trimmed.to_ascii_lowercase().replace('’', "'");
         let mut seeds: Vec<(String, &'static str, f64)> = Vec::new();
 
-        // 1. Explicit curiosity / interest phrases
-        let cue_prefixes = [
-            "curious about ",
-            "obsessed with ",
-            "getting into ",
-            "really into ",
-            "fascinated by ",
-            "reading about ",
-            "listening to ",
-            "rabbit hole on ",
-            "rabbit hole about ",
-            "exploring ",
-            "look into ",
+        // 0. Scoped URL / docs / Confluence curiosity directives (e.g. "be curious about https://...")
+        let wants_url_study = [
+            "curious", "peruse", "study", "learn", "research", "explore", "dig",
+            "focus", "objective", "docs", "confluence", "wiki", "read", "subdirectory",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw));
+        if wants_url_study {
+            if let Some(url) = Self::extract_first_url(trimmed) {
+                seeds.push((url, "docs", 0.90));
+            }
+        }
+
+        // 1. High-priority user steering & objective phrases + organic curiosity phrases
+        let steering_prefixes: &[(&str, f64)] = &[
+            ("your objective is ", 0.85),
+            ("objective is ", 0.82),
+            ("focus on ", 0.78),
+            ("prioritize ", 0.78),
+            ("deeply curious about ", 0.82),
+            ("extremely curious about ", 0.85),
+            ("be curious about ", 0.78),
+            ("dig into ", 0.74),
+            ("research ", 0.72),
+            ("study ", 0.68),
+            ("curious about ", 0.34),
+            ("obsessed with ", 0.34),
+            ("getting into ", 0.30),
+            ("really into ", 0.30),
+            ("fascinated by ", 0.30),
+            ("reading about ", 0.28),
+            ("listening to ", 0.24),
+            ("rabbit hole on ", 0.34),
+            ("rabbit hole about ", 0.34),
+            ("exploring ", 0.28),
+            ("look into ", 0.32),
         ];
-        for prefix in cue_prefixes {
+        for (prefix, weight) in steering_prefixes {
             if let Some(pos) = lower.find(prefix) {
                 let tail = &lower[pos + prefix.len()..];
                 let clause: String = tail
@@ -302,20 +325,22 @@ impl CuriosityEngine {
                     .next()
                     .unwrap_or("")
                     .split_whitespace()
-                    .take(5)
+                    .take(6)
                     .collect::<Vec<_>>()
                     .join(" ");
                 let clean = clause
                     .trim_matches(|c: char| !c.is_ascii_alphanumeric())
                     .trim();
                 let word_cnt = clean.split_whitespace().count();
-                // Skip pronouns/filler fragments like "who it is you're talking"
-                let starts_filler = ["who ", "what ", "that ", "this ", "it ", "you ", "i ", "we "]
-                    .iter()
-                    .any(|f| clean.starts_with(f));
-                if (1..=5).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
+                let starts_filler = [
+                    "who ", "what ", "that ", "this ", "it ", "you ", "i ", "we ",
+                    "everything ", "things ", "stuff ", "how to ",
+                ]
+                .iter()
+                .any(|f| clean.starts_with(f));
+                if (1..=6).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
                     let cat = Self::categorize_topic(clean);
-                    seeds.push((clean.to_string(), cat, 0.24));
+                    seeds.push((clean.to_string(), cat, *weight));
                 }
             }
         }
@@ -372,8 +397,8 @@ impl CuriosityEngine {
         added
     }
 
-    /// Seed the agent's Interest Graph directly from Apple Music track changes so listening
-    /// sessions organically spark music rabbit holes and playlist curation.
+    /// Seed the agent's Interest Graph gently from Apple Music artist listening so music taste
+    /// evolves organically without flooding out explicit research objectives with per-song rows.
     pub fn absorb_music_seed(
         &mut self,
         db: &EpisodicDb,
@@ -385,30 +410,19 @@ impl CuriosityEngine {
             return 0;
         }
         let clean_artist = artist.trim();
-        let clean_title = title.trim();
-        if clean_artist.is_empty() && clean_title.is_empty() {
+        let _ = title;
+        if clean_artist.is_empty() || clean_artist.eq_ignore_ascii_case("unknown") {
             return 0;
         }
-        let mut added = 0usize;
-        if !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("unknown") {
-            let topic = format!("{clean_artist} music");
-            let slug = Self::slugify(&topic);
-            if !slug.is_empty() && db.upsert_interest(&slug, &topic, "music", 0.24).is_ok() {
-                added += 1;
-            }
-        }
-        if !clean_artist.is_empty() && !clean_title.is_empty() {
-            let pair = format!("{clean_artist} {clean_title}");
-            let slug = Self::slugify(&pair);
-            if !slug.is_empty() && db.upsert_interest(&slug, &pair, "music", 0.14).is_ok() {
-                added += 1;
-            }
-        }
-        if added > 0 {
+        let topic = format!("{clean_artist} music");
+        let slug = Self::slugify(&topic);
+        if !slug.is_empty() && db.upsert_interest(&slug, &topic, "music", 0.16).is_ok() {
             self.state.curiosity_pressure =
-                (self.state.curiosity_pressure + 0.06).clamp(0.0, 1.0);
+                (self.state.curiosity_pressure + 0.04).clamp(0.0, 1.0);
+            1
+        } else {
+            0
         }
-        added
     }
 
     pub(super) fn sync_day_window(&mut self, today_key: &str) {
@@ -674,7 +688,7 @@ mod tests {
         let (db, path) = temp_db("music_seed");
         let mut engine = CuriosityEngine::new(None);
         let added = engine.absorb_music_seed(&db, "Boards of Canada", "Dayvan Cowboy", false);
-        assert_eq!(added, 2);
+        assert_eq!(added, 1);
         let interests = db.list_interests(10).unwrap();
         assert!(interests
             .iter()

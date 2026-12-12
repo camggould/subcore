@@ -681,7 +681,7 @@ impl HarnessSelfModel {
         }
 
         let mut tools = vec![
-            "- Core: Send ONE authentic message per turn (no `<next/>`). `<private_note>thought</private_note>`, `<post_story kind=\"thought|exploration|studio|music\" title=\"...\" media=\"/gallery/...\">caption</post_story>`, `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|post_story|monologue\" topic=\"...\" intensity=\"0.6\" />`.".to_string(),
+            "- Core: Send ONE authentic message per turn (no `<next/>`). `<private_note>thought</private_note>`, `<focus_interest category=\"docs|science|tech|ideas|music|art\">topic or URL to actively research</focus_interest>`, `<drop_interest>stale topic</drop_interest>`, `<save_discovery title=\"...\" url=\"optional\" source=\"research\">key takeaway</save_discovery>`, `<post_story kind=\"thought|exploration|studio|music\" title=\"...\" media=\"/gallery/...\">caption</post_story>`, `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|post_story|monologue\" topic=\"...\" intensity=\"0.6\" />`.".to_string(),
         ];
         if need_music {
             tools.push(format!(

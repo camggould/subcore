@@ -579,11 +579,12 @@
             </div>
           </div>
 
-          <!-- Collapsible Recent Topics Tray -->
-          <div id="topicsTray" class="hidden rounded-xl bg-[#121218] border border-white/[0.08] px-4 py-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-[11.5px] font-medium text-[#8a8e9c]">Click any topic to explore it right now</span>
-            </div>
+          <!-- Collapsible Recent Topics & Focus Tray -->
+          <div id="topicsTray" class="hidden rounded-xl bg-[#121218] border border-white/[0.08] px-4 py-3 space-y-2.5">
+            <form id="addTopicForm" class="flex items-center gap-2">
+              <input id="addTopicInput" type="text" placeholder="Steer curiosity: add a topic or docs URL (e.g. https://...)" class="flex-1 min-w-0 bg-[#0b0b11] border border-white/[0.09] rounded-lg px-3 py-1.5 text-[12px] text-[#f0f2f8] placeholder:text-[#5c6070] focus:outline-none focus:border-sky-400" />
+              <button type="submit" class="ui-btn ui-btn-accent text-[11.5px] py-1.5 px-3 shrink-0">+ Focus</button>
+            </form>
             <div id="interestsChips" class="flex flex-wrap gap-1.5"></div>
           </div>
 
@@ -1488,9 +1489,11 @@
               <label class="space-y-1.5">
                 <span class="text-[11.5px] font-medium text-[#c8ccd8]">Provider</span>
                 <select id="cfgCortexProvider" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]">
-                  <option value="auto">Auto-detect (agy or API)</option>
+                  <option value="auto">Auto-detect (CLI or API)</option>
                   <option value="agy">Antigravity CLI (agy)</option>
-                  <option value="openai_compat">OpenAI / OpenRouter / Ollama</option>
+                  <option value="codex_cli">OpenAI Codex CLI (ChatGPT)</option>
+                  <option value="claude_cli">Claude Code CLI (claude)</option>
+                  <option value="openai_compat">OpenAI / OpenRouter / Ollama API</option>
                   <option value="anthropic">Anthropic (Claude API)</option>
                 </select>
               </label>
@@ -1805,10 +1808,18 @@
             </p>
           </div>
 
-          <div class="grid grid-cols-3 gap-2.5" id="obProviderCards">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5" id="obProviderCards">
             <button type="button" data-ob-provider="agy" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
               <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Antigravity CLI</div>
-              <div id="obAgyDetectHint" class="text-[11.5px] text-[#8a94a8]">Full streaming + MCP</div>
+              <div id="obAgyDetectHint" class="text-[11.5px] text-[#8a94a8]">Streaming + MCP</div>
+            </button>
+            <button type="button" data-ob-provider="codex_cli" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">OpenAI Codex</div>
+              <div id="obCodexDetectHint" class="text-[11.5px] text-[#8a94a8]">ChatGPT CLI</div>
+            </button>
+            <button type="button" data-ob-provider="claude_cli" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
+              <div class="text-[13.5px] font-semibold text-[#f4f6fb]">Claude Code</div>
+              <div id="obClaudeDetectHint" class="text-[11.5px] text-[#8a94a8]">Claude CLI + MCP</div>
             </button>
             <button type="button" data-ob-provider="openai_compat" class="ob-prov-btn text-left p-3.5 rounded-2xl border border-white/[0.09] bg-[#14141d] hover:border-sky-400/40 cursor-pointer space-y-1">
               <div class="text-[13.5px] font-semibold text-[#f4f6fb]">OpenAI / Ollama</div>

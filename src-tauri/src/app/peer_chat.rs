@@ -125,8 +125,10 @@ impl AppState {
         let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
         let after_private =
             extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
+        let after_focus = extract_and_apply_focus_interest_tags(&after_private, &self.db);
+        let after_discovery = extract_and_apply_save_discovery_tags(&after_focus, &self.db);
         let (after_sb_reg_raw, registered_sandboxes) = extract_and_apply_sandbox_register_tags(
-            &after_private,
+            &after_discovery,
             &self.settings,
             user_requested_sandbox_setup(trigger_text),
         );
