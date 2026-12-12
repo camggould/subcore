@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.3.3)"
+        description: "Release tag (e.g. v0.3.4)"
         required: true
-        default: "v0.3.3"
+        default: "v0.3.4"
 
 permissions:
   contents: write
@@ -107,10 +107,10 @@ jobs:
             3. All companion memory, databases, and config stay 100% local.
 
             ### Highlights
-            - **One-Click In-Place Self-Updater**: Clicking **Update** in the sidebar or Preferences now downloads the signed/notarized `.app.tar.gz`, verifies the Developer ID signature and team ID, swaps `Subcore.app` atomically, and relaunches automatically (no manual `.dmg` drag-and-drop).
-            - **macOS Hardened Runtime Entitlements**: Signed & notarized builds now include `audio-input`, `camera`, and `apple-events` entitlements so voice calls, soundscape, vision glances, and Apple Music work cleanly out of the box.
-            - **Activity-Aware CLI Streaming (Codex, Claude Code & Antigravity)**: CLI turns stream live JSONL tool/MCP/file activity with per-event idle timeouts (up to 10 min active ceiling), background stderr draining, writable workspace working dirs, and automatic `--add-dir` mounting of registered sandboxes & local repos.
-            - **Clean First-Run Defaults & Bundled Totem**: Fresh installs start in live mode with optional integrations turned off until enabled, and signed/notarized `totem`/`totemd` sidecars auto-recover when Room Lights is enabled.
+            - **Two-Stage Conversational Closure Gate**: Pure-Rust 0-token gating (emoji reactions, short acks, explicit no-reply cues, question-aware so answers to questions never get swallowed) backed by fast on-device `SmallModel` triage before waking the cortex.
+            - **One-Click In-Place Self-Updater**: Clicking **Update** in the sidebar or Preferences downloads the signed/notarized `.app.tar.gz`, verifies the Developer ID signature and team ID, swaps `Subcore.app` atomically, and relaunches automatically.
+            - **macOS Hardened Runtime Entitlements**: Signed & notarized builds include `audio-input`, `camera`, and `apple-events` entitlements for voice calls, soundscape, vision glances, and Apple Music.
+            - **Activity-Aware CLI Streaming (Codex, Claude Code & Antigravity)**: Live JSONL tool/MCP/file streaming with per-event idle timeouts, writable working dirs, and automatic `--add-dir` mounting for sandboxes & local repos.
 
             > See [README.md](https://github.com/${{ github.repository }}) for optional iPhone companion setup over Tailscale and local voice.
           releaseDraft: false
