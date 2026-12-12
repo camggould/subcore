@@ -558,30 +558,95 @@
       padding: 1.5px;
       background: rgba(255, 255, 255, 0.24);
     }
-    .hub-edit-mode [data-hub-widget] {
-      outline: 1.5px dashed rgba(56, 189, 248, 0.38);
-      outline-offset: 2px;
+    /* True 2D 12-Column Grid Canvas for Agent Hub */
+    #hubWidgetsGrid {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      grid-auto-rows: 44px;
+      gap: 14px;
+      align-items: stretch;
+    }
+    #hubWidgetsGrid > [data-hub-widget] {
+      min-height: 0;
+      height: 100%;
+      overflow-y: auto;
+      position: relative;
+      transition: box-shadow 140ms ease, outline-color 140ms ease;
+    }
+    @media (max-width: 767px) {
+      #hubWidgetsGrid {
+        display: flex !important;
+        flex-direction: column;
+        gap: 14px;
+      }
+      #hubWidgetsGrid > [data-hub-widget] {
+        grid-column: auto !important;
+        grid-row: auto !important;
+        height: auto !important;
+      }
+    }
+    .hub-edit-mode {
+      padding-bottom: 120px;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+      background-size: 28px 28px;
+      border-radius: 18px;
+    }
+    .hub-edit-mode > [data-hub-widget] {
+      outline: 1.5px dashed rgba(56, 189, 248, 0.42);
+      outline-offset: 1px;
       cursor: grab;
       user-select: none;
-      position: relative;
-      transition: transform 140ms ease, outline-color 140ms ease, opacity 140ms ease;
+      touch-action: none;
     }
-    .hub-edit-mode [data-hub-widget]:active {
+    .hub-edit-mode > [data-hub-widget] > *:not(.hub-widget-edit-bar):not(.hub-resize-handle) {
+      pointer-events: none;
+    }
+    .hub-edit-mode > [data-hub-widget].hub-dragging {
       cursor: grabbing;
+      z-index: 40;
+      outline: 2px solid rgba(56, 189, 248, 0.9);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.45);
+      opacity: 0.94;
     }
-    .hub-edit-mode [data-hub-widget].hub-dragging {
-      opacity: 0.42;
-      transform: scale(0.985);
+    .hub-edit-mode > [data-hub-widget].hub-resizing {
+      z-index: 40;
+      outline: 2px solid rgba(56, 189, 248, 0.95);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
     }
-    .hub-edit-mode [data-hub-widget].hub-drop-target {
-      outline: 2px solid rgba(56, 189, 248, 0.92);
-      box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.14);
+    #hubSnapGhost {
+      pointer-events: none;
+      border-radius: 16px;
+      border: 2px dashed rgba(56, 189, 248, 0.72);
+      background: rgba(56, 189, 248, 0.11);
+      z-index: 15;
     }
-    .hub-widget-edit-bar {
+    .hub-widget-edit-bar,
+    .hub-resize-handle {
       display: none;
     }
-    .hub-edit-mode .hub-widget-edit-bar {
+    .hub-edit-mode .hub-widget-edit-bar,
+    .hub-edit-mode .hub-resize-handle {
       display: flex;
+    }
+    .hub-resize-handle {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 24px;
+      height: 24px;
+      z-index: 35;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 4px;
+      cursor: nwse-resize;
+      color: rgba(125, 211, 252, 0.85);
+      border-radius: 8px;
+      touch-action: none;
+    }
+    .hub-resize-handle:hover {
+      background: rgba(56, 189, 248, 0.18);
+      color: #e0f2fe;
     }
     ::-webkit-scrollbar {
       width: 6px;
@@ -721,11 +786,12 @@
         <!-- HUB TAB 1: OVERVIEW (Apple Home Screen-Style Drag/Resize Canvas) -->
         <section data-hub-panel="overview" class="pt-5 space-y-4">
           <div id="hubEditHint" class="hidden rounded-xl bg-sky-500/[0.08] border border-sky-400/20 px-4 py-2 text-[12px] text-sky-200/90 flex items-center justify-between gap-3">
-            <span>Drag widgets to rearrange, resize 1× / 2×, or add new widgets.</span>
+            <span>Drag any widget into any slot, or pull its bottom-right corner to resize.</span>
             <button id="btnRemoveActiveAgentInline" type="button" class="hidden text-[11.5px] text-rose-300 hover:text-rose-200 cursor-pointer shrink-0">Remove agent</button>
           </div>
 
-          <div id="hubWidgetsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+          <div id="hubWidgetsGrid">
+            <div id="hubSnapGhost" class="hidden"></div>
 
           <!-- Widget 1: Screen Time (Today / 24h / 7d / 30d) -->
           <div id="screenTimeSection" data-hub-widget="screen_time" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
@@ -763,7 +829,7 @@
           </div>
 
           <!-- Widget 2: Full-Bleed Harmonized Resonance & Drives -->
-          <div data-hub-widget="resonance" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative min-h-[290px]">
+          <div data-hub-widget="resonance" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-4 overflow-hidden relative">
             <canvas id="energyAuraCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-85" width="560" height="320"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0d13]/75 via-[#0d0d13]/30 to-[#0c0c12]/90"></div>
 
@@ -791,7 +857,7 @@
           </div>
 
           <!-- Widget 3: The Mind Field (Refined Obsidian Pattern Fabric Topology) -->
-          <div id="brainMapSection" data-hub-widget="mind_field" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[340px]">
+          <div id="brainMapSection" data-hub-widget="mind_field" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-3 overflow-hidden relative">
             <canvas id="brainConstellationCanvas" class="absolute inset-0 w-full h-full block cursor-pointer"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0e14]/82 via-transparent to-[#0b0c12]/94"></div>
 
@@ -803,7 +869,7 @@
               <p id="brainTicker" class="text-[12px] text-[#9fa7be] leading-snug mt-1 transition-opacity duration-200">Quiet synaptic baseline</p>
             </div>
 
-            <div class="relative z-10 h-[204px] pointer-events-none"></div>
+            <div class="relative z-10 flex-1 min-h-[110px] pointer-events-none"></div>
 
             <div class="relative z-10 pointer-events-none space-y-3 pt-3 border-t border-white/[0.08]">
               <div class="grid grid-cols-2 gap-4">
@@ -9351,14 +9417,18 @@
 
     // ── Global Stage + Multi-Agent Rail + Apple-Style Hub Canvas + Repeatable Connection State Machine ──
     const HUB_WIDGET_DEFS = [
-      { id: "screen_time", label: "Screen Time", desc: "Activity timeline", group: "Core", connKey: null },
-      { id: "resonance", label: "Resonance & Drives", desc: "Mood & chemical tide", group: "Core", connKey: null },
-      { id: "mind_field", label: "Mind Field", desc: "Live pattern fabric", group: "Core", connKey: null },
-      { id: "sandboxes", label: "Sandboxes", desc: "Interactive workspaces", group: "Core", connKey: null },
-      { id: "bluesky", label: "Bluesky", desc: "Social feed & stats", group: "Connections", connKey: "bluesky" },
-      { id: "apple_music", label: "Apple Music", desc: "Curated rotation", group: "Connections", connKey: "apple_music" },
-      { id: "discoveries", label: "Discoveries", desc: "Latest web reads", group: "Connections", connKey: "web_discovery" },
+      { id: "screen_time", label: "Screen Time", desc: "Activity timeline", group: "Core", connKey: null, defW: 6, defH: 8 },
+      { id: "resonance", label: "Resonance & Drives", desc: "Mood & chemical tide", group: "Core", connKey: null, defW: 6, defH: 5 },
+      { id: "mind_field", label: "Mind Field", desc: "Live pattern fabric", group: "Core", connKey: null, defW: 6, defH: 7 },
+      { id: "sandboxes", label: "Sandboxes", desc: "Interactive workspaces", group: "Core", connKey: null, defW: 6, defH: 4 },
+      { id: "bluesky", label: "Bluesky", desc: "Social feed & stats", group: "Connections", connKey: "bluesky", defW: 6, defH: 5 },
+      { id: "apple_music", label: "Apple Music", desc: "Curated rotation", group: "Connections", connKey: "apple_music", defW: 6, defH: 5 },
+      { id: "discoveries", label: "Discoveries", desc: "Latest web reads", group: "Connections", connKey: "web_discovery", defW: 6, defH: 5 },
     ];
+    const HUB_GRID_COLS = 12;
+    const HUB_ROW_PX = 44;
+    const HUB_GAP_PX = 14;
+    const HUB_ROW_STRIDE = HUB_ROW_PX + HUB_GAP_PX;
 
     let globalStage = "agent"; // "agent" | "connections" | "backchannel"
     let bcLastSeenId = Number(localStorage.getItem("subcore_bc_seen_id") || "0");
@@ -9366,16 +9436,16 @@
     let bcMessagesCache = [];
     let bcParticipantsCache = [];
     let hubEditMode = false;
-    let draggingWidgetId = null;
+    let hubPointerInteraction = null;
     let cachedAgentsList = [];
     let cachedConnectionsState = null;
     let cachedConnectionItems = [];
     let cachedHubLayout = [
-      { id: "screen_time", size: "half" },
-      { id: "resonance", size: "half" },
-      { id: "mind_field", size: "half" },
-      { id: "bluesky", size: "half" },
-      { id: "apple_music", size: "half" },
+      { id: "screen_time", x: 0, y: 0, w: 6, h: 8 },
+      { id: "resonance", x: 6, y: 0, w: 6, h: 5 },
+      { id: "bluesky", x: 6, y: 5, w: 6, h: 5 },
+      { id: "mind_field", x: 0, y: 8, w: 6, h: 7 },
+      { id: "apple_music", x: 6, y: 10, w: 6, h: 5 },
     ];
     let activeSetupConnId = null;
     let newAgentPreset = "researcher";
@@ -9408,6 +9478,113 @@
       }
     }
 
+    function hubRectsOverlap(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function normalizeClientLayout(rawList) {
+      if (!Array.isArray(rawList) || !rawList.length) return cachedHubLayout.map((p) => ({ ...p }));
+      const items = rawList
+        .map((p) => {
+          const def = HUB_WIDGET_DEFS.find((d) => d.id === p.id);
+          if (!def) return null;
+          const w = Number.isFinite(Number(p.w)) && Number(p.w) >= 4
+            ? Math.min(HUB_GRID_COLS, Math.max(4, Math.round(Number(p.w))))
+            : (p.size === "full" ? 12 : def.defW);
+          const h = Number.isFinite(Number(p.h)) && Number(p.h) >= 3
+            ? Math.min(16, Math.max(3, Math.round(Number(p.h))))
+            : def.defH;
+          const x = Math.min(HUB_GRID_COLS - w, Math.max(0, Math.round(Number(p.x) || 0)));
+          const y = Math.max(0, Math.round(Number(p.y) || 0));
+          return { id: p.id, x, y, w, h };
+        })
+        .filter(Boolean);
+      return compactHubLayout(items, null);
+    }
+
+    // 2D collision resolution + vertical gravity compaction: closes every vertical gap automatically!
+    function compactHubLayout(layout, pinnedId = null) {
+      const items = layout.map((p) => ({ ...p }));
+      const pinned = pinnedId ? items.find((p) => p.id === pinnedId) : null;
+      if (pinned) {
+        pinned.w = Math.min(HUB_GRID_COLS, Math.max(4, pinned.w));
+        pinned.h = Math.min(16, Math.max(3, pinned.h));
+        pinned.x = Math.min(HUB_GRID_COLS - pinned.w, Math.max(0, pinned.x));
+        pinned.y = Math.max(0, pinned.y);
+      }
+
+      const others = items
+        .filter((p) => p.id !== pinnedId)
+        .sort((a, b) => (a.y - b.y) || (a.x - b.x));
+
+      const placed = [];
+      if (pinned) placed.push(pinned);
+
+      // Float each non-pinned item as high up as possible without colliding with placed items
+      for (const item of others) {
+        let bestY = 0;
+        while (true) {
+          const candidate = { ...item, y: bestY };
+          const blocker = placed.find((o) => hubRectsOverlap(candidate, o));
+          if (!blocker) {
+            item.y = bestY;
+            break;
+          }
+          bestY = blocker.y + blocker.h;
+        }
+        placed.push(item);
+      }
+
+      // Now gently float the pinned item upward too if there's an empty gap directly above it
+      if (pinned) {
+        let testY = pinned.y;
+        while (testY > 0) {
+          const above = { ...pinned, y: testY - 1 };
+          if (placed.some((o) => o.id !== pinned.id && hubRectsOverlap(above, o))) break;
+          testY -= 1;
+        }
+        pinned.y = testY;
+      }
+
+      return placed.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    }
+
+    function applyGridPositions(layoutList, activeDragId = null) {
+      const grid = document.getElementById("hubWidgetsGrid");
+      if (!grid) return;
+      const conns = cachedConnectionsState || {};
+      const isEnabled = (k) => conns[k]?.enabled !== false;
+      const map = new Map(layoutList.map((p) => [p.id, p]));
+
+      for (const def of HUB_WIDGET_DEFS) {
+        const el = grid.querySelector(`[data-hub-widget="${def.id}"]`);
+        if (!el) continue;
+        const p = map.get(def.id);
+        const connOk = !def.connKey || isEnabled(def.connKey);
+        const show = Boolean(p) && connOk;
+        el.classList.toggle("hidden", !show);
+        if (show) {
+          if (def.id !== activeDragId) {
+            el.style.gridColumn = `${p.x + 1} / span ${p.w}`;
+            el.style.gridRow = `${p.y + 1} / span ${p.h}`;
+          }
+          el.style.order = String(p.y * HUB_GRID_COLS + p.x);
+        }
+      }
+    }
+
+    function showSnapGhost(p) {
+      const ghost = document.getElementById("hubSnapGhost");
+      if (!ghost) return;
+      if (!p) {
+        ghost.classList.add("hidden");
+        return;
+      }
+      ghost.classList.remove("hidden");
+      ghost.style.gridColumn = `${p.x + 1} / span ${p.w}`;
+      ghost.style.gridRow = `${p.y + 1} / span ${p.h}`;
+    }
+
     function ensureWidgetEditOverlays() {
       const grid = document.getElementById("hubWidgetsGrid");
       if (!grid) return;
@@ -9418,61 +9595,137 @@
           bar.className = "hub-widget-edit-bar absolute top-2.5 right-2.5 z-30 items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0b0b12]/95 border border-sky-400/35 shadow-lg";
           bar.innerHTML = `
             <span class="px-1 text-[11px] text-sky-300/80 select-none" title="Drag to move">⋮⋮</span>
-            <button type="button" data-wid-resize="${wid}" title="Toggle 1× / 2× width" class="px-1.5 py-0.5 rounded-md bg-white/[0.07] hover:bg-white/[0.15] text-[10.5px] font-medium text-[#e4e6f0] cursor-pointer">1×</button>
             <button type="button" data-wid-remove="${wid}" title="Remove widget" class="w-5 h-5 rounded-md bg-rose-500/18 hover:bg-rose-500/35 text-rose-200 text-[12px] leading-none flex items-center justify-center cursor-pointer">×</button>
           `;
           card.appendChild(bar);
 
-          bar.querySelector("[data-wid-resize]")?.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const next = cachedHubLayout.map((p) =>
-              p.id === wid ? { ...p, size: p.size === "full" ? "half" : "full" } : p
-            );
-            saveConnectionsAndWidgets({ hub_layout: next });
-          });
+          const handle = document.createElement("div");
+          handle.className = "hub-resize-handle";
+          handle.title = "Drag corner to resize";
+          handle.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M11 5L5 11M11 9L9 11"/></svg>`;
+          card.appendChild(handle);
+
+          bar.querySelector("[data-wid-remove]")?.addEventListener("pointerdown", (e) => e.stopPropagation());
           bar.querySelector("[data-wid-remove]")?.addEventListener("click", (e) => {
             e.stopPropagation();
             if (cachedHubLayout.length <= 1) return;
-            const next = cachedHubLayout.filter((p) => p.id !== wid);
+            const next = compactHubLayout(cachedHubLayout.filter((p) => p.id !== wid), null);
+            cachedHubLayout = next;
+            applyGridPositions(next);
             saveConnectionsAndWidgets({ hub_layout: next });
           });
 
-          card.addEventListener("dragstart", (e) => {
-            if (!hubEditMode) { e.preventDefault(); return; }
-            draggingWidgetId = wid;
+          // Corner drag-to-resize (Pointer Events — works smoothly in macOS WKWebView & browsers)
+          handle.addEventListener("pointerdown", (e) => {
+            if (!hubEditMode) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const cur = cachedHubLayout.find((p) => p.id === wid);
+            if (!cur) return;
+            const rect = grid.getBoundingClientRect();
+            const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
+            handle.setPointerCapture(e.pointerId);
+            card.classList.add("hub-resizing");
+            hubPointerInteraction = {
+              mode: "resize",
+              wid,
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              orig: { ...cur },
+              colStride,
+              preview: cachedHubLayout.map((p) => ({ ...p })),
+            };
+            showSnapGhost(cur);
+          });
+
+          handle.addEventListener("pointermove", (e) => {
+            const st = hubPointerInteraction;
+            if (!st || st.mode !== "resize" || st.wid !== wid) return;
+            e.preventDefault();
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            const nextW = Math.min(HUB_GRID_COLS - st.orig.x, Math.max(4, st.orig.w + Math.round(dx / st.colStride)));
+            const nextH = Math.min(16, Math.max(3, st.orig.h + Math.round(dy / HUB_ROW_STRIDE)));
+            const updated = cachedHubLayout.map((p) => (p.id === wid ? { ...p, w: nextW, h: nextH } : { ...p }));
+            const resolved = compactHubLayout(updated, wid);
+            st.preview = resolved;
+            const pinned = resolved.find((p) => p.id === wid);
+            showSnapGhost(pinned);
+            applyGridPositions(resolved, null);
+          });
+
+          const finishResize = (e) => {
+            const st = hubPointerInteraction;
+            if (!st || st.mode !== "resize" || st.wid !== wid) return;
+            try { handle.releasePointerCapture(e.pointerId); } catch {}
+            card.classList.remove("hub-resizing");
+            showSnapGhost(null);
+            const finalLayout = st.preview || cachedHubLayout;
+            hubPointerInteraction = null;
+            cachedHubLayout = finalLayout;
+            applyGridPositions(finalLayout);
+            saveConnectionsAndWidgets({ hub_layout: finalLayout });
+          };
+          handle.addEventListener("pointerup", finishResize);
+          handle.addEventListener("pointercancel", finishResize);
+
+          // Free 2D drag-to-move (Pointer Events — works reliably in macOS WKWebView!)
+          card.addEventListener("pointerdown", (e) => {
+            if (!hubEditMode) return;
+            if (e.target.closest(".hub-resize-handle") || e.target.closest("[data-wid-remove]")) return;
+            const cur = cachedHubLayout.find((p) => p.id === wid);
+            if (!cur) return;
+            e.preventDefault();
+            const rect = grid.getBoundingClientRect();
+            const colStride = (rect.width + HUB_GAP_PX) / HUB_GRID_COLS;
+            card.setPointerCapture(e.pointerId);
             card.classList.add("hub-dragging");
-            if (e.dataTransfer) {
-              e.dataTransfer.effectAllowed = "move";
-              e.dataTransfer.setData("text/plain", wid);
-            }
+            hubPointerInteraction = {
+              mode: "move",
+              wid,
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              orig: { ...cur },
+              colStride,
+              preview: cachedHubLayout.map((p) => ({ ...p })),
+            };
+            showSnapGhost(cur);
           });
-          card.addEventListener("dragover", (e) => {
-            if (!hubEditMode || !draggingWidgetId || draggingWidgetId === wid) return;
+
+          card.addEventListener("pointermove", (e) => {
+            const st = hubPointerInteraction;
+            if (!st || st.mode !== "move" || st.wid !== wid) return;
             e.preventDefault();
-            card.classList.add("hub-drop-target");
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+            const targetX = Math.min(HUB_GRID_COLS - st.orig.w, Math.max(0, st.orig.x + Math.round(dx / st.colStride)));
+            const targetY = Math.max(0, st.orig.y + Math.round(dy / HUB_ROW_STRIDE));
+            const updated = cachedHubLayout.map((p) => (p.id === wid ? { ...p, x: targetX, y: targetY } : { ...p }));
+            const resolved = compactHubLayout(updated, wid);
+            st.preview = resolved;
+            const pinned = resolved.find((p) => p.id === wid);
+            showSnapGhost(pinned);
+            applyGridPositions(resolved, wid);
           });
-          card.addEventListener("dragleave", () => {
-            card.classList.remove("hub-drop-target");
-          });
-          card.addEventListener("drop", (e) => {
-            if (!hubEditMode || !draggingWidgetId || draggingWidgetId === wid) return;
-            e.preventDefault();
-            card.classList.remove("hub-drop-target");
-            const next = [...cachedHubLayout];
-            const fromIdx = next.findIndex((p) => p.id === draggingWidgetId);
-            const toIdx = next.findIndex((p) => p.id === wid);
-            if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
-              const [moved] = next.splice(fromIdx, 1);
-              next.splice(toIdx, 0, moved);
-              saveConnectionsAndWidgets({ hub_layout: next });
-            }
-          });
-          card.addEventListener("dragend", () => {
-            draggingWidgetId = null;
-            grid.querySelectorAll("[data-hub-widget]").forEach((c) => {
-              c.classList.remove("hub-dragging", "hub-drop-target");
-            });
-          });
+
+          const finishMove = (e) => {
+            const st = hubPointerInteraction;
+            if (!st || st.mode !== "move" || st.wid !== wid) return;
+            try { card.releasePointerCapture(e.pointerId); } catch {}
+            card.classList.remove("hub-dragging");
+            card.style.transform = "";
+            showSnapGhost(null);
+            const finalLayout = st.preview || cachedHubLayout;
+            hubPointerInteraction = null;
+            cachedHubLayout = finalLayout;
+            applyGridPositions(finalLayout);
+            saveConnectionsAndWidgets({ hub_layout: finalLayout });
+          };
+          card.addEventListener("pointerup", finishMove);
+          card.addEventListener("pointercancel", finishMove);
         }
       });
     }
@@ -9483,10 +9736,8 @@
       if (grid) {
         ensureWidgetEditOverlays();
         grid.classList.toggle("hub-edit-mode", hubEditMode);
-        grid.querySelectorAll("[data-hub-widget]").forEach((c) => {
-          c.setAttribute("draggable", hubEditMode ? "true" : "false");
-        });
       }
+      if (!hubEditMode) showSnapGhost(null);
       document.getElementById("btnHubCustomize")?.classList.toggle("hidden", hubEditMode);
       document.getElementById("btnHubAddWidget")?.classList.toggle("hidden", !hubEditMode);
       document.getElementById("btnHubEditDone")?.classList.toggle("hidden", !hubEditMode);
@@ -9499,25 +9750,9 @@
       const conns = cachedConnectionsState || {};
       const isEnabled = (k) => conns[k]?.enabled !== false;
 
-      // 1. Hub Overview Widgets (visibility, ordering, and 1× / 2× sizing)
-      const grid = document.getElementById("hubWidgetsGrid");
-      if (grid) {
-        ensureWidgetEditOverlays();
-        const layoutMap = new Map(cachedHubLayout.map((p, idx) => [p.id, { idx, size: p.size || "half" }]));
-        for (const def of HUB_WIDGET_DEFS) {
-          const el = grid.querySelector(`[data-hub-widget="${def.id}"]`);
-          if (!el) continue;
-          const place = layoutMap.get(def.id);
-          const connOk = !def.connKey || isEnabled(def.connKey);
-          const show = Boolean(place) && connOk;
-          el.classList.toggle("hidden", !show);
-          el.style.order = show ? String(place.idx) : "99";
-          const isFull = place?.size === "full";
-          el.classList.toggle("lg:col-span-2", isFull);
-          const resizeBtn = el.querySelector(`[data-wid-resize="${def.id}"]`);
-          if (resizeBtn) resizeBtn.textContent = isFull ? "2×" : "1×";
-        }
-      }
+      // 1. Hub Overview 2D Grid Widgets (visibility, 2D placement, and sizing)
+      ensureWidgetEditOverlays();
+      applyGridPositions(cachedHubLayout);
 
       // 2. World Dashboard Connection Cards
       const worldMap = {
@@ -9570,8 +9805,12 @@
       list.querySelectorAll("[data-gal-add]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const id = btn.dataset.galAdd;
-          if (!cachedHubLayout.some((p) => p.id === id)) {
-            const next = [...cachedHubLayout, { id, size: "half" }];
+          const def = HUB_WIDGET_DEFS.find((d) => d.id === id);
+          if (def && !cachedHubLayout.some((p) => p.id === id)) {
+            const maxY = cachedHubLayout.reduce((acc, p) => Math.max(acc, p.y + p.h), 0);
+            const next = compactHubLayout([...cachedHubLayout, { id, x: 0, y: maxY, w: def.defW, h: def.defH }], null);
+            cachedHubLayout = next;
+            applyGridPositions(next);
             saveConnectionsAndWidgets({ hub_layout: next });
             if (id === "discoveries") ensureWorldCategoryLoaded("news");
             if (id === "sandboxes") refreshSandboxesRegistry(false);
@@ -9757,9 +9996,9 @@
       cachedConnectionsState = data.connections || cachedConnectionsState;
       if (Array.isArray(data.items)) cachedConnectionItems = data.items;
       if (Array.isArray(data.hub_layout) && data.hub_layout.length) {
-        cachedHubLayout = data.hub_layout;
+        cachedHubLayout = normalizeClientLayout(data.hub_layout);
       } else if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
-        cachedHubLayout = data.hub_widgets.map((id) => ({ id, size: "half" }));
+        cachedHubLayout = normalizeClientLayout(data.hub_widgets.map((id) => ({ id })));
       }
       applyConnectionsAndWidgets();
       renderWidgetGallery();

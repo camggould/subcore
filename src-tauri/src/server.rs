@@ -2719,13 +2719,19 @@ async fn api_set_connections(
         let valid: Vec<crate::config::HubWidgetPlacement> = layout
             .into_iter()
             .filter(|p| crate::config::is_known_hub_widget(&p.id) && seen.insert(p.id.clone()))
-            .map(|p| crate::config::HubWidgetPlacement {
-                id: p.id,
-                size: if p.size == "full" {
-                    "full".to_string()
-                } else {
-                    "half".to_string()
-                },
+            .map(|p| {
+                let (def_w, def_h) = crate::config::default_widget_dims(&p.id);
+                let w = if p.w >= 4 && p.w <= 12 { p.w } else { def_w };
+                let h = if p.h >= 3 && p.h <= 16 { p.h } else { def_h };
+                let x = p.x.min(12u16.saturating_sub(w));
+                crate::config::HubWidgetPlacement {
+                    id: p.id,
+                    x,
+                    y: p.y.min(64),
+                    w,
+                    h,
+                    size: None,
+                }
             })
             .collect();
         if !valid.is_empty() {
@@ -2739,21 +2745,25 @@ async fn api_set_connections(
             .filter(|w| crate::config::is_known_hub_widget(w) && seen.insert(w.clone()))
             .collect();
         if !valid.is_empty() {
-            file_cfg.hub_layout = valid
+            let next_layout: Vec<crate::config::HubWidgetPlacement> = valid
                 .iter()
                 .map(|id| {
-                    let existing_size = file_cfg
-                        .hub_layout
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .map(|p| p.size.clone())
-                        .unwrap_or_else(|| "half".to_string());
-                    crate::config::HubWidgetPlacement {
-                        id: id.clone(),
-                        size: existing_size,
+                    if let Some(existing) = file_cfg.hub_layout.iter().find(|p| &p.id == id) {
+                        existing.clone()
+                    } else {
+                        let (w, h) = crate::config::default_widget_dims(id);
+                        crate::config::HubWidgetPlacement {
+                            id: id.clone(),
+                            x: 0,
+                            y: 0,
+                            w,
+                            h,
+                            size: None,
+                        }
                     }
                 })
                 .collect();
+            file_cfg.hub_layout = crate::config::normalize_hub_layout(next_layout);
             file_cfg.hub_widgets = valid;
         }
     }

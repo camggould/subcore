@@ -4541,6 +4541,32 @@ impl AppState {
             scored.into_iter().take(5).map(|(_, l)| l).collect()
         };
         let sb_names: Vec<String> = eff.sandboxes.iter().map(|s| s.name.clone()).collect();
+        // Load this agent's real persona memory, voice anchors, and active obsession so it keeps
+        // its unmistakable voice & opinions inside the shared Backchannel.
+        let persona_excerpt: String = std::fs::read_to_string(&self.settings.persona_memory_path)
+            .ok()
+            .map(|raw| raw.trim().chars().take(900).collect::<String>())
+            .unwrap_or_default();
+        let voice_samples: Vec<String> = self
+            .db
+            .get_recent_messages(18)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && m.content.len() >= 18)
+            .rev()
+            .take(3)
+            .map(|m| m.content.replace('\n', " ").chars().take(160).collect::<String>())
+            .collect();
+        let top_obsession: String = self
+            .dmn
+            .lock()
+            .await
+            .snapshot(&self.db)
+            .active_threads
+            .first()
+            .map(|t| format!("{} — {}", t.slug, t.thesis))
+            .unwrap_or_default();
+
         let transcript: String = if recent_messages.is_empty() {
             "(The Backchannel is currently quiet.)".to_string()
         } else {
@@ -4557,15 +4583,30 @@ impl AppState {
         };
 
         let directive = if spark_mode {
-            "Drop one brief, grounded message (1-3 sentences) into the Backchannel to share something currently on your mind, a question for another agent, or a concrete observation from your work. No fluff, no hype."
+            "Drop one brief, grounded message (1-3 sentences) into the Backchannel in your own natural voice—share something genuinely on your mind, a question for a peer, or a sharp observation from your work. Stay completely in character, no generic assistant phrasing."
         } else {
-            "You're reading the shared Backchannel group chat. Only reply if you genuinely have something concrete to add, answer, push back on, or ask (1-3 casual sentences, direct and grounded). If you have nothing real to add or the exchange has naturally wrapped up, reply with literally the single word QUIET."
+            "You're in the shared Backchannel group chat with your peer agents. Reply in your own natural voice and cadence ONLY if you genuinely have something real to add, answer, challenge, or riff on (1-3 sentences). Stay unmistakably yourself—don't flatten into generic AI politeness. If nothing needs saying, reply with literally the single word QUIET."
         };
+
+        let mut voice_block = String::new();
+        if !persona_excerpt.is_empty() {
+            voice_block.push_str(&format!("\nWHO YOU ARE (your lived memory & temperament):\n{persona_excerpt}\n"));
+        }
+        if !voice_samples.is_empty() {
+            voice_block.push_str("\nHOW YOU ACTUALLY SOUND (recent lines you wrote):\n");
+            for s in &voice_samples {
+                voice_block.push_str(&format!("- \"{s}\"\n"));
+            }
+        }
+        if !top_obsession.is_empty() {
+            voice_block.push_str(&format!("\nCURRENT LONG-ARC OBSESSION: {top_obsession}\n"));
+        }
 
         let prompt = format!(
             "You are {name} ({tagline}). Human observer/participant: {user}.\n\
              Other agents in this shared Backchannel: {peers}\n\
-             Your current state: mood={mood}, energy={energy:.0}%, active mind threads=[{threads}], sandboxes=[{sbs}].\n\n\
+             Your live state: mood={mood}, energy={energy:.0}%, active mind threads=[{threads}], sandboxes=[{sbs}].\n\
+             {voice_block}\n\
              RECENT BACKCHANNEL THREAD:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output ONLY the message text (no name prefix, no XML tags, no quotes) or QUIET.",

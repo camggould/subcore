@@ -136,21 +136,44 @@ impl ConnectionsConfig {
     }
 }
 
-/// One widget tile placed on an agent's customizable Hub canvas.
-/// `size` is `"half"` (1-column card) or `"full"` (2-column wide card).
+/// One widget tile placed on an agent's customizable 2D Hub canvas (12-column grid).
+/// Coordinates are 0-indexed (`x: 0..12`, `y >= 0`, `w: 4..=12`, `h: 3..=16`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct HubWidgetPlacement {
     pub id: String,
-    pub size: String,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    /// Legacy fallback from earlier `"half"` / `"full"` layout configs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
 }
 
 impl Default for HubWidgetPlacement {
     fn default() -> Self {
         Self {
             id: String::new(),
-            size: "half".to_string(),
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 5,
+            size: None,
         }
+    }
+}
+
+pub fn default_widget_dims(id: &str) -> (u16, u16) {
+    match id {
+        "screen_time" => (6, 8),
+        "resonance" => (6, 5),
+        "mind_field" => (6, 7),
+        "bluesky" => (6, 5),
+        "apple_music" => (6, 5),
+        "discoveries" => (6, 5),
+        "sandboxes" => (6, 4),
+        _ => (6, 5),
     }
 }
 
@@ -158,20 +181,73 @@ pub fn default_hub_widgets() -> Vec<String> {
     vec![
         "screen_time".to_string(),
         "resonance".to_string(),
-        "mind_field".to_string(),
         "bluesky".to_string(),
+        "mind_field".to_string(),
         "apple_music".to_string(),
     ]
 }
 
 pub fn default_hub_layout() -> Vec<HubWidgetPlacement> {
-    default_hub_widgets()
-        .into_iter()
-        .map(|id| HubWidgetPlacement {
-            id,
-            size: "half".to_string(),
-        })
-        .collect()
+    vec![
+        HubWidgetPlacement { id: "screen_time".into(), x: 0, y: 0, w: 6, h: 8, size: None },
+        HubWidgetPlacement { id: "resonance".into(), x: 6, y: 0, w: 6, h: 5, size: None },
+        HubWidgetPlacement { id: "bluesky".into(), x: 6, y: 5, w: 6, h: 5, size: None },
+        HubWidgetPlacement { id: "mind_field".into(), x: 0, y: 8, w: 6, h: 7, size: None },
+        HubWidgetPlacement { id: "apple_music".into(), x: 6, y: 10, w: 6, h: 5, size: None },
+    ]
+}
+
+/// Normalize any loaded or saved Hub layout: clamps bounds and upgrades legacy `{ id, size }`
+/// entries (where `w == 0` or `h == 0` or all `x==0 && y==0`) into clean non-overlapping 2D slots.
+pub fn normalize_hub_layout(mut items: Vec<HubWidgetPlacement>) -> Vec<HubWidgetPlacement> {
+    if items.is_empty() {
+        return default_hub_layout();
+    }
+    let all_legacy_origin = items.len() > 1 && items.iter().all(|p| p.x == 0 && p.y == 0);
+    if all_legacy_origin {
+        // Pack cleanly into 2 columns (6+6) with zero gaps!
+        let mut col_y = [0u16; 12];
+        for p in &mut items {
+            let (def_w, def_h) = default_widget_dims(&p.id);
+            let w = if p.size.as_deref() == Some("full") {
+                12
+            } else if p.w >= 4 && p.w <= 12 {
+                p.w
+            } else {
+                def_w
+            };
+            let h = if p.size.is_some() || p.h < 3 || p.h > 16 { def_h } else { p.h };
+            let (best_x, best_y) = if w >= 12 {
+                (0, *col_y.iter().max().unwrap_or(&0))
+            } else {
+                let left_y = col_y[0..6].iter().copied().max().unwrap_or(0);
+                let right_y = col_y[6..12].iter().copied().max().unwrap_or(0);
+                if left_y <= right_y {
+                    (0, left_y)
+                } else {
+                    (6, right_y)
+                }
+            };
+            p.x = best_x;
+            p.y = best_y;
+            p.w = w;
+            p.h = h;
+            p.size = None;
+            for c in best_x..(best_x + w).min(12) {
+                col_y[c as usize] = best_y + h;
+            }
+        }
+        return items;
+    }
+
+    for p in &mut items {
+        let (def_w, def_h) = default_widget_dims(&p.id);
+        p.w = if p.w >= 4 && p.w <= 12 { p.w } else { def_w };
+        p.h = if p.h >= 3 && p.h <= 16 { p.h } else { def_h };
+        p.x = p.x.min(12u16.saturating_sub(p.w));
+        p.size = None;
+    }
+    items
 }
 
 pub fn is_known_hub_widget(id: &str) -> bool {
@@ -1056,16 +1132,18 @@ impl Settings {
                 file_cfg.hub_widgets.clone()
             },
             hub_layout: if !file_cfg.hub_layout.is_empty() {
-                file_cfg.hub_layout
+                normalize_hub_layout(file_cfg.hub_layout)
             } else if !file_cfg.hub_widgets.is_empty() {
-                file_cfg
-                    .hub_widgets
-                    .into_iter()
-                    .map(|id| HubWidgetPlacement {
-                        id,
-                        size: "half".to_string(),
-                    })
-                    .collect()
+                normalize_hub_layout(
+                    file_cfg
+                        .hub_widgets
+                        .into_iter()
+                        .map(|id| {
+                            let (w, h) = default_widget_dims(&id);
+                            HubWidgetPlacement { id, x: 0, y: 0, w, h, size: None }
+                        })
+                        .collect(),
+                )
             } else {
                 default_hub_layout()
             },
@@ -1111,15 +1189,17 @@ impl Settings {
             file_cfg.hub_widgets.clone()
         };
         s.hub_layout = if !file_cfg.hub_layout.is_empty() {
-            file_cfg.hub_layout
+            normalize_hub_layout(file_cfg.hub_layout)
         } else {
-            s.hub_widgets
-                .iter()
-                .map(|id| HubWidgetPlacement {
-                    id: id.clone(),
-                    size: "half".to_string(),
-                })
-                .collect()
+            normalize_hub_layout(
+                s.hub_widgets
+                    .iter()
+                    .map(|id| {
+                        let (w, h) = default_widget_dims(id);
+                        HubWidgetPlacement { id: id.clone(), x: 0, y: 0, w, h, size: None }
+                    })
+                    .collect(),
+            )
         };
         s
     }
@@ -1223,18 +1303,19 @@ impl Settings {
         s.sandboxes = rt.sandboxes;
         s.connections = rt.connections;
         if !rt.hub_layout.is_empty() {
-            s.hub_layout = rt.hub_layout;
+            s.hub_layout = normalize_hub_layout(rt.hub_layout);
             s.hub_widgets = s.hub_layout.iter().map(|p| p.id.clone()).collect();
         } else if !rt.hub_widgets.is_empty() {
             s.hub_widgets = rt.hub_widgets;
-            s.hub_layout = s
-                .hub_widgets
-                .iter()
-                .map(|id| HubWidgetPlacement {
-                    id: id.clone(),
-                    size: "half".to_string(),
-                })
-                .collect();
+            s.hub_layout = normalize_hub_layout(
+                s.hub_widgets
+                    .iter()
+                    .map(|id| {
+                        let (w, h) = default_widget_dims(id);
+                        HubWidgetPlacement { id: id.clone(), x: 0, y: 0, w, h, size: None }
+                    })
+                    .collect(),
+            );
         }
         s
     }
