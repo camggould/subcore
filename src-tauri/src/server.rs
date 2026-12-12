@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -14,6 +16,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tower::ServiceExt;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
@@ -2392,6 +2395,55 @@ async fn api_test_cortex(
     }
 }
 
+#[derive(Deserialize)]
+struct ConnectionsUpdatePayload {
+    #[serde(default)]
+    connections: Option<crate::config::ConnectionsConfig>,
+    #[serde(default)]
+    hub_widgets: Option<Vec<String>>,
+}
+
+async fn api_get_connections(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let eff = state.settings.effective();
+    Json(serde_json::json!({
+        "agent_id": state.settings.agent_id,
+        "connections": eff.connections,
+        "hub_widgets": eff.hub_widgets,
+    }))
+}
+
+async fn api_set_connections(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConnectionsUpdatePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut file_cfg = crate::config::load_file_config(&state.settings.config_path);
+    if let Some(conns) = body.connections {
+        file_cfg.connections = conns;
+    }
+    if let Some(widgets) = body.hub_widgets {
+        let valid: Vec<String> = widgets
+            .into_iter()
+            .filter(|w| {
+                matches!(
+                    w.as_str(),
+                    "screen_time" | "resonance" | "mind_field" | "bluesky" | "apple_music"
+                )
+            })
+            .collect();
+        if !valid.is_empty() {
+            file_cfg.hub_widgets = valid;
+        }
+    }
+    crate::config::save_file_config(&state.settings.config_path, &file_cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let eff = state.settings.effective();
+    Ok(Json(serde_json::json!({
+        "agent_id": state.settings.agent_id,
+        "connections": eff.connections,
+        "hub_widgets": eff.hub_widgets,
+    })))
+}
+
 async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Response {
     let origin = req
         .headers()
@@ -2421,7 +2473,7 @@ async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Respo
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static("Content-Type, Authorization, X-Subcore-Token"),
+            HeaderValue::from_static("Content-Type, Authorization, X-Subcore-Token, X-Subcore-Agent"),
         );
         return resp;
     }
@@ -2528,6 +2580,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             get(api_get_ios_ingest_settings).post(api_set_ios_ingest_settings),
         )
         .route("/api/config", get(api_get_config).post(api_set_config))
+        .route("/api/connections", get(api_get_connections).post(api_set_connections))
         .route("/api/config/test-cortex", post(api_test_cortex))
         .route("/api/energy", get(api_energy))
         .route("/api/memory/search", get(api_memory_search))
@@ -2570,15 +2623,421 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .with_state(app_state)
 }
 
-pub async fn start_companion_server(app_state: Arc<AppState>) {
-    let port = app_state.settings.api_port;
-    let router = build_companion_router(app_state);
+struct AgentRuntimeEntry {
+    profile: crate::config::AgentProfile,
+    state: Arc<AppState>,
+    router: Router,
+}
+
+/// Multi-agent host coordinator: manages isolated `AppState` + `Router` instances for every
+/// registered agent while sharing a single lightweight HTTP/Tauri server.
+pub struct AgentHub {
+    root_data_dir: PathBuf,
+    primary_state: Arc<AppState>,
+    entries: RwLock<HashMap<String, AgentRuntimeEntry>>,
+    order: RwLock<Vec<String>>,
+    active_id: RwLock<String>,
+}
+
+impl AgentHub {
+    pub fn boot(primary_state: Arc<AppState>) -> Self {
+        let root_data_dir = primary_state
+            .settings
+            .config_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::config::default_data_dir);
+        let primary_ident = crate::load_agent_identity(&primary_state.db);
+        let reg = crate::config::load_agent_registry(
+            &root_data_dir,
+            &primary_ident.name,
+            primary_ident.tagline.as_deref(),
+        );
+
+        let mut entries = HashMap::new();
+        let mut order = Vec::new();
+        for profile in &reg.agents {
+            if profile.is_primary || profile.id == "primary" {
+                let router = build_companion_router(Arc::clone(&primary_state));
+                entries.insert(
+                    profile.id.clone(),
+                    AgentRuntimeEntry {
+                        profile: profile.clone(),
+                        state: Arc::clone(&primary_state),
+                        router,
+                    },
+                );
+                order.push(profile.id.clone());
+            } else {
+                let dir = crate::config::agent_data_dir(&root_data_dir, profile);
+                let agent_settings =
+                    crate::config::Settings::for_agent_dir(&primary_state.settings, profile, &dir);
+                match AppState::new(agent_settings) {
+                    Ok(st) => {
+                        let arc_st = Arc::new(st);
+                        let router = build_companion_router(Arc::clone(&arc_st));
+                        entries.insert(
+                            profile.id.clone(),
+                            AgentRuntimeEntry {
+                                profile: profile.clone(),
+                                state: arc_st,
+                                router,
+                            },
+                        );
+                        order.push(profile.id.clone());
+                    }
+                    Err(e) => {
+                        warn!("Failed to boot secondary agent '{}': {e}", profile.id);
+                    }
+                }
+            }
+        }
+        let active_id = if entries.contains_key(&reg.active_id) {
+            reg.active_id.clone()
+        } else {
+            "primary".to_string()
+        };
+        let hub = Self {
+            root_data_dir,
+            primary_state,
+            entries: RwLock::new(entries),
+            order: RwLock::new(order),
+            active_id: RwLock::new(active_id),
+        };
+        let _ = hub.persist_registry();
+        hub
+    }
+
+    pub fn spawn_all_background_loops(&self) {
+        let states: Vec<(bool, Arc<AppState>)> = self
+            .entries
+            .read()
+            .map(|m| {
+                m.values()
+                    .map(|e| (e.profile.is_primary, Arc::clone(&e.state)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (is_primary, st) in states {
+            let host = if is_primary {
+                None
+            } else {
+                Some(Arc::clone(&self.primary_state))
+            };
+            crate::spawn_agent_background_loops(st, host);
+        }
+    }
+
+    fn persist_registry(&self) -> Result<(), String> {
+        let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
+        let active_id = self
+            .active_id
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "primary".to_string());
+        let agents = self
+            .entries
+            .read()
+            .map(|map| {
+                order
+                    .iter()
+                    .filter_map(|id| map.get(id).map(|e| e.profile.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        crate::config::save_agent_registry(
+            &self.root_data_dir,
+            &crate::config::AgentRegistry { active_id, agents },
+        )
+    }
+
+    fn router_for(&self, requested_id: Option<&str>) -> Router {
+        let active = self
+            .active_id
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "primary".to_string());
+        let target_id = requested_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(active.as_str());
+        if let Ok(map) = self.entries.read() {
+            if let Some(entry) = map.get(target_id) {
+                return entry.router.clone();
+            }
+            if let Some(primary) = map.get("primary") {
+                return primary.router.clone();
+            }
+        }
+        build_companion_router(Arc::clone(&self.primary_state))
+    }
+}
+
+#[derive(Deserialize)]
+struct CreateAgentPayload {
+    name: String,
+    tagline: Option<String>,
+    accent: Option<String>,
+    preset: Option<String>,
+    #[serde(default = "default_true_flag")]
+    activate: bool,
+}
+
+fn default_true_flag() -> bool {
+    true
+}
+
+async fn api_agents_list(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
+    let active_id = hub
+        .active_id
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "primary".to_string());
+    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+    let entries: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
+        .entries
+        .read()
+        .map(|map| {
+            order
+                .iter()
+                .filter_map(|id| {
+                    map.get(id)
+                        .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut list = Vec::with_capacity(entries.len());
+    for (prof, st) in entries {
+        let ident = crate::load_agent_identity(&st.db);
+        let eff = st.settings.effective();
+        let cells_count = st.fabric.lock().await.state.cells.len();
+        list.push(serde_json::json!({
+            "id": prof.id,
+            "name": if ident.name.trim().is_empty() { prof.name } else { ident.name },
+            "tagline": prof.tagline.or(ident.tagline),
+            "accent": prof.accent,
+            "is_primary": prof.is_primary,
+            "active": prof.id == active_id,
+            "avatar_url": ident.avatar_url,
+            "cells_count": cells_count,
+            "sandboxes_count": eff.sandboxes.len(),
+            "connections": eff.connections,
+        }));
+    }
+    Json(serde_json::json!({
+        "active_id": active_id,
+        "agents": list,
+    }))
+}
+
+async fn api_agents_create(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<CreateAgentPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Agent name is required.".to_string()));
+    }
+    let mut slug = crate::config::sanitize_sandbox_slug(name);
+    if slug.is_empty() || slug == "primary" {
+        slug = format!("agent-{}", chrono::Utc::now().timestamp() % 10000);
+    }
+    {
+        let map = hub
+            .entries
+            .read()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "registry lock poisoned".to_string()))?;
+        if map.contains_key(&slug) {
+            slug = format!("{slug}-{}", chrono::Utc::now().timestamp() % 1000);
+        }
+    }
+
+    let accent = body
+        .accent
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with('#') && s.len() <= 9)
+        .unwrap_or("#a78bfa")
+        .to_string();
+    let tagline = body
+        .tagline
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let preset = body.preset.as_deref().unwrap_or("researcher");
+
+    let profile = crate::config::AgentProfile {
+        id: slug.clone(),
+        name: name.chars().take(40).collect(),
+        tagline: tagline.clone(),
+        accent: accent.clone(),
+        is_primary: false,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let dir = crate::config::agent_data_dir(&hub.root_data_dir, &profile);
+    let cfg_path = dir.join("subcore.config.json");
+    let mut file_cfg = crate::config::SubcoreFileConfig::default();
+    file_cfg.onboarding_completed = true;
+    file_cfg.user_name = Some(hub.primary_state.settings.effective_user_name());
+    file_cfg.agent_name = Some(profile.name.clone());
+    file_cfg.agent_tagline = tagline.clone();
+    file_cfg.connections = crate::config::ConnectionsConfig::for_preset(preset);
+    file_cfg.mock_hardware = Some(hub.primary_state.settings.effective().mock_hardware);
+    crate::config::save_file_config(&cfg_path, &file_cfg)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let agent_settings =
+        crate::config::Settings::for_agent_dir(&hub.primary_state.settings, &profile, &dir);
+    let st = Arc::new(
+        AppState::new(agent_settings).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
+    );
+    if let Some(ref tl) = tagline {
+        let mut ident = crate::load_agent_identity(&st.db);
+        ident.name = profile.name.clone();
+        ident.tagline = Some(tl.clone());
+        crate::save_agent_identity(&st.db, &ident);
+    }
+    let router = build_companion_router(Arc::clone(&st));
+    crate::spawn_agent_background_loops(Arc::clone(&st), Some(Arc::clone(&hub.primary_state)));
+
+    {
+        let mut map = hub
+            .entries
+            .write()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "registry lock poisoned".to_string()))?;
+        map.insert(
+            slug.clone(),
+            AgentRuntimeEntry {
+                profile: profile.clone(),
+                state: st,
+                router,
+            },
+        );
+    }
+    if let Ok(mut ord) = hub.order.write() {
+        if !ord.contains(&slug) {
+            ord.push(slug.clone());
+        }
+    }
+    if body.activate {
+        if let Ok(mut act) = hub.active_id.write() {
+            *act = slug.clone();
+        }
+    }
+    let _ = hub.persist_registry();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "agent": profile,
+        "active_id": hub.active_id.read().map(|g| g.clone()).unwrap_or(slug),
+    })))
+}
+
+async fn api_agents_activate(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let exists = hub
+        .entries
+        .read()
+        .map(|m| m.contains_key(&id))
+        .unwrap_or(false);
+    if !exists {
+        return Err((StatusCode::NOT_FOUND, format!("Agent '{id}' not found.")));
+    }
+    if let Ok(mut act) = hub.active_id.write() {
+        *act = id.clone();
+    }
+    let _ = hub.persist_registry();
+    Ok(Json(serde_json::json!({ "ok": true, "active_id": id })))
+}
+
+async fn api_agents_delete(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if id == "primary" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Cannot remove the primary agent.".to_string(),
+        ));
+    }
+    let removed = hub
+        .entries
+        .write()
+        .map(|mut m| m.remove(&id).is_some())
+        .unwrap_or(false);
+    if !removed {
+        return Err((StatusCode::NOT_FOUND, format!("Agent '{id}' not found.")));
+    }
+    if let Ok(mut ord) = hub.order.write() {
+        ord.retain(|x| x != &id);
+    }
+    if let Ok(mut act) = hub.active_id.write() {
+        if *act == id {
+            *act = "primary".to_string();
+        }
+    }
+    let _ = hub.persist_registry();
+    Ok(Json(serde_json::json!({ "ok": true, "removed": id })))
+}
+
+fn extract_requested_agent_id(req: &Request<Body>) -> Option<String> {
+    if let Some(h) = req
+        .headers()
+        .get("x-subcore-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(h.to_string());
+    }
+    if let Some(q) = req.uri().query() {
+        for pair in q.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "agent" && !v.trim().is_empty() {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn dispatch_to_agent(State(hub): State<Arc<AgentHub>>, req: Request<Body>) -> Response {
+    let req_agent = extract_requested_agent_id(&req);
+    let router = hub.router_for(req_agent.as_deref());
+    match router.oneshot(req).await {
+        Ok(resp) => resp,
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Agent dispatch error: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
+    Router::new()
+        .route("/api/agents", get(api_agents_list).post(api_agents_create))
+        .route("/api/agents/{id}/activate", post(api_agents_activate))
+        .route("/api/agents/{id}", delete(api_agents_delete))
+        .fallback(dispatch_to_agent)
+        .layer(middleware::from_fn(tauri_cors_middleware))
+        .with_state(hub)
+}
+
+pub async fn start_companion_hub_server(hub: Arc<AgentHub>) {
+    let port = hub.primary_state.settings.api_port;
+    let router = build_hub_router(hub);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => {
             info!(
-                "Subcore companion HTTP server listening on http://127.0.0.1:{port} (ready for Tailscale)"
+                "Subcore multi-agent HTTP server listening on http://127.0.0.1:{port} (ready for Tailscale)"
             );
             if let Err(err) = axum::serve(listener, router).await {
                 warn!("Companion HTTP server exited: {err}");
@@ -2588,4 +3047,9 @@ pub async fn start_companion_server(app_state: Arc<AppState>) {
             warn!("Could not bind companion HTTP server on port {port}: {err}");
         }
     }
+}
+
+pub async fn start_companion_server(app_state: Arc<AppState>) {
+    let hub = Arc::new(AgentHub::boot(app_state));
+    start_companion_hub_server(hub).await;
 }

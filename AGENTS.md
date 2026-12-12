@@ -8,9 +8,10 @@
 - **Generalize extensible surfaces — never hardcode project-specific UI.** Extensible systems (such as Sandboxes, Plugins, or Hub Widgets) must work cleanly for *any* user-added project. Do not hardcode domain-specific widgets (like a benchmark check runner) into a generic sandbox shell; if a sandbox wants custom telemetry or benchmarks, that belongs inside the sandbox's own app UI.
 - **Default to calm density.** Lists and feeds (e.g., Private Thoughts, Actions Audit) should default to a tight recent slice (top 5) with clean progressive disclosure ("Load more"), and exclude noisy infrastructure events (like push delivery pings).
 
-## 2. Open-Source Cleanliness
+## 2. Open-Source Cleanliness & Plugin Boundary
 - **Zero personal hardcoding in tracked code.** Never commit personal GitHub repos, personal handles, personal companion names (e.g., `"Mote"`), or private project rules into `src-tauri/`, `web/`, or `ios/`.
-- User-specific instances (companion identity, registered sandboxes, API keys, connectors) live exclusively in gitignored local state (`data/subcore.config.json`, `data/subcortical.db`, `.env`).
+- **System-agnostic core — external integrations are optional plugins/connections.** Design every feature assuming other users run different tools, services, smart homes, wearables, music players, or social platforms. Never couple core loops, schemas, or UI shells to a specific third-party system (COROS, Bluesky, Apple Music, Totem/WiZ, etc.). Anything tethered to a specific external system belongs behind an optional, toggleable Connection/Plugin with explicit autonomy permissions (`Off` / `Read only` / `Ask` / `Autonomous`).
+- User-specific instances (companion identities, registered sandboxes, enabled connections, API keys) live exclusively in gitignored local state (`data/agents.json`, `data/subcore.config.json`, `data/subcortical.db`, `data/agents/`, `.env`).
 - **Agent setup requires user intent.** The companion may help configure or register new sandboxes/connections when explicitly asked by the user, never autonomously from background ticks or impulses.
 
 ## 3. Engineering Discipline

@@ -1,9 +1,239 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
+
+/// Granular autonomy permission for any connection or ability.
+/// Controls what an agent can read vs act on autonomously without asking.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyPermission {
+    /// Completely disabled (no reads, no writes).
+    Off,
+    /// Agent may read/observe signals, but never post/mutate externally on its own.
+    #[default]
+    ReadOnly,
+    /// Agent may read signals and only act when explicitly asked by the human.
+    Ask,
+    /// Agent may read and act autonomously according to its drives.
+    Autonomous,
+}
+
+impl AutonomyPermission {
+    pub fn can_read(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub fn can_write_autonomous(self) -> bool {
+        matches!(self, Self::Autonomous)
+    }
+
+    pub fn can_write_on_request(self) -> bool {
+        matches!(self, Self::Ask | Self::Autonomous)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ConnectionPolicy {
+    pub enabled: bool,
+    pub permission: AutonomyPermission,
+}
+
+impl Default for ConnectionPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            permission: AutonomyPermission::ReadOnly,
+        }
+    }
+}
+
+impl ConnectionPolicy {
+    pub fn new(enabled: bool, permission: AutonomyPermission) -> Self {
+        Self { enabled, permission }
+    }
+
+    pub fn can_read(&self) -> bool {
+        self.enabled && self.permission.can_read()
+    }
+
+    pub fn can_write_autonomous(&self) -> bool {
+        self.enabled && self.permission.can_write_autonomous()
+    }
+
+    pub fn can_write_on_request(&self) -> bool {
+        self.enabled && self.permission.can_write_on_request()
+    }
+}
+
+/// Generalized per-agent connections & abilities registry.
+/// Controls both UI visibility (Hub/World/Vibe widgets) and backend autonomous gating.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ConnectionsConfig {
+    /// Bluesky social feed (read feed vs autonomous posting/replies/likes).
+    pub bluesky: ConnectionPolicy,
+    /// Apple Music rotation & playback.
+    pub apple_music: ConnectionPolicy,
+    /// Autonomous web exploration & discoveries.
+    pub web_discovery: ConnectionPolicy,
+    /// Impulsive background creative demos / toy builds (separate from user-requested sandbox work).
+    pub creative_builds: ConnectionPolicy,
+    /// Host-level COROS live physiology signal (read-only subscription).
+    pub physiology: ConnectionPolicy,
+    /// Host-level smart home room lights (Totem / WiZ).
+    pub room_lights: ConnectionPolicy,
+    /// Host-level ambient room camera glances.
+    pub ambient_vision: ConnectionPolicy,
+    /// Host-level ambient room soundscape.
+    pub ambient_soundscape: ConnectionPolicy,
+}
+
+impl Default for ConnectionsConfig {
+    fn default() -> Self {
+        Self {
+            bluesky: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+            apple_music: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+            web_discovery: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+            creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            physiology: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+            room_lights: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+            ambient_vision: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+            ambient_soundscape: ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+        }
+    }
+}
+
+impl ConnectionsConfig {
+    pub fn for_preset(preset: &str) -> Self {
+        match preset.trim().to_ascii_lowercase().as_str() {
+            "researcher" => Self {
+                bluesky: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                apple_music: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                web_discovery: ConnectionPolicy::new(true, AutonomyPermission::Autonomous),
+                creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                physiology: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                room_lights: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_vision: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_soundscape: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            },
+            "minimal" => Self {
+                bluesky: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                apple_music: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                web_discovery: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                creative_builds: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                physiology: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                room_lights: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_vision: ConnectionPolicy::new(false, AutonomyPermission::Off),
+                ambient_soundscape: ConnectionPolicy::new(false, AutonomyPermission::Off),
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+pub fn default_hub_widgets() -> Vec<String> {
+    vec![
+        "screen_time".to_string(),
+        "resonance".to_string(),
+        "mind_field".to_string(),
+        "bluesky".to_string(),
+        "apple_music".to_string(),
+    ]
+}
+
+/// Multi-agent registry entry stored in `./data/agents.json` (gitignored).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AgentProfile {
+    pub id: String,
+    pub name: String,
+    pub tagline: Option<String>,
+    pub accent: String,
+    pub is_primary: bool,
+    pub created_at: String,
+}
+
+impl Default for AgentProfile {
+    fn default() -> Self {
+        Self {
+            id: "primary".to_string(),
+            name: "Subcore".to_string(),
+            tagline: None,
+            accent: "#38bdf8".to_string(),
+            is_primary: true,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentRegistry {
+    pub active_id: String,
+    pub agents: Vec<AgentProfile>,
+}
+
+pub fn agent_registry_path(root_data_dir: &Path) -> PathBuf {
+    root_data_dir.join("agents.json")
+}
+
+pub fn agent_data_dir(root_data_dir: &Path, profile: &AgentProfile) -> PathBuf {
+    if profile.is_primary || profile.id == "primary" {
+        root_data_dir.to_path_buf()
+    } else {
+        root_data_dir.join("agents").join(&profile.id)
+    }
+}
+
+pub fn load_agent_registry(root_data_dir: &Path, primary_name: &str, primary_tagline: Option<&str>) -> AgentRegistry {
+    let path = agent_registry_path(root_data_dir);
+    let mut reg = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AgentRegistry>(&raw).ok())
+        .unwrap_or_default();
+
+    if !reg.agents.iter().any(|a| a.is_primary || a.id == "primary") {
+        reg.agents.insert(
+            0,
+            AgentProfile {
+                id: "primary".to_string(),
+                name: primary_name.to_string(),
+                tagline: primary_tagline.map(String::from),
+                accent: "#38bdf8".to_string(),
+                is_primary: true,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            },
+        );
+    } else if let Some(primary) = reg.agents.iter_mut().find(|a| a.is_primary || a.id == "primary") {
+        primary.is_primary = true;
+        if !primary_name.trim().is_empty() {
+            primary.name = primary_name.to_string();
+        }
+    }
+
+    if reg.active_id.trim().is_empty() || !reg.agents.iter().any(|a| a.id == reg.active_id) {
+        reg.active_id = reg
+            .agents
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|| "primary".to_string());
+    }
+    reg
+}
+
+pub fn save_agent_registry(root_data_dir: &Path, reg: &AgentRegistry) -> Result<(), String> {
+    fs::create_dir_all(root_data_dir)
+        .map_err(|e| format!("failed to create data directory: {e}"))?;
+    let path = agent_registry_path(root_data_dir);
+    let json = serde_json::to_string_pretty(reg)
+        .map_err(|e| format!("failed to serialize agent registry: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
 
 /// User-configurable interactive sandbox / co-dev lab registered in `data/subcore.config.json`
 /// (gitignored). Keeps the open-source repo free of any hardcoded personal projects while letting
@@ -146,12 +376,26 @@ pub struct SubcoreFileConfig {
     pub apns_bundle_id: Option<String>,
     #[serde(default)]
     pub sandboxes: Vec<SandboxAppConfig>,
+    #[serde(default)]
+    pub connections: ConnectionsConfig,
+    #[serde(default = "default_hub_widgets")]
+    pub hub_widgets: Vec<String>,
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();
+static RUNTIME_CONFIG_BY_PATH: OnceLock<RwLock<HashMap<PathBuf, SubcoreFileConfig>>> =
+    OnceLock::new();
 
 fn runtime_lock() -> &'static RwLock<SubcoreFileConfig> {
     RUNTIME_CONFIG.get_or_init(|| RwLock::new(SubcoreFileConfig::default()))
+}
+
+fn runtime_by_path_lock() -> &'static RwLock<HashMap<PathBuf, SubcoreFileConfig>> {
+    RUNTIME_CONFIG_BY_PATH.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn normalize_cfg_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 pub fn current_runtime_config() -> SubcoreFileConfig {
@@ -161,9 +405,32 @@ pub fn current_runtime_config() -> SubcoreFileConfig {
         .unwrap_or_default()
 }
 
+pub fn runtime_config_for_path(path: &Path) -> Option<SubcoreFileConfig> {
+    let key = normalize_cfg_key(path);
+    runtime_by_path_lock()
+        .read()
+        .ok()
+        .and_then(|map| map.get(&key).or_else(|| map.get(path)).cloned())
+}
+
 pub fn set_runtime_config(cfg: SubcoreFileConfig) {
     if let Ok(mut g) = runtime_lock().write() {
         *g = cfg;
+    }
+}
+
+pub fn set_runtime_config_for_path(path: &Path, cfg: SubcoreFileConfig) {
+    let key = normalize_cfg_key(path);
+    if let Ok(mut map) = runtime_by_path_lock().write() {
+        map.insert(path.to_path_buf(), cfg.clone());
+        map.insert(key, cfg);
+    }
+}
+
+pub fn clear_runtime_config_cache() {
+    set_runtime_config(SubcoreFileConfig::default());
+    if let Ok(mut map) = runtime_by_path_lock().write() {
+        map.clear();
     }
 }
 
@@ -196,7 +463,14 @@ pub fn save_file_config(path: &Path, cfg: &SubcoreFileConfig) -> Result<(), Stri
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("failed to serialize config: {e}"))?;
     fs::write(path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
-    set_runtime_config(cfg.clone());
+    set_runtime_config_for_path(path, cfg.clone());
+    // Only update the legacy global fallback when writing the primary/non-nested agent config
+    let is_nested_agent = path
+        .components()
+        .any(|c| c.as_os_str() == "agents");
+    if !is_nested_agent {
+        set_runtime_config(cfg.clone());
+    }
     Ok(())
 }
 
@@ -334,6 +608,13 @@ pub struct Settings {
     pub bsky_enabled: bool,
     // Extensible user-registered sandboxes / interactive co-dev labs
     pub sandboxes: Vec<SandboxAppConfig>,
+    // Per-agent generalized connections & autonomy permissions
+    pub connections: ConnectionsConfig,
+    // Ordered list of Hub overview widget IDs enabled for this agent
+    pub hub_widgets: Vec<String>,
+    // Multi-agent identifier ("primary" for default root data dir)
+    pub agent_id: String,
+    pub is_primary_agent: bool,
 }
 
 impl Default for Settings {
@@ -394,6 +675,10 @@ impl Default for Settings {
             bsky_pds_url: "https://bsky.social".to_string(),
             bsky_enabled: true,
             sandboxes: Vec::new(),
+            connections: ConnectionsConfig::default(),
+            hub_widgets: default_hub_widgets(),
+            agent_id: "primary".to_string(),
+            is_primary_agent: true,
         }
     }
 }
@@ -464,6 +749,7 @@ impl Settings {
         );
         let file_cfg = load_file_config(&config_path);
         set_runtime_config(file_cfg.clone());
+        set_runtime_config_for_path(&config_path, file_cfg.clone());
 
         let user_name = clean_opt(&file_cfg.user_name)
             .or_else(|| non_empty_env("USER_NAME"))
@@ -717,13 +1003,67 @@ impl Settings {
             bsky_pds_url,
             bsky_enabled,
             sandboxes: file_cfg.sandboxes,
+            connections: file_cfg.connections,
+            hub_widgets: if file_cfg.hub_widgets.is_empty() {
+                default_hub_widgets()
+            } else {
+                file_cfg.hub_widgets
+            },
+            agent_id: "primary".to_string(),
+            is_primary_agent: true,
         }
+    }
+
+    /// Build an isolated `Settings` instance for a secondary agent stored under `data_dir`
+    /// (`./data/agents/<id>/`), inheriting host cortex/provider defaults when not overridden
+    /// while isolating SQLite DB, memory files, sandboxes, gallery, Bluesky, and connections.
+    pub fn for_agent_dir(base: &Settings, profile: &AgentProfile, data_dir: &Path) -> Self {
+        let _ = fs::create_dir_all(data_dir);
+        let config_path = data_dir.join("subcore.config.json");
+        let file_cfg = load_file_config(&config_path);
+        set_runtime_config_for_path(&config_path, file_cfg.clone());
+
+        let mut s = base.clone();
+        s.agent_id = profile.id.clone();
+        s.is_primary_agent = profile.is_primary || profile.id == "primary";
+        s.config_path = config_path;
+        s.db_path = data_dir.join("subcortical.db");
+        s.dreams_path = data_dir.join("dreams.md");
+        s.scratchpad_path = data_dir.join("scratchpad.md");
+        s.persona_memory_path = data_dir.join("persona_memory.md");
+        s.inner_notebook_path = data_dir.join("inner_notebook.md");
+        s.sandbox_dir = data_dir.join("sandbox");
+        s.gallery_dir = data_dir.join("gallery");
+        s.default_agent_name = clean_opt(&file_cfg.agent_name).unwrap_or_else(|| profile.name.clone());
+        // Secondary agents NEVER inherit the primary agent's personal Bluesky or sandboxes!
+        if !s.is_primary_agent {
+            s.bsky_handle = clean_opt(&file_cfg.bsky_handle);
+            s.bsky_app_password = clean_opt(&file_cfg.bsky_app_password);
+            s.bsky_enabled = file_cfg.bsky_enabled.unwrap_or(false);
+            s.sandbox_github_repo = clean_opt(&file_cfg.sandbox_github_repo);
+            s.sandbox_deploy_url = clean_opt(&file_cfg.sandbox_deploy_url);
+        }
+        s.sandboxes = file_cfg.sandboxes;
+        s.connections = file_cfg.connections;
+        s.hub_widgets = if file_cfg.hub_widgets.is_empty() {
+            default_hub_widgets()
+        } else {
+            file_cfg.hub_widgets
+        };
+        s
     }
 
     /// Returns a snapshot of `Settings` merged with any live edits saved from the Mac app UI
     /// so onboarding & config changes take effect immediately without restarting the hub.
     pub fn effective(&self) -> Self {
-        let rt = current_runtime_config();
+        let rt = runtime_config_for_path(&self.config_path)
+            .unwrap_or_else(|| {
+                if self.is_primary_agent {
+                    current_runtime_config()
+                } else {
+                    load_file_config(&self.config_path)
+                }
+            });
         let mut s = self.clone();
         if let Some(v) = clean_opt(&rt.user_name) {
             s.user_name = v;
@@ -810,11 +1150,15 @@ impl Settings {
             s.apns_bundle_id = v;
         }
         s.sandboxes = rt.sandboxes;
+        s.connections = rt.connections;
+        if !rt.hub_widgets.is_empty() {
+            s.hub_widgets = rt.hub_widgets;
+        }
         s
     }
 
     pub fn effective_user_name(&self) -> String {
-        let rt = current_runtime_config();
+        let rt = runtime_config_for_path(&self.config_path).unwrap_or_else(current_runtime_config);
         clean_opt(&rt.user_name)
             .unwrap_or_else(|| self.user_name.clone())
     }
@@ -822,11 +1166,17 @@ impl Settings {
     pub fn bluesky_configured(&self) -> bool {
         let eff = self.effective();
         eff.bsky_enabled
+            && eff.connections.bluesky.can_read()
             && eff.bsky_handle.as_deref().is_some_and(|s| !s.is_empty())
             && eff
                 .bsky_app_password
                 .as_deref()
                 .is_some_and(|s| !s.is_empty())
+    }
+
+    pub fn bluesky_can_write_autonomous(&self) -> bool {
+        let eff = self.effective();
+        self.bluesky_configured() && eff.connections.bluesky.can_write_autonomous()
     }
 
     /// Derive a short repo label (e.g. `"my-site"` from `"user/my-site"`) if configured.
@@ -879,7 +1229,55 @@ mod tests {
         assert!(!eff.mock_hardware);
 
         // Reset global runtime override so other tests stay isolated
-        set_runtime_config(SubcoreFileConfig::default());
+        clear_runtime_config_cache();
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn per_agent_config_and_connections_stay_isolated() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("subcore_multi_{nanos}"));
+        let primary_cfg = root.join("subcore.config.json");
+        let agent_dir = root.join("agents").join("atlas");
+
+        let mut base = Settings::default();
+        base.config_path = primary_cfg.clone();
+        base.bsky_handle = Some("primary.bsky.social".to_string());
+        base.bsky_app_password = Some("secret-pass".to_string());
+        let mut p_file = SubcoreFileConfig::default();
+        p_file.agent_name = Some("Primary".to_string());
+        p_file.connections.bluesky = ConnectionPolicy::new(true, AutonomyPermission::Autonomous);
+        save_file_config(&primary_cfg, &p_file).expect("save primary");
+
+        let profile = AgentProfile {
+            id: "atlas".to_string(),
+            name: "Atlas".to_string(),
+            tagline: Some("research".to_string()),
+            accent: "#a78bfa".to_string(),
+            is_primary: false,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let mut a_file = SubcoreFileConfig::default();
+        a_file.agent_name = Some("Atlas".to_string());
+        a_file.connections = ConnectionsConfig::for_preset("researcher");
+        save_file_config(&agent_dir.join("subcore.config.json"), &a_file).expect("save atlas");
+
+        let atlas_settings = Settings::for_agent_dir(&base, &profile, &agent_dir);
+        let p_eff = base.effective();
+        let a_eff = atlas_settings.effective();
+
+        assert_eq!(p_eff.default_agent_name, "Primary");
+        assert!(base.bluesky_can_write_autonomous());
+        assert_eq!(a_eff.default_agent_name, "Atlas");
+        assert!(!atlas_settings.bluesky_configured());
+        assert!(!a_eff.connections.creative_builds.can_write_autonomous());
+        assert!(a_eff.connections.web_discovery.can_write_autonomous());
+        assert!(!a_eff.connections.physiology.can_read());
+
+        clear_runtime_config_cache();
+        let _ = fs::remove_dir_all(root);
     }
 }

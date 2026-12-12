@@ -622,9 +622,15 @@
   <!-- Main Workspace: Slack-Style Left Icon Rail + Hub Canvas + Docked Right Chat -->
   <div class="flex-1 min-h-0 w-full flex overflow-hidden">
 
-    <!-- SLACK-STYLE LEFT ICON RAIL (Desktop) -->
-    <nav id="iconRail" aria-label="Hub navigation" class="max-sm:hidden w-[62px] shrink-0 h-full bg-[#0b0b0f] border-r border-white/[0.06] flex flex-col items-center justify-between py-3.5 select-none">
-      <div class="flex flex-col items-center gap-1.5 w-full px-2">
+    <!-- SLACK-STYLE LEFT ICON RAIL (Desktop): Multi-Agent Switcher + Workspace Tabs -->
+    <nav id="iconRail" aria-label="Hub navigation" class="max-sm:hidden w-[62px] shrink-0 h-full bg-[#0b0b0f] border-r border-white/[0.06] flex flex-col items-center justify-between py-3 select-none">
+      <div class="flex flex-col items-center gap-1.5 w-full px-2 min-h-0">
+        <!-- Multi-Agent Avatar Stack -->
+        <div id="agentRailList" class="flex flex-col items-center gap-1.5 w-full max-h-[168px] overflow-y-auto py-0.5"></div>
+        <button id="btnAddAgentRail" type="button" title="New agent" aria-label="Create new agent" class="w-8 h-8 rounded-xl border border-dashed border-white/[0.16] hover:border-white/[0.34] hover:bg-white/[0.05] text-[#7a7a88] hover:text-[#f0f0f2] flex items-center justify-center text-[16px] leading-none cursor-pointer transition-colors shrink-0">+</button>
+
+        <div class="w-7 h-px bg-white/[0.08] my-1 shrink-0"></div>
+
         <button type="button" data-hub-tab="overview" title="Hub Overview" class="hub-rail-btn relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1.8" />
@@ -692,11 +698,25 @@
           <button type="button" data-hub-tab="sandboxes" class="hub-tab-btn px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer transition-colors">Sandbox</button>
         </nav>
 
-        <!-- HUB TAB 1: OVERVIEW (Calm, High-Signal, Techno-Sci-Fi Bento) -->
-        <section data-hub-panel="overview" class="pt-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- HUB TAB 1: OVERVIEW (Customizable Connection-Driven Bento) -->
+        <section data-hub-panel="overview" class="pt-4 space-y-4">
+          <div class="flex items-center justify-between gap-3">
+            <h2 class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight">Hub</h2>
+            <button id="btnHubCustomize" type="button" title="Connections &amp; Hub Widgets" class="ui-btn px-2.5 py-1.5 text-[11.5px]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+              </svg>
+              <span>Customize</span>
+            </button>
+          </div>
 
-          <!-- Card 1: Screen Time (Today / 24h / 7d / 30d) -->
-          <div id="screenTimeSection" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+          <div id="hubWidgetsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+
+          <!-- Widget 1: Screen Time (Today / 24h / 7d / 30d) -->
+          <div id="screenTimeSection" data-hub-widget="screen_time" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
             <div class="flex items-start justify-between gap-2">
               <div>
                 <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Screen Time</h2>
@@ -730,8 +750,8 @@
             <div id="screenTimeCategories" class="space-y-2 pt-2 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Card 2: Full-Bleed Harmonized Resonance & Drives -->
-          <div class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative min-h-[290px]">
+          <!-- Widget 2: Full-Bleed Harmonized Resonance & Drives -->
+          <div data-hub-widget="resonance" class="rounded-2xl bg-[#101016] border border-white/[0.07] p-5 flex flex-col justify-between gap-5 overflow-hidden relative min-h-[290px]">
             <canvas id="energyAuraCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-85" width="560" height="320"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0d13]/75 via-[#0d0d13]/30 to-[#0c0c12]/90"></div>
 
@@ -758,8 +778,8 @@
             <div id="hubEndocrineStrip" class="relative z-10 grid grid-cols-4 gap-3 pt-2.5 border-t border-white/[0.06]"></div>
           </div>
 
-          <!-- Card 3: The Mind Field (Refined Obsidian Pattern Fabric Topology) -->
-          <div id="brainMapSection" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[340px]">
+          <!-- Widget 3: The Mind Field (Refined Obsidian Pattern Fabric Topology) -->
+          <div id="brainMapSection" data-hub-widget="mind_field" class="rounded-2xl bg-[#0e0f15] border border-white/[0.075] p-5 flex flex-col justify-between gap-4 overflow-hidden relative min-h-[340px]">
             <canvas id="brainConstellationCanvas" class="absolute inset-0 w-full h-full block cursor-pointer"></canvas>
             <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0d0e14]/82 via-transparent to-[#0b0c12]/94"></div>
 
@@ -791,46 +811,46 @@
             </div>
           </div>
 
-          <!-- Card 4: Clean Flush Bluesky + Flush Music Stack (Zero Nested Cards, Real Buttons) -->
-          <div class="space-y-4 flex flex-col justify-between">
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
-              <div class="flex items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                  <span class="w-10 h-10 rounded-xl bg-[#0085ff]/18 border border-sky-400/25 flex items-center justify-center shrink-0">
-                    <svg viewBox="0 0 600 530" class="w-5 h-5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
-                  </span>
-                  <div class="min-w-0 leading-tight">
-                    <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">Bluesky</a>
-                    <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Active feed</span>
-                  </div>
-                </div>
-                <div class="flex items-center gap-2 shrink-0">
-                  <button type="button" data-jump-world="bluesky" class="ui-btn">Feed</button>
-                  <button id="btnBskyPulse" type="button" class="ui-btn ui-btn-accent">Pulse</button>
+          <!-- Widget 4: Bluesky Connection -->
+          <div data-hub-widget="bluesky" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-4">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-10 h-10 rounded-xl bg-[#0085ff]/18 border border-sky-400/25 flex items-center justify-center shrink-0">
+                  <svg viewBox="0 0 600 530" class="w-5 h-5 fill-[#38bdf8]"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/></svg>
+                </span>
+                <div class="min-w-0 leading-tight">
+                  <a id="bskyHandleLink" href="https://bsky.app" target="_blank" rel="noopener" class="text-[14.5px] font-semibold text-[#f4f4f6] hover:text-sky-300 truncate block">Bluesky</a>
+                  <span id="hubBskyLastTime" class="text-[12px] text-[#8a8a96] block mt-0.5">Active feed</span>
                 </div>
               </div>
-
-              <div id="hubBskyStatsGrid" class="grid grid-cols-4 border-y border-white/[0.06] py-2.5 divide-x divide-white/[0.06] text-center"></div>
-              <div id="hubBskyPreview" class="text-[13px] text-[#d4d8e2] border-l-2 border-sky-400/50 pl-3.5 py-0.5 leading-relaxed">
-                Listening on Bluesky…
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" data-jump-world="bluesky" class="ui-btn">Feed</button>
+                <button id="btnBskyPulse" type="button" class="ui-btn ui-btn-accent">Pulse</button>
               </div>
             </div>
 
-            <div class="music-shell rounded-2xl p-5 space-y-3.5">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-3 min-w-0">
-                  <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/20 border border-rose-400/30 flex items-center justify-center text-rose-300 text-[15px] shrink-0">♫</span>
-                  <div class="min-w-0 leading-tight">
-                    <div id="hubPlaylistTitle" class="text-[14.5px] font-semibold text-[#f7f2f4] truncate">Curated Rotation</div>
-                    <div id="hubPlaylistCount" class="text-[12px] text-rose-300/80 tabular mt-0.5">0 tracks</div>
-                  </div>
-                </div>
-                <button type="button" data-jump-world="music" class="ui-btn shrink-0">
-                  Browse
-                </button>
-              </div>
-              <div id="hubPlaylistPreview" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
+            <div id="hubBskyStatsGrid" class="grid grid-cols-4 border-y border-white/[0.06] py-2.5 divide-x divide-white/[0.06] text-center"></div>
+            <div id="hubBskyPreview" class="text-[13px] text-[#d4d8e2] border-l-2 border-sky-400/50 pl-3.5 py-0.5 leading-relaxed">
+              Listening on Bluesky…
             </div>
+          </div>
+
+          <!-- Widget 5: Apple Music Connection -->
+          <div data-hub-widget="apple_music" class="music-shell rounded-2xl p-5 space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-9 h-9 rounded-xl bg-[#fa2d48]/20 border border-rose-400/30 flex items-center justify-center text-rose-300 text-[15px] shrink-0">♫</span>
+                <div class="min-w-0 leading-tight">
+                  <div id="hubPlaylistTitle" class="text-[14.5px] font-semibold text-[#f7f2f4] truncate">Curated Rotation</div>
+                  <div id="hubPlaylistCount" class="text-[12px] text-rose-300/80 tabular mt-0.5">0 tracks</div>
+                </div>
+              </div>
+              <button type="button" data-jump-world="music" class="ui-btn shrink-0">
+                Browse
+              </button>
+            </div>
+            <div id="hubPlaylistPreview" class="divide-y divide-rose-200/[0.08] text-[12.5px]"></div>
+          </div>
           </div>
         </section>
 
@@ -1096,6 +1116,14 @@
             </div>
 
             <div class="flex items-center gap-2 shrink-0">
+              <button id="btnWorldConnections" type="button" title="Connections &amp; Permissions" class="ui-btn px-2 py-1.5">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                  <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                  <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                  <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+                </svg>
+              </button>
               <button id="btnToggleTopics" type="button" class="ui-btn">
                 <span id="topicsBtnLabel">Topics</span>
                 <span id="topicsBtnChev" class="text-[10px] opacity-70">▾</span>
@@ -1290,7 +1318,7 @@
           </div>
 
           <div class="space-y-4">
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
+            <div id="vibePhysiologyCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] overflow-hidden">
               <!-- Heart Rate Full-Bleed Softly Blurred Background Header -->
               <div class="relative p-5 border-b border-white/[0.06] overflow-hidden">
                 <canvas id="ecgPulseCanvas" class="pointer-events-none absolute inset-0 w-full h-full block opacity-35 blur-[1.2px]" width="480" height="120"></canvas>
@@ -1389,7 +1417,7 @@
               </div>
             </div>
 
-            <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
+            <div id="vibeRoomLightsCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Room Lights</h2>
@@ -2384,19 +2412,105 @@
     </div>
   </div>
 
+  <!-- Hub Customize Modal (Connections & Autonomy Permissions + Hub Widgets) -->
+  <div id="hubCustomizeModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[85vh] rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
+        <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0b0b10] border border-white/[0.07]">
+          <button type="button" data-cust-tab="connections" class="cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer">Connections</button>
+          <button type="button" data-cust-tab="widgets" class="cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Hub Widgets</button>
+        </div>
+        <button id="hubCustomizeCloseBtn" type="button" class="ui-btn text-[12px]">Done</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-5 space-y-3">
+        <div id="custPanelConnections" class="divide-y divide-white/[0.06]"></div>
+        <div id="custPanelWidgets" class="hidden divide-y divide-white/[0.06]"></div>
+      </div>
+
+      <div id="custAgentFooter" class="hidden px-5 py-3 border-t border-white/[0.07] flex items-center justify-between gap-3 bg-[#0d0d13]">
+        <span class="text-[11.5px] text-[#7c8090]">Secondary agent</span>
+        <button id="btnRemoveActiveAgent" type="button" class="ui-btn text-[11.5px] text-rose-300 hover:text-rose-200">Remove agent</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create New Agent Modal -->
+  <div id="createAgentModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
+        <h3 class="text-[15px] font-semibold text-[#f4f4f6]">New Agent</h3>
+        <button id="createAgentCloseBtn" type="button" class="ui-btn text-[12px]">Cancel</button>
+      </div>
+      <form id="createAgentForm" class="p-5 space-y-4">
+        <label class="block space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Name</span>
+          <input id="newAgentName" type="text" required maxlength="40" placeholder="e.g. Atlas" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
+        </label>
+        <label class="block space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Focus / Role</span>
+          <input id="newAgentTagline" type="text" maxlength="64" placeholder="e.g. systems research" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
+        </label>
+        <div class="space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Starting Connections</span>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" data-agent-preset="researcher" class="agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer">Research</button>
+            <button type="button" data-agent-preset="companion" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Companion</button>
+            <button type="button" data-agent-preset="minimal" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Minimal</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-2" id="newAgentAccentRow">
+            <button type="button" data-agent-accent="#38bdf8" class="agent-accent-dot w-5 h-5 rounded-full bg-[#38bdf8] ring-2 ring-white cursor-pointer"></button>
+            <button type="button" data-agent-accent="#a78bfa" class="agent-accent-dot w-5 h-5 rounded-full bg-[#a78bfa] opacity-70 cursor-pointer"></button>
+            <button type="button" data-agent-accent="#34d399" class="agent-accent-dot w-5 h-5 rounded-full bg-[#34d399] opacity-70 cursor-pointer"></button>
+            <button type="button" data-agent-accent="#f59e0b" class="agent-accent-dot w-5 h-5 rounded-full bg-[#f59e0b] opacity-70 cursor-pointer"></button>
+            <button type="button" data-agent-accent="#fb7185" class="agent-accent-dot w-5 h-5 rounded-full bg-[#fb7185] opacity-70 cursor-pointer"></button>
+          </div>
+          <button id="btnCreateAgentSubmit" type="submit" class="ui-btn ui-btn-accent px-4">Create</button>
+        </div>
+        <div id="createAgentError" class="hidden text-[12px] text-rose-300"></div>
+      </form>
+    </div>
+  </div>
+
   <script type="module">
-    // Dual-mode bridge: native Tauri IPC on macOS desktop, HTTP /api/* on iPhone/Tailscale PWA
+    // Multi-agent routing: automatically scope all /api/* requests to the selected agent
+    let activeAgentId = localStorage.getItem("subcore_active_agent") || "primary";
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {
+      let target = input;
+      if (typeof target === "string" && target.startsWith("/api/") && window.__TAURI__?.core?.invoke) {
+        target = `http://127.0.0.1:8080${target}`;
+      }
+      const urlStr = typeof target === "string" ? target : (target instanceof Request ? target.url : String(target || ""));
+      const isApi = urlStr.includes("/api/") && !urlStr.includes("/api/agents");
+      if (isApi && activeAgentId) {
+        const nextInit = { ...(init || {}) };
+        const hdrs = new Headers(nextInit.headers || (target instanceof Request ? target.headers : undefined));
+        if (!hdrs.has("X-Subcore-Agent")) {
+          hdrs.set("X-Subcore-Agent", activeAgentId);
+        }
+        nextInit.headers = hdrs;
+        return _origFetch(target, nextInit);
+      }
+      return _origFetch(target, init);
+    };
+
+    // Dual-mode bridge: native Tauri IPC for OS actions / primary agent, HTTP /api/* for multi-agent & PWA
+    const NATIVE_ONLY_CMDS = new Set(["open_external_url", "open_workspace_file"]);
     async function invoke(cmd, args = {}) {
-      if (window.__TAURI__?.core?.invoke) {
+      if (window.__TAURI__?.core?.invoke && (NATIVE_ONLY_CMDS.has(cmd) || activeAgentId === "primary")) {
         return window.__TAURI__.core.invoke(cmd, args);
       }
+      const apiUrl = (p) => resolveHubAssetUrl(p);
       if (cmd === "get_snapshot") {
-        const r = await fetch("/api/snapshot");
+        const r = await fetch(apiUrl("/api/snapshot"));
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
       if (cmd === "send_message") {
-        const r = await fetch("/api/message", {
+        const r = await fetch(apiUrl("/api/message"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: args.text }),
@@ -2405,23 +2519,23 @@
         return r.json();
       }
       if (cmd === "sync_coros_now") {
-        const r = await fetch("/api/sync", { method: "POST" });
+        const r = await fetch(apiUrl("/api/sync"), { method: "POST" });
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
       if (cmd === "toggle_plasticity") {
-        const r = await fetch("/api/plasticity", { method: "POST" });
+        const r = await fetch(apiUrl("/api/plasticity"), { method: "POST" });
         if (!r.ok) throw new Error(await r.text());
         const j = await r.json();
         return j.locked;
       }
       if (cmd === "trigger_sleep_cycle") {
-        const r = await fetch("/api/dream", { method: "POST" });
+        const r = await fetch(apiUrl("/api/dream"), { method: "POST" });
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
       if (cmd === "log_note") {
-        const r = await fetch("/api/note", {
+        const r = await fetch(apiUrl("/api/note"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ note: args.note }),
@@ -2431,17 +2545,17 @@
         return j.message;
       }
       if (cmd === "read_workspace_file") {
-        const r = await fetch(`/api/file?path=${encodeURIComponent(args.path)}`);
+        const r = await fetch(apiUrl(`/api/file?path=${encodeURIComponent(args.path)}`));
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
       if (cmd === "list_checkins") {
-        const r = await fetch("/api/checkins");
+        const r = await fetch(apiUrl("/api/checkins"));
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }
       if (cmd === "upsert_checkin") {
-        const r = await fetch("/api/checkins", {
+        const r = await fetch(apiUrl("/api/checkins"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(args.checkin),
@@ -2450,7 +2564,7 @@
         return r.json();
       }
       if (cmd === "delete_checkin") {
-        const r = await fetch(`/api/checkins/${args.id}`, { method: "DELETE" });
+        const r = await fetch(apiUrl(`/api/checkins/${args.id}`), { method: "DELETE" });
         if (!r.ok) throw new Error(await r.text());
         return null;
       }
@@ -3174,11 +3288,23 @@
     function resolveHubAssetUrl(path) {
       if (!path) return "";
       if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path;
+      let clean = path.startsWith("/") ? path : "/" + path;
+      // Attach ?agent=... for non-header requests (SSE streams, sandbox iframes, gallery images)
+      if (
+        activeAgentId &&
+        activeAgentId !== "primary" &&
+        !clean.includes("agent=") &&
+        (clean.startsWith("/api/brain/stream") || clean.startsWith("/sandbox/") || clean.startsWith("/gallery/"))
+      ) {
+        const [base, hash] = clean.split("#");
+        const sep = base.includes("?") ? "&" : "?";
+        clean = `${base}${sep}agent=${encodeURIComponent(activeAgentId)}${hash ? "#" + hash : ""}`;
+      }
       // In native Tauri desktop webview, served assets live on the local companion HTTP server
       if (window.__TAURI__?.core?.invoke) {
-        return `http://127.0.0.1:8080${path.startsWith("/") ? path : "/" + path}`;
+        return `http://127.0.0.1:8080${clean}`;
       }
-      return path;
+      return clean;
     }
 
     function escapeHtml(str) {
@@ -7383,7 +7509,12 @@
       }
     }
 
+    let activeBrainEventSource = null;
     function connectBrainStream() {
+      if (activeBrainEventSource) {
+        try { activeBrainEventSource.close(); } catch {}
+        activeBrainEventSource = null;
+      }
       fetch(resolveHubAssetUrl("/api/brain/activations"))
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => {
@@ -7393,6 +7524,7 @@
       if (typeof EventSource === "undefined") return;
       try {
         const es = new EventSource(resolveHubAssetUrl("/api/brain/stream"));
+        activeBrainEventSource = es;
         es.addEventListener("activation", (msg) => {
           try {
             const ev = JSON.parse(msg.data);
@@ -9089,6 +9221,409 @@
       }
     });
 
+    // ── Multi-Agent Switcher + Connections/Permissions + Customizable Hub Widgets ──
+    const CONNECTION_DEFS = [
+      { key: "bluesky", label: "Bluesky", scope: "Social feed", allowAutonomous: true },
+      { key: "apple_music", label: "Apple Music", scope: "Playlist & playback", allowAutonomous: true },
+      { key: "web_discovery", label: "Web Discovery", scope: "Reading & research", allowAutonomous: true },
+      { key: "creative_builds", label: "Creative Builds", scope: "Impulsive demos", allowAutonomous: true },
+      { key: "physiology", label: "Live Physiology", scope: "Host signal", allowAutonomous: false },
+      { key: "room_lights", label: "Room Lights", scope: "Host signal", allowAutonomous: true },
+      { key: "ambient_vision", label: "Vision", scope: "Host signal", allowAutonomous: false },
+      { key: "ambient_soundscape", label: "Soundscape", scope: "Host signal", allowAutonomous: false },
+    ];
+    const HUB_WIDGET_DEFS = [
+      { id: "screen_time", label: "Screen Time", connKey: null },
+      { id: "resonance", label: "Resonance & Drives", connKey: null },
+      { id: "mind_field", label: "Mind Field", connKey: null },
+      { id: "bluesky", label: "Bluesky", connKey: "bluesky" },
+      { id: "apple_music", label: "Apple Music", connKey: "apple_music" },
+    ];
+
+    let cachedAgentsList = [];
+    let cachedConnectionsState = null;
+    let cachedHubWidgets = HUB_WIDGET_DEFS.map((w) => w.id);
+    let newAgentPreset = "researcher";
+    let newAgentAccent = "#38bdf8";
+
+    function applyConnectionsAndWidgets() {
+      const conns = cachedConnectionsState || {};
+      const isEnabled = (k) => conns[k]?.enabled !== false;
+
+      // 1. Hub Overview Widgets (visibility + ordering)
+      const grid = document.getElementById("hubWidgetsGrid");
+      if (grid) {
+        const orderList = Array.isArray(cachedHubWidgets) && cachedHubWidgets.length
+          ? cachedHubWidgets
+          : HUB_WIDGET_DEFS.map((w) => w.id);
+        for (const def of HUB_WIDGET_DEFS) {
+          const el = grid.querySelector(`[data-hub-widget="${def.id}"]`);
+          if (!el) continue;
+          const idx = orderList.indexOf(def.id);
+          const connOk = !def.connKey || isEnabled(def.connKey);
+          const show = idx >= 0 && connOk;
+          el.classList.toggle("hidden", !show);
+          el.style.order = show ? String(idx) : "99";
+        }
+      }
+
+      // 2. World Dashboard Connection Cards
+      const worldMap = {
+        bluesky: "bluesky",
+        music: "apple_music",
+        news: "web_discovery",
+        building: "creative_builds",
+      };
+      for (const [worldKey, connKey] of Object.entries(worldMap)) {
+        document.querySelectorAll(`[data-open-world="${worldKey}"]`).forEach((card) => {
+          card.classList.toggle("hidden", !isEnabled(connKey));
+        });
+      }
+
+      // 3. Vibe Host-Signal Cards
+      document.getElementById("vibePhysiologyCard")?.classList.toggle("hidden", !isEnabled("physiology"));
+      document.getElementById("vibeRoomLightsCard")?.classList.toggle("hidden", !isEnabled("room_lights"));
+      document.getElementById("ambientVisionCard")?.classList.toggle("hidden", !isEnabled("ambient_vision"));
+      document.getElementById("ambientSoundscapeCard")?.classList.toggle("hidden", !isEnabled("ambient_soundscape"));
+    }
+
+    function renderCustomizeModal() {
+      const connPanel = document.getElementById("custPanelConnections");
+      const widPanel = document.getElementById("custPanelWidgets");
+      const conns = cachedConnectionsState || {};
+
+      if (connPanel) {
+        connPanel.innerHTML = CONNECTION_DEFS.map((def) => {
+          const pol = conns[def.key] || { enabled: true, permission: "read_only" };
+          const perm = pol.permission || "read_only";
+          const opts = def.allowAutonomous
+            ? [
+                ["off", "Off"],
+                ["read_only", "Read only"],
+                ["ask", "Ask"],
+                ["autonomous", "Autonomous"],
+              ]
+            : [
+                ["off", "Off"],
+                ["read_only", "Read only"],
+              ];
+          return `
+            <div class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+              <label class="flex items-center gap-3 min-w-0 cursor-pointer">
+                <input type="checkbox" data-conn-toggle="${def.key}" ${pol.enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 rounded cursor-pointer shrink-0" />
+                <div class="min-w-0 leading-tight">
+                  <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${def.label}</div>
+                  <div class="text-[11px] text-[#7c8090] truncate">${def.scope}</div>
+                </div>
+              </label>
+              <select data-conn-perm="${def.key}" ${pol.enabled ? "" : "disabled"} class="bg-[#0b0b11] border border-white/[0.10] rounded-lg px-2.5 py-1 text-[11.5px] text-[#d8dce8] disabled:opacity-40 cursor-pointer shrink-0">
+                ${opts.map(([v, lbl]) => `<option value="${v}" ${perm === v ? "selected" : ""}>${lbl}</option>`).join("")}
+              </select>
+            </div>`;
+        }).join("");
+
+        connPanel.querySelectorAll("[data-conn-toggle]").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            const k = inp.dataset.connToggle;
+            const next = structuredClone(cachedConnectionsState || {});
+            const cur = next[k] || { enabled: true, permission: "read_only" };
+            cur.enabled = Boolean(inp.checked);
+            if (cur.enabled && cur.permission === "off") cur.permission = "read_only";
+            next[k] = cur;
+            saveConnectionsAndWidgets({ connections: next });
+          });
+        });
+        connPanel.querySelectorAll("[data-conn-perm]").forEach((sel) => {
+          sel.addEventListener("change", () => {
+            const k = sel.dataset.connPerm;
+            const next = structuredClone(cachedConnectionsState || {});
+            const cur = next[k] || { enabled: true, permission: "read_only" };
+            cur.permission = sel.value;
+            if (sel.value === "off") cur.enabled = false;
+            else cur.enabled = true;
+            next[k] = cur;
+            saveConnectionsAndWidgets({ connections: next });
+          });
+        });
+      }
+
+      if (widPanel) {
+        const activeList = Array.isArray(cachedHubWidgets) ? [...cachedHubWidgets] : HUB_WIDGET_DEFS.map((w) => w.id);
+        const orderedDefs = [
+          ...activeList.map((id) => HUB_WIDGET_DEFS.find((d) => d.id === id)).filter(Boolean),
+          ...HUB_WIDGET_DEFS.filter((d) => !activeList.includes(d.id)),
+        ];
+        widPanel.innerHTML = orderedDefs.map((def, idx) => {
+          const checked = activeList.includes(def.id);
+          return `
+            <div class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+              <label class="flex items-center gap-3 min-w-0 cursor-pointer">
+                <input type="checkbox" data-wid-toggle="${def.id}" ${checked ? "checked" : ""} class="accent-sky-400 w-4 h-4 rounded cursor-pointer shrink-0" />
+                <span class="text-[13px] font-medium text-[#f0f0f2] truncate">${def.label}</span>
+              </label>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" data-wid-move="${def.id}" data-dir="-1" ${!checked || idx === 0 ? "disabled" : ""} class="ui-btn px-2 py-0.5 text-[11px] disabled:opacity-30">↑</button>
+                <button type="button" data-wid-move="${def.id}" data-dir="1" ${!checked || idx >= activeList.length - 1 ? "disabled" : ""} class="ui-btn px-2 py-0.5 text-[11px] disabled:opacity-30">↓</button>
+              </div>
+            </div>`;
+        }).join("");
+
+        widPanel.querySelectorAll("[data-wid-toggle]").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            const id = inp.dataset.widToggle;
+            let next = Array.isArray(cachedHubWidgets) ? [...cachedHubWidgets] : HUB_WIDGET_DEFS.map((w) => w.id);
+            if (inp.checked) {
+              if (!next.includes(id)) next.push(id);
+            } else if (next.length > 1) {
+              next = next.filter((x) => x !== id);
+            }
+            saveConnectionsAndWidgets({ hub_widgets: next });
+          });
+        });
+        widPanel.querySelectorAll("[data-wid-move]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.dataset.widMove;
+            const dir = Number(btn.dataset.dir || 0);
+            const next = [...(cachedHubWidgets || [])];
+            const i = next.indexOf(id);
+            const j = i + dir;
+            if (i >= 0 && j >= 0 && j < next.length) {
+              [next[i], next[j]] = [next[j], next[i]];
+              saveConnectionsAndWidgets({ hub_widgets: next });
+            }
+          });
+        });
+      }
+
+      const activeAg = cachedAgentsList.find((a) => a.id === activeAgentId);
+      const footer = document.getElementById("custAgentFooter");
+      if (footer) footer.classList.toggle("hidden", !activeAg || activeAg.is_primary);
+    }
+
+    async function loadConnectionsAndWidgets() {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/connections"), { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        cachedConnectionsState = data.connections || null;
+        if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
+          cachedHubWidgets = data.hub_widgets;
+        }
+        applyConnectionsAndWidgets();
+        renderCustomizeModal();
+      } catch {}
+    }
+
+    async function saveConnectionsAndWidgets(patch) {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/connections"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (!r.ok) return;
+        const data = await r.json();
+        cachedConnectionsState = data.connections || cachedConnectionsState;
+        if (Array.isArray(data.hub_widgets) && data.hub_widgets.length) {
+          cachedHubWidgets = data.hub_widgets;
+        }
+        applyConnectionsAndWidgets();
+        renderCustomizeModal();
+      } catch {}
+    }
+
+    function openCustomizeModal(tab = "connections") {
+      document.getElementById("hubCustomizeModal")?.classList.remove("hidden");
+      document.querySelectorAll(".cust-tab-btn").forEach((b) => {
+        const act = b.dataset.custTab === tab;
+        b.className = act
+          ? "cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-[#1d1d27] text-[#f4f4f6] cursor-pointer"
+          : "cust-tab-btn px-3 py-1 rounded-lg text-[12px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
+      });
+      document.getElementById("custPanelConnections")?.classList.toggle("hidden", tab !== "connections");
+      document.getElementById("custPanelWidgets")?.classList.toggle("hidden", tab !== "widgets");
+      renderCustomizeModal();
+    }
+
+    document.getElementById("btnHubCustomize")?.addEventListener("click", () => openCustomizeModal("connections"));
+    document.getElementById("btnWorldConnections")?.addEventListener("click", () => openCustomizeModal("connections"));
+    document.getElementById("hubCustomizeCloseBtn")?.addEventListener("click", () => {
+      document.getElementById("hubCustomizeModal")?.classList.add("hidden");
+    });
+    document.getElementById("hubCustomizeModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "hubCustomizeModal") e.target.classList.add("hidden");
+    });
+    document.querySelectorAll(".cust-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => openCustomizeModal(btn.dataset.custTab));
+    });
+
+    function renderAgentRail() {
+      const rail = document.getElementById("agentRailList");
+      if (!rail) return;
+      rail.innerHTML = cachedAgentsList.map((ag) => {
+        const active = ag.id === activeAgentId;
+        const initial = (ag.name || "S").trim().charAt(0).toUpperCase();
+        const accent = ag.accent || "#38bdf8";
+        const tip = ag.tagline ? `${ag.name} — ${ag.tagline}` : ag.name;
+        const avHtml = ag.avatar_url
+          ? `<img src="${escapeHtml(resolveHubAssetUrl(ag.avatar_url))}" alt="" class="w-full h-full object-cover" />`
+          : `<span class="text-[12.5px] font-semibold text-white">${escapeHtml(initial)}</span>`;
+        return `
+          <button type="button" data-select-agent="${escapeHtml(ag.id)}" title="${escapeHtml(tip)}" class="relative w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shrink-0 cursor-pointer transition-all ${active ? "ring-2 ring-white/85 scale-[1.03]" : "opacity-65 hover:opacity-100 ring-1 ring-white/10"}" style="background:${escapeHtml(accent)}26">
+            ${active ? `<span class="absolute -left-[1px] top-1.5 bottom-1.5 w-[3px] rounded-r-full" style="background:${escapeHtml(accent)}"></span>` : ""}
+            ${avHtml}
+          </button>`;
+      }).join("");
+      rail.querySelectorAll("[data-select-agent]").forEach((btn) => {
+        btn.addEventListener("click", () => switchActiveAgent(btn.dataset.selectAgent));
+      });
+    }
+
+    async function loadAgentsRegistry() {
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/agents"), { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        cachedAgentsList = Array.isArray(data.agents) ? data.agents : [];
+        if (data.active_id && !cachedAgentsList.some((a) => a.id === activeAgentId)) {
+          activeAgentId = data.active_id;
+          localStorage.setItem("subcore_active_agent", activeAgentId);
+        }
+        renderAgentRail();
+      } catch {}
+    }
+
+    async function switchActiveAgent(nextId) {
+      if (!nextId || nextId === activeAgentId) return;
+      activeAgentId = nextId;
+      localStorage.setItem("subcore_active_agent", activeAgentId);
+      renderAgentRail();
+      try {
+        await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(nextId)}/activate`), { method: "POST" });
+      } catch {}
+
+      // Cleanly reset per-agent UI state so zero messages/memories bleed between agents
+      chatList.innerHTML = "";
+      renderedMsgIds.clear();
+      lastRenderedMsgId = 0;
+      oldestRenderedMsgId = null;
+      chatLoadMoreBanner?.classList.add("hidden");
+      thoughtsEntries = [];
+      thoughtsOldestId = null;
+      thoughtsPaginated = false;
+      actionsEntries = [];
+      actionsOldestId = null;
+      actionsPaginated = false;
+      Object.values(worldCategoryState).forEach((s) => {
+        s.items = [];
+        s.offset = 0;
+        s.hasMore = true;
+        s.loaded = false;
+      });
+      liveVisualState.fabric = null;
+      selectedSandboxId = null;
+      activeSandboxViewMode = "grid";
+      openMindDetail("overview");
+      openWorldDetail(null);
+
+      connectBrainStream();
+      await Promise.all([
+        loadConnectionsAndWidgets(),
+        refreshSnapshot(),
+        loadHubConfig(false),
+        refreshWorldSenses(true),
+        refreshSandboxesRegistry(true),
+        loadCheckins(),
+      ]);
+      fetchFabricSnapshot();
+    }
+
+    document.getElementById("btnAddAgentRail")?.addEventListener("click", () => {
+      document.getElementById("createAgentError")?.classList.add("hidden");
+      document.getElementById("createAgentForm")?.reset();
+      document.getElementById("createAgentModal")?.classList.remove("hidden");
+      setTimeout(() => document.getElementById("newAgentName")?.focus(), 40);
+    });
+    document.getElementById("createAgentCloseBtn")?.addEventListener("click", () => {
+      document.getElementById("createAgentModal")?.classList.add("hidden");
+    });
+    document.getElementById("createAgentModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "createAgentModal") e.target.classList.add("hidden");
+    });
+    document.querySelectorAll(".agent-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        newAgentPreset = btn.dataset.agentPreset || "researcher";
+        document.querySelectorAll(".agent-preset-btn").forEach((b) => {
+          const act = b.dataset.agentPreset === newAgentPreset;
+          b.className = act
+            ? "agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer"
+            : "agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer";
+        });
+      });
+    });
+    document.querySelectorAll(".agent-accent-dot").forEach((dot) => {
+      dot.addEventListener("click", () => {
+        newAgentAccent = dot.dataset.agentAccent || "#38bdf8";
+        document.querySelectorAll(".agent-accent-dot").forEach((d) => {
+          const act = d.dataset.agentAccent === newAgentAccent;
+          d.classList.toggle("ring-2", act);
+          d.classList.toggle("ring-white", act);
+          d.classList.toggle("opacity-70", !act);
+        });
+      });
+    });
+    document.getElementById("createAgentForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("createAgentError");
+      const subBtn = document.getElementById("btnCreateAgentSubmit");
+      errEl?.classList.add("hidden");
+      const name = (document.getElementById("newAgentName")?.value || "").trim();
+      const tagline = (document.getElementById("newAgentTagline")?.value || "").trim() || null;
+      if (!name) return;
+      if (subBtn) { subBtn.disabled = true; subBtn.textContent = "Creating…"; }
+      try {
+        const r = await fetch(resolveHubAssetUrl("/api/agents"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            tagline,
+            accent: newAgentAccent,
+            preset: newAgentPreset,
+            activate: true,
+          }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        const res = await r.json();
+        document.getElementById("createAgentModal")?.classList.add("hidden");
+        await loadAgentsRegistry();
+        if (res.agent?.id) await switchActiveAgent(res.agent.id);
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = String(err.message || err);
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        if (subBtn) { subBtn.disabled = false; subBtn.textContent = "Create"; }
+      }
+    });
+    document.getElementById("btnRemoveActiveAgent")?.addEventListener("click", async () => {
+      if (activeAgentId === "primary") return;
+      if (!confirm("Remove this agent from the sidebar? (Its local data folder stays on disk.)")) return;
+      try {
+        const r = await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(activeAgentId)}`), {
+          method: "DELETE",
+        });
+        if (r.ok) {
+          document.getElementById("hubCustomizeModal")?.classList.add("hidden");
+          await loadAgentsRegistry();
+          await switchActiveAgent("primary");
+        }
+      } catch {}
+    });
+
+    loadAgentsRegistry();
+    loadConnectionsAndWidgets();
     connectBrainStream();
     refreshSnapshot();
     loadHubConfig(true);

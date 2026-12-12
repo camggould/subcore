@@ -2695,6 +2695,13 @@ impl AppState {
     pub fn new(settings: Settings) -> Result<Self, String> {
         let db = EpisodicDb::open(&settings.db_path)?;
         ensure_memory_initialized(&settings, &db);
+        if db.get_kv(AGENT_IDENTITY_KV_KEY).ok().flatten().is_none()
+            && !settings.default_agent_name.trim().is_empty()
+        {
+            let mut init_id = AgentIdentity::default();
+            init_id.name = settings.default_agent_name.clone();
+            save_agent_identity(&db, &init_id);
+        }
         CuriosityEngine::seed_defaults_if_empty(&db);
         AssociativeMemory::seed_default_prototypes(&db);
         if db.backfill_memory_traces_if_empty() > 0 {
@@ -2976,7 +2983,10 @@ impl AppState {
     }
 
     pub async fn run_sensor_tick(&self, poll_coros: bool) {
-        if poll_coros {
+        let eff_conns = self.settings.effective().connections;
+        if !eff_conns.physiology.can_read() {
+            *self.coros_status.lock().await = "disabled".to_string();
+        } else if poll_coros && self.settings.is_primary_agent {
             *self.coros_status.lock().await = "syncing".to_string();
             match poll_coros_via_agy(&self.settings).await {
                 Ok(result) => {
@@ -3417,13 +3427,13 @@ impl AppState {
             }
         }
 
-        // Autonomous Creative Studio launch driven purely by Mote's learned conjunctive value
-        // surface Q(build_studio | s) and continuous inverse-reserve metabolic effort physics
-        // (zero hardcoded energy/melatonin/fatigue walls!).
+        // Autonomous Creative Studio launch — strictly gated by the `creative_builds` connection permission
+        let eff_tick_conns = self.settings.effective().connections;
         if learned_action == "build_studio"
             && learned_q >= 0.45
             && !studio_active_now
             && !self.settings.mock_hardware
+            && eff_tick_conns.creative_builds.can_write_autonomous()
         {
             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
             let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
@@ -3500,8 +3510,8 @@ impl AppState {
             self.agency_wake.notify_one();
         }
 
-        // Companion Core: explore novelty OR revisit familiar comfort based on Mote's learned Q(a | s)!
-        let should_forage = learned_action != "rest" && {
+        // Companion Core: explore novelty OR revisit familiar comfort when `web_discovery` is enabled
+        let should_forage = learned_action != "rest" && eff_tick_conns.web_discovery.can_read() && {
             let mut cur = self.curiosity.lock().await;
             cur.step_pressure(self.settings.tick_interval_sec, composite.mac_idle_sec, now_local);
             if let Ok(json) = serde_json::to_string(&cur.state) {
@@ -5437,12 +5447,17 @@ impl AppState {
                                         n.author_handle,
                                         raw.trim().chars().take(160).collect::<String>()
                                     );
+                                    let bsky_can_write = self.settings.bluesky_can_write_autonomous();
                                     let mut did_explicit = false;
                                     for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(4) {
                                         let upper = line.to_ascii_uppercase();
                                         if upper == "QUIET" {
                                             did_explicit = true;
                                             break;
+                                        }
+                                        if !bsky_can_write {
+                                            did_explicit = true;
+                                            continue;
                                         }
                                         if upper == "LIKE" {
                                             did_explicit = true;
@@ -5852,6 +5867,7 @@ impl AppState {
         let mut actions: Vec<String> = Vec::new();
         let mut engagement_score = 0.0_f64;
         let mut spark_topic: Option<String> = None;
+        let bsky_can_write = self.settings.bluesky_can_write_autonomous();
 
         for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(6) {
             let upper = line.to_ascii_uppercase();
@@ -5859,6 +5875,9 @@ impl AppState {
                 break;
             }
             if let Some(rest) = line.strip_prefix("LIKE:").or_else(|| line.strip_prefix("like:")) {
+                if !bsky_can_write {
+                    continue;
+                }
                 if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
                     if let Some(t) = idx.checked_sub(1).and_then(|i| feed_posts.get(i)) {
                         let mut c = self.bluesky.lock().await;
@@ -5869,6 +5888,9 @@ impl AppState {
                     }
                 }
             } else if let Some(rest) = line.strip_prefix("REPOST:").or_else(|| line.strip_prefix("repost:")) {
+                if !bsky_can_write {
+                    continue;
+                }
                 if let Ok(idx) = rest.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
                     if let Some(t) = idx.checked_sub(1).and_then(|i| feed_posts.get(i)) {
                         let mut c = self.bluesky.lock().await;
@@ -5879,6 +5901,9 @@ impl AppState {
                     }
                 }
             } else if let Some(rest) = line.strip_prefix("FOLLOW:").or_else(|| line.strip_prefix("follow:")) {
+                if !bsky_can_write {
+                    continue;
+                }
                 let h = rest.trim().trim_start_matches('@').split_whitespace().next().unwrap_or("");
                 let h_low = h.to_ascii_lowercase();
                 if !h.is_empty() && h.contains('.') && h_low != own_handle && h_low != "bsky.app" && !h_low.ends_with(".bsky.app") {
@@ -5914,6 +5939,9 @@ impl AppState {
                     engagement_score += 0.22;
                 }
             } else if let Some(rest) = line.strip_prefix("REPLY:").or_else(|| line.strip_prefix("reply:")) {
+                if !bsky_can_write {
+                    continue;
+                }
                 if let Some((num_part, body)) = rest.split_once('|') {
                     if let Ok(idx) = num_part.trim().trim_matches(|c| c == '[' || c == ']').parse::<usize>() {
                         let body = body.trim().trim_matches('"');
@@ -5992,6 +6020,9 @@ impl AppState {
                     }
                 }
             } else if let Some(rest) = line.strip_prefix("POST:").or_else(|| line.strip_prefix("post:")) {
+                if !bsky_can_write {
+                    continue;
+                }
                 let text = rest.trim().trim_matches('"');
                 if text.len() >= 10 {
                     let mut c = self.bluesky.lock().await;
@@ -6212,10 +6243,11 @@ impl AppState {
                 let mut step_reward = 0.0_f64;
                 let mut handoff_to_studio = false;
                 let locked = self.plasticity_gate.is_locked();
+                let agency_conns = self.settings.effective().connections;
 
                 match best_action.as_str() {
                     "browse_feed" => {
-                        if self.settings.bluesky_configured() && self.settings.bsky_enabled {
+                        if agency_conns.bluesky.can_read() && self.settings.bluesky_configured() {
                             match self
                                 .run_bluesky_scroll_batch(
                                     pull_topic.as_deref(),
@@ -6252,6 +6284,11 @@ impl AppState {
                         }
                     }
                     "explore_novelty" | "revisit_comfort" => {
+                        if !agency_conns.web_discovery.can_read() {
+                            let mut ins = self.insula.lock().await;
+                            ins.apply_closed_loop_feedback(&best_action, -0.35);
+                            step_reward = -0.35;
+                        } else {
                         let mode = if best_action == "revisit_comfort" {
                             Some("revisit")
                         } else {
@@ -6331,6 +6368,7 @@ impl AppState {
                                 step_reward = -0.25;
                             }
                         }
+                        }
                     }
                     "monologue" => {
                         let can_think_now = {
@@ -6352,7 +6390,7 @@ impl AppState {
                     }
                     "build_studio" => {
                         let studio_busy = self.studio_status.lock().await.active;
-                        if !studio_busy {
+                        if !studio_busy && agency_conns.creative_builds.can_write_autonomous() {
                             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
                             let (title, goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
                                 (
@@ -6684,9 +6722,10 @@ impl AppState {
             )
             .await
             {
+                let bsky_can_write = self.settings.bluesky_can_write_autonomous();
                 for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(3) {
                     let upper = line.to_ascii_uppercase();
-                    if upper == "QUIET" {
+                    if upper == "QUIET" || !bsky_can_write {
                         break;
                     }
                     if let Some(rest) = line.strip_prefix("LIKE:").or_else(|| line.strip_prefix("like:")) {
@@ -10712,6 +10751,154 @@ async fn delete_checkin(id: i64, app_state: State<'_, Arc<AppState>>) -> Result<
     app_state.db.delete_checkin(id)
 }
 
+/// Spawn the pure-Rust lightweight (~0W idle) background sensor, agency, and sandbox tick loops
+/// for a single agent instance. Only the primary agent polls host-level COROS biometrics;
+/// secondary agents optionally mirror the primary host's latest physiology reading when their
+/// `connections.physiology` policy allows reads.
+pub fn spawn_agent_background_loops(
+    bg_state: Arc<AppState>,
+    host_state: Option<Arc<AppState>>,
+) {
+    let agency_state = Arc::clone(&bg_state);
+    tokio::spawn(async move {
+        agency_state.run_agency_feedback_daemon().await;
+    });
+
+    tokio::spawn(async move {
+        let is_primary = host_state.is_none() && bg_state.settings.is_primary_agent;
+        // Immediate Mac + baseline tick
+        bg_state.run_sensor_tick(false).await;
+
+        // Initial COROS sync (primary host only, when physiology connection enabled)
+        if is_primary && bg_state.settings.effective().connections.physiology.can_read() {
+            let coros_init_state = Arc::clone(&bg_state);
+            tokio::spawn(async move {
+                coros_init_state.run_sensor_tick(true).await;
+            });
+        }
+
+        let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
+        let mut elapsed_since_coros: u64 = 0;
+        let mut elapsed_since_sandbox_ticks: u64 = 0;
+
+        loop {
+            let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
+            tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+            elapsed_since_coros += sleep_secs;
+            elapsed_since_sandbox_ticks += sleep_secs;
+
+            // Secondary agents mirror host physiology tick without duplicating network polls
+            if let Some(ref host) = host_state {
+                if bg_state.settings.effective().connections.physiology.can_read() {
+                    let host_tick = host.last_coros_tick.lock().await.clone();
+                    if host_tick.is_some() {
+                        *bg_state.last_coros_tick.lock().await = host_tick;
+                        *bg_state.coros_status.lock().await = "synced (host)".to_string();
+                    }
+                }
+            }
+
+            let should_poll_coros = is_primary && elapsed_since_coros >= coros_every_secs;
+            if should_poll_coros {
+                elapsed_since_coros = 0;
+            }
+            bg_state.run_sensor_tick(should_poll_coros).await;
+
+            // Run optional lightweight headless ticks for any user-registered sandboxes
+            // that configured `tick_cmd` (skips if UI recently wrote `state.json`).
+            if elapsed_since_sandbox_ticks >= 180 {
+                elapsed_since_sandbox_ticks = 0;
+                let ticked_sandboxes: Vec<_> = bg_state
+                    .settings
+                    .effective()
+                    .sandboxes
+                    .into_iter()
+                    .filter(|sb| sb.tick_cmd.as_deref().is_some_and(|c| !c.trim().is_empty()))
+                    .collect();
+                if !ticked_sandboxes.is_empty() {
+                    use chrono::Timelike;
+                    let now_loc = chrono::Local::now();
+                    let hour = now_loc.hour() as f64 + (now_loc.minute() as f64 / 60.0);
+                    let (ambient_light, ambient_motion) = {
+                        let vis = bg_state.vision.lock().await;
+                        let luma = vis.state.last_luma.unwrap_or_else(|| {
+                            let rad = std::f64::consts::PI * ((hour - 6.0) / 12.0);
+                            (0.15 + 0.70 * rad.sin().max(0.0)).clamp(0.05, 0.95)
+                        });
+                        (luma.clamp(0.0, 1.0), vis.state.last_motion.unwrap_or(0.0).clamp(0.0, 1.0))
+                    };
+                    let (sound_energy, sound_low, sound_high) = {
+                        let ss = bg_state.soundscape.lock().await;
+                        (
+                            ss.state.energy_norm.clamp(0.0, 1.0),
+                            ss.state.band_low.clamp(0.0, 1.0),
+                            ss.state.band_high.clamp(0.0, 1.0),
+                        )
+                    };
+                    let sig_json = serde_json::json!({
+                        "hour": hour,
+                        "ambientLight": ambient_light,
+                        "ambientMotion": ambient_motion,
+                        "soundEnergy": sound_energy,
+                        "soundLow": sound_low,
+                        "soundHigh": sound_high,
+                        "presence": 0,
+                        "quietSec": 180
+                    })
+                    .to_string();
+
+                    for sb in ticked_sandboxes {
+                        let Some(tick_cmd) = sb.tick_cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+                            continue;
+                        };
+                        let sb_dir = bg_state.settings.sandbox_dir.join(&sb.dir);
+                        if !sb_dir.is_dir() {
+                            continue;
+                        }
+                        let state_file = sb_dir.join("state.json");
+                        let ui_active = state_file
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age.as_secs() < 45);
+                        if ui_active {
+                            continue;
+                        }
+                        let mut cmd = tokio::process::Command::new("sh");
+                        cmd.arg("-lc")
+                            .arg(format!("{tick_cmd} \"$SUBCORE_SENSORS_JSON\" 4"))
+                            .env("SUBCORE_SENSORS_JSON", &sig_json)
+                            .current_dir(&sb_dir)
+                            .kill_on_drop(true);
+                        match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+                            Ok(Ok(out)) if out.status.success() => {
+                                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                                    if let Some(tel) = v.get("telemetry") {
+                                        if let Ok(s) = serde_json::to_string(tel) {
+                                            let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
+                                            let _ = bg_state.db.set_kv(&kv_key, &s);
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(Ok(out)) => {
+                                warn!(
+                                    "Sandbox '{}' headless tick failed: {}",
+                                    sb.id,
+                                    String::from_utf8_lossy(&out.stderr).trim()
+                                );
+                            }
+                            Ok(Err(e)) => warn!("Sandbox '{}' headless tick spawn failed: {e}", sb.id),
+                            Err(_) => warn!("Sandbox '{}' headless tick timed out", sb.id),
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -10722,135 +10909,18 @@ pub fn run() {
 
     let settings = Settings::load();
     let app_state = Arc::new(AppState::new(settings).expect("failed to initialize Subcore state"));
+    let hub = Arc::new(server::AgentHub::boot(Arc::clone(&app_state)));
 
-    let bg_state = Arc::clone(&app_state);
-    let http_state = Arc::clone(&app_state);
-    let agency_state = Arc::clone(&app_state);
+    let hub_http = Arc::clone(&hub);
+    let hub_bg = Arc::clone(&hub);
     tauri::Builder::default()
         .manage(app_state)
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
-                server::start_companion_server(http_state).await;
+                server::start_companion_hub_server(hub_http).await;
             });
             tauri::async_runtime::spawn(async move {
-                agency_state.run_agency_feedback_daemon().await;
-            });
-            tauri::async_runtime::spawn(async move {
-                // Immediate Mac + WiZ tick
-                bg_state.run_sensor_tick(false).await;
-                // Initial COROS multi-day sync via agy MCP
-                let coros_init_state = Arc::clone(&bg_state);
-                tauri::async_runtime::spawn(async move {
-                    coros_init_state.run_sensor_tick(true).await;
-                });
-
-                let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
-                let mut elapsed_since_coros: u64 = 0;
-                let mut elapsed_since_sandbox_ticks: u64 = 0;
-
-                loop {
-                    let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
-                    tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
-                    elapsed_since_coros += sleep_secs;
-                    elapsed_since_sandbox_ticks += sleep_secs;
-                    let should_poll_coros = elapsed_since_coros >= coros_every_secs;
-                    if should_poll_coros {
-                        elapsed_since_coros = 0;
-                    }
-                    bg_state.run_sensor_tick(should_poll_coros).await;
-
-                    // Run optional lightweight headless ticks for any user-registered sandboxes
-                    // that configured `tick_cmd` (skips if UI recently wrote `state.json`).
-                    if elapsed_since_sandbox_ticks >= 180 {
-                        elapsed_since_sandbox_ticks = 0;
-                        let ticked_sandboxes: Vec<_> = bg_state
-                            .settings
-                            .effective()
-                            .sandboxes
-                            .into_iter()
-                            .filter(|sb| sb.tick_cmd.as_deref().is_some_and(|c| !c.trim().is_empty()))
-                            .collect();
-                        if !ticked_sandboxes.is_empty() {
-                            use chrono::Timelike;
-                            let now_loc = chrono::Local::now();
-                            let hour = now_loc.hour() as f64 + (now_loc.minute() as f64 / 60.0);
-                            let (ambient_light, ambient_motion) = {
-                                let vis = bg_state.vision.lock().await;
-                                let luma = vis.state.last_luma.unwrap_or_else(|| {
-                                    let rad = std::f64::consts::PI * ((hour - 6.0) / 12.0);
-                                    (0.15 + 0.70 * rad.sin().max(0.0)).clamp(0.05, 0.95)
-                                });
-                                (luma.clamp(0.0, 1.0), vis.state.last_motion.unwrap_or(0.0).clamp(0.0, 1.0))
-                            };
-                            let (sound_energy, sound_low, sound_high) = {
-                                let ss = bg_state.soundscape.lock().await;
-                                (
-                                    ss.state.energy_norm.clamp(0.0, 1.0),
-                                    ss.state.band_low.clamp(0.0, 1.0),
-                                    ss.state.band_high.clamp(0.0, 1.0),
-                                )
-                            };
-                            let sig_json = serde_json::json!({
-                                "hour": hour,
-                                "ambientLight": ambient_light,
-                                "ambientMotion": ambient_motion,
-                                "soundEnergy": sound_energy,
-                                "soundLow": sound_low,
-                                "soundHigh": sound_high,
-                                "presence": 0,
-                                "quietSec": 180
-                            })
-                            .to_string();
-
-                            for sb in ticked_sandboxes {
-                                let Some(tick_cmd) = sb.tick_cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
-                                    continue;
-                                };
-                                let sb_dir = bg_state.settings.sandbox_dir.join(&sb.dir);
-                                if !sb_dir.is_dir() {
-                                    continue;
-                                }
-                                let state_file = sb_dir.join("state.json");
-                                let ui_active = state_file
-                                    .metadata()
-                                    .ok()
-                                    .and_then(|m| m.modified().ok())
-                                    .and_then(|t| t.elapsed().ok())
-                                    .is_some_and(|age| age.as_secs() < 45);
-                                if ui_active {
-                                    continue;
-                                }
-                                let mut cmd = tokio::process::Command::new("sh");
-                                cmd.arg("-lc")
-                                    .arg(format!("{tick_cmd} \"$SUBCORE_SENSORS_JSON\" 4"))
-                                    .env("SUBCORE_SENSORS_JSON", &sig_json)
-                                    .current_dir(&sb_dir)
-                                    .kill_on_drop(true);
-                                match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
-                                    Ok(Ok(out)) if out.status.success() => {
-                                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                                            if let Some(tel) = v.get("telemetry") {
-                                                if let Ok(s) = serde_json::to_string(tel) {
-                                                    let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
-                                                    let _ = bg_state.db.set_kv(&kv_key, &s);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Ok(Ok(out)) => {
-                                        warn!(
-                                            "Sandbox '{}' headless tick failed: {}",
-                                            sb.id,
-                                            String::from_utf8_lossy(&out.stderr).trim()
-                                        );
-                                    }
-                                    Ok(Err(e)) => warn!("Sandbox '{}' headless tick spawn failed: {e}", sb.id),
-                                    Err(_) => warn!("Sandbox '{}' headless tick timed out", sb.id),
-                                }
-                            }
-                        }
-                    }
-                }
+                hub_bg.spawn_all_background_loops();
             });
             Ok(())
         })
