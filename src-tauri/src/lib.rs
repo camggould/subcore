@@ -7718,13 +7718,14 @@ impl AppState {
                     {
                         let mut ins = insula_arc.lock().await;
                         if step_failed {
-                            ins.on_friction_event(0.32);
+                            ins.on_friction_event(0.08);
                         }
                         let end = &mut ins.state.endocrine;
+                        let bounded_strain_delta = (fb.strain_delta as f64).clamp(-0.10, 0.08);
                         end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN] =
                             (end.levels[crate::core::substrate::dynamics::EndocrineField::STRAIN]
-                                + fb.strain_delta as f64)
-                                .clamp(0.0, 1.0);
+                                + bounded_strain_delta)
+                                .clamp(0.0, 0.58);
                         end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE] =
                             (end.levels[crate::core::substrate::dynamics::EndocrineField::DRIVE]
                                 + fb.drive_delta as f64)

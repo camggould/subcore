@@ -309,32 +309,20 @@ impl Amygdala {
     }
 
     pub fn vitality_snapshot(db: &EpisodicDb) -> MemoryVitalitySnapshot {
-        let traces = db.list_memory_traces(1000).unwrap_or_default();
-        if traces.is_empty() {
+        let Ok((total, vivid, blurred, faded, avg_weight, reconsolidations)) =
+            db.memory_vitality_counts()
+        else {
+            return MemoryVitalitySnapshot::default();
+        };
+        if total == 0 {
             return MemoryVitalitySnapshot::default();
         }
-        let mut vivid = 0usize;
-        let mut blurred = 0usize;
-        let mut faded = 0usize;
-        let mut sum_weight = 0.0;
-        let mut reconsolidations = 0u64;
-        for t in &traces {
-            sum_weight += t.emotional_weight;
-            reconsolidations += t.recall_count;
-            if t.retention_strength >= 0.42 {
-                vivid += 1;
-            } else if t.retention_strength >= 0.14 {
-                blurred += 1;
-            } else {
-                faded += 1;
-            }
-        }
         MemoryVitalitySnapshot {
-            total_traces: traces.len(),
+            total_traces: total,
             vivid_count: vivid,
             blurred_count: blurred,
             faded_count: faded,
-            avg_emotional_weight: ((sum_weight / traces.len() as f64) * 100.0).round() / 100.0,
+            avg_emotional_weight: (avg_weight * 100.0).round() / 100.0,
             reconsolidations_total: reconsolidations,
         }
     }

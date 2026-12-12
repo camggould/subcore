@@ -841,7 +841,9 @@ impl EpisodicDb {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, timestamp, actuator, tier, summary, status, payload_json, reversible
-                     FROM actuator_actions WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+                     FROM actuator_actions
+                     WHERE id < ?1 AND actuator != 'ios_push'
+                     ORDER BY id DESC LIMIT ?2",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
@@ -854,7 +856,9 @@ impl EpisodicDb {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, timestamp, actuator, tier, summary, status, payload_json, reversible
-                     FROM actuator_actions ORDER BY id DESC LIMIT ?1",
+                     FROM actuator_actions
+                     WHERE actuator != 'ios_push'
+                     ORDER BY id DESC LIMIT ?1",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
@@ -1840,7 +1844,15 @@ impl EpisodicDb {
     ) -> Result<(), String> {
         let clean_slug = slug.trim();
         let clean_topic = topic.trim();
-        if clean_slug.is_empty() || clean_topic.is_empty() {
+        let lower_t = clean_topic.to_ascii_lowercase();
+        let looks_like_harness_junk = clean_topic.chars().count() > 48
+            || lower_t.contains("build_studio")
+            || lower_t.contains("explore_novelty")
+            || lower_t.contains("state.json")
+            || lower_t.contains("server-side")
+            || clean_topic.contains('<')
+            || clean_topic.contains('>');
+        if clean_slug.is_empty() || clean_topic.is_empty() || looks_like_harness_junk {
             return Ok(());
         }
         let now_iso = Utc::now().to_rfc3339();
@@ -2424,6 +2436,32 @@ impl EpisodicDb {
         }
 
         inserted
+    }
+
+    pub fn memory_vitality_counts(&self) -> Result<(usize, usize, usize, usize, f64, u64), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN retention_strength >= 0.42 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN retention_strength >= 0.14 AND retention_strength < 0.42 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN retention_strength < 0.14 THEN 1 ELSE 0 END), 0),
+                COALESCE(AVG(emotional_weight), 0.0),
+                COALESCE(SUM(recall_count), 0)
+             FROM memory_traces",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?.max(0) as usize,
+                    row.get::<_, i64>(1)?.max(0) as usize,
+                    row.get::<_, i64>(2)?.max(0) as usize,
+                    row.get::<_, i64>(3)?.max(0) as usize,
+                    row.get::<_, f64>(4)?,
+                    row.get::<_, i64>(5)?.max(0) as u64,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub fn list_memory_traces(&self, limit: usize) -> Result<Vec<MemoryTrace>, String> {

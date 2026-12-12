@@ -1040,8 +1040,8 @@
             </div>
           </div>
 
-          <div data-world-panel="news" class="hidden space-y-3">
-            <div id="worldNewsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+          <div data-world-panel="news" class="hidden max-w-3xl space-y-3.5">
+            <div id="worldNewsGrid" class="grid grid-cols-1 gap-3.5"></div>
             <button id="btnLoadMoreNews" type="button" class="hidden ui-btn w-full py-2.5">
               Load more discoveries
             </button>
@@ -1236,7 +1236,7 @@
               <div id="hubTotemDevices" class="grid grid-cols-2 gap-2.5 text-[12px]"></div>
             </div>
 
-            <!-- Ambient Vision (Opt-In Mac Camera Eyes & Privacy Controls) -->
+            <!-- Ambient Senses (Clean Read-Only Dashboard Summary; Controls live in Senses Settings modal) -->
             <div id="ambientVisionCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
               <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5 min-w-0">
@@ -1245,49 +1245,24 @@
                   </span>
                   <div class="min-w-0 leading-tight">
                     <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Ambient Vision</h2>
-                    <div id="visionStatusText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Checking camera…</div>
+                    <div id="visionStatusText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Off</div>
                   </div>
                 </div>
-                <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                  <input id="toggleAmbientVision" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
-                  <span id="visionToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
-                </label>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button id="btnVisionGlanceNow" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px]">Glance</button>
+                  <button id="btnOpenSensesSettings" type="button" title="Room senses settings" class="ui-btn px-2 py-1.5">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="8" cy="8" r="2.2" />
+                      <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+                    </svg>
+                  </button>
+                </div>
               </div>
-
               <div id="visionSceneReadout" class="text-[12.5px] text-[#c4c8d6] leading-snug pt-2.5 border-t border-white/[0.06]">
-                Camera disabled — LED stays off.
-              </div>
-
-              <div id="visionControlsBody" class="hidden space-y-3 pt-2 border-t border-white/[0.06]">
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div class="space-y-1">
-                    <label for="visionCameraSelect" class="text-[11px] text-[#8a8e9c] block">Camera</label>
-                    <select id="visionCameraSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
-                      <option value="0">Camera 0</option>
-                    </select>
-                  </div>
-                  <div class="space-y-1">
-                    <label for="visionIntervalSelect" class="text-[11px] text-[#8a8e9c] block">Glance cadence</label>
-                    <select id="visionIntervalSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
-                      <option value="0">On-demand only</option>
-                      <option value="300">Every 5 min</option>
-                      <option value="900">Every 15 min</option>
-                      <option value="1800">Every 30 min</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div class="flex items-center justify-between gap-2 pt-1">
-                  <label class="inline-flex items-center gap-2 text-[12px] text-[#c8ccd8] cursor-pointer">
-                    <input id="toggleVisionLlmFrames" type="checkbox" class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
-                    <span>Allow visual frame inspection</span>
-                  </label>
-                  <button id="btnVisionGlanceNow" type="button" class="ui-btn ui-btn-accent shrink-0">Glance now</button>
-                </div>
+                Camera disabled.
               </div>
             </div>
 
-            <!-- Ambient Soundscape (Opt-In Zero-Word Spectral Room Texture) -->
             <div id="ambientSoundscapeCard" class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3.5">
               <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5 min-w-0">
@@ -1296,21 +1271,23 @@
                   </span>
                   <div class="min-w-0 leading-tight">
                     <h2 class="text-[14px] font-semibold text-[#f0f0f2]">Ambient Soundscape</h2>
-                    <div id="soundscapeCueText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Spectral texture only — zero speech capture</div>
+                    <div id="soundscapeCueText" class="text-[11.5px] text-[#8a8e9c] mt-0.5">Off</div>
                   </div>
                 </div>
-                <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                  <input id="toggleAmbientSoundscape" type="checkbox" class="accent-violet-400 w-4 h-4 cursor-pointer" />
-                  <span id="soundscapeToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
-                </label>
-              </div>
-              <div id="soundscapeControlsBody" class="hidden pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-3">
-                <div class="grid grid-cols-3 gap-3 flex-1 text-[11px] text-[#8a8e9c]">
-                  <div>Low <span id="ssLowVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
-                  <div>Mid <span id="ssMidVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
-                  <div>High <span id="ssHighVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button id="btnSoundscapeSample" type="button" class="hidden ui-btn ui-btn-accent text-[11.5px]">Listen</button>
+                  <button id="btnOpenSensesSettings2" type="button" title="Room senses settings" class="ui-btn px-2 py-1.5">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="8" cy="8" r="2.2" />
+                      <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+                    </svg>
+                  </button>
                 </div>
-                <button id="btnSoundscapeSample" type="button" class="ui-btn ui-btn-accent shrink-0">Listen once</button>
+              </div>
+              <div id="soundscapeControlsBody" class="hidden pt-2.5 border-t border-white/[0.06] grid grid-cols-3 gap-3 text-[11.5px] text-[#8a8e9c]">
+                <div>Low <span id="ssLowVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                <div>Mid <span id="ssMidVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
+                <div>High <span id="ssHighVal" class="text-[#e4e6f0] tabular ml-1">--</span></div>
               </div>
             </div>
 
@@ -1318,29 +1295,23 @@
           </div>
         </section>
 
-        <!-- HUB TAB 5: EXTENSIBLE SANDBOXES (Grid -> Detail -> Live App) -->
+        <!-- HUB TAB 5: SANDBOXES (High Signal-to-Noise: Grid -> Detail -> Live App) -->
         <section data-hub-panel="sandboxes" class="hidden pt-5 space-y-4">
 
-          <!-- VIEW 1: SANDBOXES GALLERY GRID -->
+          <!-- VIEW 1: SANDBOXES GRID -->
           <div id="sandboxGridView" class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight">Sandboxes</h2>
-                <p class="text-[12px] text-[#7a7a85] mt-0.5">Interactive apps, simulations &amp; co-dev workspaces</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <span id="sandboxLivePortsBadge" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20 text-emerald-300 font-mono"></span>
-                <button id="btnSandboxAdd" type="button" class="ui-btn ui-btn-accent text-[12px]">+ Add Sandbox</button>
-              </div>
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="text-[16px] font-semibold text-[#f4f4f6] tracking-tight">Sandboxes</h2>
+              <button id="btnSandboxAdd" type="button" class="ui-btn ui-btn-accent text-[12px]">+ Add</button>
             </div>
 
-            <div id="sandboxEmptyState" class="hidden rounded-2xl border border-white/[0.08] bg-[#101016] p-10 text-center space-y-3">
-              <div class="text-[15px] font-semibold text-[#f0f0f2]">No sandboxes configured yet</div>
-              <p class="text-[12.5px] text-[#8a8e9c] max-w-md mx-auto leading-relaxed">
-                Attach any interactive web app, simulation, or co-dev repo under <code class="font-mono text-sky-300">/workspace/&lt;id&gt;</code>. Add one here, or ask your companion in chat to set one up for you.
+            <div id="sandboxEmptyState" class="hidden rounded-2xl border border-white/[0.07] bg-[#111116] p-10 text-center space-y-3">
+              <div class="text-[14.5px] font-semibold text-[#f0f0f2]">No sandboxes yet</div>
+              <p class="text-[12.5px] text-[#8a8e9c] max-w-sm mx-auto leading-relaxed">
+                Add one here, or ask your companion in chat to set one up.
               </p>
               <div class="pt-1">
-                <button id="btnSandboxAddEmpty" type="button" class="ui-btn ui-btn-accent">+ Add Sandbox</button>
+                <button id="btnSandboxAddEmpty" type="button" class="ui-btn ui-btn-accent">+ Add</button>
               </div>
             </div>
 
@@ -1348,64 +1319,38 @@
           </div>
 
           <!-- VIEW 2: SANDBOX DETAIL -->
-          <div id="sandboxDetailView" class="hidden space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
-              <div class="flex items-center gap-3 min-w-0">
-                <button id="btnSandboxBackGrid" type="button" class="ui-btn text-[12px] shrink-0">← Sandboxes</button>
+          <div id="sandboxDetailView" class="hidden space-y-5">
+            <div class="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <button id="btnSandboxBackGrid" type="button" title="Back" aria-label="Back to sandboxes" class="w-8 h-8 rounded-lg bg-[#15151c] hover:bg-[#1e1e28] border border-white/[0.08] text-[#d4d8e4] flex items-center justify-center cursor-pointer shrink-0">←</button>
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <h2 id="sbDetailTitle" class="text-[16px] font-semibold text-[#f4f4f6] truncate">Sandbox</h2>
-                    <span id="sbDetailStatusPill" class="text-[10.5px] font-medium px-2 py-0.5 rounded-full"></span>
-                  </div>
+                  <h2 id="sbDetailTitle" class="text-[16px] font-semibold text-[#f4f4f6] truncate">Sandbox</h2>
                   <p id="sbDetailSub" class="text-[12px] text-[#8a8a96] truncate mt-0.5"></p>
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <button id="btnSandboxEdit" type="button" class="ui-btn text-[12px]">Edit</button>
-                <button id="btnSandboxLaunchPrimary" type="button" class="ui-btn ui-btn-accent text-[12px]">Open App →</button>
+                <button id="btnSandboxLaunchPrimary" type="button" class="ui-btn ui-btn-accent text-[12px]">Open</button>
               </div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              <div class="lg:col-span-7 space-y-4">
-                <!-- Running Apps Card -->
-                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
-                  <div class="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Apps</h3>
-                      <p class="text-[11.5px] text-[#7a7a85] mt-0.5">Launch interactive views inside Subcore or in a separate browser tab</p>
-                    </div>
-                  </div>
+              <div class="lg:col-span-7">
+                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-2.5">
+                  <h3 class="text-[13.5px] font-semibold text-[#f0f0f2]">Apps</h3>
                   <div id="sbDetailAppsList" class="divide-y divide-white/[0.06]"></div>
-                </div>
-
-                <!-- Verification / Bench Card (shown only if bench_cmd configured) -->
-                <div id="sbDetailBenchCard" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Verification Gate</h3>
-                        <span id="sandboxBenchBadge" class="text-[11px] px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] text-[#8a8a96] tabular">not run</span>
-                      </div>
-                      <p id="sbDetailBenchCmd" class="text-[11.5px] font-mono text-[#7a7a85] mt-0.5"></p>
-                    </div>
-                    <button id="btnSandboxBench" type="button" class="ui-btn ui-btn-accent text-[11.5px]">Run Bench</button>
-                  </div>
-                  <div id="sbDetailBenchChecks" class="divide-y divide-white/[0.05] max-h-[320px] overflow-y-auto text-[12px]"></div>
                 </div>
               </div>
 
               <div class="lg:col-span-5 space-y-4">
-                <!-- Workspace Metadata Card -->
-                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-3">
-                  <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Workspace</h3>
+                <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-2.5">
+                  <h3 class="text-[13.5px] font-semibold text-[#f0f0f2]">Workspace</h3>
                   <div id="sbDetailMetaRows" class="divide-y divide-white/[0.06] text-[12.5px]"></div>
                 </div>
 
-                <!-- Companion Protocol Card -->
                 <div id="sbDetailProtocolCard" class="hidden rounded-2xl bg-[#121217] border border-white/[0.07] p-5 space-y-2">
-                  <h3 class="text-[14px] font-semibold text-[#f0f0f2]">Companion Protocol</h3>
-                  <p id="sbDetailProtocolText" class="text-[12.5px] text-[#c4c8d6] leading-relaxed whitespace-pre-wrap"></p>
+                  <h3 class="text-[13.5px] font-semibold text-[#f0f0f2]">Notes</h3>
+                  <p id="sbDetailProtocolText" class="text-[12.5px] text-[#b8bcc8] leading-relaxed whitespace-pre-wrap"></p>
                 </div>
               </div>
             </div>
@@ -1413,20 +1358,17 @@
 
           <!-- VIEW 3: FULL-BLEED LIVE APP STAGE -->
           <div id="sandboxLiveAppView" class="hidden space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5 min-w-0">
-                <button id="btnSandboxBackDetail" type="button" class="ui-btn text-[11.5px] shrink-0">← Details</button>
-                <div class="min-w-0">
-                  <span id="sbLiveAppTitle" class="text-[14px] font-semibold text-[#f4f4f6] truncate block"></span>
-                  <span id="sbLiveAppUrl" class="text-[11px] font-mono text-[#7a7a85] truncate block"></span>
-                </div>
+                <button id="btnSandboxBackDetail" type="button" title="Back" aria-label="Back to details" class="w-8 h-8 rounded-lg bg-[#15151c] hover:bg-[#1e1e28] border border-white/[0.08] text-[#d4d8e4] flex items-center justify-center cursor-pointer shrink-0">←</button>
+                <span id="sbLiveAppTitle" class="text-[14px] font-semibold text-[#f4f4f6] truncate"></span>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <button id="btnSandboxReload" type="button" class="ui-btn text-[11.5px]">Reload</button>
-                <a id="linkSandboxFull" href="#" target="_blank" rel="noopener" class="ui-btn text-[11.5px] no-underline">Full Tab ↗</a>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btnSandboxReload" type="button" title="Reload" class="ui-btn text-[11.5px]">Reload</button>
+                <a id="linkSandboxFull" href="#" target="_blank" rel="noopener" title="Open in browser tab" class="ui-btn text-[11.5px] no-underline">↗</a>
               </div>
             </div>
-            <div class="rounded-2xl overflow-hidden border border-white/[0.08] bg-[#0b0c10]" style="height: calc(100vh - 155px); min-height: 480px;">
+            <div class="rounded-2xl overflow-hidden border border-white/[0.08] bg-[#0b0c10]" style="height: calc(100vh - 150px); min-height: 480px;">
               <iframe id="sandboxFrame" title="Interactive Sandbox" class="w-full h-full border-0 block" allow="autoplay"></iframe>
             </div>
           </div>
@@ -1919,14 +1861,72 @@
     </div>
   </div>
 
-  <!-- Extensible Sandbox Manager Modal (Add / Edit / Unregister Sandbox) -->
+  <!-- Dedicated Room Senses Settings Modal (Vision & Soundscape controls kept off the Vibe dashboard) -->
+  <div id="sensesSettingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[84vh] rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-[15px] font-semibold text-[#f4f4f6]">Room Senses</h2>
+          <p class="text-[12px] text-[#8a8a94] mt-0.5">Enable or configure ambient camera and audio sensors.</p>
+        </div>
+        <button id="sensesModalCloseBtn" type="button" aria-label="Close senses settings" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div class="rounded-xl bg-[#16161d] border border-white/[0.07] p-4 space-y-3.5">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Ambient Vision</div>
+              <div class="text-[11.5px] text-[#8a8a94] mt-0.5">Room lighting &amp; opt-in visual glances</div>
+            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
+              <input id="toggleAmbientVision" type="checkbox" class="accent-cyan-400 w-4 h-4 cursor-pointer" />
+              <span id="visionToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
+            </label>
+          </div>
+          <div id="visionControlsBody" class="hidden space-y-3 pt-3 border-t border-white/[0.06]">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="visionCameraSelect" class="text-[11px] text-[#8a8e9c] block">Camera</label>
+                <select id="visionCameraSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
+                  <option value="0">Camera 0</option>
+                </select>
+              </div>
+              <div class="space-y-1">
+                <label for="visionIntervalSelect" class="text-[11px] text-[#8a8e9c] block">Glance cadence</label>
+                <select id="visionIntervalSelect" class="w-full bg-[#171720] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#e4e6f0] cursor-pointer">
+                  <option value="0">On-demand only</option>
+                  <option value="300">Every 5 min</option>
+                  <option value="900">Every 15 min</option>
+                  <option value="1800">Every 30 min</option>
+                </select>
+              </div>
+            </div>
+            <label class="inline-flex items-center gap-2 text-[12px] text-[#c8ccd8] cursor-pointer">
+              <input id="toggleVisionLlmFrames" type="checkbox" class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
+              <span>Allow visual frame inspection</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-[#16161d] border border-white/[0.07] p-4 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Ambient Soundscape</div>
+            <div class="text-[11.5px] text-[#8a8a94] mt-0.5">Spectral room texture only — zero speech capture</div>
+          </div>
+          <label class="inline-flex items-center gap-2 cursor-pointer shrink-0">
+            <input id="toggleAmbientSoundscape" type="checkbox" class="accent-violet-400 w-4 h-4 cursor-pointer" />
+            <span id="soundscapeToggleLabel" class="text-[12px] font-medium text-[#d4d8e4]">Off</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Extensible Sandbox Manager Modal (Clean, Generalizable) -->
   <div id="sandboxManageModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-lg max-h-[88vh] rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
-        <div>
-          <h2 id="sandboxModalTitle" class="text-[15px] font-semibold text-[#f4f4f6]">Add Sandbox</h2>
-          <p class="text-[12px] text-[#8a8a94] mt-0.5">Saved locally in <code class="font-mono text-sky-300">subcore.config.json</code> (gitignored).</p>
-        </div>
+        <h2 id="sandboxModalTitle" class="text-[15px] font-semibold text-[#f4f4f6]">Add Sandbox</h2>
         <button id="sandboxModalCloseBtn" type="button" aria-label="Close sandbox modal" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">✕</button>
       </div>
       <form id="sandboxManageForm" class="flex-1 overflow-y-auto p-5 space-y-3.5 text-[12.5px]">
@@ -1936,42 +1936,34 @@
             <input id="sbFormName" type="text" required placeholder="e.g. Synth Lab" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
           </label>
           <label class="space-y-1">
-            <span class="text-[11.5px] font-medium text-[#c8ccd8]">ID / Folder</span>
-            <input id="sbFormId" type="text" placeholder="e.g. synth-lab" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+            <span class="text-[11.5px] font-medium text-[#c8ccd8]">Folder</span>
+            <input id="sbFormId" type="text" placeholder="e.g. synth-lab" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
           </label>
         </div>
         <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Entry URL</span>
-          <input id="sbFormEntry" type="text" placeholder="/sandbox/synth-lab/index.html or /sandbox-api/9008/" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">App URL</span>
+          <input id="sbFormEntry" type="text" placeholder="/sandbox/synth-lab/index.html" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
         </label>
         <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Description (optional)</span>
-          <input id="sbFormDesc" type="text" placeholder="1-line summary shown in the header" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-        </label>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="space-y-1">
-            <span class="text-[11.5px] font-medium text-[#c8ccd8]">GitHub Repo (optional)</span>
-            <input id="sbFormRepo" type="text" placeholder="owner/repo" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-[11.5px] font-medium text-[#c8ccd8]">Bench Gate Cmd (optional)</span>
-            <input id="sbFormBench" type="text" placeholder="e.g. node bench.mjs" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-          </label>
-        </div>
-        <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Headless Tick Cmd (optional)</span>
-          <input id="sbFormTick" type="text" placeholder="e.g. node step_headless.mjs" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Description</span>
+          <input id="sbFormDesc" type="text" placeholder="Short summary" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
         </label>
         <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Project Protocol / Rules for Companion (optional)</span>
-          <textarea id="sbFormInstructions" rows="3" placeholder="e.g. Read README.md first, run tests before pushing..." class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]"></textarea>
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Repository (optional)</span>
+          <input id="sbFormRepo" type="text" placeholder="owner/repo" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
         </label>
+        <label class="space-y-1 block">
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Notes for Companion (optional)</span>
+          <textarea id="sbFormInstructions" rows="3" placeholder="Optional context or project guidelines" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]"></textarea>
+        </label>
+        <input id="sbFormBench" type="hidden" />
+        <input id="sbFormTick" type="hidden" />
         <div id="sbFormError" class="hidden text-[12px] text-rose-300"></div>
         <div class="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-          <button id="btnSandboxDelete" type="button" class="hidden ui-btn text-rose-300 border-rose-400/25 hover:bg-rose-500/15">Unregister</button>
+          <button id="btnSandboxDelete" type="button" class="hidden ui-btn text-rose-300 border-rose-400/25 hover:bg-rose-500/15">Remove</button>
           <div class="flex items-center gap-2 ml-auto">
             <button id="btnSandboxCancel" type="button" class="ui-btn">Cancel</button>
-            <button type="submit" class="ui-btn ui-btn-accent">Save Sandbox</button>
+            <button type="submit" class="ui-btn ui-btn-accent">Save</button>
           </div>
         </div>
       </form>
@@ -2424,7 +2416,6 @@
     }
 
     let registeredSandboxes = [];
-    let sandboxLivePorts = [];
     let selectedSandboxId = null;
     let activeSandboxViewMode = "grid"; // "grid" | "detail" | "app"
     let activeSandboxApp = null; // { label, url }
@@ -2441,30 +2432,9 @@
       document.getElementById("sandboxLiveAppView")?.classList.toggle("hidden", mode !== "app");
     }
 
-    function renderSandboxBenchSummary(sb) {
-      if (!sb || !sb.bench_cmd) return null;
-      if (!sb.last_bench) return { text: "bench: not run", color: "#8a8a96", ok: null };
-      const ok = Boolean(sb.last_bench.passed);
-      const checks = Array.isArray(sb.last_bench.checks) ? sb.last_bench.checks : [];
-      const passed = checks.filter((c) => c.pass).length;
-      const text = checks.length
-        ? `${passed}/${checks.length} ${ok ? "PASS" : "FAIL"}`
-        : (ok ? "PASS" : "FAIL");
-      return { text, color: ok ? "#6ee7b7" : "#fda4af", ok };
-    }
-
     function renderSandboxesGrid() {
       const grid = document.getElementById("sandboxCardsGrid");
       const emptyEl = document.getElementById("sandboxEmptyState");
-      const portsBadge = document.getElementById("sandboxLivePortsBadge");
-      if (portsBadge) {
-        if (sandboxLivePorts.length) {
-          portsBadge.textContent = `live ports: ${sandboxLivePorts.map((p) => ":" + p).join(", ")}`;
-          portsBadge.classList.remove("hidden");
-        } else {
-          portsBadge.classList.add("hidden");
-        }
-      }
       if (!grid) return;
       if (!registeredSandboxes.length) {
         emptyEl?.classList.remove("hidden");
@@ -2477,40 +2447,17 @@
           const apps = Array.isArray(sb.apps) && sb.apps.length
             ? sb.apps
             : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` }];
-          const bench = renderSandboxBenchSummary(sb);
-          const benchPill = bench
-            ? `<span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] tabular" style="color:${bench.color}">${escapeHtml(bench.text)}</span>`
-            : "";
-          const statusDot = sb.installed
-            ? `<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"></span>Ready</span>`
-            : `<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8a8a96]"><span class="w-1.5 h-1.5 rounded-full bg-zinc-500"></span>Setup needed</span>`;
-          const age = sb.last_modified ? formatRelativeTime(sb.last_modified) : "";
-          const metaLine = [sb.repo, `/workspace/${sb.dir}`].filter(Boolean).join(" · ");
-          const desc = sb.description || "Interactive workspace ready to open or co-develop.";
-          const countBits = [
-            `${apps.length} ${apps.length === 1 ? "app" : "apps"}`,
-            sb.file_count ? `${sb.file_count} files` : null,
-            age ? `updated ${age}` : null,
-          ].filter(Boolean).join(" · ");
-
+          const desc = sb.description || sb.repo || "";
+          const appMeta = apps.length > 1 ? `${apps.length} apps` : "";
           return `
-            <div data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.15] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
-              <div class="space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                  ${statusDot}
-                  <div class="flex items-center gap-1.5">${benchPill}</div>
-                </div>
-                <div class="min-w-0">
-                  <div class="text-[15.5px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
-                  <div class="text-[11.5px] font-mono text-[#7c8294] truncate mt-0.5">${escapeHtml(metaLine)}</div>
-                </div>
-                <p class="text-[12.5px] text-[#a4a8b6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>
+            <div data-open-sandbox-detail="${escapeHtml(sb.id)}" class="group rounded-2xl bg-[#121217] hover:bg-[#16161e] border border-white/[0.07] hover:border-white/[0.14] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer">
+              <div class="space-y-1.5 min-w-0">
+                <div class="text-[15px] font-semibold text-[#f4f4f6] group-hover:text-white truncate">${escapeHtml(sb.name || sb.id)}</div>
+                ${desc ? `<p class="text-[12.5px] text-[#9498a6] leading-relaxed line-clamp-2">${escapeHtml(desc)}</p>` : ""}
               </div>
               <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
-                <span class="text-[11px] text-[#7a7a85] truncate">${escapeHtml(countBits)}</span>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button type="button" data-quick-launch-sandbox="${escapeHtml(sb.id)}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-2.5">Open App →</button>
-                </div>
+                <span class="text-[11.5px] text-[#7a7a85]">${escapeHtml(appMeta)}</span>
+                <button type="button" data-quick-launch-sandbox="${escapeHtml(sb.id)}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
               </div>
             </div>
           `;
@@ -2544,17 +2491,8 @@
       setSandboxViewMode("detail");
 
       document.getElementById("sbDetailTitle").textContent = sb.name || sb.id;
-      document.getElementById("sbDetailSub").textContent =
-        [sb.repo, sb.description].filter(Boolean).join(" · ") || `/workspace/${sb.dir}`;
-      const pill = document.getElementById("sbDetailStatusPill");
-      if (pill) {
-        pill.textContent = sb.installed ? "Ready" : "Setup needed";
-        pill.className = sb.installed
-          ? "text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300"
-          : "text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.09] text-[#9a9aa6]";
-      }
+      document.getElementById("sbDetailSub").textContent = sb.description || "";
 
-      // Render launchable apps
       const apps = Array.isArray(sb.apps) && sb.apps.length
         ? sb.apps
         : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html`, kind: "primary" }];
@@ -2565,12 +2503,9 @@
             const fullUrl = resolveHubAssetUrl(app.url);
             return `
               <div class="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${escapeHtml(app.label)}</div>
-                  <div class="text-[11px] font-mono text-[#7a7f90] truncate mt-0.5">${escapeHtml(app.url)}</div>
-                </div>
+                <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${escapeHtml(app.label)}</div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener" class="ui-btn text-[11px] py-1 px-2 no-underline">↗</a>
+                  <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener" title="Open in new tab" class="ui-btn text-[11px] py-1 px-2 no-underline">↗</a>
                   <button type="button" data-launch-app-idx="${idx}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
                 </div>
               </div>
@@ -2585,38 +2520,23 @@
         });
       }
 
-      // Verification Gate card
-      const benchCard = document.getElementById("sbDetailBenchCard");
-      if (sb.bench_cmd) {
-        benchCard?.classList.remove("hidden");
-        document.getElementById("sbDetailBenchCmd").textContent = sb.bench_cmd;
-        renderDetailBenchChecks(sb);
-      } else {
-        benchCard?.classList.add("hidden");
-      }
-
-      // Workspace metadata card
       const metaEl = document.getElementById("sbDetailMetaRows");
       if (metaEl) {
         const rows = [
-          ["Directory", `/workspace/${sb.dir}`],
-          sb.repo ? ["Repository", sb.repo] : null,
-          sb.tick_cmd ? ["Headless Tick", sb.tick_cmd] : null,
-          ["Files", `${sb.file_count ?? 0}`],
-          sb.last_modified ? ["Last Updated", formatRelativeTime(sb.last_modified)] : null,
-          sandboxLivePorts.length ? ["Live Ports", sandboxLivePorts.map((p) => `:${p}`).join(", ")] : null,
+          ["Folder", sb.dir],
+          sb.repo ? ["Repo", sb.repo] : null,
+          sb.last_modified ? ["Updated", formatRelativeTime(sb.last_modified)] : null,
         ].filter(Boolean);
         metaEl.innerHTML = rows
           .map(([k, v]) => `
             <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
               <span class="text-[#7c8090]">${escapeHtml(k)}</span>
-              <span class="font-mono text-[12px] text-[#e4e6f0] truncate max-w-[65%] text-right">${escapeHtml(v)}</span>
+              <span class="text-[12.5px] text-[#e4e6f0] truncate max-w-[68%] text-right">${escapeHtml(v)}</span>
             </div>
           `)
           .join("");
       }
 
-      // Protocol card
       const protoCard = document.getElementById("sbDetailProtocolCard");
       const protoText = document.getElementById("sbDetailProtocolText");
       if (sb.instructions && protoCard && protoText) {
@@ -2627,43 +2547,11 @@
       }
     }
 
-    function renderDetailBenchChecks(sb) {
-      const badge = document.getElementById("sandboxBenchBadge");
-      const checksEl = document.getElementById("sbDetailBenchChecks");
-      const summary = renderSandboxBenchSummary(sb);
-      if (badge && summary) {
-        badge.textContent = summary.text;
-        badge.style.color = summary.color;
-      }
-      if (!checksEl) return;
-      const checks = Array.isArray(sb?.last_bench?.checks) ? sb.last_bench.checks : [];
-      if (!checks.length) {
-        checksEl.innerHTML = `<div class="py-2 text-[#7a7a85]">No benchmark checks recorded yet. Click Run Bench to verify.</div>`;
-        return;
-      }
-      checksEl.innerHTML = checks
-        .map((c) => {
-          const dot = c.pass
-            ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1.5"></span>`
-            : `<span class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0 mt-1.5"></span>`;
-          return `
-            <div class="py-2 flex items-start gap-2.5">
-              ${dot}
-              <div class="min-w-0 flex-1">
-                <div class="font-mono text-[11.5px] text-[#e4e6f0] truncate">${escapeHtml(c.name || "check")}</div>
-                ${c.detail ? `<div class="text-[11px] text-[#8a8e9c] break-words mt-0.5">${escapeHtml(c.detail)}</div>` : ""}
-              </div>
-            </div>
-          `;
-        })
-        .join("");
-    }
-
     function launchSandboxApp(sb, app, forceReload = false) {
       activeSandboxApp = app || { label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html` };
       setSandboxViewMode("app");
-      document.getElementById("sbLiveAppTitle").textContent = `${sb.name} — ${activeSandboxApp.label}`;
-      document.getElementById("sbLiveAppUrl").textContent = activeSandboxApp.url;
+      document.getElementById("sbLiveAppTitle").textContent =
+        activeSandboxApp.label === "Main App" ? sb.name : `${sb.name} — ${activeSandboxApp.label}`;
       const resolved = resolveHubAssetUrl(activeSandboxApp.url);
       const fullLink = document.getElementById("linkSandboxFull");
       if (fullLink) fullLink.setAttribute("href", resolved);
@@ -2685,7 +2573,6 @@
         if (!res.ok) return;
         const data = await res.json();
         registeredSandboxes = Array.isArray(data.sandboxes) ? data.sandboxes : [];
-        sandboxLivePorts = Array.isArray(data.live_ports) ? data.live_ports : [];
         if (selectedSandboxId && !registeredSandboxes.some((s) => s.id === selectedSandboxId)) {
           selectedSandboxId = null;
           activeSandboxViewMode = "grid";
@@ -2801,21 +2688,6 @@
     document.getElementById("btnSandboxReload")?.addEventListener("click", () => {
       const sb = getSelectedSandbox();
       if (sb) launchSandboxApp(sb, activeSandboxApp, true);
-    });
-
-    document.getElementById("btnSandboxBench")?.addEventListener("click", async () => {
-      const sb = getSelectedSandbox();
-      if (!sb) return;
-      const badge = document.getElementById("sandboxBenchBadge");
-      if (badge) { badge.textContent = "running…"; badge.style.color = "#7dd3fc"; }
-      try {
-        const res = await fetch(resolveHubAssetUrl(`/api/sandboxes/${encodeURIComponent(sb.id)}/bench`), { method: "POST" });
-        const data = await res.json();
-        if (data.bench) sb.last_bench = data.bench;
-        renderDetailBenchChecks(sb);
-      } catch {
-        if (badge) { badge.textContent = "bench: error"; badge.style.color = "#fda4af"; }
-      }
     });
     document.querySelectorAll("[data-hub-tab]").forEach((btn) => {
       btn.addEventListener("click", () => setHubTab(btn.dataset.hubTab));
@@ -4616,11 +4488,8 @@
     }
 
     document.getElementById("btnPlayRotationMac")?.addEventListener("click", (e) => {
-      const first = cachedPlaylistTracks[0];
-      const payload = first
-        ? { track_id: first.track_id || null, title: first.title, artist: first.artist }
-        : {};
-      playOnMacAppleMusic(payload, e.currentTarget);
+      const playlistName = document.getElementById("worldPlaylistTitle")?.textContent?.trim() || null;
+      playOnMacAppleMusic(playlistName ? { playlist_name: playlistName } : {}, e.currentTarget);
     });
 
     function renderPlaylistTracklist(tracks) {
@@ -5923,8 +5792,9 @@
       const body = document.getElementById("soundscapeControlsBody");
       if (tog) tog.checked = Boolean(ss.enabled);
       if (lbl) lbl.textContent = ss.enabled ? "On" : "Off";
-      if (cue) cue.textContent = ss.last_error ? ss.last_error : (ss.enabled ? (ss.texture_cue || "Listening for room texture") : "Spectral texture only — zero speech capture");
+      if (cue) cue.textContent = ss.last_error ? ss.last_error : (ss.enabled ? (ss.texture_cue || "Listening") : "Off");
       if (body) body.classList.toggle("hidden", !ss.enabled);
+      document.getElementById("btnSoundscapeSample")?.classList.toggle("hidden", !ss.enabled);
       const low = document.getElementById("ssLowVal");
       const mid = document.getElementById("ssMidVal");
       const high = document.getElementById("ssHighVal");
@@ -6682,7 +6552,7 @@
       const moreBtn = document.getElementById("btnLoadMoreThoughts");
       if (moreBtn) moreBtn.textContent = "Loading…";
       try {
-        const qs = beforeId != null ? `?before_id=${beforeId}&limit=15` : `?limit=12`;
+        const qs = beforeId != null ? `?before_id=${beforeId}&limit=10` : `?limit=5`;
         const r = await fetch(resolveHubAssetUrl(`/api/monologue/page${qs}`));
         if (!r.ok) return;
         const data = await r.json();
@@ -6801,7 +6671,7 @@
       const moreBtn = document.getElementById("btnLoadMoreActions");
       if (moreBtn) moreBtn.textContent = "Loading…";
       try {
-        const qs = beforeId != null ? `?before_id=${beforeId}&limit=15` : `?limit=12`;
+        const qs = beforeId != null ? `?before_id=${beforeId}&limit=10` : `?limit=5`;
         const r = await fetch(resolveHubAssetUrl(`/api/actions/page${qs}`));
         if (!r.ok) return;
         const data = await r.json();
@@ -7490,6 +7360,18 @@
     let visionCamerasLoaded = false;
     let cachedVisionState = null;
 
+    const openSensesModal = () => {
+      document.getElementById("sensesSettingsModal")?.classList.remove("hidden");
+      ensureVisionCamerasLoaded();
+    };
+    const closeSensesModal = () => document.getElementById("sensesSettingsModal")?.classList.add("hidden");
+    document.getElementById("btnOpenSensesSettings")?.addEventListener("click", openSensesModal);
+    document.getElementById("btnOpenSensesSettings2")?.addEventListener("click", openSensesModal);
+    document.getElementById("sensesModalCloseBtn")?.addEventListener("click", closeSensesModal);
+    document.getElementById("sensesSettingsModal")?.addEventListener("click", (e) => {
+      if (e.target.id === "sensesSettingsModal") closeSensesModal();
+    });
+
     function renderVisionCard(v) {
       if (!v) return;
       cachedVisionState = v;
@@ -7506,6 +7388,7 @@
       if (toggle) toggle.checked = !!v.enabled;
       if (label) label.textContent = v.enabled ? "On" : "Off";
       if (body) body.classList.toggle("hidden", !v.enabled);
+      document.getElementById("btnVisionGlanceNow")?.classList.toggle("hidden", !v.enabled);
       if (badge) {
         badge.className = v.enabled
           ? "w-8 h-8 rounded-xl bg-cyan-500/18 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0"

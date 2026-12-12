@@ -66,7 +66,7 @@ struct SandboxWKWebView: UIViewRepresentable {
     }
 }
 
-/// Extensible Sandboxes gallery: card list -> sandbox detail -> full-screen interactive app.
+/// Clean Sandboxes gallery: minimal card list -> detail -> full-screen interactive app.
 struct SandboxesView: View {
     @EnvironmentObject var hub: HubClient
     @State private var showAddSheet: Bool = false
@@ -78,36 +78,20 @@ struct SandboxesView: View {
                 ContentUnavailableView(
                     "Hub Not Connected",
                     systemImage: "macwindow",
-                    description: Text("Configure your Subcore hub URL in Settings to browse sandboxes.")
+                    description: Text("Configure your hub URL in Settings.")
                 )
             } else if hub.sandboxes.isEmpty {
                 ContentUnavailableView {
-                    Label("No Sandboxes Yet", systemImage: "square.grid.2x2")
+                    Label("No Sandboxes", systemImage: "square.grid.2x2")
                 } description: {
-                    Text("Add an interactive sandbox here or ask your companion in chat to set one up.")
+                    Text("Add one here, or ask in chat to set one up.")
                 } actions: {
                     Button("Add Sandbox") { showAddSheet = true }
                         .buttonStyle(.borderedProminent)
                 }
             } else {
                 ScrollView {
-                    VStack(spacing: 14) {
-                        if !hub.sandboxLivePorts.isEmpty {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(Color(hex: 0x34D399))
-                                    .frame(width: 7, height: 7)
-                                Text("Live ports: \(hub.sandboxLivePorts.map { ":\($0)" }.joined(separator: ", "))")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(Color(hex: 0x6EE7B7))
-                                Spacer()
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color(hex: 0x10B981).opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color(hex: 0x10B981).opacity(0.24), lineWidth: 1))
-                        }
-
+                    VStack(spacing: 12) {
                         ForEach(hub.sandboxes) { sb in
                             NavigationLink {
                                 SandboxDetailView(sandboxId: sb.id)
@@ -149,47 +133,11 @@ struct SandboxesView: View {
 
     private func sandboxCard(_ sb: RegisteredSandbox) -> some View {
         let apps = sb.resolvedApps
-        let ready = sb.installed ?? false
-        let bench = sb.lastBench
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(ready ? Color(hex: 0x34D399) : SubcoreTheme.faint)
-                        .frame(width: 7, height: 7)
-                    Text(ready ? "Ready" : "Setup needed")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(ready ? Color(hex: 0x6EE7B7) : SubcoreTheme.secondary)
-                }
-                Spacer()
-                if let bench {
-                    let checks = bench.checks ?? []
-                    let passCount = checks.filter(\.pass).count
-                    let label = checks.isEmpty
-                        ? (bench.passed ? "PASS" : "FAIL")
-                        : "\(passCount)/\(checks.count) \(bench.passed ? "PASS" : "FAIL")"
-                    Text(label)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(bench.passed ? Color(hex: 0x6EE7B7) : Color(hex: 0xFDA4AF))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            (bench.passed ? Color(hex: 0x10B981) : Color(hex: 0xF43F5E)).opacity(0.14),
-                            in: Capsule()
-                        )
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(sb.name)
-                    .font(.headline)
-                    .foregroundStyle(SubcoreTheme.fg)
-                Text([sb.repo, "/workspace/\(sb.dir)"].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .lineLimit(1)
-            }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(sb.name)
+                .font(.headline)
+                .foregroundStyle(SubcoreTheme.fg)
 
             if let desc = sb.description, !desc.isEmpty {
                 Text(desc)
@@ -201,29 +149,22 @@ struct SandboxesView: View {
             SubcoreTheme.hairline.frame(height: 1)
 
             HStack {
-                let age = RelativeTimeFormatter.string(from: sb.lastModified)
-                Text([
-                    "\(apps.count) \(apps.count == 1 ? "app" : "apps")",
-                    sb.fileCount.map { "\($0) files" },
-                    age.isEmpty ? nil : "updated \(age)",
-                ].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.faint)
-                    .lineLimit(1)
-
+                if apps.count > 1 {
+                    Text("\(apps.count) apps")
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
                 Spacer()
-
                 if let firstApp = apps.first, let url = hub.resolvedAssetURL(firstApp.url) {
                     Button {
                         quickLaunchTarget = SandboxTarget(title: sb.name, url: url)
                     } label: {
-                        Label("Open", systemImage: "play.fill")
+                        Text("Open")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color(hex: 0x8AB4FF))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(SubcoreTheme.accent.opacity(0.16), in: Capsule())
-                            .overlay(Capsule().stroke(SubcoreTheme.accent.opacity(0.32), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -238,7 +179,7 @@ struct SandboxesView: View {
     }
 }
 
-/// Detail screen for a single registered sandbox: apps, bench gate, workspace metadata, and protocol.
+/// Clean detail view for any registered sandbox: Apps + Workspace + Notes.
 struct SandboxDetailView: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.dismiss) private var dismiss
@@ -246,7 +187,6 @@ struct SandboxDetailView: View {
     let sandboxId: String
 
     @State private var activeApp: SandboxTarget?
-    @State private var isRunningBench = false
     @State private var showDeleteConfirm = false
 
     private var sandbox: RegisteredSandbox? {
@@ -259,17 +199,14 @@ struct SandboxDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         appsSection(sb)
-                        if let benchCmd = sb.benchCmd, !benchCmd.isEmpty {
-                            benchSection(sb, benchCmd: benchCmd)
-                        }
                         workspaceSection(sb)
                         if let instr = sb.instructions, !instr.isEmpty {
-                            protocolSection(instr)
+                            notesSection(instr)
                         }
                         Button(role: .destructive) {
                             showDeleteConfirm = true
                         } label: {
-                            Text("Unregister Sandbox")
+                            Text("Remove Sandbox")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
@@ -289,8 +226,8 @@ struct SandboxDetailView: View {
         .sheet(item: $activeApp) { target in
             SandboxSheetView(title: target.title, url: target.url)
         }
-        .confirmationDialog("Unregister this sandbox? Files on disk will stay intact.", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-            Button("Unregister", role: .destructive) {
+        .confirmationDialog("Remove this sandbox from the list? Files on disk stay untouched.", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
                 Task {
                     if await hub.deleteSandbox(id: sandboxId) {
                         dismiss()
@@ -303,7 +240,7 @@ struct SandboxDetailView: View {
     @ViewBuilder
     private func appsSection(_ sb: RegisteredSandbox) -> some View {
         let apps = sb.resolvedApps
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Apps")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(SubcoreTheme.fg)
@@ -312,15 +249,10 @@ struct SandboxDetailView: View {
                 ForEach(Array(apps.enumerated()), id: \.element.id) { idx, app in
                     if idx > 0 { SubcoreTheme.hairline.frame(height: 1) }
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.label)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(SubcoreTheme.fg)
-                            Text(app.url)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(SubcoreTheme.secondary)
-                                .lineLimit(1)
-                        }
+                        Text(app.label)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SubcoreTheme.fg)
+                            .lineLimit(1)
                         Spacer()
                         if let url = hub.resolvedAssetURL(app.url) {
                             Button {
@@ -333,7 +265,8 @@ struct SandboxDetailView: View {
                                     .background(SubcoreTheme.canvas.opacity(0.6), in: Circle())
                             }
                             Button {
-                                activeApp = SandboxTarget(title: "\(sb.name) — \(app.label)", url: url)
+                                let title = app.label == "Main App" ? sb.name : "\(sb.name) — \(app.label)"
+                                activeApp = SandboxTarget(title: title, url: url)
                             } label: {
                                 Text("Open")
                                     .font(.caption.weight(.semibold))
@@ -353,96 +286,22 @@ struct SandboxDetailView: View {
     }
 
     @ViewBuilder
-    private func benchSection(_ sb: RegisteredSandbox, benchCmd: String) -> some View {
-        let checks = sb.lastBench?.checks ?? []
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Verification Gate")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                    Text(benchCmd)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(SubcoreTheme.secondary)
-                }
-                Spacer()
-                Button {
-                    isRunningBench = true
-                    Task {
-                        _ = await hub.runSandboxBench(id: sb.id)
-                        isRunningBench = false
-                    }
-                } label: {
-                    Text(isRunningBench ? "Running…" : "Run Bench")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(hex: 0x8AB4FF))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(SubcoreTheme.accent.opacity(0.16), in: Capsule())
-                }
-                .disabled(isRunningBench)
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                if checks.isEmpty {
-                    Text("No checks recorded yet. Tap Run Bench to verify.")
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                        .padding(14)
-                } else {
-                    ForEach(Array(checks.enumerated()), id: \.element.id) { idx, chk in
-                        if idx > 0 { SubcoreTheme.hairline.frame(height: 1) }
-                        HStack(alignment: .top, spacing: 10) {
-                            Circle()
-                                .fill(chk.pass ? Color(hex: 0x34D399) : Color(hex: 0xF43F5E))
-                                .frame(width: 7, height: 7)
-                                .padding(.top, 5)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(chk.name)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(SubcoreTheme.fg)
-                                if let detail = chk.detail, !detail.isEmpty {
-                                    Text(detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(SubcoreTheme.secondary)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                    }
-                }
-            }
-            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
-        }
-    }
-
-    @ViewBuilder
     private func workspaceSection(_ sb: RegisteredSandbox) -> some View {
         let age = RelativeTimeFormatter.string(from: sb.lastModified)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Workspace")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(SubcoreTheme.fg)
 
             VStack(spacing: 0) {
-                detailRow("Directory", "/workspace/\(sb.dir)")
+                detailRow("Folder", sb.dir)
                 if let repo = sb.repo {
                     SubcoreTheme.hairline.frame(height: 1)
-                    detailRow("Repository", repo)
-                }
-                if let tick = sb.tickCmd {
-                    SubcoreTheme.hairline.frame(height: 1)
-                    detailRow("Headless Tick", tick)
-                }
-                if let count = sb.fileCount {
-                    SubcoreTheme.hairline.frame(height: 1)
-                    detailRow("Files", "\(count)")
+                    detailRow("Repo", repo)
                 }
                 if !age.isEmpty {
                     SubcoreTheme.hairline.frame(height: 1)
-                    detailRow("Last Updated", age)
+                    detailRow("Updated", age)
                 }
             }
             .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -451,9 +310,9 @@ struct SandboxDetailView: View {
     }
 
     @ViewBuilder
-    private func protocolSection(_ instr: String) -> some View {
+    private func notesSection(_ instr: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Companion Protocol")
+            Text("Notes")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(SubcoreTheme.fg)
             Text(instr)
@@ -473,7 +332,7 @@ struct SandboxDetailView: View {
                 .foregroundStyle(SubcoreTheme.secondary)
             Spacer()
             Text(value)
-                .font(.caption.monospaced())
+                .font(.caption)
                 .foregroundStyle(SubcoreTheme.fg)
                 .lineLimit(1)
         }
@@ -492,7 +351,6 @@ private struct AddSandboxSheetView: View {
     @State private var entryUrl = ""
     @State private var desc = ""
     @State private var repo = ""
-    @State private var benchCmd = ""
     @State private var isSaving = false
 
     var body: some View {
@@ -500,19 +358,14 @@ private struct AddSandboxSheetView: View {
             Form {
                 Section("Sandbox") {
                     TextField("Name (e.g. Synth Lab)", text: $name)
-                    TextField("ID / Folder (optional)", text: $slug)
+                    TextField("Folder (optional)", text: $slug)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Entry URL (e.g. /sandbox/lab/index.html)", text: $entryUrl)
+                    TextField("App URL (e.g. /sandbox/lab/index.html)", text: $entryUrl)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("Description (optional)", text: $desc)
-                }
-                Section("Optional Co-Dev") {
-                    TextField("GitHub Repo (owner/repo)", text: $repo)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Bench Gate Cmd (e.g. node bench.mjs)", text: $benchCmd)
+                    TextField("Repository (optional)", text: $repo)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -533,7 +386,7 @@ private struct AddSandboxSheetView: View {
                                 entryUrl: entryUrl.trimmingCharacters(in: .whitespacesAndNewlines),
                                 description: desc.trimmingCharacters(in: .whitespacesAndNewlines),
                                 repo: repo.trimmingCharacters(in: .whitespacesAndNewlines),
-                                benchCmd: benchCmd.trimmingCharacters(in: .whitespacesAndNewlines)
+                                benchCmd: nil
                             )
                             isSaving = false
                             if ok {

@@ -214,13 +214,88 @@ pub async fn play_on_mac_apple_music(
     track_id: Option<&str>,
     title: Option<&str>,
     artist: Option<&str>,
-    _playlist_name: Option<&str>,
+    playlist_name: Option<&str>,
 ) -> Result<String, String> {
     let clean_title = title.map(str::trim).filter(|s| !s.is_empty());
     let clean_artist = artist.map(str::trim).filter(|s| !s.is_empty());
+    let clean_playlist = playlist_name.map(str::trim).filter(|s| !s.is_empty());
     let clean_id = track_id
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+
+    let escape_as = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+
+    // 1. Playlist mode (no single track specified): play the playlist directly inside Music.app
+    //    in one AppleScript call — never loop-spawning per-track URLs!
+    if clean_title.is_none() && clean_id.is_none() {
+        if let Some(pl) = clean_playlist {
+            let pl_esc = escape_as(pl);
+            let script = format!(
+                r#"tell application "Music"
+    activate
+    if exists user playlist "{pl_esc}" then
+        play user playlist "{pl_esc}"
+        return "PLAYING_PLAYLIST"
+    else
+        return "NO_PLAYLIST"
+    end if
+end tell"#
+            );
+            let mut osa = Command::new("osascript");
+            osa.args(["-e", &script]).kill_on_drop(true);
+            if let Ok(Ok(out)) = timeout(Duration::from_secs(6), osa.output()).await {
+                let res_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if out.status.success() && res_txt == "PLAYING_PLAYLIST" {
+                    return Ok(format!("Playing playlist \"{pl}\" in Apple Music"));
+                }
+            }
+            return Err(format!(
+                "Playlist \"{pl}\" isn't in your Mac Apple Music library yet — sync it from the iPhone app first."
+            ));
+        }
+        return Err("No track or playlist specified to play".to_string());
+    }
+
+    // 2. Single-track mode: first try playing a matching track directly in local Music.app library
+    //    (actually starts playback instead of just opening a silent song detail page).
+    if let Some(t) = clean_title {
+        let t_esc = escape_as(t);
+        let a_esc = clean_artist.map(escape_as).unwrap_or_default();
+        let script = if !a_esc.is_empty() {
+            format!(
+                r#"tell application "Music"
+    set matches to (every track of library playlist 1 whose name contains "{t_esc}" and artist contains "{a_esc}")
+    if (count of matches) > 0 then
+        play item 1 of matches
+        return "PLAYING_TRACK"
+    end if
+    return "NOT_IN_LIBRARY"
+end tell"#
+            )
+        } else {
+            format!(
+                r#"tell application "Music"
+    set matches to (every track of library playlist 1 whose name contains "{t_esc}")
+    if (count of matches) > 0 then
+        play item 1 of matches
+        return "PLAYING_TRACK"
+    end if
+    return "NOT_IN_LIBRARY"
+end tell"#
+            )
+        };
+        let mut osa = Command::new("osascript");
+        osa.args(["-e", &script]).kill_on_drop(true);
+        if let Ok(Ok(out)) = timeout(Duration::from_secs(4), osa.output()).await {
+            let res_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && res_txt == "PLAYING_TRACK" {
+                return Ok(match clean_artist {
+                    Some(a) => format!("Playing \"{t}\" — {a} in Apple Music"),
+                    None => format!("Playing \"{t}\" in Apple Music"),
+                });
+            }
+        }
+    }
 
     let resolved_id: Option<String> = match clean_id {
         Some(id) => Some(id.to_string()),
@@ -251,8 +326,6 @@ pub async fn play_on_mac_apple_music(
         return Err("No track specified to play".to_string());
     };
 
-    // Always target Apple Music explicitly by bundle ID (`com.apple.Music`) so macOS NEVER
-    // routes links into Chrome or spawns browser tabs!
     let mut native_cmd = Command::new("open");
     native_cmd
         .args(["-b", "com.apple.Music", &native_url])

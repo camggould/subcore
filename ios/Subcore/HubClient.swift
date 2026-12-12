@@ -1010,7 +1010,7 @@ final class HubClient: ObservableObject {
     }
 
     func fetchMonologuePage(beforeId: Int?) async -> MonologuePage? {
-        let qs = beforeId.map { "?before_id=\($0)&limit=15" } ?? "?limit=12"
+        let qs = beforeId.map { "?before_id=\($0)&limit=10" } ?? "?limit=5"
         guard let url = try? endpoint("/api/monologue/page\(qs)"),
               let (data, resp) = try? await session.data(from: url),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
@@ -1019,7 +1019,7 @@ final class HubClient: ObservableObject {
     }
 
     func fetchActionsPage(beforeId: Int?) async -> ActionsPage? {
-        let qs = beforeId.map { "?before_id=\($0)&limit=15" } ?? "?limit=12"
+        let qs = beforeId.map { "?before_id=\($0)&limit=10" } ?? "?limit=5"
         guard let url = try? endpoint("/api/actions/page\(qs)"),
               let (data, resp) = try? await session.data(from: url),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)

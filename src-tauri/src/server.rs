@@ -944,7 +944,7 @@ async fn api_monologue_page(
     State(state): State<Arc<AppState>>,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let limit = q.limit.unwrap_or(12).clamp(1, 50);
+    let limit = q.limit.unwrap_or(5).clamp(1, 50);
     let (entries, has_more) = state
         .db
         .get_monologue_before(q.before_id, limit)
@@ -959,7 +959,7 @@ async fn api_actions_page(
     State(state): State<Arc<AppState>>,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let limit = q.limit.unwrap_or(15).clamp(1, 50);
+    let limit = q.limit.unwrap_or(5).clamp(1, 50);
     let (actions, has_more) = state
         .db
         .get_actuator_actions_before(q.before_id, limit)
