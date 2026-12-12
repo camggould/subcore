@@ -103,11 +103,7 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
         .iter()
         .map(|sb| {
             let dir = sb.resolve_dir(&state.settings.sandbox_dir);
-            let installed = dir.is_dir()
-                && (dir.join("index.html").is_file()
-                    || sb.entry_url.starts_with("/sandbox-api/")
-                    || sb.entry_url.starts_with("http://")
-                    || sb.entry_url.starts_with("https://"));
+            let installed = dir.is_dir();
             let last_bench: Option<serde_json::Value> =
                 std::fs::read_to_string(dir.join("last_bench.json"))
                     .ok()
@@ -126,6 +122,14 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
                 apps.push(serde_json::json!({
                     "label": "Main App",
                     "url": sb.entry_url,
+                    "kind": "primary",
+                }));
+            } else if dir.join("index.html").is_file() {
+                let url = format!("/sandbox/{}/index.html", sb.dir);
+                seen_urls.insert(url.clone());
+                apps.push(serde_json::json!({
+                    "label": "Main App",
+                    "url": url,
                     "kind": "primary",
                 }));
             }
@@ -177,7 +181,9 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
                 "name": sb.name,
                 "description": sb.description,
                 "repo": sb.repo,
+                "repos": sb.all_repos(),
                 "dir": sb.dir,
+                "path": dir.display().to_string(),
                 "entry_url": sb.entry_url,
                 "bench_cmd": sb.bench_cmd,
                 "tick_cmd": sb.tick_cmd,

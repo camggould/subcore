@@ -1036,3 +1036,186 @@ pub(super) async fn api_test_connection(
     }
 }
 
+fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn is_newer_semver(current: &str, latest: &str) -> bool {
+    match (parse_semver_triple(current), parse_semver_triple(latest)) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    }
+}
+
+fn extract_github_repo_slug(repo_url: &str) -> Option<String> {
+    let clean = repo_url
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    if let Some(rest) = clean
+        .strip_prefix("https://github.com/")
+        .or_else(|| clean.strip_prefix("http://github.com/"))
+        .or_else(|| clean.strip_prefix("git@github.com:"))
+    {
+        let mut segs = rest.split('/').filter(|s| !s.is_empty());
+        let owner = segs.next()?;
+        let repo = segs.next()?;
+        return Some(format!("{owner}/{repo}"));
+    }
+    None
+}
+
+pub(super) async fn api_check_app_update() -> Json<serde_json::Value> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let repo_src = std::env::var("SUBCORE_UPDATE_REPO")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            option_env!("CARGO_PKG_REPOSITORY")
+                .map(str::to_string)
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_default();
+
+    let Some(slug) = extract_github_repo_slug(&repo_src).or_else(|| {
+        let t = repo_src.trim();
+        if t.contains('/') && !t.contains("://") && !t.contains(' ') {
+            Some(t.to_string())
+        } else {
+            None
+        }
+    }) else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "current_version": current,
+            "update_available": false,
+            "error": "No release repository configured"
+        }));
+    };
+
+    let api_url = format!("https://api.github.com/repos/{slug}/releases/latest");
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent(format!("Subcore/{current}"))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "current_version": current,
+                "update_available": false,
+                "error": format!("HTTP client error: {e}")
+            }));
+        }
+    };
+
+    let resp = match client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "current_version": current,
+                "update_available": false,
+                "error": format!("Could not reach GitHub Releases: {e}")
+            }));
+        }
+    };
+
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        return Json(serde_json::json!({
+            "ok": false,
+            "current_version": current,
+            "update_available": false,
+            "release_url": format!("https://github.com/{slug}/releases"),
+            "error": format!("GitHub Releases returned HTTP {code}")
+        }));
+    }
+
+    let payload: serde_json::Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "current_version": current,
+                "update_available": false,
+                "error": format!("Invalid release response: {e}")
+            }));
+        }
+    };
+
+    let latest_tag = payload
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let latest_version = latest_tag.trim_start_matches(['v', 'V']).to_string();
+    let update_available = is_newer_semver(&current, &latest_version);
+    let release_url = payload
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://github.com/{slug}/releases"));
+    let published_at = payload
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let dmg_url = payload
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|assets| {
+            assets.iter().find_map(|a| {
+                let name = a.get("name").and_then(|v| v.as_str())?;
+                if name.to_ascii_lowercase().ends_with(".dmg") {
+                    a.get("browser_download_url")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        });
+
+    Json(serde_json::json!({
+        "ok": true,
+        "current_version": current,
+        "latest_version": latest_version,
+        "latest_tag": latest_tag,
+        "update_available": update_available,
+        "release_url": release_url,
+        "dmg_url": dmg_url,
+        "published_at": published_at
+    }))
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_detects_newer_releases() {
+        assert!(is_newer_semver("0.3.0", "0.3.1"));
+        assert!(is_newer_semver("0.3.1", "v0.4.0"));
+        assert!(is_newer_semver("0.9.9", "1.0.0"));
+        assert!(!is_newer_semver("0.3.1", "0.3.1"));
+        assert!(!is_newer_semver("0.3.2", "0.3.1"));
+        assert_eq!(
+            extract_github_repo_slug("https://github.com/org/subcore.git").as_deref(),
+            Some("org/subcore")
+        );
+    }
+}
+

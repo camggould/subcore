@@ -1411,3 +1411,53 @@ document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click",
     }
   } catch {}
 });
+
+let latestUpdateDownloadUrl = null;
+async function checkForAppUpdates(silent = false) {
+  const statusEl = document.getElementById("cfgUpdateStatus");
+  const checkBtn = document.getElementById("btnCheckUpdates");
+  const dlBtn = document.getElementById("btnDownloadUpdate");
+  const railBtn = document.getElementById("railUpdateBtn");
+  if (!silent && statusEl) statusEl.textContent = "Checking GitHub Releases…";
+  if (!silent && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = "Checking…"; }
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/app/update"), { cache: "no-store" });
+    const data = await r.json();
+    const cur = data.current_version ? `v${data.current_version}` : "";
+    if (data.ok && data.update_available) {
+      const targetUrl = data.dmg_url || data.release_url;
+      latestUpdateDownloadUrl = targetUrl;
+      if (statusEl) statusEl.textContent = `Update available: v${data.latest_version} (current ${cur})`;
+      if (dlBtn) {
+        dlBtn.textContent = `Download v${data.latest_version}`;
+        dlBtn.classList.remove("hidden");
+      }
+      if (railBtn) {
+        railBtn.title = `Download Subcore v${data.latest_version}`;
+        railBtn.classList.remove("hidden");
+      }
+    } else if (data.ok) {
+      latestUpdateDownloadUrl = data.release_url || null;
+      if (statusEl) statusEl.textContent = `Subcore ${cur} is up to date.`;
+      if (dlBtn) dlBtn.classList.add("hidden");
+      if (railBtn) railBtn.classList.add("hidden");
+    } else if (!silent && statusEl) {
+      statusEl.textContent = `${cur ? `Subcore ${cur} — ` : ""}${data.error || "Could not check for updates"}`;
+    } else if (statusEl && cur) {
+      statusEl.textContent = `Subcore ${cur}`;
+    }
+  } catch (err) {
+    if (!silent && statusEl) statusEl.textContent = `Update check failed: ${err}`;
+  } finally {
+    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = "Check"; }
+  }
+}
+
+document.getElementById("btnCheckUpdates")?.addEventListener("click", () => checkForAppUpdates(false));
+document.getElementById("btnDownloadUpdate")?.addEventListener("click", () => {
+  if (latestUpdateDownloadUrl) openUrlExternally(latestUpdateDownloadUrl);
+});
+document.getElementById("railUpdateBtn")?.addEventListener("click", () => {
+  if (latestUpdateDownloadUrl) openUrlExternally(latestUpdateDownloadUrl);
+});
+checkForAppUpdates(true);

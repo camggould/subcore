@@ -87,6 +87,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/dream", post(api_dream))
         .route("/api/note", post(api_note))
         .route("/api/file", get(api_file))
+        .route("/api/open", post(api_open_target))
         .route(
             "/api/checkins",
             get(api_list_checkins).post(api_upsert_checkin),
@@ -148,6 +149,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             get(api_get_ios_ingest_settings).post(api_set_ios_ingest_settings),
         )
         .route("/api/config", get(api_get_config).post(api_set_config))
+        .route("/api/app/update", get(api_check_app_update))
         .route("/api/connections", get(api_get_connections).post(api_set_connections))
         .route("/api/connections/{id}/configure", post(api_configure_connection))
         .route("/api/connections/{id}/test", post(api_test_connection))

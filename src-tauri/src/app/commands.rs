@@ -113,47 +113,186 @@ pub struct WorkspaceFileContent {
     pub content: String,
 }
 
-pub fn resolve_safe_workspace_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
-    let cleaned = raw_path
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn strip_line_col_suffix(path: &str) -> &str {
+    // Strip trailing `:123` or `:123:45` line/column numbers (e.g. `foo.rs:42:10`).
+    let mut s = path;
+    for _ in 0..2 {
+        if let Some((head, tail)) = s.rsplit_once(':') {
+            if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) && !head.is_empty() {
+                s = head;
+                continue;
+            }
+        }
+        break;
+    }
+    s
+}
+
+fn is_sensitive_path(canon: &std::path::Path) -> bool {
+    let sensitive_dirs = [".ssh", ".aws", ".gnupg", ".kube", "Keychains"];
+    for comp in canon.components() {
+        if let std::path::Component::Normal(os) = comp {
+            let s = os.to_string_lossy();
+            if sensitive_dirs.iter().any(|d| s == *d) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::path::PathBuf, String> {
+    let mut cleaned = raw_path
         .trim()
+        .trim_start_matches("subcore-file://")
         .trim_start_matches("file://")
         .split('#')
         .next()
         .unwrap_or("")
-        .trim();
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    cleaned = percent_decode_path(&cleaned);
+    let cleaned = strip_line_col_suffix(cleaned.trim()).trim().to_string();
     if cleaned.is_empty() {
         return Err("Empty file path".to_string());
     }
-    let cwd = std::env::current_dir().map_err(|e| format!("Failed to resolve workspace: {e}"))?;
-    let cwd_canon = cwd.canonicalize().map_err(|e| e.to_string())?;
-    let candidate = if std::path::Path::new(cleaned).is_absolute() {
-        std::path::PathBuf::from(cleaned)
+
+    let expanded = if let Some(rest) = cleaned.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            std::path::PathBuf::from(home).join(rest)
+        } else {
+            std::path::PathBuf::from(&cleaned)
+        }
+    } else if cleaned == "~" {
+        std::env::var("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from(&cleaned))
     } else {
-        cwd_canon.join(cleaned)
+        std::path::PathBuf::from(&cleaned)
     };
-    let canon = candidate
-        .canonicalize()
-        .map_err(|e| format!("File not found ({cleaned}): {e}"))?;
-    if !canon.starts_with(&cwd_canon) {
-        return Err("Access outside the Subcore workspace is not allowed".to_string());
+
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if expanded.is_absolute() {
+        candidates.push(expanded);
+    } else {
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join(&expanded));
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let home_p = std::path::PathBuf::from(&home);
+            candidates.push(home_p.join("Library/Application Support/Subcore").join(&expanded));
+            candidates.push(home_p.join(&expanded));
+        }
     }
-    if !canon.is_file() {
+
+    let canon = candidates
+        .into_iter()
+        .find_map(|c| c.canonicalize().ok())
+        .ok_or_else(|| format!("Path not found: {cleaned}"))?;
+
+    let mut allowed_roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir().and_then(|p| p.canonicalize()) {
+        allowed_roots.push(cwd);
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if let Ok(hp) = std::path::PathBuf::from(home).canonicalize() {
+            allowed_roots.push(hp);
+        }
+    }
+    for extra in ["/tmp", "/private/tmp", "/Applications"] {
+        if let Ok(ep) = std::path::PathBuf::from(extra).canonicalize() {
+            allowed_roots.push(ep);
+        }
+    }
+
+    if !allowed_roots.iter().any(|root| canon.starts_with(root)) {
+        return Err("Access outside user/workspace directories is not allowed".to_string());
+    }
+    if is_sensitive_path(&canon) {
+        return Err("Refusing to open sensitive credential directory".to_string());
+    }
+    if !allow_dirs && !canon.is_file() {
         return Err("Path is not a file".to_string());
     }
     Ok(canon)
 }
 
+pub fn resolve_safe_workspace_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
+    resolve_safe_local_path(raw_path, false)
+}
+
 pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, String> {
-    let canon = resolve_safe_workspace_path(path)?;
-    let meta = std::fs::metadata(&canon).map_err(|e| e.to_string())?;
-    if meta.len() > 512 * 1024 {
-        return Err("File is larger than 512 KB preview limit".to_string());
-    }
-    let content = std::fs::read_to_string(&canon).map_err(|e| format!("Failed to read file: {e}"))?;
+    let canon = resolve_safe_local_path(path, true)?;
     let name = canon
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string());
+
+    if canon.is_dir() {
+        let mut entries: Vec<String> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&canon) {
+            for e in rd.flatten().take(120) {
+                let p = e.path();
+                let fname = e.file_name().to_string_lossy().to_string();
+                let is_d = p.is_dir();
+                let display = if is_d { format!("{fname}/") } else { fname };
+                entries.push(format!("- [{display}](subcore-file://{})", p.display()));
+            }
+        }
+        entries.sort();
+        let body = if entries.is_empty() {
+            "*(Empty directory)*".to_string()
+        } else {
+            entries.join("\n")
+        };
+        return Ok(WorkspaceFileContent {
+            path: canon.display().to_string(),
+            name: format!("{name}/"),
+            is_markdown: true,
+            content: body,
+        });
+    }
+
+    let meta = std::fs::metadata(&canon).map_err(|e| e.to_string())?;
+    if meta.len() > 512 * 1024 {
+        return Ok(WorkspaceFileContent {
+            path: canon.display().to_string(),
+            name,
+            is_markdown: false,
+            content: format!(
+                "File is {:.1} KB (above 512 KB inline preview limit). Click Open to view it in macOS.",
+                meta.len() as f64 / 1024.0
+            ),
+        });
+    }
+    let content = match std::fs::read_to_string(&canon) {
+        Ok(text) => text,
+        Err(_) => "Binary or non-UTF-8 file. Click Open to launch it in its default macOS app.".to_string(),
+    };
     let is_markdown = name.to_ascii_lowercase().ends_with(".md")
         || name.to_ascii_lowercase().ends_with(".markdown");
     Ok(WorkspaceFileContent {
@@ -169,27 +308,44 @@ pub async fn read_workspace_file(path: String) -> Result<WorkspaceFileContent, S
     read_workspace_file_inner(&path)
 }
 
-#[tauri::command]
-pub async fn open_workspace_file(path: String) -> Result<(), String> {
-    let canon = resolve_safe_workspace_path(&path)?;
+pub async fn open_local_path_in_os(path: &str) -> Result<(), String> {
+    let canon = resolve_safe_local_path(path, true)?;
     tokio::process::Command::new("open")
         .arg(&canon)
         .spawn()
-        .map_err(|e| format!("Failed to open file: {e}"))?;
+        .map_err(|e| format!("Failed to open path: {e}"))?;
     Ok(())
 }
 
-#[tauri::command]
-pub async fn open_external_url(url: String) -> Result<(), String> {
+pub async fn open_external_url_in_os(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("Only http:// or https:// URLs can be opened externally".to_string());
+    let allowed = [
+        "http://",
+        "https://",
+        "mailto:",
+        "music://",
+        "vscode://",
+        "cursor://",
+        "obsidian://",
+    ];
+    if !allowed.iter().any(|p| trimmed.to_ascii_lowercase().starts_with(p)) {
+        return Err("Unsupported URL scheme".to_string());
     }
     tokio::process::Command::new("open")
         .arg(trimmed)
         .spawn()
-        .map_err(|e| format!("Failed to open URL in browser: {e}"))?;
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_workspace_file(path: String) -> Result<(), String> {
+    open_local_path_in_os(&path).await
+}
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    open_external_url_in_os(&url).await
 }
 
 #[tauri::command]

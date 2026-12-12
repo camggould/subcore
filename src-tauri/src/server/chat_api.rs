@@ -310,12 +310,36 @@ pub(super) async fn api_note(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct OpenTargetPayload {
+    path: Option<String>,
+    url: Option<String>,
+}
+
 pub(super) async fn api_file(
     Query(q): Query<FileQuery>,
 ) -> Result<Json<crate::WorkspaceFileContent>, (StatusCode, String)> {
     read_workspace_file_inner(&q.path)
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+pub(super) async fn api_open_target(
+    Json(body): Json<OpenTargetPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if let Some(p) = body.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        crate::app::commands::open_local_path_in_os(p)
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        return Ok(Json(serde_json::json!({ "ok": true, "kind": "path" })));
+    }
+    if let Some(u) = body.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        crate::app::commands::open_external_url_in_os(u)
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        return Ok(Json(serde_json::json!({ "ok": true, "kind": "url" })));
+    }
+    Err((StatusCode::BAD_REQUEST, "Provide 'path' or 'url'".to_string()))
 }
 
 pub(super) async fn api_list_checkins(

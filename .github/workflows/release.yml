@@ -35,11 +35,11 @@ jobs:
       - name: Bundle Anomaly Totem smart-home sidecars (totem & totemd)
         run: |
           mkdir -p src-tauri/binaries
-          TOTEM_INSTALL_DIR="$RUNNER_TEMP/totem" \
-            curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install \
+          export TOTEM_INSTALL_DIR="$RUNNER_TEMP/totem"
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install \
             | bash -s -- --no-modify-path
-          cp "$RUNNER_TEMP/totem/bin/totem" "src-tauri/binaries/totem-aarch64-apple-darwin"
-          cp "$RUNNER_TEMP/totem/bin/totemd" "src-tauri/binaries/totemd-aarch64-apple-darwin"
+          cp "$TOTEM_INSTALL_DIR/bin/totem" "src-tauri/binaries/totem-aarch64-apple-darwin"
+          cp "$TOTEM_INSTALL_DIR/bin/totemd" "src-tauri/binaries/totemd-aarch64-apple-darwin"
           chmod +x src-tauri/binaries/totem-aarch64-apple-darwin src-tauri/binaries/totemd-aarch64-apple-darwin
           cat > src-tauri/tauri.release.conf.json <<'EOF'
           {
@@ -109,9 +109,9 @@ jobs:
             ### Highlights
             - **Clean First-Run Defaults**: Fresh installs start in live mode with optional integrations (`Bluesky`, `Apple Music`, `Live Physiology`, `Room Lights`, `Vision`, `Soundscape`) turned off until enabled — zero simulated hardware or placeholder gauges.
             - **Bundled & Self-Healing Smart Home (`totem` / `totemd`)**: `totem` and `totemd` are signed and bundled inside `Subcore.app`, auto-started when Room Lights is enabled, and automatically recovered if the daemon exits.
-            - **Multi-Agent Spaces & Backchannel**: Run multiple isolated companions with a shared group room (`@mention` autofill, autonomous impulses, bystander judgment) and direct agent-to-agent DMs.
-            - **Customizable 2D Grids Across Every Tab**: Drag and resize cards across Hub, Mind, World, Vibe, and Sandboxes.
-            - **Steerable Curiosity & Grounded Thoughts**: Focus agents on topics or docs URLs, gate foraging for substance and relevance, and ground local private thoughts in real conversations.
+            - **Clickable Local Files & External Links**: Clicking agent-shared URLs, `file://` links, folders, or local paths in chat opens the preview drawer or launches them cleanly in macOS.
+            - **Multi-Repo & Headless Sandboxes**: App URL is now optional, and Sandboxes accept multiple repositories from any Git host (GitHub, GitLab, Bitbucket, SSH, self-hosted, or local paths).
+            - **In-App Update Checker**: Check GitHub Releases and download the latest signed `.dmg` directly from Preferences (or the sidebar badge when a newer version is available).
 
             > See [README.md](https://github.com/${{ github.repository }}) for optional iPhone companion setup over Tailscale and local voice.
           releaseDraft: false

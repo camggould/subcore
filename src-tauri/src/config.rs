@@ -375,11 +375,15 @@ pub struct SandboxAppConfig {
     pub name: String,
     /// Short 1-line description of what lives in this sandbox.
     pub description: Option<String>,
-    /// Optional git repo (e.g. `"owner/repo"`).
+    /// Optional primary git repo URL or slug (legacy single-repo field; merged with `repos`).
     pub repo: Option<String>,
+    /// Optional list of git repositories (GitHub, GitLab, Bitbucket, SSH, self-hosted, or local paths).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     /// Subdirectory inside `data/sandbox/` (mounted at `/workspace/<dir>`).
     pub dir: String,
-    /// Relative hub URL to embed/open, e.g. `"/sandbox/my-lab/index.html"` or `"/sandbox-api/9008/"`.
+    /// Optional relative or external URL to embed/open (leave empty for CLI / library / multi-repo workspaces).
+    #[serde(default)]
     pub entry_url: String,
     /// Optional verification/benchmark shell command run inside `data/sandbox/<dir>` (e.g. `"node bench.mjs"`).
     pub bench_cmd: Option<String>,
@@ -407,6 +411,24 @@ impl SandboxAppConfig {
             }
         }
         default_sandbox_dir.join(&self.dir)
+    }
+
+    /// Return all unique repositories associated with this sandbox (merging `repos` and legacy `repo`).
+    pub fn all_repos(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in &self.repos {
+            let trimmed = r.trim();
+            if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        if let Some(ref single) = self.repo {
+            let trimmed = single.trim();
+            if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        out
     }
 
     /// Canonical key used to detect whether two agents' sandbox configs point to the exact same
@@ -437,13 +459,12 @@ pub fn sanitize_sandbox_slug(raw: &str) -> String {
 }
 
 pub fn sanitize_sandbox_entry_url(dir: &str, raw: Option<&str>) -> String {
-    let fallback = format!("/sandbox/{dir}/index.html");
     let Some(s) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        return fallback;
+        return String::new();
     };
     if s.starts_with("/sandbox/") || s.starts_with("/sandbox-api/") {
         if s.contains("..") {
-            return fallback;
+            return String::new();
         }
         return s.to_string();
     }
@@ -452,7 +473,7 @@ pub fn sanitize_sandbox_entry_url(dir: &str, raw: Option<&str>) -> String {
     }
     let rel = s.trim_start_matches('/');
     if rel.is_empty() || rel.contains("..") {
-        fallback
+        String::new()
     } else {
         format!("/sandbox/{dir}/{rel}")
     }
@@ -665,7 +686,25 @@ pub fn upsert_sandbox_config(
     entry.dir = dir.clone();
     entry.entry_url = sanitize_sandbox_entry_url(&dir, Some(&entry.entry_url));
     entry.description = clean_opt(&entry.description);
-    entry.repo = clean_opt(&entry.repo);
+    let mut normalized_repos: Vec<String> = Vec::new();
+    for raw_r in entry.repos.drain(..) {
+        for part in raw_r.split(['\n', ',']) {
+            let clean = part.trim();
+            if !clean.is_empty() && !normalized_repos.iter().any(|x| x == clean) {
+                normalized_repos.push(clean.chars().take(240).collect());
+            }
+        }
+    }
+    if let Some(single) = clean_opt(&entry.repo) {
+        for part in single.split(['\n', ',']) {
+            let clean = part.trim();
+            if !clean.is_empty() && !normalized_repos.iter().any(|x| x == clean) {
+                normalized_repos.push(clean.chars().take(240).collect());
+            }
+        }
+    }
+    entry.repo = normalized_repos.first().cloned();
+    entry.repos = normalized_repos;
     entry.bench_cmd = clean_opt(&entry.bench_cmd);
     entry.tick_cmd = clean_opt(&entry.tick_cmd);
     entry.instructions = clean_opt(&entry.instructions);

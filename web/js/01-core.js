@@ -447,45 +447,71 @@ function openSandboxDetail(id) {
     shareBtn.classList.toggle("hidden", cachedAgentsList.length < 2);
   }
 
-  const apps = Array.isArray(sb.apps) && sb.apps.length
-    ? sb.apps
-    : [{ label: "Main App", url: sb.entry_url || `/sandbox/${sb.dir}/index.html`, kind: "primary" }];
+  const apps = Array.isArray(sb.apps) ? sb.apps : [];
   const appsList = document.getElementById("sbDetailAppsList");
   if (appsList) {
-    appsList.innerHTML = apps
-      .map((app, idx) => {
-        const fullUrl = resolveHubAssetUrl(app.url);
-        return `
-          <div class="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
-            <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${escapeHtml(app.label)}</div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener" title="Open in new tab" class="ui-btn text-[11px] py-1 px-2 no-underline">↗</a>
-              <button type="button" data-launch-app-idx="${idx}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-    appsList.querySelectorAll("[data-launch-app-idx]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const app = apps[Number(btn.dataset.launchAppIdx)] || apps[0];
-        launchSandboxApp(sb, app);
+    if (!apps.length) {
+      appsList.innerHTML = `
+        <div class="py-3 flex items-center justify-between gap-3">
+          <div class="text-[12.5px] text-[#8a8e9c]">No web UI configured (code / CLI workspace)</div>
+          ${sb.path ? `<button type="button" id="btnSbOpenFolder" class="ui-btn text-[11.5px] py-1 px-3 shrink-0">Open Folder</button>` : ""}
+        </div>`;
+      appsList.querySelector("#btnSbOpenFolder")?.addEventListener("click", () => {
+        openLocalFileInOs(sb.path);
       });
-    });
+    } else {
+      appsList.innerHTML = apps
+        .map((app, idx) => {
+          const fullUrl = resolveHubAssetUrl(app.url);
+          return `
+            <div class="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
+              <div class="text-[13px] font-medium text-[#f0f0f2] truncate">${escapeHtml(app.label)}</div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a href="${escapeHtml(fullUrl)}" target="_blank" rel="noopener" title="Open in browser" class="ui-btn text-[11px] py-1 px-2 no-underline">↗</a>
+                <button type="button" data-launch-app-idx="${idx}" class="ui-btn ui-btn-accent text-[11.5px] py-1 px-3">Open</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+      appsList.querySelectorAll("[data-launch-app-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const app = apps[Number(btn.dataset.launchAppIdx)] || apps[0];
+          launchSandboxApp(sb, app);
+        });
+      });
+    }
   }
 
   const metaEl = document.getElementById("sbDetailMetaRows");
   if (metaEl) {
+    const repoList = Array.isArray(sb.repos) && sb.repos.length
+      ? sb.repos
+      : (sb.repo ? [sb.repo] : []);
+    const renderRepoHtml = (r) => {
+      if (/^https?:\/\//i.test(r)) {
+        return `<a href="${escapeHtml(r)}" class="text-sky-300 hover:underline truncate block">${escapeHtml(r.replace(/^https?:\/\//i, ""))}</a>`;
+      }
+      if (r.startsWith("/") || r.startsWith("~/")) {
+        return `<a href="subcore-file://${escapeHtml(r)}" class="text-sky-300 hover:underline truncate block">${escapeHtml(r)}</a>`;
+      }
+      return `<span class="truncate block">${escapeHtml(r)}</span>`;
+    };
+    const folderVal = sb.path
+      ? `<a href="subcore-file://${escapeHtml(sb.path)}" class="text-sky-300 hover:underline truncate block">${escapeHtml(sb.dir)}</a>`
+      : escapeHtml(sb.dir);
     const rows = [
-      ["Folder", sb.dir],
-      sb.repo ? ["Repo", sb.repo] : null,
-      sb.last_modified ? ["Updated", formatRelativeTime(sb.last_modified)] : null,
+      ["Folder", folderVal],
+      repoList.length
+        ? [repoList.length === 1 ? "Repo" : `Repos (${repoList.length})`, `<div class="space-y-1 text-right">${repoList.map(renderRepoHtml).join("")}</div>`]
+        : null,
+      sb.last_modified ? ["Updated", escapeHtml(formatRelativeTime(sb.last_modified))] : null,
     ].filter(Boolean);
     metaEl.innerHTML = rows
-      .map(([k, v]) => `
-        <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-          <span class="text-[#7c8090]">${escapeHtml(k)}</span>
-          <span class="text-[12.5px] text-[#e4e6f0] truncate max-w-[68%] text-right">${escapeHtml(v)}</span>
+      .map(([k, vHtml]) => `
+        <div class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+          <span class="text-[#7c8090] shrink-0">${escapeHtml(k)}</span>
+          <div class="text-[12.5px] text-[#e4e6f0] min-w-0 max-w-[70%] text-right">${vHtml}</div>
         </div>
       `)
       .join("");
@@ -550,7 +576,10 @@ function openSandboxModal(editingSb = null) {
   idEl.readOnly = Boolean(editingSb);
   document.getElementById("sbFormEntry").value = editingSb?.entry_url || "";
   document.getElementById("sbFormDesc").value = editingSb?.description || "";
-  document.getElementById("sbFormRepo").value = editingSb?.repo || "";
+  const existingRepos = Array.isArray(editingSb?.repos) && editingSb.repos.length
+    ? editingSb.repos
+    : (editingSb?.repo ? [editingSb.repo] : []);
+  document.getElementById("sbFormRepo").value = existingRepos.join("\n");
   document.getElementById("sbFormBench").value = editingSb?.bench_cmd || "";
   document.getElementById("sbFormTick").value = editingSb?.tick_cmd || "";
   document.getElementById("sbFormInstructions").value = editingSb?.instructions || "";
@@ -674,13 +703,19 @@ document.getElementById("sandboxManageForm")?.addEventListener("submit", async (
   const name = document.getElementById("sbFormName").value.trim();
   const idRaw = document.getElementById("sbFormId").value.trim();
   const entry = document.getElementById("sbFormEntry").value.trim();
+  const reposRaw = document.getElementById("sbFormRepo").value || "";
+  const reposList = reposRaw
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const payload = {
     id: idRaw || name,
     name,
     dir: idRaw || name,
     entry_url: entry,
     description: document.getElementById("sbFormDesc").value.trim() || null,
-    repo: document.getElementById("sbFormRepo").value.trim() || null,
+    repo: reposList[0] || null,
+    repos: reposList,
     bench_cmd: document.getElementById("sbFormBench").value.trim() || null,
     tick_cmd: document.getElementById("sbFormTick").value.trim() || null,
     instructions: document.getElementById("sbFormInstructions").value.trim() || null,
@@ -1030,12 +1065,40 @@ function isSandboxPreviewHref(href) {
 
 function isLocalFileHref(href) {
   if (!href) return false;
-  if (href.startsWith("/sandbox/") || href.startsWith("/gallery/")) return false;
+  if (href.startsWith("/sandbox/") || href.startsWith("/gallery/") || href.startsWith("/api/")) return false;
   if (href.startsWith("subcore-file://") || href.startsWith("file://")) return true;
-  if (/^https?:\/\//i.test(href) || href.startsWith("mailto:")) return false;
-  return /\.(md|markdown|txt|json|jsonl|rs|toml|html|css|js|ts|py|sh|yml|yaml|log)$/i.test(
-    href.split("#")[0]
+  if (/^(https?|mailto|music|vscode|cursor|obsidian|tel):/i.test(href)) return false;
+  if (href.startsWith("/Users/") || href.startsWith("~/") || href.startsWith("./") || href.startsWith("/Applications/") || href.startsWith("/tmp/")) return true;
+  const base = href.split("#")[0].split("?")[0].replace(/:\d+(?::\d+)?$/, "");
+  return /\.(md|markdown|txt|json|jsonl|rs|toml|html|css|js|jsx|ts|tsx|py|rb|go|java|swift|c|cc|cpp|h|hpp|sh|zsh|yml|yaml|sql|csv|log|pdf|png|jpe?g|webp|svg|xml)$/i.test(
+    base
   );
+}
+
+function cleanLocalFileHref(href) {
+  return String(href || "")
+    .replace(/^subcore-file:\/\//i, "")
+    .replace(/^file:\/\//i, "")
+    .trim();
+}
+
+function openLocalFileInOs(path) {
+  if (!path) return;
+  if (window.__TAURI__?.core?.invoke) {
+    window.__TAURI__.core.invoke("open_workspace_file", { path }).catch(() => {
+      fetch(resolveHubAssetUrl("/api/open"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      }).catch(() => {});
+    });
+  } else {
+    fetch(resolveHubAssetUrl("/api/open"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    }).catch(() => {});
+  }
 }
 
 function autoLinkWorkspacePaths(mdText) {
@@ -1049,9 +1112,22 @@ function autoLinkWorkspacePaths(mdText) {
     /(^|[\s(])(\/sandbox\/[A-Za-z0-9._\-\/]+\.(?:html|svg))/g,
     (match, prefix, sbPath) => `${prefix}[${sbPath.replace(/^\/sandbox\//, "")}](${sbPath})`
   );
+  // Turn bare file:///... URLs into clickable links
+  const withFileUrls = withSandbox.replace(
+    /(^|[\s(→])(file:\/\/\/[^\s<>)\]]+)/g,
+    (match, prefix, fileUrl) => {
+      const label = decodeURIComponent(fileUrl.replace(/^file:\/\//, "").split("/").pop() || fileUrl);
+      return `${prefix}[${label}](${fileUrl})`;
+    }
+  );
+  // Turn bare /Users/... or ~/... filesystem paths into clickable links
+  const withAbsPaths = withFileUrls.replace(
+    /(^|[\s(→])((?:\/Users\/|~\/)[A-Za-z0-9._\-\/]+(?::\d+(?::\d+)?)?)/g,
+    (match, prefix, absPath) => `${prefix}[${absPath}](subcore-file://${absPath})`
+  );
   // Turn bare paths like ./data/dreams.md or data/dreams.md into clickable markdown links
-  return withSandbox.replace(
-    /(^|[\s(→])((?:\.\/)?(?:data|web|src-tauri)\/[A-Za-z0-9._\-\/]+\.(?:md|markdown|txt|json|jsonl|rs|toml|html|css|js|log))/g,
+  return withAbsPaths.replace(
+    /(^|[\s(→])((?:\.\/)?(?:data|web|src-tauri)\/[A-Za-z0-9._\-\/]+\.(?:md|markdown|txt|json|jsonl|rs|toml|html|css|js|ts|py|sh|yml|yaml|log))/g,
     (match, prefix, filePath) => `${prefix}[${filePath}](subcore-file://${filePath})`
   );
 }
@@ -1062,7 +1138,7 @@ function renderMarkdownHtml(rawText) {
     const parsed = window.marked.parse(linked, { breaks: true, gfm: true });
     const clean = window.DOMPurify
       ? window.DOMPurify.sanitize(parsed, {
-          ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|file|subcore-file):|\.?\/)/i,
+          ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|music|vscode|cursor|obsidian|file|subcore-file):|[.~]?\/)/i,
         })
       : parsed;
     return clean;
@@ -1083,13 +1159,25 @@ function openUrlExternally(url) {
   }
 }
 
-// Intercept external <a href="http(s)://..."> clicks inside Tauri WKWebView (which blocks target="_blank")
+// Global link interceptor: handles external URLs, file:// & local paths, and sandbox links everywhere in Tauri WKWebView
 document.addEventListener("click", (e) => {
   const anchor = e.target?.closest?.("a[href]");
   if (!anchor) return;
   const href = anchor.getAttribute("href") || "";
   if (!href || href === "#" || href.startsWith("javascript:")) return;
-  const isExternal = /^https?:\/\//i.test(href) || /^music:\/\//i.test(href) || /^mailto:/i.test(href);
+  if (isSandboxPreviewHref(href)) {
+    e.preventDefault();
+    e.stopPropagation();
+    openSandboxDrawer(href);
+    return;
+  }
+  if (isLocalFileHref(href)) {
+    e.preventDefault();
+    e.stopPropagation();
+    openFileDrawer(cleanLocalFileHref(href));
+    return;
+  }
+  const isExternal = /^(https?|music|mailto|vscode|cursor|obsidian):/i.test(href);
   if (isExternal && window.__TAURI__?.core?.invoke) {
     e.preventDefault();
     e.stopPropagation();
@@ -1100,19 +1188,8 @@ document.addEventListener("click", (e) => {
 function wireFileLinks(container) {
   container.querySelectorAll("a[href]").forEach((a) => {
     const href = a.getAttribute("href") || "";
-    if (isSandboxPreviewHref(href)) {
+    if (isSandboxPreviewHref(href) || isLocalFileHref(href)) {
       a.classList.add("file-chip");
-      a.addEventListener("click", (e) => {
-        e.preventDefault();
-        openSandboxDrawer(href);
-      });
-    } else if (isLocalFileHref(href)) {
-      const cleanPath = href.replace(/^subcore-file:\/\//, "").replace(/^file:\/\//, "");
-      a.classList.add("file-chip");
-      a.addEventListener("click", (e) => {
-        e.preventDefault();
-        openFileDrawer(cleanPath);
-      });
     } else {
       if (href.startsWith("/sandbox/") || href.startsWith("/gallery/")) {
         a.setAttribute("href", resolveHubAssetUrl(href));
@@ -1190,14 +1267,8 @@ window.addEventListener("keydown", (e) => {
 
 drawerOpenBtn.addEventListener("click", () => {
   if (activeDrawerUrl) {
-    if (window.__TAURI__?.core?.invoke) {
-      window.__TAURI__.core
-        .invoke("open_external_url", { url: activeDrawerUrl })
-        .catch(() => {});
-    } else {
-      window.open(activeDrawerUrl, "_blank", "noopener,noreferrer");
-    }
+    openUrlExternally(activeDrawerUrl);
   } else if (activeDrawerPath) {
-    invoke("open_workspace_file", { path: activeDrawerPath }).catch(() => {});
+    openLocalFileInOs(activeDrawerPath);
   }
 });

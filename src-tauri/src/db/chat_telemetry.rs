@@ -654,7 +654,10 @@ impl EpisodicDb {
                 continue;
             };
             // Skip robotic actuator-only echoes or sandbox error lines
-            if content.contains("*Aux skipped:") || content.contains("Antigravity CLI is temporarily") {
+            if content.contains("*Aux skipped:")
+                || content.contains("Antigravity CLI is temporarily")
+                || content.contains("Reasoning backend is temporarily unavailable")
+            {
                 continue;
             }
             let age_hours = DateTime::parse_from_rfc3339(&ts_raw)

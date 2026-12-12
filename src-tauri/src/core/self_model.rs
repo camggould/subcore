@@ -542,10 +542,13 @@ impl HarnessSelfModel {
                         } else {
                             format!("`/workspace/{}`", sb.dir)
                         },
-                        format!("UI `{}`", sb.entry_url),
                     ];
-                    if let Some(ref r) = sb.repo {
-                        meta.push(format!("repo `{r}`"));
+                    if !sb.entry_url.trim().is_empty() {
+                        meta.push(format!("UI `{}`", sb.entry_url));
+                    }
+                    let repos = sb.all_repos();
+                    if !repos.is_empty() {
+                        meta.push(format!("repos [{}]", repos.join(", ")));
                     }
                     if let Some(ref b) = sb.bench_cmd {
                         meta.push(format!("gate `{b}`"));

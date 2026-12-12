@@ -441,7 +441,7 @@ impl AppState {
                 sb.id,
                 sb.name,
                 sb.description.as_deref().unwrap_or(""),
-                sb.repo.as_deref().unwrap_or("")
+                sb.all_repos().join(" ")
             )
             .to_ascii_lowercase();
             if tokens.iter().any(|t| hay.contains(t.as_str())) {

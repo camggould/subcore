@@ -1049,10 +1049,9 @@ impl AppState {
                     text
                 }
                 Err(err) => {
-                    warn!("agy reply failed: {err}");
+                    warn!("reasoning backend reply failed: {err}");
                     format!(
-                        "Antigravity CLI is temporarily unavailable ({err}). Active vibe: {}.",
-                        policy.mode
+                        "Reasoning backend is temporarily unavailable ({err})."
                     )
                 }
             };

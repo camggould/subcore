@@ -443,10 +443,7 @@ pub async fn generate_with_agy_session(
     }
 
     let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
-        format!(
-            "No cortical backend configured: Antigravity CLI ({:?}) not found on PATH. Open Hub Settings → Setup to configure OpenAI, Anthropic, OpenRouter, Ollama, or agy.",
-            eff.agy_bin
-        )
+        "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
     })?;
 
     let mut cmd = Command::new(&agy_path);
@@ -484,8 +481,8 @@ pub async fn generate_with_agy_session(
         cmd.output(),
     )
     .await
-    .map_err(|_| format!("Antigravity CLI timed out after {timeout_sec}s"))?
-    .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
+    .map_err(|_| format!("Request timed out after {timeout_sec}s"))?
+    .map_err(|e| format!("Failed to launch CLI backend: {e}"))?;
 
     let raw_stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -591,10 +588,7 @@ where
     }
 
     let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
-        format!(
-            "No cortical backend configured: Antigravity CLI ({:?}) not found on PATH. Open Hub Settings → Setup to configure OpenAI, Anthropic, OpenRouter, Ollama, or agy.",
-            eff.agy_bin
-        )
+        "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
     })?;
 
     let mut cmd = Command::new(&agy_path);
@@ -718,14 +712,14 @@ where
     {
         let _ = child.kill().await;
         return Err(format!(
-            "Antigravity CLI timed out after {timeout_sec}s"
+            "Request timed out after {timeout_sec}s"
         ));
     }
 
     let status = child
         .wait()
         .await
-        .map_err(|e| format!("Failed waiting for agy CLI: {e}"))?;
+        .map_err(|e| format!("Failed waiting for CLI backend: {e}"))?;
 
     if let Some(cid) = captured_conv_id {
         spawn_cleanup_agy_conversation(agy_path, cid);

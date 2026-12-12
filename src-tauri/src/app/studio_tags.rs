@@ -578,6 +578,14 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
             .or_else(|| parse_tag_attr(&header, "entry_url"))
             .unwrap_or_default();
         let repo = parse_tag_attr(&header, "repo");
+        let repos = parse_tag_attr(&header, "repos")
+            .map(|r| {
+                r.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let bench_cmd = parse_tag_attr(&header, "bench").or_else(|| parse_tag_attr(&header, "bench_cmd"));
         let tick_cmd = parse_tag_attr(&header, "tick").or_else(|| parse_tag_attr(&header, "tick_cmd"));
         let description = parse_tag_attr(&header, "desc").or_else(|| parse_tag_attr(&header, "description"));
@@ -588,6 +596,7 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
             name,
             description,
             repo,
+            repos,
             dir,
             entry_url,
             bench_cmd,

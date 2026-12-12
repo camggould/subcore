@@ -99,6 +99,15 @@
           <span class="text-[9.5px] font-medium leading-none">Connect</span>
         </button>
 
+        <button id="railUpdateBtn" type="button" title="Download Subcore update" class="hidden w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-emerald-300 bg-emerald-500/12 border border-emerald-400/25 hover:bg-emerald-500/22 cursor-pointer transition-colors">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span class="text-[9.5px] font-medium leading-none">Update</span>
+        </button>
+
         <button id="railSettingsBtn" type="button" title="Preferences" class="w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -1539,6 +1548,17 @@
           </div>
 
           <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
+            <div class="min-w-0">
+              <div class="text-[13px] font-semibold text-[#f0f0f2]">App Updates</div>
+              <div id="cfgUpdateStatus" class="text-[11.5px] text-[#8a8a94] mt-0.5">Checking version…</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="btnCheckUpdates" type="button" class="ui-btn">Check</button>
+              <button id="btnDownloadUpdate" type="button" class="hidden ui-btn ui-btn-accent">Download</button>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
             <div>
               <div class="text-[13px] font-semibold text-[#f0f0f2]">External Connections &amp; Sandboxes</div>
               <div class="text-[11.5px] text-[#8a8a94] mt-0.5">Configure Bluesky, smart lights, music, and room senses in the Connections directory.</div>
@@ -1650,16 +1670,16 @@
           </label>
         </div>
         <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">App URL</span>
-          <input id="sbFormEntry" type="text" placeholder="/sandbox/synth-lab/index.html" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">App URL (optional)</span>
+          <input id="sbFormEntry" type="text" placeholder="Leave blank for CLI/code sandboxes, or e.g. http://localhost:3000" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
         </label>
         <label class="space-y-1 block">
           <span class="text-[11.5px] font-medium text-[#c8ccd8]">Description</span>
           <input id="sbFormDesc" type="text" placeholder="Short summary" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
         </label>
         <label class="space-y-1 block">
-          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Repository (optional)</span>
-          <input id="sbFormRepo" type="text" placeholder="owner/repo" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          <span class="text-[11.5px] font-medium text-[#c8ccd8]">Repositories (optional, one per line)</span>
+          <textarea id="sbFormRepo" rows="2" placeholder="https://github.com/org/repo&#10;git@gitlab.com:team/service.git&#10;/path/to/local/repo" class="w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]"></textarea>
         </label>
         <label class="space-y-1 block">
           <span class="text-[11.5px] font-medium text-[#c8ccd8]">Notes for Companion (optional)</span>
