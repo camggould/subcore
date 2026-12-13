@@ -5,6 +5,8 @@ let bcPopoverIndex = 0;
 let bcMentionQueryRange = null; // { start, end } in bcInput
 let bcPendingReply = null;
 let bcPendingImagePayload = null;
+let bcWorkspacesCache = [];
+let bcWorkspacePopoverOpen = false;
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -248,11 +250,96 @@ function scrollBackchannelToBottom() {
   });
 }
 
+function closeBcWorkspacePopover() {
+  bcWorkspacePopoverOpen = false;
+  document.getElementById("bcWorkspacePopover")?.classList.add("hidden");
+  document.getElementById("btnBcWorkspacePill")?.setAttribute("aria-expanded", "false");
+}
+
+function formatBcWorkspacePillLabel(workspaces) {
+  if (!Array.isArray(workspaces) || !workspaces.length) return "";
+  const primary = workspaces[0];
+  const branch = (primary.short_branch || primary.branch || primary.name || "").trim();
+  const detail = primary.dirty_count > 0
+    ? `${primary.dirty_count} edited`
+    : (primary.commit_at ? formatRelativeTime(primary.commit_at) : "Clean");
+  const extra = workspaces.length > 1 ? ` +${workspaces.length - 1}` : "";
+  return [branch, detail].filter(Boolean).join(" · ") + extra;
+}
+
+function renderBcWorkspacePill() {
+  const wrap = document.getElementById("bcWorkspacePillWrap");
+  const btn = document.getElementById("btnBcWorkspacePill");
+  const textEl = document.getElementById("bcWorkspacePillText");
+  const pop = document.getElementById("bcWorkspacePopover");
+  if (!wrap || !btn || !textEl || !pop) return;
+
+  if (!bcWorkspacesCache.length) {
+    wrap.classList.add("hidden");
+    closeBcWorkspacePopover();
+    return;
+  }
+
+  wrap.classList.remove("hidden");
+  const primary = bcWorkspacesCache[0];
+  const label = formatBcWorkspacePillLabel(bcWorkspacesCache);
+  if (textEl.textContent !== label) {
+    textEl.textContent = label;
+  }
+  btn.title = `${primary.name || primary.id} · ${primary.branch || ""}`.trim();
+
+  const popSig = bcWorkspacesCache
+    .slice(0, 5)
+    .map((w) => `${w.id}|${w.branch}|${w.dirty_count}|${w.commit_hash || ""}|${w.commit_at || ""}`)
+    .join(";");
+  if (!isSameDomSig(pop, `ws:${popSig}`)) {
+    pop.innerHTML = bcWorkspacesCache.slice(0, 5).map((w) => {
+      const statusText = w.dirty_count > 0 ? `${w.dirty_count} edited` : "Clean";
+      const relTime = w.commit_at ? formatRelativeTime(w.commit_at) : "";
+      const commitLine = w.commit_subject
+        ? `<div class="text-[11.5px] text-[#cfd3df] truncate">${escapeHtml(w.commit_subject)}${relTime ? `<span class="text-[#7c8090]"> · ${escapeHtml(relTime)}</span>` : ""}</div>`
+        : "";
+      return `
+        <div class="rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 space-y-0.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[12px] font-medium text-[#f0f2f8] truncate">${escapeHtml(w.name || w.id)}</span>
+            <span class="text-[11px] text-[#9ea3b2] shrink-0">${escapeHtml(statusText)}</span>
+          </div>
+          <div class="text-[11px] text-[#8a8e9c] truncate">${escapeHtml(w.branch || "")}</div>
+          ${commitLine}
+        </div>`;
+    }).join("");
+  }
+
+  pop.classList.toggle("hidden", !bcWorkspacePopoverOpen);
+  btn.setAttribute("aria-expanded", bcWorkspacePopoverOpen ? "true" : "false");
+}
+
+document.getElementById("btnBcWorkspacePill")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  bcWorkspacePopoverOpen = !bcWorkspacePopoverOpen;
+  renderBcWorkspacePill();
+});
+document.addEventListener("click", (e) => {
+  if (!bcWorkspacePopoverOpen) return;
+  const wrap = document.getElementById("bcWorkspacePillWrap");
+  if (wrap && !wrap.contains(e.target)) {
+    closeBcWorkspacePopover();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && bcWorkspacePopoverOpen) {
+    closeBcWorkspacePopover();
+  }
+});
+
 function renderBackchannelView(scrollBottom = false) {
   const partRow = document.getElementById("bcParticipantsRow");
   const mentionBar = document.getElementById("bcMentionBar");
   const list = document.getElementById("bcMessagesList");
   const autoBtn = document.getElementById("btnBcAutoToggle");
+
+  renderBcWorkspacePill();
 
   if (autoBtn) {
     autoBtn.textContent = bcAutoReply ? "Auto: On" : "Auto: Paused";
@@ -413,6 +500,7 @@ async function loadBackchannel(scrollIfNew = false) {
     bcAutoReply = data.auto_reply !== false;
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
+    bcWorkspacesCache = Array.isArray(data.workspaces) ? data.workspaces : [];
     const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
     const newestUnreadCandidateId = bcMessagesCache.reduce(
       (maxId, m) => (m && m.sender_id !== "user" && m.id > maxId ? m.id : maxId),
