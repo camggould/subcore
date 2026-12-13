@@ -255,17 +255,63 @@ impl EpisodicDb {
         mode: Option<&str>,
         proactive: bool,
     ) -> Result<ChatMessage, String> {
+        self.insert_chat_message_with_reply(role, content, mode, proactive, None)
+    }
+
+    pub fn insert_chat_message_with_reply(
+        &self,
+        role: &str,
+        content: &str,
+        mode: Option<&str>,
+        proactive: bool,
+        reply_to_id: Option<i64>,
+    ) -> Result<ChatMessage, String> {
         let now = Utc::now();
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let reply_preview: Option<crate::schemas::ReplyPreview> = reply_to_id.and_then(|rid| {
+            conn.query_row(
+                "SELECT id, role, content FROM chat_messages WHERE id = ?1",
+                params![rid],
+                |row| {
+                    let id: i64 = row.get(0)?;
+                    let r: String = row.get(1)?;
+                    let c: String = row.get(2)?;
+                    Ok((id, r, c))
+                },
+            )
+            .ok()
+            .map(|(id, r, c)| {
+                let cleaned = c
+                    .replace('\n', " ")
+                    .trim()
+                    .chars()
+                    .take(110)
+                    .collect::<String>();
+                crate::schemas::ReplyPreview {
+                    id,
+                    sender: r,
+                    snippet: if cleaned.is_empty() {
+                        "Image".to_string()
+                    } else {
+                        cleaned
+                    },
+                }
+            })
+        });
+        let reply_preview_json = reply_preview
+            .as_ref()
+            .and_then(|p| serde_json::to_string(p).ok());
         conn.execute(
-            "INSERT INTO chat_messages (timestamp, role, content, mode, proactive)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO chat_messages (timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]')",
             params![
                 now.to_rfc3339(),
                 role,
                 content,
                 mode,
-                if proactive { 1i64 } else { 0i64 }
+                if proactive { 1i64 } else { 0i64 },
+                reply_to_id,
+                reply_preview_json,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -288,6 +334,102 @@ impl EpisodicDb {
             content: content.to_string(),
             mode: mode.map(|s| s.to_string()),
             proactive,
+            reply_to_id,
+            reply_preview,
+            reactions: Vec::new(),
+        })
+    }
+
+    pub fn get_chat_message_by_id(&self, msg_id: i64) -> Result<Option<ChatMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id, timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json
+             FROM chat_messages WHERE id = ?1",
+            params![msg_id],
+            Self::map_chat_row,
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn toggle_chat_message_reaction(
+        &self,
+        msg_id: i64,
+        emoji: &str,
+        actor: &str,
+    ) -> Result<Vec<crate::schemas::MessageReaction>, String> {
+        let clean_emoji = emoji.trim();
+        if clean_emoji.is_empty() || clean_emoji.chars().count() > 8 {
+            return Err("Invalid reaction emoji.".to_string());
+        }
+        let clean_actor = actor.trim();
+        if clean_actor.is_empty() {
+            return Err("Invalid reaction actor.".to_string());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let raw_opt: Option<String> = conn
+            .query_row(
+                "SELECT reactions_json FROM chat_messages WHERE id = ?1",
+                params![msg_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(raw) = raw_opt else {
+            return Err(format!("Chat message #{msg_id} not found."));
+        };
+        let mut reactions: Vec<crate::schemas::MessageReaction> =
+            serde_json::from_str(&raw).unwrap_or_default();
+        if let Some(pos) = reactions.iter().position(|r| r.emoji == clean_emoji) {
+            if let Some(apos) = reactions[pos].by.iter().position(|a| a == clean_actor) {
+                reactions[pos].by.remove(apos);
+                if reactions[pos].by.is_empty() {
+                    reactions.remove(pos);
+                }
+            } else {
+                reactions[pos].by.push(clean_actor.to_string());
+            }
+        } else {
+            reactions.push(crate::schemas::MessageReaction {
+                emoji: clean_emoji.to_string(),
+                by: vec![clean_actor.to_string()],
+            });
+        }
+        let next_json = serde_json::to_string(&reactions).map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE chat_messages SET reactions_json = ?1 WHERE id = ?2",
+            params![next_json, msg_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(reactions)
+    }
+
+    fn map_chat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatMessage> {
+        let ts_str: String = row.get(1)?;
+        let ts = DateTime::parse_from_rfc3339(&ts_str)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now());
+        let proactive: i64 = row.get(5)?;
+        let reply_to_id: Option<i64> = row.get(6).ok().flatten();
+        let reply_preview_json: Option<String> = row.get(7).ok().flatten();
+        let reactions_json: Option<String> = row.get(8).ok().flatten();
+        let reply_preview = reply_preview_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+        let reactions = reactions_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        Ok(ChatMessage {
+            id: Some(row.get(0)?),
+            timestamp: ts,
+            role: row.get(2)?,
+            content: row.get(3)?,
+            mode: row.get(4)?,
+            proactive: proactive != 0,
+            reply_to_id,
+            reply_preview,
+            reactions,
         })
     }
 
@@ -295,26 +437,12 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, timestamp, role, content, mode, proactive
+                "SELECT id, timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json
                  FROM chat_messages ORDER BY id DESC LIMIT ?1",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
-                let ts_str: String = row.get(1)?;
-                let ts = DateTime::parse_from_rfc3339(&ts_str)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now());
-                let proactive: i64 = row.get(5)?;
-                Ok(ChatMessage {
-                    id: Some(row.get(0)?),
-                    timestamp: ts,
-                    role: row.get(2)?,
-                    content: row.get(3)?,
-                    mode: row.get(4)?,
-                    proactive: proactive != 0,
-                })
-            })
+            .query_map(params![limit as i64], Self::map_chat_row)
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for item in rows {
@@ -332,26 +460,12 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, timestamp, role, content, mode, proactive
+                "SELECT id, timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json
                  FROM chat_messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![after_id, limit as i64], |row| {
-                let ts_str: String = row.get(1)?;
-                let ts = DateTime::parse_from_rfc3339(&ts_str)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now());
-                let proactive: i64 = row.get(5)?;
-                Ok(ChatMessage {
-                    id: Some(row.get(0)?),
-                    timestamp: ts,
-                    role: row.get(2)?,
-                    content: row.get(3)?,
-                    mode: row.get(4)?,
-                    proactive: proactive != 0,
-                })
-            })
+            .query_map(params![after_id, limit as i64], Self::map_chat_row)
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for item in rows {
@@ -368,30 +482,15 @@ impl EpisodicDb {
         let fetch_n = limit.clamp(1, 100) + 1;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut out = Vec::new();
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ChatMessage> {
-            let ts_str: String = row.get(1)?;
-            let ts = DateTime::parse_from_rfc3339(&ts_str)
-                .map(|dt| dt.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now());
-            let proactive: i64 = row.get(5)?;
-            Ok(ChatMessage {
-                id: Some(row.get(0)?),
-                timestamp: ts,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                mode: row.get(4)?,
-                proactive: proactive != 0,
-            })
-        };
         if let Some(bid) = before_id {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, timestamp, role, content, mode, proactive
+                    "SELECT id, timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json
                      FROM chat_messages WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map(params![bid, fetch_n as i64], map_row)
+                .query_map(params![bid, fetch_n as i64], Self::map_chat_row)
                 .map_err(|e| e.to_string())?;
             for item in rows {
                 out.push(item.map_err(|e| e.to_string())?);
@@ -399,12 +498,12 @@ impl EpisodicDb {
         } else {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, timestamp, role, content, mode, proactive
+                    "SELECT id, timestamp, role, content, mode, proactive, reply_to_id, reply_preview_json, reactions_json
                      FROM chat_messages ORDER BY id DESC LIMIT ?1",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map(params![fetch_n as i64], map_row)
+                .query_map(params![fetch_n as i64], Self::map_chat_row)
                 .map_err(|e| e.to_string())?;
             for item in rows {
                 out.push(item.map_err(|e| e.to_string())?);

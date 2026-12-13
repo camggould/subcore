@@ -12,6 +12,25 @@ use super::hub::AgentHub;
 #[derive(Deserialize)]
 pub(super) struct BackchannelSendPayload {
     text: String,
+    #[serde(default)]
+    reply_to: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackchannelImagePayload {
+    image_base64: String,
+    #[serde(default)]
+    mime_type: Option<String>,
+    #[serde(default)]
+    caption: Option<String>,
+    #[serde(default)]
+    reply_to: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackchannelReactPayload {
+    message_id: u64,
+    emoji: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -69,10 +88,88 @@ pub(super) async fn api_backchannel_send(
         "#e4e4e7",
         None,
         &body.text,
-        None,
+        body.reply_to,
     )
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(serde_json::json!({ "ok": true, "message": msg })))
+}
+
+pub(super) async fn api_backchannel_image(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<BackchannelImagePayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    use base64::Engine as _;
+    let raw_b64 = body
+        .image_base64
+        .split(',')
+        .last()
+        .unwrap_or(&body.image_base64)
+        .trim();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid base64 image: {e}")))?;
+    if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Image must be between 1B and 12MB".to_string(),
+        ));
+    }
+    let ext = match body
+        .mime_type
+        .as_deref()
+        .unwrap_or("image/jpeg")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "jpg",
+    };
+    let gallery_dir = &hub.primary_state.settings.gallery_dir;
+    let _ = std::fs::create_dir_all(gallery_dir);
+    let fname = format!("bc-{}.{ext}", chrono::Utc::now().timestamp_millis());
+    let dest = gallery_dir.join(&fname);
+    std::fs::write(&dest, &bytes)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let caption = body.caption.unwrap_or_default().trim().to_string();
+    let combined = if caption.is_empty() {
+        format!("[[image:/gallery/{fname}]]")
+    } else {
+        format!("[[image:/gallery/{fname}]]\n{caption}")
+    };
+    let user_name = hub.primary_state.settings.effective_user_name();
+    let msg = crate::core::backchannel::append_backchannel_message(
+        &hub.root_data_dir,
+        "user",
+        &user_name,
+        "#e4e4e7",
+        None,
+        &combined,
+        body.reply_to,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": msg })))
+}
+
+pub(super) async fn api_backchannel_react(
+    State(hub): State<Arc<AgentHub>>,
+    Json(body): Json<BackchannelReactPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = hub.primary_state.settings.effective_user_name();
+    let reactions = crate::core::backchannel::toggle_backchannel_reaction(
+        &hub.root_data_dir,
+        body.message_id,
+        &body.emoji,
+        &actor,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "message_id": body.message_id,
+        "reactions": reactions,
+    })))
 }
 
 pub(super) async fn api_backchannel_spark(

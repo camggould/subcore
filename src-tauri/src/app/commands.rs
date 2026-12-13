@@ -21,10 +21,13 @@ pub async fn get_snapshot(app_state: State<'_, Arc<AppState>>) -> Result<LiveSna
 #[tauri::command]
 pub async fn send_message(
     text: String,
+    reply_to_id: Option<i64>,
     app: tauri::AppHandle,
     app_state: State<'_, Arc<AppState>>,
 ) -> Result<ChatReply, String> {
-    app_state.process_user_message(&text, Some(app)).await
+    app_state
+        .process_user_message_with_reply(&text, Some(app), reply_to_id)
+        .await
 }
 
 #[tauri::command]

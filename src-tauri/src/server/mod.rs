@@ -137,6 +137,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/actuators/totem/rename", post(api_actuator_totem_rename))
         .route("/api/actuators/totem/restart", post(api_actuator_totem_restart))
         .route("/api/chat/messages", get(api_chat_messages_page))
+        .route("/api/chat/react", post(api_chat_react))
         .route(
             "/api/chat/image",
             post(api_chat_image).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
@@ -203,6 +204,12 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/agents/{id}", delete(api_agents_delete))
         .route("/api/backchannel", get(api_backchannel_get))
         .route("/api/backchannel/send", post(api_backchannel_send))
+        .route(
+            "/api/backchannel/image",
+            post(api_backchannel_image)
+                .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route("/api/backchannel/react", post(api_backchannel_react))
         .route("/api/backchannel/spark", post(api_backchannel_spark))
         .route("/api/backchannel/settings", post(api_backchannel_settings))
         .route("/api/backchannel/clear", post(api_backchannel_clear))

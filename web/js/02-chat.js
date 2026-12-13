@@ -880,6 +880,253 @@ function extractPeerDmMeta(rawText) {
   }
 }
 
+const QUICK_REACT_EMOJIS = ["❤️", "😂", "🔥", "👍", "👀", "💀"];
+
+function jumpToMessageElement(originEl, targetId) {
+  if (targetId == null) return;
+  const scope = originEl?.closest("#bcMessagesList, #chatList") || document;
+  const target = scope.querySelector(`[data-msg-id="${CSS.escape(String(targetId))}"]`);
+  if (!target) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("msg-jump-highlight");
+  void target.offsetWidth;
+  target.classList.add("msg-jump-highlight");
+  setTimeout(() => target.classList.remove("msg-jump-highlight"), 1200);
+}
+
+function createReplyQuoteChip(replyPreview, isUser) {
+  if (!replyPreview || !replyPreview.snippet) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-reply-quote";
+  if (isUser) btn.style.alignSelf = "flex-end";
+  const bar = document.createElement("span");
+  bar.className = "msg-reply-quote-bar";
+  const body = document.createElement("span");
+  body.className = "min-w-0 flex-1";
+  const who = document.createElement("div");
+  who.className = "text-[10.5px] font-semibold text-sky-300/90 truncate";
+  const rawSender = String(replyPreview.sender || "");
+  who.textContent =
+    rawSender === "assistant"
+      ? currentAgentName
+      : rawSender === "user"
+        ? "You"
+        : rawSender || "Reply";
+  const snip = document.createElement("div");
+  snip.className = "text-[11.5px] text-[#a7acb9] truncate";
+  snip.textContent = String(replyPreview.snippet || "")
+    .replace(/\[\[image:[^\]]+\]\]/g, "Photo")
+    .replace(/\[\[[^\]]+\]\]/g, "")
+    .trim() || "Photo";
+  body.appendChild(who);
+  body.appendChild(snip);
+  btn.appendChild(bar);
+  btn.appendChild(body);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    jumpToMessageElement(btn, replyPreview.id);
+  });
+  return btn;
+}
+
+function renderMessageReactionsBar(barEl, reactions, onReact, alignEnd = false) {
+  if (!barEl) return;
+  const list = Array.isArray(reactions) ? reactions : [];
+  const sig = JSON.stringify(list);
+  if (barEl.dataset.reactSig === sig) return;
+  barEl.dataset.reactSig = sig;
+  barEl.innerHTML = "";
+  barEl.className = `msg-reactions-row ${alignEnd ? "justify-end" : "justify-start"}`;
+  const userName = (typeof currentUserName === "string" && currentUserName) ? currentUserName : "";
+  for (const r of list) {
+    if (!r || !r.emoji || !Array.isArray(r.by) || r.by.length === 0) continue;
+    const isMine = r.by.some((who) => {
+      const low = String(who || "").toLowerCase();
+      return low === "you" || low === "user" || (userName && low === userName.toLowerCase());
+    });
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = `msg-reaction-pill${isMine ? " is-mine" : ""}`;
+    pill.title = r.by.join(", ");
+    pill.innerHTML = `<span>${escapeHtml(r.emoji)}</span>${r.by.length > 1 ? `<span class="text-[10.5px] text-[#aeb3c2] tabular-nums">${r.by.length}</span>` : ""}`;
+    if (typeof onReact === "function") {
+      pill.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onReact(r.emoji);
+      });
+    }
+    barEl.appendChild(pill);
+  }
+}
+
+function createMessageActionsPill(onReply, onReact, isUser) {
+  if (typeof onReply !== "function" && typeof onReact !== "function") return null;
+  const pill = document.createElement("div");
+  pill.className = "msg-actions-pill";
+
+  if (typeof onReply === "function") {
+    const replyBtn = document.createElement("button");
+    replyBtn.type = "button";
+    replyBtn.className = "msg-act-btn";
+    replyBtn.title = "Reply";
+    replyBtn.setAttribute("aria-label", "Reply to message");
+    replyBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>`;
+    replyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onReply();
+    });
+    pill.appendChild(replyBtn);
+  }
+
+  if (typeof onReact === "function") {
+    const reactBtn = document.createElement("button");
+    reactBtn.type = "button";
+    reactBtn.className = "msg-act-btn";
+    reactBtn.title = "React";
+    reactBtn.setAttribute("aria-label", "React to message");
+    reactBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>`;
+
+    const pop = document.createElement("div");
+    pop.className = `msg-react-popover hidden ${isUser ? "align-right" : "align-left"}`;
+    for (const em of QUICK_REACT_EMOJIS) {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "msg-react-opt";
+      opt.textContent = em;
+      opt.addEventListener("click", (e) => {
+        e.stopPropagation();
+        pop.classList.add("hidden");
+        pill.classList.remove("is-open");
+        onReact(em);
+      });
+      pop.appendChild(opt);
+    }
+
+    reactBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = pop.classList.contains("hidden");
+      document.querySelectorAll(".msg-react-popover:not(.hidden)").forEach((p) => {
+        p.classList.add("hidden");
+        p.parentElement?.classList.remove("is-open");
+      });
+      if (willOpen) {
+        pop.classList.remove("hidden");
+        pill.classList.add("is-open");
+        const onDocClick = () => {
+          pop.classList.add("hidden");
+          pill.classList.remove("is-open");
+          document.removeEventListener("click", onDocClick);
+        };
+        setTimeout(() => document.addEventListener("click", onDocClick), 0);
+      }
+    });
+    pill.appendChild(reactBtn);
+    pill.appendChild(pop);
+  }
+
+  return pill;
+}
+
+function attachSwipeToReply(rowEl, innerEl, indicatorEl, onReply) {
+  if (!rowEl || !innerEl || typeof onReply !== "function") return;
+  const TRIGGER_PX = 46;
+  const MAX_PX = 68;
+
+  const setPull = (px) => {
+    const clamped = Math.max(0, Math.min(MAX_PX, px));
+    innerEl.style.transform = clamped > 0 ? `translate3d(${clamped}px, 0, 0)` : "";
+    if (indicatorEl) {
+      const ratio = Math.min(1, clamped / TRIGGER_PX);
+      indicatorEl.style.opacity = clamped > 4 ? String(ratio) : "0";
+      indicatorEl.style.transform = `translateY(-50%) translateX(${Math.min(34, clamped * 0.52)}px) scale(${0.65 + ratio * 0.35})`;
+      indicatorEl.classList.toggle("is-armed", clamped >= TRIGGER_PX);
+    }
+  };
+
+  const resetPull = (fire) => {
+    innerEl.classList.remove("is-dragging");
+    setPull(0);
+    if (fire) onReply();
+  };
+
+  // 1. Touch swipe right (iOS / iPad / mobile web)
+  let tStartX = 0, tStartY = 0, tTracking = false, tLocked = false, tPull = 0;
+  rowEl.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    tStartX = t.clientX;
+    tStartY = t.clientY;
+    tTracking = true;
+    tLocked = false;
+    tPull = 0;
+  }, { passive: true });
+  rowEl.addEventListener("touchmove", (e) => {
+    if (!tTracking || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - tStartX;
+    const dy = t.clientY - tStartY;
+    if (!tLocked) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        tTracking = false;
+        return;
+      }
+      if (dx > 10 && dx > Math.abs(dy) * 1.2) {
+        tLocked = true;
+        innerEl.classList.add("is-dragging");
+      } else {
+        return;
+      }
+    }
+    if (dx > 0) {
+      e.preventDefault();
+      tPull = Math.min(MAX_PX, dx * 0.62);
+      setPull(tPull);
+    }
+  }, { passive: false });
+  const finishTouch = () => {
+    if (!tTracking && !tLocked) return;
+    const armed = tLocked && tPull >= TRIGGER_PX;
+    tTracking = false;
+    tLocked = false;
+    tPull = 0;
+    resetPull(armed);
+  };
+  rowEl.addEventListener("touchend", finishTouch, { passive: true });
+  rowEl.addEventListener("touchcancel", () => {
+    tTracking = false;
+    tLocked = false;
+    tPull = 0;
+    resetPull(false);
+  }, { passive: true });
+
+  // 2. macOS Trackpad two-finger horizontal swipe right (native iMessage feel on Mac!)
+  let wheelPull = 0;
+  let wheelTimer = null;
+  let wheelFired = false;
+  rowEl.addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.45 || Math.abs(e.deltaX) < 3) return;
+    // Natural scrolling on macOS emits negative deltaX when swiping fingers to the right;
+    // support both directions smoothly if pulling right-ward.
+    const push = e.deltaX < 0 ? -e.deltaX : (wheelPull > 0 ? -e.deltaX : 0);
+    if (wheelPull <= 0 && push <= 0) return;
+    e.preventDefault();
+    innerEl.classList.add("is-dragging");
+    wheelPull = Math.max(0, Math.min(MAX_PX, wheelPull + push * 0.45));
+    setPull(wheelPull);
+    if (wheelPull >= TRIGGER_PX && !wheelFired) {
+      wheelFired = true;
+    }
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      const fire = wheelFired || wheelPull >= TRIGGER_PX;
+      wheelPull = 0;
+      wheelFired = false;
+      resetPull(fire);
+    }, 110);
+  }, { passive: false });
+}
+
 function buildMessageElement(role, text, mode, proactive = false, timestamp = null, opts = {}) {
   const msgDate = timestamp ? new Date(timestamp) : new Date();
   const clockText = Number.isNaN(msgDate.getTime()) ? "" : formatShortClock(msgDate);
@@ -903,7 +1150,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const peerName = m.peer_name || m.peer_id || "Peer";
     const peerId = m.peer_id || "";
     const avHtml = renderAgentAvatarHtml(
-      { id: peerId, name: peerName, avatar_url: avatarPath, accent },
+      { id: peerId, name: peerName, avatar_url: m.peer_avatar_url || "", accent },
       "w-6 h-6",
       "text-[10px]",
       "border border-white/[0.15]"
@@ -938,18 +1185,58 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     }
     return el;
   }
+
+  const canReply = opts.msgId != null && typeof opts.onReply === "function";
+  const canReact = opts.msgId != null && typeof opts.onReact === "function";
+  const senderLabel = role === "user"
+    ? ((typeof currentUserName === "string" && currentUserName) ? currentUserName : "You")
+    : (opts.sender ? opts.sender.name : currentAgentName);
+  const triggerReply = canReply
+    ? () => opts.onReply({
+        id: opts.msgId,
+        sender: senderLabel,
+        snippet: String(text || "").replace(/\[\[image:[^\]]+\]\]/g, "Photo").replace(/\s+/g, " ").trim().slice(0, 110) || "Photo",
+      })
+    : null;
+  const triggerReact = canReact ? (emoji) => opts.onReact(opts.msgId, emoji) : null;
+
+  el.className = "msg-swipe-row group";
+  let swipeIndicator = null;
+  if (canReply) {
+    swipeIndicator = document.createElement("div");
+    swipeIndicator.className = "msg-swipe-indicator";
+    swipeIndicator.setAttribute("aria-hidden", "true");
+    swipeIndicator.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>`;
+    el.appendChild(swipeIndicator);
+  }
+
+  const inner = document.createElement("div");
+  inner.className = role === "user"
+    ? "msg-swipe-inner flex justify-end items-end gap-2"
+    : "msg-swipe-inner flex items-end gap-2.5";
+
+  const actionsPill = createMessageActionsPill(triggerReply, triggerReact, role === "user");
+
   if (role === "user") {
-    el.className = "group flex justify-end items-end gap-2";
+    const metaSide = document.createElement("div");
+    metaSide.className = "flex items-center gap-1.5 pb-1 shrink-0";
+    if (actionsPill) metaSide.appendChild(actionsPill);
     if (clockText) {
       const ts = document.createElement("span");
-      ts.className = "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums shrink-0";
+      ts.className = opts.showTimestamp
+        ? "text-[10px] text-[#7c808f] select-none tabular-nums shrink-0"
+        : "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity select-none tabular-nums shrink-0";
       ts.textContent = clockText;
-      el.appendChild(ts);
+      metaSide.appendChild(ts);
     }
+    if (metaSide.childNodes.length) inner.appendChild(metaSide);
+
     const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
     const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
     const col = document.createElement("div");
     col.className = opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]";
+    const quoteEl = createReplyQuoteChip(opts.replyPreview, true);
+    if (quoteEl) col.appendChild(quoteEl);
     if (storyRef) {
       col.appendChild(createStoryReplyCard(storyRef));
     }
@@ -966,11 +1253,14 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       }
       col.appendChild(bubble);
     }
-    el.appendChild(col);
+    const reactRow = document.createElement("div");
+    reactRow.dataset.reactionsRow = "1";
+    renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, true);
+    col.appendChild(reactRow);
+    inner.appendChild(col);
   } else {
     const sender = opts.sender || null;
-    el.className = "group flex items-end gap-2.5";
-    el.appendChild(createAvatarNode("w-7 h-7", sender));
+    inner.appendChild(createAvatarNode("w-7 h-7", sender));
 
     const col = document.createElement("div");
     col.className = "flex-1 min-w-0 space-y-1.5";
@@ -983,11 +1273,17 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     meta.appendChild(nameSpan);
     if (clockText) {
       const ts = document.createElement("span");
-      ts.className = "text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums";
+      ts.className = opts.showTimestamp
+        ? "text-[10px] font-normal text-[#7c808f] tabular-nums"
+        : "text-[10px] font-normal text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity tabular-nums";
       ts.textContent = clockText;
       meta.appendChild(ts);
     }
+    if (actionsPill) meta.appendChild(actionsPill);
     col.appendChild(meta);
+
+    const quoteEl = createReplyQuoteChip(opts.replyPreview, false);
+    if (quoteEl) col.appendChild(quoteEl);
 
     const { cleaned: withoutImgs, images: agentImages } = extractChatImages(text);
     const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(withoutImgs);
@@ -1020,7 +1316,16 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       }
       col.appendChild(chipsWrap);
     }
-    el.appendChild(col);
+    const reactRow = document.createElement("div");
+    reactRow.dataset.reactionsRow = "1";
+    renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, false);
+    col.appendChild(reactRow);
+    inner.appendChild(col);
+  }
+
+  el.appendChild(inner);
+  if (canReply) {
+    attachSwipeToReply(el, inner, swipeIndicator, triggerReply);
   }
   return el;
 }

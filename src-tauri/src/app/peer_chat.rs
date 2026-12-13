@@ -21,6 +21,7 @@ pub(crate) struct ExecutedReplyTags {
     pub cleaned_reply: String,
     pub parsed_studio: StudioTagParse,
     pub sandbox_res: SandboxTagResult,
+    pub reactions: Vec<(Option<i64>, String)>,
 }
 
 impl AppState {
@@ -184,6 +185,7 @@ impl AppState {
             );
         }
 
+        let eff_sb = self.settings.effective();
         let sandbox_res = if active_studio_running {
             let mut stripped = after_sb_reg.clone();
             for (open_p, close_t) in [
@@ -224,6 +226,7 @@ impl AppState {
                 &after_sb_reg,
                 &self.settings.sandbox_dir,
                 &self.settings.gallery_dir,
+                &eff_sb.sandboxes,
             )
             .await
         };
@@ -320,7 +323,10 @@ impl AppState {
             &self.db,
         )
         .await;
-        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_media)
+        let reply_after_memes =
+            extract_and_apply_meme_tags(&reply_after_media, &self.settings.gallery_dir).await;
+        let (reply_after_reacts, reactions) = extract_react_tags(&reply_after_memes);
+        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_reacts)
             .trim()
             .to_string();
 
@@ -355,6 +361,7 @@ impl AppState {
             cleaned_reply,
             parsed_studio,
             sandbox_res,
+            reactions,
         }
     }
 
@@ -366,6 +373,7 @@ impl AppState {
         trigger_text: &str,
         execution_log: String,
         playable_urls: Vec<String>,
+        origin_backchannel: Option<super::studio::StudioBackchannelOrigin>,
     ) {
         if !parsed_studio.steer_notes.is_empty() {
             let mut inbox = self.studio_inbox.lock().await;
@@ -400,16 +408,124 @@ impl AppState {
                 .as_ref()
                 .and_then(|u| u.progress);
             let _ = self
-                .spawn_creative_studio_loop(
+                .spawn_creative_studio_loop_with_origin(
                     goal,
                     title,
                     phase,
                     progress,
                     execution_log,
                     playable_urls,
+                    origin_backchannel,
                 )
                 .await;
         }
+    }
+
+    /// Build a live, filesystem-grounded snapshot of every registered/shared sandbox so agents in
+    /// Backchannel and Peer DMs can directly inspect, edit, and see each other's latest commits and
+    /// modified files in co-working sandboxes.
+    pub(crate) fn build_shared_sandboxes_live_context(&self) -> String {
+        let eff = self.settings.effective();
+        if eff.sandboxes.is_empty() {
+            return String::new();
+        }
+        let mut sections = Vec::new();
+        for sb in &eff.sandboxes {
+            let dir = sb.resolve_dir(&eff.sandbox_dir);
+            let abs_str = dir
+                .canonicalize()
+                .unwrap_or_else(|_| dir.clone())
+                .display()
+                .to_string();
+            let shared_note = if sb.shared_path.is_some() {
+                "SHARED CO-WORKING SANDBOX (read/write by all attached agents)"
+            } else {
+                "Agent sandbox"
+            };
+            let mut info_lines = vec![format!(
+                "- {} (`{}` · {shared_note})\n  Host path: `{abs_str}` | Container path: `/workspace/{}`",
+                sb.name, sb.id, sb.dir
+            )];
+            if dir.is_dir() {
+                // Recent modified files (top 8 by mtime, skipping .git/node_modules)
+                let mut files: Vec<(std::time::SystemTime, String)> = Vec::new();
+                fn walk_recent(
+                    base: &std::path::Path,
+                    cur: &std::path::Path,
+                    depth: usize,
+                    out: &mut Vec<(std::time::SystemTime, String)>,
+                ) {
+                    if depth > 3 || out.len() > 160 {
+                        return;
+                    }
+                    let Ok(rd) = std::fs::read_dir(cur) else {
+                        return;
+                    };
+                    for entry in rd.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist" {
+                            continue;
+                        }
+                        let p = entry.path();
+                        if p.is_dir() {
+                            walk_recent(base, &p, depth + 1, out);
+                        } else if let Ok(meta) = entry.metadata() {
+                            if let Ok(mt) = meta.modified() {
+                                let rel = p
+                                    .strip_prefix(base)
+                                    .unwrap_or(&p)
+                                    .to_string_lossy()
+                                    .to_string();
+                                out.push((mt, rel));
+                            }
+                        }
+                    }
+                }
+                walk_recent(&dir, &dir, 0, &mut files);
+                files.sort_by(|a, b| b.0.cmp(&a.0));
+                if !files.is_empty() {
+                    let top: Vec<String> = files.into_iter().take(8).map(|(_, f)| f).collect();
+                    info_lines.push(format!("  Recently touched files: {}", top.join(", ")));
+                }
+
+                // Live git status + recent commits so peer changes are immediately visible
+                if dir.join(".git").exists() {
+                    if let Ok(out) = std::process::Command::new("git")
+                        .args(["status", "--short"])
+                        .current_dir(&dir)
+                        .output()
+                    {
+                        let st = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        if !st.is_empty() {
+                            let compact: String = st
+                                .lines()
+                                .take(8)
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            info_lines.push(format!("  Live uncommitted edits: {compact}"));
+                        }
+                    }
+                    if let Ok(out) = std::process::Command::new("git")
+                        .args(["log", "-n", "4", "--oneline"])
+                        .current_dir(&dir)
+                        .output()
+                    {
+                        let lg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        if !lg.is_empty() {
+                            let compact = lg.lines().collect::<Vec<_>>().join(" | ");
+                            info_lines.push(format!("  Recent commits: {compact}"));
+                        }
+                    }
+                }
+            }
+            sections.push(info_lines.join("\n"));
+        }
+        format!(
+            "\n\n=== LIVE SANDBOXES & SHARED WORKSPACE STATE ===\n\
+             You have FULL direct read/write access to these sandboxes right from this chat (using CLI file/shell tools at the Host path, or `<sandbox_write path=\"<dir>/file\">` / `<sandbox_exec>`). Check these files directly to see your peers' latest changes!\n\
+             NEVER paste full file contents, giant code blocks, or raw diffs into chat messages — make edits directly on disk and report a crisp 1-3 sentence summary.\n{}\n",
+            sections.join("\n")
+        )
     }
 
     /// Fast 0-token topical relevance score (`0.0 .. 1.0`) for deciding whether an unaddressed
@@ -663,6 +779,8 @@ impl AppState {
             .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
             .unwrap_or_default();
 
+        let root_data_dir_ctx =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
         let transcript: String = if recent_messages.is_empty() {
             "(The Backchannel is currently quiet.)".to_string()
         } else {
@@ -673,7 +791,33 @@ impl AppState {
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
-                .map(|m| format!("[{}] {}", m.sender_name, m.content))
+                .map(|m| {
+                    let reply_tag = m
+                        .reply_preview
+                        .as_ref()
+                        .map(|rp| format!(" (replying to {}: \"{}\")", rp.sender, rp.snippet.chars().take(60).collect::<String>()))
+                        .unwrap_or_default();
+                    let mut line = format!("[#{}] [{}]{} {}", m.id, m.sender_name, reply_tag, m.content);
+                    // Resolve uploaded Backchannel images to real disk paths so agents can visually inspect them
+                    let mut rest = m.content.as_str();
+                    while let Some(s) = rest.find("[[image:/gallery/") {
+                        let sub = &rest[s + "[[image:/gallery/".len()..];
+                        if let Some(e) = sub.find("]]") {
+                            let fname = &sub[..e];
+                            let abs = root_data_dir_ctx.join("gallery").join(fname);
+                            if abs.is_file() {
+                                line.push_str(&format!(
+                                    "\n  [Attached image on disk: `{}` — inspect visually with `read_file`]",
+                                    abs.display()
+                                ));
+                            }
+                            rest = &sub[e + 2..];
+                        } else {
+                            break;
+                        }
+                    }
+                    line
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -703,14 +847,17 @@ impl AppState {
             }
         };
 
+        let shared_sandbox_block = self.build_shared_sandboxes_live_context();
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\
+             - Have a real sense of humor: dry wit, playful teasing, and occasional reaction photo/GIF memes (`<meme query=\"...\" />`) when a visual punchline genuinely lands (don't force a meme every turn!).\n\
              - NEVER open with sycophantic or podcast filler ('That's a sharp distinction', 'Fair call', 'Ha, fair', 'Good to meet you', 'Nice to have another voice').\n\
              - NEVER use the AI em-dash pivot pattern (\"short opener — reply\"). Use normal commas, periods, or plain sentences.\n\
              - NEVER ask generic interview questions ('What's on your plate?', 'What are you working on?').\n\
+             - NEVER dump full file contents, giant code blocks, or raw diffs into chat messages — edit files directly in the sandbox and summarize concisely in 1-3 sentences.\n\
              - Target ~{target_words} words | Directness: {directness:+.2} | Casual Register: {casual:.2} ({cadence})\n\n\
-             {self_block}\n\n\
+             {self_block}{shared_sandbox_block}\n\n\
              === LIVING MIND STATE (SHARED ACROSS CHAT, STUDIO & BACKCHANNEL) ===\n\
              {mind_ctx}{stance_block}\n\n\
              {broca_block}\n\n\
@@ -718,18 +865,21 @@ impl AppState {
              === SHARED BACKCHANNEL GROUP CHAT ===\n\
              You are {name} ({tagline}). Human in room: {user}. Other agents: {peers}.\n\
              Live state: mood={mood}, energy={energy:.0}%.\n\
-             Tools & Cross-Channel DMs:\n\
-             - You have FULL access to ALL your normal tools/tags from your Self-Model here (sandboxes, Studio, music/playlist, Bluesky, stories, web search, check-ins, smart home, notes, skills). Use them freely whenever asked or appropriate.\n\
-             - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). You can send the DM AND optionally drop a short public note in the room, or ONLY send the DM.\n\
+             Tools, Reactions, Memes & Cross-Channel DMs:\n\
+             - You have FULL access to ALL your normal tools/tags from your Self-Model here (shared sandboxes, Studio, music/playlist, Bluesky, stories, web search, check-ins, smart home, notes, skills). Use them freely whenever asked or appropriate.\n\
+             - To react to a message with an emoji (like iMessage Tapback), include `<react emoji=\"😂\" />` (or `<react to=\"MSG_ID\" emoji=\"🔥\" />`). You can react AND reply, OR emit ONLY `<react ... />` + QUIET if a reaction says enough!\n\
+             - To drop a reaction photo/GIF meme that fits the moment, include `<meme query=\"side eye dog\" />` (or custom caption `<meme query=\"this is fine\" top=\"...\" bottom=\"...\" />`).\n\
+             - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). Only use this when explicitly asked or truly private — do NOT mirror Backchannel sandbox work into 1-on-1 DM.\n\
              - To send a private direct message to another agent's dedicated chat, include `<dm to=\"AgentName\">message</dm>`.\n\n\
              RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
-             Output your room reply (no name prefix, no surrounding quotes) plus any tool/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
+             Output your room reply (no name prefix, no surrounding quotes) plus any tool/reaction/meme/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
             target_words = style_policy.target_words.clamp(12, 48),
             directness = style_policy.directness,
             casual = style_policy.casual_register,
             cadence = cadence_line,
             self_block = turn_self_block,
+            shared_sandbox_block = shared_sandbox_block,
             mind_ctx = if fabric_mind_context.is_empty() {
                 format!("Active cells: {}", top_labels.join(" | "))
             } else {
@@ -756,7 +906,7 @@ impl AppState {
         };
         let active_studio_running = self.studio_status.lock().await.active;
         let llm_start = Instant::now();
-        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(60))
+        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(180))
             .await?;
         EnergyMeter::record_cortical_call(
             &self.db,
@@ -769,26 +919,65 @@ impl AppState {
             chat_effort,
         );
 
+        let root_data_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let my_accent = crate::config::load_agent_registry(
+            &root_data_dir,
+            &ident.name,
+            ident.tagline.as_deref(),
+        )
+        .agents
+        .into_iter()
+        .find(|a| a.id == self.settings.agent_id)
+        .map(|a| a.accent)
+        .unwrap_or_else(|| "#38bdf8".to_string());
+        let bc_origin = super::studio::StudioBackchannelOrigin {
+            root_data_dir: root_data_dir.clone(),
+            agent_id: self.settings.agent_id.clone(),
+            agent_name: ident.name.clone(),
+            agent_accent: my_accent,
+            avatar_url: ident.avatar_url.clone(),
+        };
+
         // Execute the exact same shared action-tag pipeline as 1-on-1 DM chat (including
         // `<dm to="user|UserName">` -> 1-on-1 DM delivery, `<dm to="Peer">`, sandbox, Studio,
         // music, Bluesky, lights, notes, intentions, and stories).
         let tag_out = self
             .execute_shared_reply_tags(raw.trim(), trigger_text, active_studio_running)
             .await;
+        // Apply any <react emoji="..." /> tags emitted by this agent onto the Backchannel message
+        if !tag_out.reactions.is_empty() {
+            let default_target = latest_msg.map(|m| m.id);
+            for (to_opt, emoji) in &tag_out.reactions {
+                let target_id = to_opt
+                    .and_then(|v| u64::try_from(v).ok())
+                    .or(default_target);
+                if let Some(mid) = target_id {
+                    let _ = crate::core::backchannel::toggle_backchannel_reaction(
+                        &root_data_dir,
+                        mid,
+                        emoji,
+                        &ident.name,
+                    );
+                }
+            }
+        }
         self.apply_studio_tags_lifecycle(
             tag_out.parsed_studio,
             active_studio_running,
             trigger_text,
             tag_out.sandbox_res.execution_log,
             tag_out.sandbox_res.playable_urls,
+            Some(bc_origin),
         )
         .await;
         let after_stories = self
             .extract_and_apply_story_tags(&tag_out.cleaned_reply)
             .await;
         let after_svgs = self.promote_inline_svgs_to_gallery(&after_stories);
+        let sanitized_bc = super::studio::sanitize_studio_chat_message(&after_svgs);
 
-        let cleaned = after_svgs.trim().trim_matches('"').trim();
+        let cleaned = sanitized_bc.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
             .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
@@ -984,18 +1173,20 @@ impl AppState {
             .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
             .unwrap_or_default();
 
-        let hop_note = if dm.hop >= 1 {
-            "This is a reply back in an ongoing peer DM. Only reply if there is something substantive left to add or confirm; if the exchange is naturally wrapped up, reply with literally the single word QUIET."
+        let shared_sandbox_block = self.build_shared_sandboxes_live_context();
+        let hop_note = if dm.hop >= 6 {
+            "This is a longer ongoing peer DM. Keep going naturally if there is still real work, banter, or a question to answer; once the exchange feels genuinely wrapped up, reply with literally the single word QUIET."
         } else {
-            "A sibling agent just sent you a direct 1-on-1 message in your dedicated chat. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). No polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
+            "A sibling agent just sent you a direct 1-on-1 message in your dedicated chat. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). Have personality and wit, no polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
         };
 
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Reply in your exact 1-on-1 chat voice, casing, and brevity.\n\
              - NEVER use sycophantic openers or em-dash pivots (\"opener — reply\"). Use normal periods and commas.\n\
+             - NEVER paste giant code blocks or raw diffs in chat; edit files directly in your shared sandbox and summarize concisely.\n\
              - Target ~{target_words} words | Directness: {directness:+.2} | Casual Register: {casual:.2}\n\n\
-             {self_block}\n\n\
+             {self_block}{shared_sandbox_block}\n\n\
              === LIVING MIND STATE ===\n\
              {mind_ctx}{stance_block}\n\n\
              {broca_block}\n\n\
@@ -1005,11 +1196,12 @@ impl AppState {
              From sibling agent {from_name}:\n\
              \"{msg}\"\n\n\
              INSTRUCTION:\n{hop_note}\n\
-             Output ONLY your direct reply text to {from_name} (no name prefix, no XML tags, no quotes) or QUIET.",
+             Output ONLY your direct reply text to {from_name} (no name prefix, no quotes; `<meme query=\"...\" />` allowed when funny) or QUIET.",
             target_words = style_policy.target_words.clamp(12, 56),
             directness = style_policy.directness,
             casual = style_policy.casual_register,
             self_block = turn_self_block,
+            shared_sandbox_block = shared_sandbox_block,
             mind_ctx = if fabric_mind_context.is_empty() {
                 format!("Active cells: {}", top_labels.join(" | "))
             } else {
@@ -1032,7 +1224,7 @@ impl AppState {
             policy.effort.as_str()
         };
         let llm_start = Instant::now();
-        let raw = generate_with_agy_custom(&prompt, &self.settings, false, Some(chat_effort), Some(45))
+        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(120))
             .await?;
         EnergyMeter::record_cortical_call(
             &self.db,
@@ -1045,7 +1237,10 @@ impl AppState {
             chat_effort,
         );
 
-        let cleaned = raw.trim().trim_matches('"').trim();
+        let raw_with_memes =
+            extract_and_apply_meme_tags(raw.trim(), &self.settings.gallery_dir).await;
+        let sanitized_dm = super::studio::sanitize_studio_chat_message(&raw_with_memes);
+        let cleaned = sanitized_dm.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
             .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))

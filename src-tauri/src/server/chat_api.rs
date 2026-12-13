@@ -31,6 +31,14 @@ pub(super) struct ChatImagePayload {
     pub(super) mime_type: Option<String>,
     pub(super) caption: Option<String>,
     pub(super) source: Option<String>,
+    #[serde(default)]
+    pub(super) reply_to_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChatReactPayload {
+    pub(super) message_id: i64,
+    pub(super) emoji: String,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +52,8 @@ pub(super) struct TextPayload {
     pub(super) text: String,
     #[serde(default)]
     pub(super) source: Option<String>,
+    #[serde(default)]
+    pub(super) reply_to_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +225,7 @@ pub(super) async fn api_message(
     Json(body): Json<TextPayload>,
 ) -> Result<Json<crate::ChatReply>, (StatusCode, String)> {
     let text = body.text;
+    let reply_to_id = body.reply_to_id;
     let from_ios = body
         .source
         .as_deref()
@@ -225,7 +236,9 @@ pub(super) async fn api_message(
     // Spawn onto the Tokio runtime so leaving/locking the iPhone app (which drops the HTTP
     // socket) NEVER cancels LLM generation or drops the reply.
     let handle = tokio::spawn(async move {
-        let res = state_bg.process_user_message(&text, None).await;
+        let res = state_bg
+            .process_user_message_with_reply(&text, None, reply_to_id)
+            .await;
         if let Ok(ref reply) = res {
             if from_ios && !reply.silent_closure {
                 let raw_preview = if !reply.bubbles.is_empty() {
@@ -262,6 +275,40 @@ pub(super) async fn api_message(
             format!("Message task panicked: {join_err}"),
         )),
     }
+}
+
+pub(super) async fn api_chat_react(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ChatReactPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let actor = state.settings.effective_user_name();
+    let reactions = state
+        .db
+        .toggle_chat_message_reaction(body.message_id, &body.emoji, &actor)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    // Lightweight zero-token emotional feedback into Insula when the user taps a reaction
+    {
+        let mut ins = state.insula.lock().await;
+        let (emo, val, intensity) = match body.emoji.trim() {
+            "❤️" | "♥" | "🥰" | "🥹" => ("warmth", 0.55, 0.35),
+            "😂" | "🤣" | "💀" => ("joy", 0.50, 0.35),
+            "🔥" | "✨" | "👍" | "🙌" => ("joy", 0.40, 0.28),
+            "👎" | "😒" | "😤" => ("friction", -0.35, 0.30),
+            _ => ("curiosity", 0.15, 0.18),
+        };
+        ins.on_emotional_stimulus(emo, val, intensity);
+        if let Ok(json) = serde_json::to_string(&ins.state) {
+            let _ = state.db.set_kv(crate::INSULA_STATE_KV_KEY, &json);
+        }
+    }
+    let _ = state
+        .emit_activation("chat_sync", 0.85, 0.0, "chat_react", "synced")
+        .await;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "message_id": body.message_id,
+        "reactions": reactions,
+    })))
 }
 
 pub(super) async fn api_sync(

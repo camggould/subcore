@@ -32,6 +32,80 @@ use crate::{
 use super::tags::*;
 use super::studio_tags::*;
 
+#[derive(Debug, Clone)]
+pub struct StudioBackchannelOrigin {
+    pub root_data_dir: std::path::PathBuf,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub agent_accent: String,
+    pub avatar_url: Option<String>,
+}
+
+/// Strip/collapse giant raw code blocks, file dumps, or unified diffs from a Studio/Backchannel
+/// completion message so chat stays clean human prose instead of dumping entire files into DM.
+pub(crate) fn sanitize_studio_chat_message(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw.trim();
+    while let Some(open) = rest.find("```") {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 3..];
+        if let Some(close) = after_open.find("```") {
+            let block = &after_open[..close];
+            let line_count = block.lines().count();
+            let looks_like_diff = block.contains("diff --git")
+                || block.contains("\n@@ ")
+                || block.starts_with("diff\n")
+                || block.starts_with("+++ ");
+            if line_count > 10 || block.len() > 550 || looks_like_diff {
+                // Drop giant code/diff dump completely; keep prose clean
+                out.push(' ');
+            } else {
+                out.push_str("```");
+                out.push_str(block);
+                out.push_str("```");
+            }
+            rest = &after_open[close + 3..];
+        } else {
+            // Unclosed fenced code block at end of message: drop it
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+
+    // Strip any unfenced raw unified diff tail (`diff --git ...` or `--- a/...`)
+    let mut clean_lines: Vec<&str> = Vec::new();
+    let mut in_raw_diff = false;
+    for line in out.lines() {
+        let t = line.trim_start();
+        if t.starts_with("diff --git ") || t.starts_with("--- a/") || t.starts_with("+++ b/") {
+            in_raw_diff = true;
+            continue;
+        }
+        if in_raw_diff {
+            if t.starts_with("@@ ")
+                || t.starts_with('+')
+                || t.starts_with('-')
+                || t.starts_with("index ")
+                || t.is_empty()
+            {
+                continue;
+            }
+            in_raw_diff = false;
+        }
+        clean_lines.push(line);
+    }
+    let joined = clean_lines.join("\n");
+    let collapsed = crate::core::voice::strip_internal_tool_tags(&joined)
+        .trim()
+        .to_string();
+    if collapsed.chars().count() > 1400 {
+        format!("{}…", collapsed.chars().take(1399).collect::<String>())
+    } else {
+        collapsed
+    }
+}
+
 impl AppState {
     pub async fn stop_creative_studio_loop(&self) -> bool {
         let mut st = self.studio_status.lock().await;
@@ -54,6 +128,28 @@ impl AppState {
         initial_progress: Option<f32>,
         initial_exec_log: String,
         initial_artifacts: Vec<String>,
+    ) -> bool {
+        self.spawn_creative_studio_loop_with_origin(
+            goal,
+            initial_title,
+            initial_phase,
+            initial_progress,
+            initial_exec_log,
+            initial_artifacts,
+            None,
+        )
+        .await
+    }
+
+    pub async fn spawn_creative_studio_loop_with_origin(
+        &self,
+        goal: String,
+        initial_title: Option<String>,
+        initial_phase: String,
+        initial_progress: Option<f32>,
+        initial_exec_log: String,
+        initial_artifacts: Vec<String>,
+        origin_backchannel: Option<StudioBackchannelOrigin>,
     ) -> bool {
         {
             let mut st = self.studio_status.lock().await;
@@ -447,7 +543,7 @@ impl AppState {
                      - On every intermediate step, emit `<studio_status .../>` + your sandbox tools. You will stay in the loop automatically until you call `<studio_checkpoint>` or `<studio_finish>`.\n\
                      - Do NOT shrink hard research problems into throwaway toys to finish in one sitting — use `<studio_checkpoint>` to hand concrete numbers, dead ends, and the next experiment to your future self, and log reusable findings with `<craft_note>`.\n\
                      - NEVER claim you pushed to `origin main` unless you actually ran `git push origin main` and saw exit code 0 in the output.\n\
-                     - When a milestone is genuinely complete & verified (tests/benchmarks green), call `<studio_finish summary=\"...\">...</studio_finish>` with a clear, honest summary of real numbers and changes (zero raw terminal dumps).",
+                     - When a milestone is genuinely complete & verified (tests/benchmarks green), call `<studio_finish summary=\"...\">...</studio_finish>` with a concise 1-3 sentence human summary of what changed and real numbers (NEVER paste full code blocks, file contents, raw diffs, or terminal dumps into chat).",
                     trace = if recent_trace.is_empty() {
                         "(first studio step — inspect `/workspace` or start building)".to_string()
                     } else {
@@ -586,10 +682,12 @@ impl AppState {
                 let after_priv =
                     extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
                 let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
+                let eff_now = settings.effective();
                 let sb_res = extract_and_apply_sandbox_tags_with_log(
                     &after_pl,
                     &settings.sandbox_dir,
                     &settings.gallery_dir,
+                    &eff_now.sandboxes,
                 )
                 .await;
 
@@ -1206,7 +1304,26 @@ impl AppState {
                 primary_artifact.as_deref(),
             );
 
-            if let Some(msg) = final_message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
+            let cleaned_final_msg = final_message
+                .map(|m| sanitize_studio_chat_message(&m))
+                .filter(|m| !m.is_empty());
+
+            // If this Studio run was triggered from the shared Backchannel room, post the concise
+            // completion summary back to Backchannel instead of dumping it into 1-on-1 DM chat!
+            if let Some(bc_origin) = origin_backchannel {
+                let bc_body = cleaned_final_msg
+                    .clone()
+                    .unwrap_or_else(|| format!("{} — {}", finished_title, studio_sub));
+                let _ = crate::core::backchannel::append_backchannel_message(
+                    &bc_origin.root_data_dir,
+                    &bc_origin.agent_id,
+                    &bc_origin.agent_name,
+                    &bc_origin.agent_accent,
+                    bc_origin.avatar_url.clone(),
+                    &bc_body,
+                    None,
+                );
+            } else if let Some(msg) = cleaned_final_msg {
                 let mut bubbles = {
                     let parsed = StyleLearner::split_chat_bubbles(&msg);
                     if parsed.is_empty() { vec![msg.clone()] } else { parsed }
@@ -1256,5 +1373,19 @@ impl AppState {
 
         true
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_giant_code_blocks_and_raw_diffs_from_chat_summaries() {
+        let noisy = "Updated the reservoir damping.\n```js\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nline11\nline12\n```\nAll 5 gates green.\ndiff --git a/engine.js b/engine.js\n--- a/engine.js\n+++ b/engine.js\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+        let cleaned = sanitize_studio_chat_message(noisy);
+        assert!(cleaned.contains("Updated the reservoir damping."));
+        assert!(cleaned.contains("All 5 gates green."));
+        assert!(!cleaned.contains("line12"));
+        assert!(!cleaned.contains("diff --git"));
+    }
 }

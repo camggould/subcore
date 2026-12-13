@@ -182,8 +182,10 @@ fn resolve_cli_workspace_dirs(settings: &Settings) -> (Option<PathBuf>, Vec<Path
         }
     };
 
-    for sb in &settings.sandboxes {
-        push_unique(sb.resolve_dir(&settings.sandbox_dir));
+    let eff = settings.effective();
+    push_unique(eff.sandbox_dir.clone());
+    for sb in &eff.sandboxes {
+        push_unique(sb.resolve_dir(&eff.sandbox_dir));
         for repo in sb.all_repos() {
             let expanded = if let Some(rest) = repo.strip_prefix("~/") {
                 std::env::var("HOME")

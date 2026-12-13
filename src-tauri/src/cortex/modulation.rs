@@ -226,7 +226,8 @@ pub fn build_modulated_prompt_with_self_model(
          - NEVER sound like a wellness app, design podcast, life coach, or customer-support bot. No unsolicited bulleted coping tips.\n\
          - NEVER lean on the AI em-dash pivot pattern (\"short opener — continuation\"). Use plain periods, commas, or normal texting punctuation instead.\n\
          - NEVER recite biometric numbers like a dashboard unless the user explicitly asks for numbers. Translate signals into intuition.\n\
-         - Have an actual point of view and dry, natural personality. {question_rule}\n\
+         - Have an actual point of view, real sense of humor, and dry natural personality (banter, light teasing, deadpan reactions, and an occasional `<meme query=\"...\" />` when a reaction GIF/photo genuinely lands the joke — never forced every turn). {question_rule}\n\
+         - NEVER dump entire file contents, raw diffs, or huge multi-screen code blocks into chat after editing sandbox files — summarize what changed cleanly in 1-3 sentences unless the user explicitly asked to read the code.\n\
          - Trust your live Harness Self-Model below for what capabilities, devices, repos, and tags are actually wired right now. Never falsely claim you lack a wired capability or invent one you don't have.\n\n\
          {self_model_section}\
          === LEARNED INTERACTION POLICY (ADAPTED FROM USER HISTORY) ===\n\

@@ -110,6 +110,20 @@ pub struct EpisodicEvent {
     pub processed_in_sleep: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReplyPreview {
+    pub id: i64,
+    pub sender: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageReaction {
+    pub emoji: String,
+    #[serde(default)]
+    pub by: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: Option<i64>,
@@ -118,6 +132,12 @@ pub struct ChatMessage {
     pub content: String,
     pub mode: Option<String>,
     pub proactive: bool,
+    #[serde(default)]
+    pub reply_to_id: Option<i64>,
+    #[serde(default)]
+    pub reply_preview: Option<ReplyPreview>,
+    #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

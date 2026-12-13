@@ -59,7 +59,10 @@ async function invoke(cmd, args = {}) {
     const r = await fetch(apiUrl("/api/message"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: args.text }),
+      body: JSON.stringify({
+        text: args.text,
+        reply_to_id: args.replyToId ?? args.reply_to_id ?? null,
+      }),
     });
     if (!r.ok) throw new Error(await r.text());
     return r.json();

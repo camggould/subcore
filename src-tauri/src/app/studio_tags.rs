@@ -615,10 +615,95 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
     (current, registered)
 }
 
+/// Resolve `<sandbox_write path="...">` so writes targeting a shared sandbox (e.g.
+/// `subcore-organism/engine.js`) land directly inside the canonical `shared_path` rather than
+/// a secondary agent's private `data/agents/<id>/sandbox/` directory.
+fn resolve_sandbox_write_root_and_rel(
+    sandbox_dir: &std::path::Path,
+    sandboxes: &[crate::config::SandboxAppConfig],
+    raw_filename: &str,
+) -> (std::path::PathBuf, String) {
+    let trimmed = raw_filename
+        .trim()
+        .trim_start_matches("/workspace/")
+        .trim_start_matches("./");
+    if let Some((first, rest)) = trimmed.split_once('/') {
+        for sb in sandboxes {
+            if sb.shared_path.is_some()
+                && (first.eq_ignore_ascii_case(&sb.dir) || first.eq_ignore_ascii_case(&sb.id))
+            {
+                let target_dir = sb.resolve_dir(sandbox_dir);
+                return (target_dir, rest.to_string());
+            }
+        }
+    }
+    (sandbox_dir.to_path_buf(), trimmed.to_string())
+}
+
+/// Resolve the best workspace root for `<sandbox_exec>` / `<sandbox_run>` / `<sandbox_bg>` when a
+/// command references a shared sandbox whose canonical `shared_path` lives outside this agent's
+/// private `sandbox_dir` (so `/workspace/<sb.dir>` maps directly to the shared folder!).
+fn resolve_sandbox_exec_root(
+    sandbox_dir: &std::path::Path,
+    sandboxes: &[crate::config::SandboxAppConfig],
+    cmd_or_hint: &str,
+) -> std::path::PathBuf {
+    let low = cmd_or_hint.to_ascii_lowercase();
+    for sb in sandboxes {
+        let Some(ref sp) = sb.shared_path else {
+            continue;
+        };
+        let sp_path = std::path::PathBuf::from(sp);
+        let dir_low = sb.dir.to_ascii_lowercase();
+        let id_low = sb.id.to_ascii_lowercase();
+        let sp_low = sp.to_ascii_lowercase();
+        if (!dir_low.is_empty() && low.contains(&dir_low))
+            || (!id_low.is_empty() && low.contains(&id_low))
+            || (!sp_low.is_empty() && low.contains(&sp_low))
+        {
+            if let Some(parent) = sp_path.parent() {
+                if sp_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.eq_ignore_ascii_case(&sb.dir))
+                    .unwrap_or(false)
+                {
+                    return parent.to_path_buf();
+                }
+            }
+            return sp_path;
+        }
+    }
+    // If this agent's private sandbox_dir is empty of projects and it has exactly one shared
+    // sandbox, default workspace root to that shared sandbox's parent so `/workspace/<dir>` works!
+    let shared_sbs: Vec<&crate::config::SandboxAppConfig> = sandboxes
+        .iter()
+        .filter(|sb| sb.shared_path.is_some())
+        .collect();
+    if shared_sbs.len() == 1 {
+        let sb = shared_sbs[0];
+        if let Some(ref sp) = sb.shared_path {
+            let sp_path = std::path::PathBuf::from(sp);
+            if let Some(parent) = sp_path.parent() {
+                if sp_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.eq_ignore_ascii_case(&sb.dir))
+                    .unwrap_or(false)
+                {
+                    return parent.to_path_buf();
+                }
+            }
+        }
+    }
+    sandbox_dir.to_path_buf()
+}
+
 pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     reply: &str,
     sandbox_dir: &std::path::Path,
     gallery_dir: &std::path::Path,
+    sandboxes: &[crate::config::SandboxAppConfig],
 ) -> SandboxTagResult {
     let mut current = reply.to_string();
     let mut exec_logs: Vec<String> = Vec::new();
@@ -668,7 +753,9 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
             if !body.is_empty() {
                 had_actions = true;
                 wrote_files = true;
-                match write_sandbox_file(sandbox_dir, &fname, &body) {
+                let (write_root, write_rel) =
+                    resolve_sandbox_write_root_and_rel(sandbox_dir, sandboxes, &fname);
+                match write_sandbox_file(&write_root, &write_rel, &body) {
                     Ok(art) => {
                         if art.is_playable && !playable_urls.contains(&art.preview_url) {
                             playable_urls.push(art.preview_url.clone());
@@ -728,7 +815,8 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
             had_actions = true;
             ran_scripts = true;
             executed_commands.push(format!("run:{lang}:{fname}"));
-            match run_sandbox_script(sandbox_dir, &lang, &fname, &body).await {
+            let run_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &format!("{fname} {body}"));
+            match run_sandbox_script(&run_root, &lang, &fname, &body).await {
                 Ok(run) => {
                     exec_logs.push(format!(
                         "RUN {} ({}, exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
@@ -805,7 +893,8 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
             if looks_like_file_write {
                 wrote_files = true;
             }
-            match exec_in_sandbox(sandbox_dir, &shell_cmd, "exec", "sh", 45).await {
+            let exec_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &shell_cmd);
+            match exec_in_sandbox(&exec_root, &shell_cmd, "exec", "sh", 45).await {
                 Ok(run) => {
                     exec_logs.push(format!(
                         "EXEC `{}` (exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
@@ -847,7 +936,8 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
 
         if !bg_cmd.is_empty() {
             had_actions = true;
-            match exec_bg_in_sandbox(sandbox_dir, &bg_cmd).await {
+            let bg_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &bg_cmd);
+            match exec_bg_in_sandbox(&bg_root, &bg_cmd).await {
                 Ok(run) => {
                     exec_logs.push(format!(
                         "BG DAEMON `{}` (exit {:?}): {} {}",
@@ -998,5 +1088,33 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
         );
         assert!(cp.message.contains("Fixed 390px horizontal overflow"));
         assert!(!parsed.cleaned_reply.contains("studio_checkpoint"));
+    }
+
+    #[test]
+    fn resolves_shared_sandbox_write_target_and_react_tags() {
+        let sbs = vec![crate::config::SandboxAppConfig {
+            id: "lab".to_string(),
+            name: "Shared Lab".to_string(),
+            description: None,
+            repo: None,
+            repos: Vec::new(),
+            dir: "lab".to_string(),
+            entry_url: String::new(),
+            bench_cmd: None,
+            tick_cmd: None,
+            instructions: None,
+            shared_path: Some("/tmp/primary/sandbox/lab".to_string()),
+        }];
+        let (root, rel) = resolve_sandbox_write_root_and_rel(
+            std::path::Path::new("/tmp/agent2/sandbox"),
+            &sbs,
+            "lab/src/engine.js",
+        );
+        assert_eq!(root, std::path::PathBuf::from("/tmp/primary/sandbox/lab"));
+        assert_eq!(rel, "src/engine.js");
+
+        let (cleaned, reacts) = extract_react_tags("lol fair <react emoji=\"💀\" /> <react to=\"42\" emoji=\"🔥\" />");
+        assert_eq!(cleaned, "lol fair");
+        assert_eq!(reacts, vec![(None, "💀".to_string()), (Some(42), "🔥".to_string())]);
     }
 }

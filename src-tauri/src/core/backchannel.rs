@@ -201,6 +201,10 @@ pub struct BackchannelMessage {
     pub content: String,
     #[serde(default)]
     pub reply_to: Option<u64>,
+    #[serde(default)]
+    pub reply_preview: Option<crate::schemas::ReplyPreview>,
+    #[serde(default)]
+    pub reactions: Vec<crate::schemas::MessageReaction>,
     pub timestamp: String,
 }
 
@@ -274,6 +278,26 @@ pub fn append_backchannel_message(
         return Err("Message content cannot be empty.".to_string());
     }
     let mut state = load_backchannel(root_data_dir);
+    let reply_preview = reply_to.and_then(|rid| {
+        state.messages.iter().find(|m| m.id == rid).map(|target| {
+            let cleaned = target
+                .content
+                .replace('\n', " ")
+                .trim()
+                .chars()
+                .take(110)
+                .collect::<String>();
+            crate::schemas::ReplyPreview {
+                id: target.id as i64,
+                sender: target.sender_name.clone(),
+                snippet: if cleaned.is_empty() {
+                    "Image".to_string()
+                } else {
+                    cleaned
+                },
+            }
+        })
+    });
     let id = state.next_id.max(1);
     state.next_id = id + 1;
     let msg = BackchannelMessage {
@@ -284,6 +308,8 @@ pub fn append_backchannel_message(
         sender_avatar_url,
         content: clean.chars().take(2400).collect(),
         reply_to,
+        reply_preview,
+        reactions: Vec::new(),
         timestamp: Utc::now().to_rfc3339(),
     };
     state.messages.push(msg.clone());
@@ -294,6 +320,45 @@ pub fn append_backchannel_message(
     save_backchannel(root_data_dir, &state)?;
     let _ = backchannel_bus().send(msg.clone());
     Ok(msg)
+}
+
+/// Toggle an emoji reaction on a Backchannel message (like iMessage Tapbacks).
+pub fn toggle_backchannel_reaction(
+    root_data_dir: &Path,
+    msg_id: u64,
+    emoji: &str,
+    actor: &str,
+) -> Result<Vec<crate::schemas::MessageReaction>, String> {
+    let clean_emoji = emoji.trim();
+    if clean_emoji.is_empty() || clean_emoji.chars().count() > 8 {
+        return Err("Invalid reaction emoji.".to_string());
+    }
+    let clean_actor = actor.trim();
+    if clean_actor.is_empty() {
+        return Err("Invalid reaction actor.".to_string());
+    }
+    let mut state = load_backchannel(root_data_dir);
+    let Some(msg) = state.messages.iter_mut().find(|m| m.id == msg_id) else {
+        return Err(format!("Backchannel message #{msg_id} not found."));
+    };
+    if let Some(pos) = msg.reactions.iter().position(|r| r.emoji == clean_emoji) {
+        if let Some(apos) = msg.reactions[pos].by.iter().position(|a| a == clean_actor) {
+            msg.reactions[pos].by.remove(apos);
+            if msg.reactions[pos].by.is_empty() {
+                msg.reactions.remove(pos);
+            }
+        } else {
+            msg.reactions[pos].by.push(clean_actor.to_string());
+        }
+    } else {
+        msg.reactions.push(crate::schemas::MessageReaction {
+            emoji: clean_emoji.to_string(),
+            by: vec![clean_actor.to_string()],
+        });
+    }
+    let out = msg.reactions.clone();
+    save_backchannel(root_data_dir, &state)?;
+    Ok(out)
 }
 
 /// Extract `<backchannel>...</backchannel>` tags from an agent reply so the agent can drop
@@ -428,6 +493,17 @@ mod tests {
         let loaded = load_backchannel(&dir);
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].reply_to, Some(1));
+        let preview = loaded.messages[1].reply_preview.as_ref().expect("reply preview populated");
+        assert_eq!(preview.sender, "Nova");
+        assert!(preview.snippet.contains("memory decay"));
+
+        // Reactions toggle on and off cleanly
+        let r1 = toggle_backchannel_reaction(&dir, m1.id, "🔥", "Atlas").expect("add react");
+        assert_eq!(r1.len(), 1);
+        assert_eq!(r1[0].emoji, "🔥");
+        assert_eq!(r1[0].by, vec!["Atlas"]);
+        let r2 = toggle_backchannel_reaction(&dir, m1.id, "🔥", "Atlas").expect("remove react");
+        assert!(r2.is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 

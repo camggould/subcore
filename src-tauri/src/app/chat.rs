@@ -49,7 +49,17 @@ impl AppState {
         text: &str,
         app: Option<tauri::AppHandle>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false)
+        self.process_message_internal(text, app, None, None, false, None)
+            .await
+    }
+
+    pub async fn process_user_message_with_reply(
+        &self,
+        text: &str,
+        app: Option<tauri::AppHandle>,
+        reply_to_id: Option<i64>,
+    ) -> Result<ChatReply, String> {
+        self.process_message_internal(text, app, None, None, false, reply_to_id)
             .await
     }
 
@@ -146,7 +156,7 @@ impl AppState {
             .or(req.speaker_name_hint.as_deref());
 
         let reply = self
-            .process_message_internal(&transcript, None, spk_key, spk_label, true)
+            .process_message_internal(&transcript, None, spk_key, spk_label, true, None)
             .await?;
 
         let reply_text = if reply.text.trim().is_empty() {
@@ -209,6 +219,7 @@ impl AppState {
         speaker_key: Option<&str>,
         speaker_label: Option<&str>,
         voice_mode: bool,
+        reply_to_id: Option<i64>,
     ) -> Result<ChatReply, String> {
         let user_text = text.trim();
         if user_text.is_empty() {
@@ -236,7 +247,9 @@ impl AppState {
             } else {
                 "No creative studio loop is currently running.".to_string()
             };
-            let _ = self.db.insert_chat_message("user", user_text, None, false);
+            let _ = self
+                .db
+                .insert_chat_message_with_reply("user", user_text, None, false, reply_to_id);
             let _ = self
                 .db
                 .insert_chat_message("assistant", &msg, Some("Creative Studio"), false);
@@ -376,7 +389,9 @@ impl AppState {
             }
         }
         if let Some(gate_kind) = closure_reason {
-            let _ = self.db.insert_chat_message("user", user_text, None, false);
+            let _ = self
+                .db
+                .insert_chat_message_with_reply("user", user_text, None, false, reply_to_id);
             let _ = self
                 .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
                 .await;
@@ -438,7 +453,24 @@ impl AppState {
             }
         }
 
-        let _ = self.db.insert_chat_message("user", user_text, None, false);
+        let inserted_user_msg = self
+            .db
+            .insert_chat_message_with_reply("user", user_text, None, false, reply_to_id)
+            .ok();
+        let inserted_user_msg_id = inserted_user_msg.as_ref().and_then(|m| m.id);
+        let reply_context_cue: Option<String> = reply_to_id.and_then(|rid| {
+            self.db.get_chat_message_by_id(rid).ok().flatten().map(|orig| {
+                let who = if orig.role == "user" {
+                    self.settings.effective_user_name()
+                } else {
+                    load_agent_identity(&self.db).name
+                };
+                let snippet: String = orig.content.replace('\n', " ").chars().take(240).collect();
+                format!(
+                    "\n\n[THREADED REPLY CONTEXT: The user swiped/replied directly to earlier message #{rid} from {who}: \"{snippet}\"]"
+                )
+            })
+        });
         self.chat_in_flight.store(true, Ordering::SeqCst);
         let _ = self
             .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
@@ -711,6 +743,13 @@ impl AppState {
             eff_settings.mock_hardware,
             Some(&turn_self_block),
         );
+        if let Some(ref rc) = reply_context_cue {
+            prompt.push_str(rc);
+        }
+        let shared_sb_ctx = self.build_shared_sandboxes_live_context();
+        if !shared_sb_ctx.is_empty() {
+            prompt.push_str(&shared_sb_ctx);
+        }
 
         let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
         let agent_name_cur = load_agent_identity(&self.db).name;
@@ -1175,6 +1214,18 @@ impl AppState {
         let tag_out = self
             .execute_shared_reply_tags(&raw_reply, user_text, active_studio.active)
             .await;
+        // Apply any <react emoji="..." /> tags emitted by the agent directly onto the user's message
+        if !tag_out.reactions.is_empty() {
+            let agent_name = load_agent_identity(&self.db).name;
+            for (to_opt, emoji) in &tag_out.reactions {
+                let target_id = (*to_opt).or(inserted_user_msg_id);
+                if let Some(mid) = target_id {
+                    let _ = self
+                        .db
+                        .toggle_chat_message_reaction(mid, emoji, &agent_name);
+                }
+            }
+        }
         let parsed_studio = tag_out.parsed_studio;
         let sandbox_res = tag_out.sandbox_res;
         let reply_after_media = tag_out.cleaned_reply;
@@ -1342,6 +1393,7 @@ impl AppState {
             user_text,
             sandbox_res.execution_log,
             sandbox_res.playable_urls,
+            None,
         )
         .await;
 

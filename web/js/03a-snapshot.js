@@ -981,23 +981,45 @@ function renderPlaylistTracklist(tracks) {
     for (const m of msgs) {
       const id = m.id != null ? Number(m.id) : null;
       if (id != null && (renderedMsgIds.has(id) || id <= lastRenderedMsgId)) {
+        const existingNode = chatList.querySelector(`[data-msg-id="${id}"]`);
+        const reactRow = existingNode?.querySelector('[data-reactions-row="1"]');
+        if (reactRow) {
+          renderMessageReactionsBar(
+            reactRow,
+            m.reactions || [],
+            (emoji) => reactToDmMessage(id, emoji),
+            m.role === "user"
+          );
+        }
         continue;
       }
       const trimmed = (m.content || "").trim();
       const optMatch = Array.from(chatList.querySelectorAll(`[data-optimistic="${m.role}"]`))
         .find((node) => (node.dataset.optimisticText || "") === trimmed);
       if (optMatch) {
-        optMatch.removeAttribute("data-optimistic");
-        optMatch.removeAttribute("data-optimistic-text");
         if (id != null) {
-          optMatch.dataset.msgId = String(id);
+          // Replace optimistic node with fully interactive row (swipe-to-reply + reactions + quote)
+          const hydrated = buildMessageElement(m.role, m.content, m.mode, m.proactive, m.timestamp, {
+            msgId: id,
+            replyPreview: m.reply_preview || null,
+            reactions: m.reactions || [],
+            onReply: setDmReplyTarget,
+            onReact: reactToDmMessage,
+          });
+          optMatch.replaceWith(hydrated);
           renderedMsgIds.add(id);
           if (id > lastRenderedMsgId) lastRenderedMsgId = id;
           if (oldestRenderedMsgId === null || id < oldestRenderedMsgId) oldestRenderedMsgId = id;
         }
         continue;
       }
-      appendMessage(m.role, m.content, m.mode, m.proactive, m.timestamp, { msgId: id });
+      appendMessage(m.role, m.content, m.mode, m.proactive, m.timestamp, {
+        msgId: id,
+        replyPreview: m.reply_preview || null,
+        reactions: m.reactions || [],
+        onReply: setDmReplyTarget,
+        onReact: reactToDmMessage,
+      });
       if (id != null) {
         renderedMsgIds.add(id);
         if (id > lastRenderedMsgId) lastRenderedMsgId = id;
@@ -1328,7 +1350,13 @@ async function loadOlderChatMessages() {
             prevMs = ms;
           }
         }
-        const node = buildMessageElement(m.role, m.content, m.mode, m.proactive, m.timestamp, { msgId: id });
+        const node = buildMessageElement(m.role, m.content, m.mode, m.proactive, m.timestamp, {
+          msgId: id,
+          replyPreview: m.reply_preview || null,
+          reactions: m.reactions || [],
+          onReply: setDmReplyTarget,
+          onReact: reactToDmMessage,
+        });
         frag.appendChild(node);
         if (id != null) {
           renderedMsgIds.add(id);
@@ -1360,14 +1388,63 @@ if (btnExploreNow) {
   btnExploreNow.addEventListener("click", () => runCuriosityForage(null, null));
 }
 
+let dmPendingReply = null;
+
+function setDmReplyTarget(target) {
+  dmPendingReply = target || null;
+  const banner = document.getElementById("chatReplyBanner");
+  const senderEl = document.getElementById("chatReplySender");
+  const snipEl = document.getElementById("chatReplySnippet");
+  if (!banner) return;
+  if (!dmPendingReply) {
+    banner.classList.add("hidden");
+    return;
+  }
+  if (senderEl) senderEl.textContent = `Replying to ${dmPendingReply.sender || "message"}`;
+  if (snipEl) snipEl.textContent = dmPendingReply.snippet || "";
+  banner.classList.remove("hidden");
+  textInput?.focus();
+}
+
+function clearDmReplyTarget() {
+  setDmReplyTarget(null);
+}
+
+document.getElementById("btnClearChatReply")?.addEventListener("click", clearDmReplyTarget);
+
+async function reactToDmMessage(msgId, emoji) {
+  if (msgId == null || !emoji) return;
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/chat/react"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message_id: Number(msgId), emoji }),
+    });
+    if (!r.ok) return;
+    const data = await r.json();
+    const row = chatList.querySelector(`[data-msg-id="${CSS.escape(String(msgId))}"]`);
+    const reactBar = row?.querySelector('[data-reactions-row="1"]');
+    if (reactBar && Array.isArray(data.reactions)) {
+      renderMessageReactionsBar(
+        reactBar,
+        data.reactions,
+        (em) => reactToDmMessage(msgId, em),
+        row?.dataset.msgRole === "user"
+      );
+    }
+  } catch {}
+}
+
 textForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (textForm.classList.contains("is-busy")) return;
   const text = textInput.value.trim();
   const imagePayload = pendingImagePayload;
+  const replyTarget = dmPendingReply;
   if (!text && !imagePayload) return;
   textInput.value = "";
   if (imagePayload) clearPendingImage();
+  if (replyTarget) clearDmReplyTarget();
 
   if (!imagePayload && text === "/home") {
     fitPrompt();
@@ -1470,7 +1547,10 @@ textForm.addEventListener("submit", async (e) => {
     chatList.appendChild(optWrap);
     chatScroll.scrollTop = chatScroll.scrollHeight;
   } else {
-    appendMessage("user", text, null, false, null, { optimistic: true });
+    appendMessage("user", text, null, false, null, {
+      optimistic: true,
+      replyPreview: replyTarget || null,
+    });
   }
 
   textForm.classList.add("is-busy");
@@ -1494,6 +1574,7 @@ textForm.addEventListener("submit", async (e) => {
           mime_type: imagePayload.mime_type,
           caption: text || null,
           source: "desktop",
+          reply_to_id: replyTarget ? Number(replyTarget.id) : null,
         }),
       });
       if (!resp.ok) throw new Error(await resp.text());
@@ -1502,7 +1583,10 @@ textForm.addEventListener("submit", async (e) => {
       chatList.querySelectorAll('[data-optimistic-image="1"]').forEach((n) => n.remove());
       reply = data.reply;
     } else {
-      reply = await invoke("send_message", { text });
+      reply = await invoke("send_message", {
+        text,
+        replyToId: replyTarget ? Number(replyTarget.id) : null,
+      });
     }
     workingEl.remove();
     activeWorkingEl = null;

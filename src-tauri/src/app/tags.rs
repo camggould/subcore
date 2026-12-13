@@ -1784,3 +1784,321 @@ pub(crate) fn detect_bluesky_scroll_tag(reply: &str) -> Option<Option<String>> {
     let header = &reply[start..start + rel_gt + 1];
     Some(parse_tag_attr(header, "topic"))
 }
+
+/// Extract `<react emoji="😂" />` or `<react to="123" emoji="🔥" />` tags so agents can drop
+/// iMessage-style emoji reactions onto user or peer messages.
+pub(crate) fn extract_react_tags(reply: &str) -> (String, Vec<(Option<i64>, String)>) {
+    let mut current = reply.to_string();
+    let mut reacts = Vec::new();
+    for _ in 0..4 {
+        let Some(start) = current.find("<react") else {
+            break;
+        };
+        let next_ch = current[start + "<react".len()..].chars().next();
+        if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
+            break;
+        }
+        let Some(tag_end) = find_xml_tag_end(&current, start) else {
+            current = current[..start].trim_end().to_string();
+            break;
+        };
+        let header = current[start..tag_end].to_string();
+        let to_id = parse_tag_attr(&header, "to")
+            .or_else(|| parse_tag_attr(&header, "id"))
+            .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok());
+        let mut emoji = parse_tag_attr(&header, "emoji").unwrap_or_default();
+        let after = if header.trim_end().ends_with("/>") {
+            tag_end
+        } else if let Some(rel_close) = current[tag_end..].find("</react>") {
+            let body = current[tag_end..tag_end + rel_close].trim().to_string();
+            if emoji.is_empty() && !body.is_empty() {
+                emoji = body;
+            }
+            tag_end + rel_close + "</react>".len()
+        } else {
+            tag_end
+        };
+        current = format!(
+            "{} {}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+        let clean = emoji.trim().to_string();
+        if !clean.is_empty() && clean.chars().count() <= 8 {
+            reacts.push((to_id, clean));
+        }
+    }
+    (current, reacts)
+}
+
+fn memegen_encode_segment(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars().take(64) {
+        match ch {
+            ' ' => out.push('_'),
+            '_' => out.push_str("__"),
+            '-' => out.push_str("--"),
+            '?' => out.push_str("~q"),
+            '&' => out.push_str("~a"),
+            '%' => out.push_str("~p"),
+            '#' => out.push_str("~h"),
+            '/' => out.push_str("~s"),
+            '"' => out.push_str("''"),
+            c if c.is_ascii_alphanumeric() || matches!(c, '.' | ',' | '!' | '\'' | '(' | ')') => {
+                out.push(c)
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        "_".to_string()
+    } else {
+        out
+    }
+}
+
+fn detect_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+async fn fetch_reaction_meme_bytes(
+    query: &str,
+    top: Option<&str>,
+    bottom: Option<&str>,
+) -> Option<(Vec<u8>, &'static str)> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
+        .build()
+        .ok()?;
+    let q_tokens: Vec<String> = query
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .map(String::from)
+        .collect();
+
+    // 1. Custom captioned photo meme via memegen.link (zero API key)
+    if top.is_some() || bottom.is_some() {
+        if let Ok(resp) = client.get("https://api.memegen.link/templates/").send().await {
+            if let Ok(list) = resp.json::<Vec<serde_json::Value>>().await {
+                let mut best_id: Option<String> = None;
+                let mut best_score = 0usize;
+                for item in &list {
+                    let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let name = item
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let hay = format!("{id} {name}");
+                    let score = q_tokens
+                        .iter()
+                        .filter(|t| hay.contains(t.as_str()))
+                        .count();
+                    if score > best_score && !id.is_empty() {
+                        best_score = score;
+                        best_id = Some(id.to_string());
+                    }
+                }
+                let tpl = best_id.unwrap_or_else(|| "fine".to_string());
+                let t_seg = memegen_encode_segment(top.unwrap_or("_"));
+                let b_seg = memegen_encode_segment(bottom.unwrap_or("_"));
+                let url = format!("https://api.memegen.link/images/{tpl}/{t_seg}/{b_seg}.png");
+                if let Ok(img_resp) = client.get(&url).send().await {
+                    if img_resp.status().is_success() {
+                        if let Ok(bytes) = img_resp.bytes().await {
+                            if bytes.len() >= 512 && bytes.len() <= 8 * 1024 * 1024 {
+                                if let Some(ext) = detect_image_ext(&bytes) {
+                                    return Some((bytes.to_vec(), ext));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Reaction GIF / photo search via Tenor public search page (zero API key)
+    let slug = q_tokens.join("-");
+    if !slug.is_empty() {
+        let search_url = format!("https://tenor.com/search/{slug}-gifs");
+        if let Ok(resp) = client.get(&search_url).send().await {
+            if let Ok(html) = resp.text().await {
+                let mut urls: Vec<String> = Vec::new();
+                let mut rest = html.as_str();
+                while let Some(pos) = rest.find("https://media1.tenor.com/m/") {
+                    let sub = &rest[pos..];
+                    let end = sub
+                        .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | ' ' | '\\'))
+                        .unwrap_or(sub.len().min(200));
+                    let cand = &sub[..end];
+                    if (cand.ends_with(".gif") || cand.ends_with(".webp"))
+                        && !urls.iter().any(|u| u == cand)
+                    {
+                        urls.push(cand.to_string());
+                        if urls.len() >= 6 {
+                            break;
+                        }
+                    }
+                    rest = &sub[end.max(1)..];
+                }
+                if !urls.is_empty() {
+                    let pick_idx = (Utc::now().timestamp() as usize) % urls.len().min(4);
+                    if let Ok(img_resp) = client.get(&urls[pick_idx]).send().await {
+                        if img_resp.status().is_success() {
+                            if let Ok(bytes) = img_resp.bytes().await {
+                                if bytes.len() >= 512 && bytes.len() <= 8 * 1024 * 1024 {
+                                    if let Some(ext) = detect_image_ext(&bytes) {
+                                        return Some((bytes.to_vec(), ext));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback: classic reaction photo meme from Imgflip public catalog (zero API key)
+    if let Ok(resp) = client.get("https://api.imgflip.com/get_memes").send().await {
+        if let Ok(val) = resp.json::<serde_json::Value>().await {
+            if let Some(memes) = val
+                .get("data")
+                .and_then(|d| d.get("memes"))
+                .and_then(|m| m.as_array())
+            {
+                let mut best_url: Option<String> = None;
+                let mut best_score = 0usize;
+                for m in memes {
+                    let name = m
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let url = m.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                    let score = q_tokens
+                        .iter()
+                        .filter(|t| name.contains(t.as_str()))
+                        .count();
+                    if score > best_score && !url.is_empty() {
+                        best_score = score;
+                        best_url = Some(url.to_string());
+                    }
+                }
+                if let Some(url) = best_url {
+                    if let Ok(img_resp) = client.get(&url).send().await {
+                        if img_resp.status().is_success() {
+                            if let Ok(bytes) = img_resp.bytes().await {
+                                if bytes.len() >= 512 && bytes.len() <= 8 * 1024 * 1024 {
+                                    if let Some(ext) = detect_image_ext(&bytes) {
+                                        return Some((bytes.to_vec(), ext));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Extract `<meme query="..." />` or `<reaction_meme query="..." top="..." bottom="..." />`,
+/// fetch the verified GIF/photo locally into `gallery_dir`, and embed `[[image:/gallery/...]]`.
+pub(crate) async fn extract_and_apply_meme_tags(
+    reply: &str,
+    gallery_dir: &std::path::Path,
+) -> String {
+    let mut current = reply.to_string();
+    let mut seq = 0usize;
+    for tag_name in ["<meme", "<reaction_meme"] {
+        for _ in 0..2 {
+            let Some(start) = current.find(tag_name) else {
+                break;
+            };
+            let next_ch = current[start + tag_name.len()..].chars().next();
+            if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
+                break;
+            }
+            let Some(tag_end) = find_xml_tag_end(&current, start) else {
+                current = current[..start].trim_end().to_string();
+                break;
+            };
+            let header = current[start..tag_end].to_string();
+            let close_tag = if tag_name == "<meme" {
+                "</meme>"
+            } else {
+                "</reaction_meme>"
+            };
+            let (body, after) = if header.trim_end().ends_with("/>") {
+                (String::new(), tag_end)
+            } else if let Some(rel_close) = current[tag_end..].find(close_tag) {
+                (
+                    current[tag_end..tag_end + rel_close].trim().to_string(),
+                    tag_end + rel_close + close_tag.len(),
+                )
+            } else {
+                (String::new(), tag_end)
+            };
+
+            let query = parse_tag_attr(&header, "query")
+                .or_else(|| parse_tag_attr(&header, "q"))
+                .or_else(|| parse_tag_attr(&header, "template"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(body);
+            let top = parse_tag_attr(&header, "top");
+            let bottom = parse_tag_attr(&header, "bottom");
+
+            let replacement = if !query.trim().is_empty() {
+                if let Some((bytes, ext)) =
+                    fetch_reaction_meme_bytes(query.trim(), top.as_deref(), bottom.as_deref()).await
+                {
+                    let _ = std::fs::create_dir_all(gallery_dir);
+                    seq += 1;
+                    let fname = format!("meme-{}-{seq}.{ext}", Utc::now().timestamp_millis());
+                    let dest = gallery_dir.join(&fname);
+                    if std::fs::write(&dest, &bytes).is_ok() {
+                        format!("\n[[image:/gallery/{fname}]]\n")
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+
+            current = format!(
+                "{}{}{}",
+                current[..start].trim_end(),
+                replacement,
+                current[after..].trim_start()
+            )
+            .trim()
+            .to_string();
+        }
+    }
+    current
+}

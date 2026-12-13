@@ -378,6 +378,9 @@ mod tests {
                 content: "heading into a meeting".to_string(),
                 mode: None,
                 proactive: false,
+                reply_to_id: None,
+                reply_preview: None,
+                reactions: Vec::new(),
             },
             ChatMessage {
                 id: Some(2),
@@ -386,6 +389,9 @@ mod tests {
                 content: "good luck".to_string(),
                 mode: Some("Locked In".to_string()),
                 proactive: false,
+                reply_to_id: None,
+                reply_preview: None,
+                reactions: Vec::new(),
             },
             ChatMessage {
                 id: Some(3),
@@ -394,6 +400,9 @@ mod tests {
                 content: "finally out".to_string(),
                 mode: None,
                 proactive: false,
+                reply_to_id: None,
+                reply_preview: None,
+                reactions: Vec::new(),
             },
         ];
 

@@ -322,9 +322,12 @@ pub(super) async fn api_chat_image(
         .as_deref()
         .map(|s| s.eq_ignore_ascii_case("ios"))
         .unwrap_or(false);
+    let reply_to_id = body.reply_to_id;
     let state_bg = Arc::clone(&state);
     let handle = tokio::spawn(async move {
-        let res = state_bg.process_user_message(&combined, None).await;
+        let res = state_bg
+            .process_user_message_with_reply(&combined, None, reply_to_id)
+            .await;
         if let Ok(ref reply) = res {
             if from_ios && !reply.silent_closure {
                 let raw_preview = if !reply.bubbles.is_empty() {

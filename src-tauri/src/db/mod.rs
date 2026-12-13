@@ -314,6 +314,9 @@ impl EpisodicDb {
             "ALTER TABLE telemetry_ticks ADD COLUMN training_load REAL",
             "ALTER TABLE telemetry_ticks ADD COLUMN focus_streak_min REAL",
             "ALTER TABLE chat_messages ADD COLUMN engagement_score REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER",
+            "ALTER TABLE chat_messages ADD COLUMN reply_preview_json TEXT",
+            "ALTER TABLE chat_messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE agent_experiences ADD COLUMN mode TEXT NOT NULL DEFAULT 'forage'",
             "ALTER TABLE agent_experiences ADD COLUMN image_url TEXT",
         ] {

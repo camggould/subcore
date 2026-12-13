@@ -360,8 +360,23 @@ impl AgentHub {
             )
             .await;
 
-        // 3. Let the recipient reply directly back (strict anti-loop cap: max hop 2 = 3 total turns)
-        if ev.hop < 2 {
+        // 3. Let the recipient reply directly back freely until either agent naturally chooses
+        //    QUIET/closure (only guard against runaway identical-text echoes or extreme bugs).
+        let is_echo_loop = ev.hop >= 6 && clean_body.len() < 120 && {
+            target_state
+                .db
+                .get_recent_messages(4)
+                .ok()
+                .map(|recent| {
+                    recent
+                        .iter()
+                        .filter(|m| m.content.contains(clean_body))
+                        .count()
+                        >= 3
+                })
+                .unwrap_or(false)
+        };
+        if ev.hop < 200 && !is_echo_loop {
             let recv_prof = target_prof.clone();
             let recv_state = Arc::clone(&target_state);
             let recv_ident = target_ident.clone();
@@ -398,43 +413,52 @@ impl AgentHub {
 
     fn spawn_backchannel_relay(hub: Arc<Self>) {
         let mut rx = crate::core::backchannel::backchannel_bus().subscribe();
-        let relay_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (queue_tx, mut queue_rx) =
+            tokio::sync::mpsc::unbounded_channel::<crate::core::backchannel::BackchannelMessage>();
+
+        // Forward broadcast messages into an ordered worker queue so concurrent agent turns are
+        // never silently dropped while another agent is still thinking.
         tokio::spawn(async move {
             while let Ok(msg) = rx.recv().await {
+                let _ = queue_tx.send(msg);
+            }
+        });
+
+        tokio::spawn(async move {
+            while let Some(mut trigger_msg) = queue_rx.recv().await {
+                // Coalesce burst arrivals: if newer messages already landed, handle the latest
+                // room state (while preserving any human message priority).
+                while let Ok(newer) = queue_rx.try_recv() {
+                    if trigger_msg.sender_id == "user" && newer.sender_id != "user" {
+                        continue;
+                    }
+                    trigger_msg = newer;
+                }
+
                 let state = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
-                if !state.auto_reply && msg.sender_id != "user" {
+                if !state.auto_reply && trigger_msg.sender_id != "user" {
                     continue;
                 }
-                // Hard anti-loop cap: max 4 consecutive agent turns without human input
-                let trailing_agent_turns = state
-                    .messages
-                    .iter()
-                    .rev()
-                    .take_while(|m| m.sender_id != "user")
-                    .count();
-                if msg.sender_id != "user" && trailing_agent_turns >= 4 {
-                    continue;
+
+                // No artificial turn limit! Only guard against exact duplicate echo loops.
+                if trigger_msg.sender_id != "user" {
+                    let norm = trigger_msg.content.trim().to_ascii_lowercase();
+                    let repeated_exact = state
+                        .messages
+                        .iter()
+                        .rev()
+                        .take(8)
+                        .filter(|m| m.sender_id != "user" && m.content.trim().to_ascii_lowercase() == norm)
+                        .count();
+                    if repeated_exact >= 3 {
+                        continue;
+                    }
                 }
-                if relay_busy
-                    .compare_exchange(
-                        false,
-                        true,
-                        std::sync::atomic::Ordering::SeqCst,
-                        std::sync::atomic::Ordering::SeqCst,
-                    )
-                    .is_err()
-                {
-                    continue;
-                }
-                let hub_bg = Arc::clone(&hub);
-                let busy_bg = Arc::clone(&relay_busy);
-                let trigger_msg = msg.clone();
-                tokio::spawn(async move {
-                    // Brief human-like pause before another agent jumps in
-                    tokio::time::sleep(Duration::from_millis(900)).await;
-                    hub_bg.handle_backchannel_trigger(&trigger_msg).await;
-                    busy_bg.store(false, std::sync::atomic::Ordering::SeqCst);
-                });
+
+                // Natural pacing between turns so multi-agent exchanges feel readable
+                let pause_ms = if trigger_msg.sender_id == "user" { 650 } else { 1400 };
+                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+                hub.handle_backchannel_trigger(&trigger_msg).await;
             }
         });
     }

@@ -3,10 +3,96 @@ let bcPopoverOpen = false;
 let bcPopoverItems = [];
 let bcPopoverIndex = 0;
 let bcMentionQueryRange = null; // { start, end } in bcInput
+let bcPendingReply = null;
+let bcPendingImagePayload = null;
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
 const bcSendBtnEl = document.getElementById("btnBcSend");
+const bcImageInputEl = document.getElementById("bcImageInput");
+const bcAttachImageBtn = document.getElementById("btnBcAttachImage");
+const bcPendingImagePreviewEl = document.getElementById("bcPendingImagePreview");
+const bcPendingImageThumbEl = document.getElementById("bcPendingImageThumb");
+const bcPendingImageNameEl = document.getElementById("bcPendingImageName");
+
+function setBcReplyTarget(target) {
+  bcPendingReply = target || null;
+  const banner = document.getElementById("bcReplyBanner");
+  const senderEl = document.getElementById("bcReplySender");
+  const snipEl = document.getElementById("bcReplySnippet");
+  if (!banner) return;
+  if (!bcPendingReply) {
+    banner.classList.add("hidden");
+    return;
+  }
+  if (senderEl) senderEl.textContent = `Replying to ${bcPendingReply.sender || "message"}`;
+  if (snipEl) snipEl.textContent = bcPendingReply.snippet || "";
+  banner.classList.remove("hidden");
+  bcInputEl?.focus();
+}
+
+function clearBcReplyTarget() {
+  setBcReplyTarget(null);
+}
+
+function clearBcPendingImage() {
+  bcPendingImagePayload = null;
+  if (bcImageInputEl) bcImageInputEl.value = "";
+  bcPendingImagePreviewEl?.classList.add("hidden");
+  fitBcPrompt?.();
+}
+
+function loadBcImageFile(file) {
+  if (!file || !file.type?.startsWith("image/")) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = String(reader.result || "");
+    if (!dataUrl) return;
+    bcPendingImagePayload = {
+      image_base64: dataUrl,
+      mime_type: file.type || "image/jpeg",
+    };
+    if (bcPendingImageThumbEl) bcPendingImageThumbEl.src = dataUrl;
+    if (bcPendingImageNameEl) bcPendingImageNameEl.textContent = file.name || "Image attached";
+    bcPendingImagePreviewEl?.classList.remove("hidden");
+    fitBcPrompt?.();
+    bcInputEl?.focus();
+  };
+  reader.readAsDataURL(file);
+}
+
+async function reactToBcMessage(msgId, emoji) {
+  if (msgId == null || !emoji) return;
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/backchannel/react"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message_id: Number(msgId), emoji }),
+    });
+    if (r.ok) {
+      await loadBackchannel(false);
+    }
+  } catch {}
+}
+
+document.getElementById("btnClearBcReply")?.addEventListener("click", clearBcReplyTarget);
+document.getElementById("btnClearBcPendingImage")?.addEventListener("click", clearBcPendingImage);
+bcAttachImageBtn?.addEventListener("click", () => bcImageInputEl?.click());
+bcImageInputEl?.addEventListener("change", () => {
+  const file = bcImageInputEl.files?.[0];
+  if (file) loadBcImageFile(file);
+});
+bcInputEl?.addEventListener("paste", (e) => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const imgItem = items.find((it) => it.type && it.type.startsWith("image/"));
+  if (imgItem) {
+    const f = imgItem.getAsFile();
+    if (f) {
+      e.preventDefault();
+      loadBcImageFile(f);
+    }
+  }
+});
 
 function formatBackchannelMentionsHtml(rawHtml, isUserBubble) {
   if (!rawHtml || !bcParticipantsCache.length) return rawHtml;
@@ -199,7 +285,7 @@ function renderBackchannelView(scrollBottom = false) {
     });
   }
 
-  const msgSig = `${partSig}::` + bcMessagesCache.map((m) => `${m.id}:${m.sender_id}:${(m.content || "").length}`).join("|");
+  const msgSig = `${partSig}::` + bcMessagesCache.map((m) => `${m.id}:${m.sender_id}:${(m.content || "").length}:${m.reply_to || ""}:${JSON.stringify(m.reactions || [])}`).join("|");
   if (list && !isSameDomSig(list, msgSig)) {
     const sc = document.getElementById("bcMessagesScroll");
     const prevTop = sc ? sc.scrollTop : 0;
@@ -233,7 +319,13 @@ function renderBackchannelView(scrollBottom = false) {
           false,
           m.timestamp,
           {
+            msgId: m.id,
+            showTimestamp: true,
             formatMentions: true,
+            replyPreview: m.reply_preview || null,
+            reactions: m.reactions || [],
+            onReply: setBcReplyTarget,
+            onReact: reactToBcMessage,
             userColClass: "bc-user-col flex flex-col items-end gap-1.5",
             sender: isUser
               ? null
@@ -266,7 +358,7 @@ const fitBcPrompt = wirePromptComposer({
   form: bcFormEl,
   input: bcInputEl,
   sendBtn: bcSendBtnEl,
-  canSend: () => Boolean((bcInputEl?.value || "").trim() || bcSelectedMentions.length),
+  canSend: () => Boolean((bcInputEl?.value || "").trim() || bcSelectedMentions.length || bcPendingImagePayload),
   onKeyDown: (e) => {
     if (bcPopoverOpen && bcPopoverItems.length) {
       if (e.key === "ArrowDown") {
@@ -342,17 +434,38 @@ bcFormEl?.addEventListener("submit", async (e) => {
   const rawText = (bcInputEl?.value || "").trim();
   const prefix = bcSelectedMentions.map((m) => `@${m.name}`).join(" ");
   const text = [prefix, rawText].filter(Boolean).join(" ").trim();
-  if (!text) return;
+  const imagePayload = bcPendingImagePayload;
+  const replyTarget = bcPendingReply;
+  if (!text && !imagePayload) return;
   if (bcInputEl) bcInputEl.value = "";
   bcSelectedMentions = [];
   renderBcComposerChips();
+  if (imagePayload) clearBcPendingImage();
+  if (replyTarget) clearBcReplyTarget();
   fitBcPrompt();
   try {
-    const r = await fetch(resolveHubAssetUrl("/api/backchannel/send"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
+    let r;
+    if (imagePayload) {
+      r = await fetch(resolveHubAssetUrl("/api/backchannel/image"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_base64: imagePayload.image_base64,
+          mime_type: imagePayload.mime_type,
+          caption: text || null,
+          reply_to: replyTarget ? Number(replyTarget.id) : null,
+        }),
+      });
+    } else {
+      r = await fetch(resolveHubAssetUrl("/api/backchannel/send"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          reply_to: replyTarget ? Number(replyTarget.id) : null,
+        }),
+      });
+    }
     if (r.ok) {
       await loadBackchannel(true);
     }

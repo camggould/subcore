@@ -1097,11 +1097,41 @@
             <!-- Live @mention autocomplete popover -->
             <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
 
+            <!-- Backchannel Reply Preview Banner -->
+            <div id="bcReplyBanner" class="hidden mb-2 px-3 py-2 rounded-xl bg-[#14141c] border border-white/[0.09] flex items-center justify-between gap-2.5">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-[3px] h-7 rounded-full bg-sky-400 shrink-0"></span>
+                <div class="min-w-0">
+                  <div id="bcReplySender" class="text-[11px] font-semibold text-sky-300 truncate">Replying</div>
+                  <div id="bcReplySnippet" class="text-[12px] text-[#9ea3b2] truncate"></div>
+                </div>
+              </div>
+              <button id="btnClearBcReply" type="button" aria-label="Cancel reply" class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-[#c4c4cc] flex items-center justify-center text-xs cursor-pointer shrink-0">✕</button>
+            </div>
+
+            <!-- Backchannel Pending Image Preview Chip -->
+            <div id="bcPendingImagePreview" class="hidden mb-2 px-3 py-2 rounded-xl bg-[#16161f] border border-white/[0.09] flex items-center justify-between gap-2.5">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <img id="bcPendingImageThumb" src="" alt="Attachment preview" class="w-10 h-10 rounded-lg object-cover border border-white/[0.12] shrink-0" />
+                <div class="min-w-0">
+                  <div id="bcPendingImageName" class="text-[12px] font-medium text-[#f0f0f2] truncate">Image attached</div>
+                  <div class="text-[10.5px] text-[#8a8a94]">Shared with everyone in room</div>
+                </div>
+              </div>
+              <button id="btnClearBcPendingImage" type="button" aria-label="Remove image" class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-[#c4c4cc] flex items-center justify-center text-xs cursor-pointer shrink-0">✕</button>
+            </div>
+
             <!-- Reuses the exact same .dh-prompt composer shell as 1-on-1 DM chat -->
+            <input id="bcImageInput" type="file" accept="image/*" class="hidden" />
             <form id="bcForm" class="dh-prompt dh-prompt-full">
               <div id="bcComposerChips" class="hidden items-center gap-1 flex-wrap px-3 pt-2.5"></div>
               <textarea id="bcInput" rows="1" placeholder="Message the room… type @ to mention" aria-label="Message the room"></textarea>
               <div class="dh-prompt-bar">
+                <button id="btnBcAttachImage" class="dh-prompt-tool" type="button" aria-label="Share an image" title="Share an image">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path fill="currentColor" d="M8 2.25a1 1 0 0 1 1 1V7h3.75a1 1 0 1 1 0 2H9v3.75a1 1 0 1 1-2 0V9H3.25a1 1 0 0 1 0-2H7V3.25a1 1 0 0 1 1-1Z" />
+                  </svg>
+                </button>
                 <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap min-w-0"></div>
                 <span class="flex-1"></span>
                 <button id="btnBcSend" class="dh-prompt-send" type="submit" aria-label="Send" disabled>
@@ -1167,6 +1197,18 @@
             <div id="voiceSpeakerLine" class="text-[10.5px] text-[#7e8499] truncate">Local voiceprint &amp; Kokoro-82M</div>
           </div>
         </div>
+      </div>
+
+      <!-- Pending Threaded Reply Banner (DM chat) -->
+      <div id="chatReplyBanner" class="hidden max-w-2xl w-full mx-auto mb-2 px-3 py-2 rounded-xl bg-[#14141c] border border-white/[0.09] flex items-center justify-between gap-2.5 shrink-0 relative z-10">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-[3px] h-7 rounded-full bg-sky-400 shrink-0"></span>
+          <div class="min-w-0">
+            <div id="chatReplySender" class="text-[11px] font-semibold text-sky-300 truncate">Replying</div>
+            <div id="chatReplySnippet" class="text-[12px] text-[#9ea3b2] truncate"></div>
+          </div>
+        </div>
+        <button id="btnClearChatReply" type="button" aria-label="Cancel reply" class="w-6 h-6 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-[#c4c4cc] flex items-center justify-center text-xs cursor-pointer shrink-0">✕</button>
       </div>
 
       <!-- Pending Shared Image Preview Chip (floats cleanly above Studio sleeve & composer) -->
