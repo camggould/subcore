@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -9,9 +10,113 @@ use tokio::sync::broadcast;
 use crate::config::{load_agent_registry, AgentProfile};
 
 const MAX_BACKCHANNEL_MESSAGES: usize = 200;
+const MAX_ACTIVITY_STEPS: usize = 4;
+const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
 
 static BACKCHANNEL_TX: OnceLock<broadcast::Sender<BackchannelMessage>> = OnceLock::new();
 static PEER_DM_TX: OnceLock<broadcast::Sender<PeerDmEvent>> = OnceLock::new();
+static BACKCHANNEL_LIVE_ACTIVITY: OnceLock<RwLock<HashMap<String, BackchannelAgentActivity>>> =
+    OnceLock::new();
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackchannelAgentActivity {
+    pub agent_id: String,
+    pub name: String,
+    pub accent: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub steps: Vec<String>,
+    pub started_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+fn live_activity_map() -> &'static RwLock<HashMap<String, BackchannelAgentActivity>> {
+    BACKCHANNEL_LIVE_ACTIVITY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub struct BackchannelActivityGuard {
+    agent_id: String,
+}
+
+impl Drop for BackchannelActivityGuard {
+    fn drop(&mut self) {
+        clear_backchannel_agent_active(&self.agent_id);
+    }
+}
+
+pub fn start_backchannel_agent_activity(
+    agent_id: impl Into<String>,
+    name: impl Into<String>,
+    accent: impl Into<String>,
+    avatar_url: Option<String>,
+) -> BackchannelActivityGuard {
+    let id = agent_id.into();
+    let now_ms = Utc::now().timestamp_millis();
+    if let Ok(mut map) = live_activity_map().write() {
+        map.insert(
+            id.clone(),
+            BackchannelAgentActivity {
+                agent_id: id.clone(),
+                name: name.into(),
+                accent: accent.into(),
+                avatar_url,
+                kind: "thinking".to_string(),
+                label: "Thinking…".to_string(),
+                steps: Vec::new(),
+                started_at_ms: now_ms,
+                updated_at_ms: now_ms,
+            },
+        );
+    }
+    BackchannelActivityGuard { agent_id: id }
+}
+
+pub fn update_backchannel_agent_progress(agent_id: &str, kind: &str, label: &str) {
+    let trimmed = label.trim();
+    if trimmed.is_empty() || kind == "done" {
+        return;
+    }
+    if let Ok(mut map) = live_activity_map().write() {
+        if let Some(entry) = map.get_mut(agent_id) {
+            entry.kind = kind.to_string();
+            entry.label = trimmed.to_string();
+            entry.updated_at_ms = Utc::now().timestamp_millis();
+            if kind == "tool" {
+                if entry.steps.last().map(|s| s.as_str()) != Some(trimmed) {
+                    entry.steps.push(trimmed.to_string());
+                    if entry.steps.len() > MAX_ACTIVITY_STEPS {
+                        let excess = entry.steps.len() - MAX_ACTIVITY_STEPS;
+                        entry.steps.drain(0..excess);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn clear_backchannel_agent_active(agent_id: &str) {
+    if let Ok(mut map) = live_activity_map().write() {
+        map.remove(agent_id);
+    }
+}
+
+pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
+    let now_ms = Utc::now().timestamp_millis();
+    let mut items = Vec::new();
+    if let Ok(mut map) = live_activity_map().write() {
+        map.retain(|_, v| now_ms.saturating_sub(v.updated_at_ms) <= ACTIVITY_STALE_MS);
+        items.extend(map.values().cloned());
+    }
+    items.sort_by(|a, b| {
+        a.started_at_ms
+            .cmp(&b.started_at_ms)
+            .then_with(|| a.agent_id.cmp(&b.agent_id))
+    });
+    items
+}
 
 pub fn backchannel_bus() -> &'static broadcast::Sender<BackchannelMessage> {
     BACKCHANNEL_TX.get_or_init(|| {
@@ -639,5 +744,31 @@ mod tests {
         assert_eq!(resolve_reply_target_agent_id(&msgs, Some(10), "alex"), None);
         assert_eq!(resolve_reply_target_agent_id(&msgs, Some(11), "user"), None);
         assert_eq!(resolve_reply_target_agent_id(&msgs, Some(99), "user"), None);
+    }
+
+    #[test]
+    fn live_activity_keys_concurrent_agents_independently_and_cleans_up_on_drop() {
+        let guard_a = start_backchannel_agent_activity("agent-a", "Alpha", "#38bdf8", None);
+        let guard_b = start_backchannel_agent_activity("agent-b", "Beta", "#f472b6", None);
+
+        update_backchannel_agent_progress("agent-a", "tool", "Reading 06-backchannel.js");
+        update_backchannel_agent_progress("agent-b", "thinking", "Drafting reply…");
+
+        let snap = snapshot_backchannel_activity();
+        let a = snap.iter().find(|e| e.agent_id == "agent-a").expect("agent-a active");
+        let b = snap.iter().find(|e| e.agent_id == "agent-b").expect("agent-b active");
+        assert_eq!(a.label, "Reading 06-backchannel.js");
+        assert_eq!(a.steps, vec!["Reading 06-backchannel.js".to_string()]);
+        assert_eq!(b.label, "Drafting reply…");
+        assert!(b.steps.is_empty());
+
+        drop(guard_a);
+        let snap_after_a = snapshot_backchannel_activity();
+        assert!(snap_after_a.iter().all(|e| e.agent_id != "agent-a"));
+        assert!(snap_after_a.iter().any(|e| e.agent_id == "agent-b"));
+
+        drop(guard_b);
+        let snap_after_b = snapshot_backchannel_activity();
+        assert!(snap_after_b.iter().all(|e| e.agent_id != "agent-b"));
     }
 }

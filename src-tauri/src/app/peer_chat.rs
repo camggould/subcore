@@ -1013,20 +1013,6 @@ impl AppState {
             policy.effort.as_str()
         };
         let active_studio_running = self.studio_status.lock().await.active;
-        let llm_start = Instant::now();
-        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(180))
-            .await?;
-        EnergyMeter::record_cortical_call(
-            &self.db,
-            &self.settings,
-            "backchannel_chat",
-            "tier3_full_cortex",
-            llm_start.elapsed().as_micros() as u64,
-            prompt.len(),
-            raw.len(),
-            chat_effort,
-        );
-
         let root_data_dir =
             crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
         let my_accent = crate::config::load_agent_registry(
@@ -1039,6 +1025,41 @@ impl AppState {
         .find(|a| a.id == self.settings.agent_id)
         .map(|a| a.accent)
         .unwrap_or_else(|| "#38bdf8".to_string());
+
+        let activity_agent_id = self.settings.agent_id.clone();
+        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
+            activity_agent_id.clone(),
+            ident.name.clone(),
+            my_accent.clone(),
+            ident.avatar_url.clone(),
+        );
+        let llm_start = Instant::now();
+        let raw = crate::cortex::agy::generate_with_agy_streaming_custom(
+            &prompt,
+            &self.settings,
+            true,
+            Some(chat_effort),
+            Some(180),
+            move |ev| {
+                crate::core::backchannel::update_backchannel_agent_progress(
+                    &activity_agent_id,
+                    &ev.kind,
+                    &ev.label,
+                );
+            },
+        )
+        .await?;
+        EnergyMeter::record_cortical_call(
+            &self.db,
+            &self.settings,
+            "backchannel_chat",
+            "tier3_full_cortex",
+            llm_start.elapsed().as_micros() as u64,
+            prompt.len(),
+            raw.len(),
+            chat_effort,
+        );
+
         let bc_origin = super::studio::StudioBackchannelOrigin {
             root_data_dir: root_data_dir.clone(),
             agent_id: self.settings.agent_id.clone(),
