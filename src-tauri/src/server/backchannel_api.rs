@@ -1,12 +1,192 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use super::hub::AgentHub;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub(super) struct WorkspaceActivity {
+    id: String,
+    name: String,
+    branch: String,
+    short_branch: String,
+    dirty_count: usize,
+    commit_hash: Option<String>,
+    commit_subject: Option<String>,
+    commit_at: Option<String>,
+    #[serde(skip_serializing)]
+    commit_ts: i64,
+    is_shared: bool,
+}
+
+fn short_branch_label(branch: &str) -> String {
+    let trimmed = branch.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed
+        .rsplit('/')
+        .next()
+        .filter(|seg| !seg.is_empty())
+        .unwrap_or(trimmed)
+        .to_string()
+}
+
+fn parse_git_log_record(raw: &str) -> (Option<String>, Option<String>, i64, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None, 0, None);
+    }
+    let mut parts = trimmed.splitn(3, '\x1f');
+    let hash = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let subject = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let ts = parts
+        .next()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let commit_at = if ts > 0 {
+        chrono::DateTime::from_timestamp(ts, 0).map(|dt| dt.to_rfc3339())
+    } else {
+        None
+    };
+    (hash, subject, ts, commit_at)
+}
+
+fn inspect_git_workspace(
+    id: String,
+    name: String,
+    dir: &Path,
+    is_shared: bool,
+) -> Option<WorkspaceActivity> {
+    if !dir.is_dir() || !dir.join(".git").exists() {
+        return None;
+    }
+
+    let raw_branch = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    let dirty_count = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count()
+        })
+        .unwrap_or(0);
+
+    let log_raw = Command::new("git")
+        .args(["log", "-n", "1", "--format=%h%x1f%s%x1f%ct"])
+        .current_dir(dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    let (commit_hash, commit_subject, commit_ts, commit_at) = parse_git_log_record(&log_raw);
+    let branch = if raw_branch.is_empty() || raw_branch == "HEAD" {
+        commit_hash.clone().unwrap_or_else(|| "detached".to_string())
+    } else {
+        raw_branch
+    };
+    let short_branch = short_branch_label(&branch);
+
+    Some(WorkspaceActivity {
+        id,
+        name,
+        branch,
+        short_branch,
+        dirty_count,
+        commit_hash,
+        commit_subject,
+        commit_at,
+        commit_ts,
+        is_shared,
+    })
+}
+
+async fn collect_hub_workspaces(hub: &AgentHub) -> Vec<WorkspaceActivity> {
+    let mut unique: HashMap<String, (String, String, PathBuf, usize, bool)> = HashMap::new();
+    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
+    if let Ok(map) = hub.entries.read() {
+        for agent_id in &order {
+            if let Some(entry) = map.get(agent_id) {
+                let eff = entry.state.settings.effective();
+                for sb in &eff.sandboxes {
+                    let key = sb.canonical_dir_key(&entry.state.settings.sandbox_dir);
+                    let dir = sb.resolve_dir(&entry.state.settings.sandbox_dir);
+                    let display_name = if sb.name.trim().is_empty() {
+                        sb.id.clone()
+                    } else {
+                        sb.name.trim().to_string()
+                    };
+                    let has_shared_path = sb.shared_path.is_some();
+                    unique
+                        .entry(key)
+                        .and_modify(|(_, _, _, count, shared)| {
+                            *count += 1;
+                            *shared = *shared || has_shared_path;
+                        })
+                        .or_insert((sb.id.clone(), display_name, dir, 1, has_shared_path));
+                }
+            }
+        }
+    }
+
+    let candidates: Vec<(String, String, PathBuf, bool)> = unique
+        .into_values()
+        .map(|(id, name, dir, count, has_shared_path)| (id, name, dir, count > 1 || has_shared_path))
+        .collect();
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let mut items: Vec<WorkspaceActivity> = candidates
+            .into_iter()
+            .filter_map(|(id, name, dir, is_shared)| {
+                inspect_git_workspace(id, name, &dir, is_shared)
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (b.dirty_count > 0)
+                .cmp(&(a.dirty_count > 0))
+                .then_with(|| b.is_shared.cmp(&a.is_shared))
+                .then_with(|| b.commit_ts.cmp(&a.commit_ts))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        items
+    })
+    .await
+    .unwrap_or_default()
+}
 
 
 #[derive(Deserialize)]
@@ -69,10 +249,13 @@ pub(super) async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Jso
         })
         .unwrap_or_default();
 
+    let workspaces = collect_hub_workspaces(&hub).await;
+
     Json(serde_json::json!({
         "auto_reply": bc.auto_reply,
         "messages": bc.messages,
         "participants": participants,
+        "workspaces": workspaces,
     }))
 }
 
@@ -268,5 +451,49 @@ pub(super) async fn api_backchannel_clear(
     crate::core::backchannel::save_backchannel(&hub.root_data_dir, &bc)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_branch_label_strips_nested_prefix() {
+        assert_eq!(short_branch_label("agent/demo/live-pill"), "live-pill");
+        assert_eq!(short_branch_label("main"), "main");
+        assert_eq!(short_branch_label("  feature/ui  "), "ui");
+        assert_eq!(short_branch_label(""), "");
+    }
+
+    #[test]
+    fn parse_git_log_record_handles_subject_and_timestamp() {
+        let (hash, subject, ts, iso) =
+            parse_git_log_record("b246c42\x1fFix backchannel routing | unread\x1f1765650000\n");
+        assert_eq!(hash.as_deref(), Some("b246c42"));
+        assert_eq!(subject.as_deref(), Some("Fix backchannel routing | unread"));
+        assert_eq!(ts, 1765650000);
+        assert!(iso.is_some());
+    }
+
+    #[test]
+    fn parse_git_log_record_handles_empty_output() {
+        let (hash, subject, ts, iso) = parse_git_log_record("   ");
+        assert!(hash.is_none());
+        assert!(subject.is_none());
+        assert_eq!(ts, 0);
+        assert!(iso.is_none());
+    }
+
+    #[test]
+    fn inspect_git_workspace_returns_none_without_git_dir() {
+        let tmp = std::env::temp_dir().join(format!(
+            "subcore_ws_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&tmp);
+        let res = inspect_git_workspace("demo".into(), "Demo".into(), &tmp, true);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(res.is_none());
+    }
 }
 
