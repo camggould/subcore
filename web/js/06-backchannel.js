@@ -7,6 +7,7 @@ let bcPendingReply = null;
 let bcPendingImagePayload = null;
 let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
+let bcActiveAgentsMap = new Map();
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -491,6 +492,80 @@ bcInputEl?.addEventListener("input", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("click", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("blur", () => setTimeout(closeBcMentionPopover, 120));
 
+function syncBcActiveAgents(list) {
+  const next = new Map();
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      if (item && item.agent_id) {
+        next.set(item.agent_id, item);
+      }
+    }
+  }
+  bcActiveAgentsMap = next;
+  renderBcLiveActivityStack();
+}
+
+function renderBcLiveActivityStack() {
+  const stackEl = document.getElementById("bcLiveActivityStack");
+  if (!stackEl) return;
+  const active = Array.from(bcActiveAgentsMap.values());
+  if (!active.length) {
+    stackEl.classList.add("hidden");
+    stackEl.innerHTML = "";
+    return;
+  }
+  stackEl.classList.remove("hidden");
+  stackEl.innerHTML = "";
+  for (const agent of active) {
+    const row = document.createElement("div");
+    row.dataset.agentId = agent.agent_id;
+    row.className =
+      "flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#14141c]/90 border border-white/[0.08] text-[12px] min-w-0";
+
+    const part = bcParticipantsCache.find((p) => p.id === agent.agent_id);
+    const avatarUrl = (part && part.avatar_url) || agent.avatar_url || "";
+    const accent = (part && part.accent) || agent.accent || "#38bdf8";
+    const name = agent.name || part?.name || "Agent";
+
+    if (typeof createAvatarNodeForAgent === "function") {
+      row.appendChild(
+        createAvatarNodeForAgent(
+          { name, accent, avatar_url: avatarUrl },
+          "w-5 h-5"
+        )
+      );
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "w-2 h-2 rounded-full shrink-0";
+      dot.style.background = accent;
+      row.appendChild(dot);
+    }
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "font-medium shrink-0";
+    nameEl.style.color = accent;
+    nameEl.textContent = name;
+    row.appendChild(nameEl);
+
+    const dots = document.createElement("span");
+    dots.className = "inline-flex items-center gap-[3px] shrink-0 opacity-80";
+    dots.innerHTML =
+      '<span class="imessage-dot"></span><span class="imessage-dot"></span><span class="imessage-dot"></span>';
+    row.appendChild(dots);
+
+    const labelEl = document.createElement("span");
+    labelEl.className =
+      agent.kind === "tool"
+        ? "font-mono text-[11px] text-[#9ea3b2] truncate"
+        : "text-[#9ea3b2] truncate";
+    labelEl.textContent =
+      agent.kind === "tool" ? `→ ${agent.label}` : agent.label || "Thinking…";
+    row.appendChild(labelEl);
+
+    stackEl.appendChild(row);
+  }
+}
+
 async function loadBackchannel(scrollIfNew = false) {
   try {
     const r = await fetch(resolveHubAssetUrl("/api/backchannel"), { cache: "no-store" });
@@ -501,6 +576,7 @@ async function loadBackchannel(scrollIfNew = false) {
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
     bcWorkspacesCache = Array.isArray(data.workspaces) ? data.workspaces : [];
+    syncBcActiveAgents(data.active_agents);
     const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
     const newestUnreadCandidateId = bcMessagesCache.reduce(
       (maxId, m) => (m && m.sender_id !== "user" && m.id > maxId ? m.id : maxId),
@@ -619,7 +695,7 @@ loadCheckins();
 setInterval(refreshSnapshot, 2500);
 setInterval(() => {
   if (globalStage === "backchannel") loadBackchannel(false);
-}, 3000);
+}, 1500);
 setInterval(() => {
   if (globalStage !== "backchannel") loadBackchannel(false);
 }, 15000);
