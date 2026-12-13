@@ -68,6 +68,30 @@ pub fn detect_addressed_agent_ids(text: &str, candidates: &[(String, String)]) -
         while let Some(pos) = lower[start..].find(needle) {
             let abs = start + pos;
             let before_ok = abs == 0
+                || !(bytes[abs - 1].is_ascii_alphanumeric()
+                    || bytes[abs - 1] == b'_'
+                    || bytes[abs - 1] == b'@');
+            let end = abs + n_bytes.len();
+            let after_ok = end >= bytes.len()
+                || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+            if before_ok && after_ok {
+                return true;
+            }
+            start = abs + 1;
+        }
+        false
+    };
+
+    let has_at_mention = |needle: &str| -> bool {
+        if needle.is_empty() {
+            return false;
+        }
+        let at_needle = format!("@{needle}");
+        let n_bytes = at_needle.as_bytes();
+        let mut start = 0usize;
+        while let Some(pos) = lower[start..].find(&at_needle) {
+            let abs = start + pos;
+            let before_ok = abs == 0
                 || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
             let end = abs + n_bytes.len();
             let after_ok = end >= bytes.len()
@@ -84,15 +108,29 @@ pub fn detect_addressed_agent_ids(text: &str, candidates: &[(String, String)]) -
     for (id, name) in candidates {
         let id_low = id.trim().to_ascii_lowercase();
         let name_low = name.trim().to_ascii_lowercase();
-        let at_name = format!("@{name_low}");
-        let at_id = format!("@{id_low}");
-        let matched = (!name_low.is_empty() && (lower.contains(&at_name) || has_word(&name_low)))
-            || (!id_low.is_empty() && lower.contains(&at_id));
+        let matched = (!name_low.is_empty() && (has_at_mention(&name_low) || has_word(&name_low)))
+            || (!id_low.is_empty() && has_at_mention(&id_low));
         if matched && !out.contains(id) {
             out.push(id.clone());
         }
     }
     out
+}
+
+/// Resolve the target agent ID when a message explicitly replies to a prior Backchannel message.
+/// Returns `None` if `reply_to` is absent, points to a missing message, points to `"user"`, or
+/// points back to the same `sender_id`.
+pub fn resolve_reply_target_agent_id(
+    messages: &[BackchannelMessage],
+    reply_to: Option<u64>,
+    sender_id: &str,
+) -> Option<String> {
+    let parent_id = reply_to?;
+    let parent = messages.iter().find(|m| m.id == parent_id)?;
+    if parent.sender_id == "user" || parent.sender_id == sender_id {
+        return None;
+    }
+    Some(parent.sender_id.clone())
 }
 
 /// Format a dedicated-chat message carrying rich peer DM metadata so the UI renders a crisp
@@ -545,5 +583,61 @@ mod tests {
         );
         assert!(formatted.starts_with("[[peer_dm:{"));
         assert!(formatted.ends_with("looks clean"));
+    }
+
+    #[test]
+    fn at_mention_respects_boundaries_and_reply_target_routes_to_agent() {
+        let candidates = vec![
+            ("al".to_string(), "Al".to_string()),
+            ("alex".to_string(), "Alex".to_string()),
+        ];
+        // "@Alex" and "@alex" must not false-match "@Al" / "@al"
+        assert_eq!(
+            detect_addressed_agent_ids("@Alex check this", &candidates),
+            vec!["alex".to_string()]
+        );
+        assert_eq!(
+            detect_addressed_agent_ids("email foo@al.example.com", &candidates),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            detect_addressed_agent_ids("ping @al, thanks", &candidates),
+            vec!["al".to_string()]
+        );
+
+        let msgs = vec![
+            BackchannelMessage {
+                id: 10,
+                sender_id: "alex".to_string(),
+                sender_name: "Alex".to_string(),
+                sender_accent: "#38bdf8".to_string(),
+                sender_avatar_url: None,
+                content: "pushed a patch".to_string(),
+                reply_to: None,
+                reply_preview: None,
+                reactions: vec![],
+                timestamp: "2026-01-01T00:00:00Z".to_string(),
+            },
+            BackchannelMessage {
+                id: 11,
+                sender_id: "user".to_string(),
+                sender_name: "Human".to_string(),
+                sender_accent: "#e4e4e7".to_string(),
+                sender_avatar_url: None,
+                content: "nice".to_string(),
+                reply_to: None,
+                reply_preview: None,
+                reactions: vec![],
+                timestamp: "2026-01-01T00:01:00Z".to_string(),
+            },
+        ];
+        assert_eq!(
+            resolve_reply_target_agent_id(&msgs, Some(10), "user"),
+            Some("alex".to_string())
+        );
+        // Self-reply or reply to user should not route to an agent
+        assert_eq!(resolve_reply_target_agent_id(&msgs, Some(10), "alex"), None);
+        assert_eq!(resolve_reply_target_agent_id(&msgs, Some(11), "user"), None);
+        assert_eq!(resolve_reply_target_agent_id(&msgs, Some(99), "user"), None);
     }
 }
