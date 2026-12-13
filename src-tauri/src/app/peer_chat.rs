@@ -1,3 +1,7 @@
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Instant;
 
 use chrono::{Local, Utc};
@@ -7,6 +11,7 @@ use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::broca::Broca;
 use crate::core::energy::EnergyMeter;
+use crate::core::task_trigger::{detect_unbacked_task_claim, TurnExecutionEvidence};
 use crate::cortex::agy::generate_with_agy_custom;
 
 use crate::{AppState, INSULA_STATE_KV_KEY};
@@ -24,6 +29,31 @@ pub(crate) struct ExecutedReplyTags {
     pub reactions: Vec<(Option<i64>, String)>,
     pub rebuild_reason: Option<String>,
     pub deploy_ios_reason: Option<String>,
+    pub ran_skills_count: usize,
+    pub had_deferred_trigger: bool,
+}
+
+impl ExecutedReplyTags {
+    pub(crate) fn execution_evidence(
+        &self,
+        active_studio_running: bool,
+        cortex_ran_tools: bool,
+    ) -> TurnExecutionEvidence {
+        TurnExecutionEvidence {
+            active_studio_running,
+            has_studio_spawn_tag: self.parsed_studio.delegate.is_some()
+                || self.parsed_studio.status_update.is_some()
+                || self.parsed_studio.continue_note.is_some(),
+            has_studio_finish_tag: self.parsed_studio.finish.is_some(),
+            has_studio_steer_tag: !self.parsed_studio.steer_notes.is_empty(),
+            had_sandbox_actions: self.sandbox_res.had_actions,
+            ran_skills: self.ran_skills_count > 0,
+            dispatched_deploy_or_rebuild: self.rebuild_reason.is_some()
+                || self.deploy_ios_reason.is_some(),
+            cortex_ran_tools,
+            had_deferred_trigger: self.had_deferred_trigger,
+        }
+    }
 }
 
 impl AppState {
@@ -123,6 +153,8 @@ impl AppState {
         let after_checkin =
             extract_and_apply_scheduled_checkin(&parsed_studio.cleaned_reply, &self.db);
         let after_ping = extract_and_apply_ping_later(&after_checkin, &self.db);
+        let had_schedule_or_ping =
+            after_checkin != parsed_studio.cleaned_reply || after_ping != after_checkin;
         let after_identity =
             extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
         let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
@@ -279,6 +311,7 @@ impl AppState {
         let (reply_after_skills, ran_skills) =
             extract_and_run_skill_tags(&reply_after_tension, &self.fabric, &self.settings, &self.db)
                 .await;
+        let ran_skills_count = ran_skills.len();
         for (slug, ok, snippet) in ran_skills {
             self.emit_activation(
                 "fabric",
@@ -289,7 +322,8 @@ impl AppState {
             )
             .await;
         }
-        if !armed_intentions.is_empty() {
+        let had_armed_intentions = !armed_intentions.is_empty();
+        if had_armed_intentions {
             let now_int = Utc::now();
             let now_loc = Local::now();
             {
@@ -361,6 +395,8 @@ impl AppState {
             self.agency_wake.notify_one();
         }
 
+        let had_deferred_trigger = wake_agency_loop || had_armed_intentions || had_schedule_or_ping;
+
         ExecutedReplyTags {
             cleaned_reply,
             parsed_studio,
@@ -368,6 +404,8 @@ impl AppState {
             reactions,
             rebuild_reason,
             deploy_ios_reason,
+            ran_skills_count,
+            had_deferred_trigger,
         }
     }
 
@@ -462,15 +500,19 @@ impl AppState {
     }
 
     /// Shared Studio steer/spawn lifecycle used by both 1-on-1 DM chat and Backchannel.
+    /// Also enforces claim-to-trigger parity: if a reply claims to start or run background work
+    /// without emitting `<studio_delegate>` or executing a tool, wires a real Studio run automatically.
     pub(crate) async fn apply_studio_tags_lifecycle(
         &self,
         parsed_studio: StudioTagParse,
         active_studio_running: bool,
         trigger_text: &str,
+        reply_text: &str,
+        evidence: TurnExecutionEvidence,
         execution_log: String,
         playable_urls: Vec<String>,
         origin_backchannel: Option<super::studio::StudioBackchannelOrigin>,
-    ) {
+    ) -> bool {
         if !parsed_studio.steer_notes.is_empty() {
             let mut inbox = self.studio_inbox.lock().await;
             for note in parsed_studio.steer_notes {
@@ -503,7 +545,7 @@ impl AppState {
                 .status_update
                 .as_ref()
                 .and_then(|u| u.progress);
-            let _ = self
+            return self
                 .spawn_creative_studio_loop_with_origin(
                     goal,
                     title,
@@ -515,6 +557,46 @@ impl AppState {
                 )
                 .await;
         }
+        if !active_studio_running && parsed_studio.finish.is_none() {
+            if let Some(synth) = detect_unbacked_task_claim(reply_text, trigger_text, &evidence) {
+                let channel = if origin_backchannel.is_some() {
+                    "backchannel"
+                } else {
+                    "dm"
+                };
+                let spawned = self
+                    .spawn_creative_studio_loop_with_origin(
+                        synth.goal.clone(),
+                        Some(synth.title.clone()),
+                        synth.phase.clone(),
+                        Some(0.05),
+                        execution_log,
+                        playable_urls,
+                        origin_backchannel,
+                    )
+                    .await;
+                tracing::info!(
+                    "Cortex task-trigger guard auto-wired unbacked claim ({channel}, spawned={spawned}): title={:?} cues={:?}",
+                    synth.title,
+                    synth.matched_cues
+                );
+                let _ = self
+                    .db
+                    .insert_episodic_event("task_trigger_enforced", &synth.audit_json(channel, spawned));
+                if spawned {
+                    self.emit_activation(
+                        "basal_ganglia",
+                        0.85,
+                        0.30,
+                        "Task trigger enforced",
+                        format!("Wired unbacked claim → Studio: {}", synth.title),
+                    )
+                    .await;
+                }
+                return spawned;
+            }
+        }
+        false
     }
 
     /// Build a live, filesystem-grounded snapshot of every registered/shared sandbox so agents in
@@ -975,6 +1057,7 @@ impl AppState {
              Live state: mood={mood}, energy={energy:.0}%.\n\
              Tools, Reactions, Memes & Cross-Channel DMs:\n\
              - You have FULL access to ALL your normal tools/tags from your Self-Model here (shared sandboxes, Studio, music/playlist, Bluesky, stories, web search, check-ins, smart home, notes, skills). Use them freely whenever asked or appropriate.\n\
+             - NEVER claim you are starting, auditing, refactoring, or spinning up background work unless you emit `<studio_delegate title=\"...\" goal=\"...\">initial step</studio_delegate>` (or execute the work directly via tools in this turn).\n\
              - To react to a message with an emoji (like iMessage Tapback), include `<react emoji=\"😂\" />` (or `<react to=\"MSG_ID\" emoji=\"🔥\" />`). You can react AND reply, OR emit ONLY `<react ... />` + QUIET if a reaction says enough!\n\
              - To drop a reaction photo/GIF meme that fits the moment, include `<meme query=\"side eye dog\" />` (or custom caption `<meme query=\"this is fine\" top=\"...\" bottom=\"...\" />`).\n\
              - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). Only use this when explicitly asked or truly private — do NOT mirror Backchannel sandbox work into 1-on-1 DM.\n\
@@ -1033,6 +1116,8 @@ impl AppState {
             my_accent.clone(),
             ident.avatar_url.clone(),
         );
+        let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
+        let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
         let llm_start = Instant::now();
         let raw = crate::cortex::agy::generate_with_agy_streaming_custom(
             &prompt,
@@ -1041,6 +1126,9 @@ impl AppState {
             Some(chat_effort),
             Some(180),
             move |ev| {
+                if ev.kind == "tool" {
+                    cortex_ran_tools_cb.store(true, Ordering::Relaxed);
+                }
                 crate::core::backchannel::update_backchannel_agent_progress(
                     &activity_agent_id,
                     &ev.kind,
@@ -1049,6 +1137,7 @@ impl AppState {
             },
         )
         .await?;
+        let cortex_ran_tools = cortex_ran_tools_flag.load(Ordering::Relaxed);
         EnergyMeter::record_cortical_call(
             &self.db,
             &self.settings,
@@ -1115,15 +1204,19 @@ impl AppState {
                 }
             }
         }
-        self.apply_studio_tags_lifecycle(
-            tag_out.parsed_studio,
-            active_studio_running,
-            trigger_text,
-            tag_out.sandbox_res.execution_log,
-            tag_out.sandbox_res.playable_urls,
-            Some(bc_origin),
-        )
-        .await;
+        let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
+        let _ = self
+            .apply_studio_tags_lifecycle(
+                tag_out.parsed_studio,
+                active_studio_running,
+                trigger_text,
+                &tag_out.cleaned_reply,
+                evidence,
+                tag_out.sandbox_res.execution_log,
+                tag_out.sandbox_res.playable_urls,
+                Some(bc_origin),
+            )
+            .await;
         let after_stories = self
             .extract_and_apply_story_tags(&tag_out.cleaned_reply)
             .await;

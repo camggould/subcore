@@ -137,7 +137,8 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
 
     // 1. <studio_status title="..." phase="..." progress="0.45" /> (or <studio_status ...>...</studio_status>)
     for _ in 0..3 {
-        let Some(start) = current.find("<studio_status") else {
+        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_status")
+        else {
             break;
         };
         let Some(tag_end) = find_xml_tag_end(&current, start) else {
@@ -188,7 +189,14 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
     }
 
     // 2. Explicit side-channel delegation: <studio_delegate title="..." goal="...">instructions</studio_delegate>
-    if let Some(start) = current.find("<studio_delegate") {
+    //    (also accepts <studio_start ...> as a compatible alias, skipping backticked prose mentions).
+    let delegate_match = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_delegate")
+        .map(|pos| (pos, "</studio_delegate>"))
+        .or_else(|| {
+            crate::core::task_trigger::find_live_xml_tag(&current, "<studio_start")
+                .map(|pos| (pos, "</studio_start>"))
+        });
+    if let Some((start, close_tag)) = delegate_match {
         if let Some(tag_end) = find_xml_tag_end(&current, start) {
             let header = current[start..tag_end].to_string();
             let title = parse_tag_attr(&header, "title");
@@ -206,9 +214,9 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
                     goal,
                     instructions: String::new(),
                 });
-            } else if let Some(rel_close) = current[tag_end..].find("</studio_delegate>") {
+            } else if let Some(rel_close) = current[tag_end..].find(close_tag) {
                 let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                let after = tag_end + rel_close + "</studio_delegate>".len();
+                let after = tag_end + rel_close + close_tag.len();
                 current = format!(
                     "{}{}",
                     current[..start].trim_end(),
@@ -235,7 +243,8 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
 
     // 3. Non-interrupting mid-flight steering: <studio_steer>note for running worker</studio_steer>
     for _ in 0..3 {
-        let Some(start) = current.find("<studio_steer>") else {
+        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_steer>")
+        else {
             break;
         };
         let body_start = start + "<studio_steer>".len();
@@ -260,7 +269,8 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
 
     // 4. Reusable craft lessons: <craft_note>lesson learned</craft_note>
     for _ in 0..4 {
-        let Some(start) = current.find("<craft_note>") else {
+        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<craft_note>")
+        else {
             break;
         };
         let body_start = start + "<craft_note>".len();
@@ -284,7 +294,8 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
     }
 
     // 5. Multi-session checkpoint: <studio_checkpoint arc="..." title="..." vision="..." dir="..." next="..." summary="..." draws_from="...">optional handoff / note</studio_checkpoint>
-    if let Some(start) = current.find("<studio_checkpoint") {
+    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_checkpoint")
+    {
         // Quote-aware tag end: survives `>` and nested `<tags>` inside attributes!
         let tag_end_opt = find_xml_tag_end(&current, start);
         let close_tag_opt = current[start..].find("</studio_checkpoint>");
@@ -358,7 +369,7 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
     }
 
     // 6. Terminal tool call: <studio_finish arc="..." summary="...">final message</studio_finish>
-    if let Some(start) = current.find("<studio_finish") {
+    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_finish") {
         if let Some(rel_gt) = current[start..].find('>') {
             let tag_end = start + rel_gt + 1;
             let header = current[start..tag_end].to_string();
@@ -405,7 +416,7 @@ pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
     }
 
     // 3. Backwards-compatible <continue_work>next step</continue_work>
-    if let Some(start) = current.find("<continue_work") {
+    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<continue_work") {
         if let Some(rel_gt) = current[start..].find('>') {
             let tag_end = start + rel_gt + 1;
             let open_tag = &current[start..tag_end];
@@ -1138,5 +1149,28 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
         let (cleaned, reacts) = extract_react_tags("lol fair <react emoji=\"💀\" /> <react to=\"42\" emoji=\"🔥\" />");
         assert_eq!(cleaned, "lol fair");
         assert_eq!(reacts, vec![(None, "💀".to_string()), (Some(42), "🔥".to_string())]);
+    }
+
+    #[test]
+    fn studio_delegate_skips_backticked_prose_and_accepts_studio_start_alias() {
+        let raw = "Without a `<studio_delegate>` tag, nothing spawns. Firing a real run now.\n\
+                   <studio_delegate title=\"Enforce Triggers\" goal=\"Audit reply pipeline\">Checking peer_chat.rs</studio_delegate>";
+        let parsed = extract_studio_tags(raw);
+        assert_eq!(
+            parsed.cleaned_reply,
+            "Without a `<studio_delegate>` tag, nothing spawns. Firing a real run now."
+        );
+        let del = parsed.delegate.expect("must parse real delegate tag");
+        assert_eq!(del.title.as_deref(), Some("Enforce Triggers"));
+        assert_eq!(del.goal.as_deref(), Some("Audit reply pipeline"));
+        assert_eq!(del.instructions, "Checking peer_chat.rs");
+
+        let alias = extract_studio_tags(
+            "Starting now.\n<studio_start title=\"Alias Run\" goal=\"Verify alias\">Step 1</studio_start>",
+        );
+        let del2 = alias.delegate.expect("must parse studio_start alias");
+        assert_eq!(del2.title.as_deref(), Some("Alias Run"));
+        assert_eq!(del2.goal.as_deref(), Some("Verify alias"));
+        assert_eq!(del2.instructions, "Step 1");
     }
 }

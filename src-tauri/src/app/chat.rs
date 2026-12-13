@@ -1122,6 +1122,7 @@ impl AppState {
         }
 
         let llm_start = Instant::now();
+        let mut cortex_ran_tools = false;
         let raw_reply = {
             let reply_out = match generate_with_agy_streaming_custom(
                 &prompt,
@@ -1130,6 +1131,9 @@ impl AppState {
                 Some(eff),
                 turn_timeout,
                 |ev| {
+                    if ev.kind == "tool" {
+                        cortex_ran_tools = true;
+                    }
                     if let Some(handle) = &app {
                         let _ = handle.emit("agent-progress", &ev);
                     }
@@ -1226,9 +1230,11 @@ impl AppState {
                 }
             }
         }
+        let turn_evidence = tag_out.execution_evidence(active_studio.active, cortex_ran_tools);
         let parsed_studio = tag_out.parsed_studio;
         let sandbox_res = tag_out.sandbox_res;
         let mut reply_after_media = tag_out.cleaned_reply;
+        let pre_broca_reply = reply_after_media.clone();
         if let Some(reason) = tag_out.rebuild_reason.as_deref() {
             let note = match self.try_dispatch_agent_rebuild(reason, "dm").await {
                 Ok(target_sha) => format!(
@@ -1412,15 +1418,18 @@ impl AppState {
             });
         }
 
-        self.apply_studio_tags_lifecycle(
-            parsed_studio,
-            active_studio.active,
-            user_text,
-            sandbox_res.execution_log,
-            sandbox_res.playable_urls,
-            None,
-        )
-        .await;
+        let studio_spawned = self
+            .apply_studio_tags_lifecycle(
+                parsed_studio,
+                active_studio.active,
+                user_text,
+                &pre_broca_reply,
+                turn_evidence,
+                sandbox_res.execution_log,
+                sandbox_res.playable_urls,
+                None,
+            )
+            .await;
 
         // Extract any <post_story> tags and promote raw inline <svg> into real gallery media
         let after_stories = self.extract_and_apply_story_tags(&reply_text).await;
@@ -1460,6 +1469,7 @@ impl AppState {
             && !joined_reply.is_empty()
             && !joined_reply.contains("[[action_card:")
             && !active_studio.active
+            && !studio_spawned
         {
             let post_ins = self.insula.lock().await.snapshot(Utc::now());
             let word_count = joined_reply.split_whitespace().count();
