@@ -1316,14 +1316,14 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       }
       col.appendChild(bubble);
     }
+    const footer = document.createElement("div");
+    footer.className = "msg-footer-row align-right";
+    if (actionsPill) footer.appendChild(actionsPill);
     const reactRow = document.createElement("div");
     reactRow.dataset.reactionsRow = "1";
     renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, true);
-    col.appendChild(reactRow);
-    if (actionsPill) {
-      actionsPill.classList.add("msg-actions-under", "align-right");
-      col.appendChild(actionsPill);
-    }
+    footer.appendChild(reactRow);
+    col.appendChild(footer);
     inner.appendChild(col);
   } else {
     const sender = opts.sender || null;
@@ -1382,14 +1382,14 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       }
       col.appendChild(chipsWrap);
     }
+    const footer = document.createElement("div");
+    footer.className = "msg-footer-row";
     const reactRow = document.createElement("div");
     reactRow.dataset.reactionsRow = "1";
     renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, false);
-    col.appendChild(reactRow);
-    if (actionsPill) {
-      actionsPill.classList.add("msg-actions-under", "align-left");
-      col.appendChild(actionsPill);
-    }
+    footer.appendChild(reactRow);
+    if (actionsPill) footer.appendChild(actionsPill);
+    col.appendChild(footer);
     inner.appendChild(col);
   }
 
