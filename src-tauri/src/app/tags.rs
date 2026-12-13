@@ -529,24 +529,56 @@ pub(crate) async fn extract_and_apply_music_tags(
                     require_active_listening,
                 )
                 .await;
+                let effective_is_play = res
+                    .effective_mode
+                    .as_deref()
+                    .map(|m| m == "play_now")
+                    .unwrap_or(mode == "play_now");
+                let target_label = res
+                    .target
+                    .as_deref()
+                    .map(|t| if t.eq_ignore_ascii_case("mac") { "Mac" } else { "Phone" })
+                    .unwrap_or("Music");
+                let card_kind = if effective_is_play {
+                    "music_play"
+                } else {
+                    "music_queue"
+                };
+
                 if let Some(t) = res.track {
-                    let is_play = mode == "play_now";
-                    let sub = format!(
-                        "{} · Apple Music ({})",
-                        if is_play { "Now playing" } else { "Queued up next" },
-                        res.status
-                    );
+                    let verb = if effective_is_play {
+                        "Now playing"
+                    } else {
+                        "Queued up next"
+                    };
+                    let sub = if res.status == "sent" {
+                        format!("{verb} · {target_label}")
+                    } else if !res.detail.trim().is_empty() {
+                        format!("{verb} · {target_label} ({}: {})", res.status, res.detail.trim())
+                    } else {
+                        format!("{verb} · {target_label} ({})", res.status)
+                    };
                     notes.push(format_action_card(
-                        if is_play { "music_play" } else { "music_queue" },
+                        card_kind,
                         &format!("{} — {}", t.title, t.artist),
                         Some(&sub),
                         None,
                     ));
-                } else if res.status == "skipped" {
+                } else if res.status == "skipped" || res.status == "error" {
+                    let title = if res.status == "error" {
+                        format!("Music failed: {query}")
+                    } else {
+                        format!("Music skipped · {target_label}")
+                    };
+                    let detail = if res.detail.trim().is_empty() {
+                        res.status.clone()
+                    } else {
+                        res.detail.trim().to_string()
+                    };
                     notes.push(format_action_card(
-                        "music_queue",
-                        "Apple Music Aux skipped",
-                        Some(&res.detail),
+                        card_kind,
+                        &title,
+                        Some(&detail),
                         None,
                     ));
                 }

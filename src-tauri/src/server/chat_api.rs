@@ -468,7 +468,19 @@ pub(super) async fn api_ios_music_state(
     let aux_mode = payload
         .aux_mode
         .or_else(|| prev.as_ref().and_then(|p| p.aux_mode.clone()));
-    // Never let an idle/paused iPhone poll overwrite an actively playing Mac Apple Music track!
+    let record = crate::schemas::NowPlayingState {
+        is_playing: payload.is_playing,
+        title: payload.title.filter(|s| !s.trim().is_empty()),
+        artist: payload.artist.filter(|s| !s.trim().is_empty()),
+        album: payload.album.filter(|s| !s.trim().is_empty()),
+        source: "ios".to_string(),
+        aux_mode: aux_mode.clone(),
+        updated_at: chrono::Utc::now(),
+    };
+    save_now_playing(&state.db, &record)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    // Refresh local Mac state when phone is idle so an active Mac session still wins.
     if !payload.is_playing {
         if let Some(mut mac_np) = read_mac_apple_music().await {
             mac_np.aux_mode = aux_mode;
@@ -476,21 +488,11 @@ pub(super) async fn api_ios_music_state(
             return Ok(Json(mac_np));
         }
     }
-    let record = crate::schemas::NowPlayingState {
-        is_playing: payload.is_playing,
-        title: payload.title.filter(|s| !s.trim().is_empty()),
-        artist: payload.artist.filter(|s| !s.trim().is_empty()),
-        album: payload.album.filter(|s| !s.trim().is_empty()),
-        source: "ios".to_string(),
-        aux_mode,
-        updated_at: chrono::Utc::now(),
-    };
-    save_now_playing(&state.db, &record)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let active = load_now_playing(&state.db).unwrap_or(record);
     // Song change is a live sensory signal for the brain!
-    state.on_music_state_updated(prev.as_ref(), &record).await;
-    Ok(Json(record))
+    state.on_music_state_updated(prev.as_ref(), &active).await;
+    Ok(Json(active))
 }
 
 pub(super) async fn api_playlist_get(

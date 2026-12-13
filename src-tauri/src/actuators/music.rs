@@ -17,7 +17,112 @@ use crate::schemas::{
 };
 
 pub const MUSIC_NOW_PLAYING_KV_KEY: &str = "music_now_playing_v1";
+pub const MUSIC_NOW_PLAYING_MAC_KV_KEY: &str = "music_now_playing_mac_v1";
+pub const MUSIC_NOW_PLAYING_IOS_KV_KEY: &str = "music_now_playing_ios_v1";
 pub const AGENT_PLAYLIST_META_KV_KEY: &str = "agent_playlist_meta_v1";
+
+/// Explicit Aux autonomy policy — never leave aux gating as an ad-hoc string check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuxMode {
+    Off,
+    Ask,
+    QueueNext,
+    DirectHijack,
+}
+
+impl AuxMode {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).unwrap_or("queue_next").to_ascii_lowercase().as_str() {
+            "off" | "disabled" => Self::Off,
+            "ask" | "confirm" => Self::Ask,
+            "direct_hijack" | "play_now" | "hijack" => Self::DirectHijack,
+            _ => Self::QueueNext,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Ask => "ask",
+            Self::QueueNext => "queue_next",
+            Self::DirectHijack => "direct_hijack",
+        }
+    }
+
+    /// Resolves a requested playback action against the user's Aux policy.
+    /// `QueueNext` clamps `PlayNow` down to `QueueNext` so a live hijack never leaks through.
+    pub fn resolve_action(self, requested: PlaybackAction) -> Result<PlaybackAction, &'static str> {
+        match self {
+            Self::Off => Err("Aux access is Off"),
+            Self::Ask => Err("Aux access is set to Ask (confirmation required)"),
+            Self::QueueNext => Ok(PlaybackAction::QueueNext),
+            Self::DirectHijack => Ok(requested),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackAction {
+    QueueNext,
+    PlayNow,
+}
+
+impl PlaybackAction {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "play_now" | "direct_hijack" => Self::PlayNow,
+            _ => Self::QueueNext,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::QueueNext => "queue_next",
+            Self::PlayNow => "play_now",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackTarget {
+    Mac,
+    #[serde(rename = "ios")]
+    Mobile,
+}
+
+impl PlaybackTarget {
+    pub fn from_source(source: &str) -> Self {
+        if source.trim().eq_ignore_ascii_case("mac") {
+            Self::Mac
+        } else {
+            Self::Mobile
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+            Self::Mobile => "ios",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mac => "Mac",
+            Self::Mobile => "Phone",
+        }
+    }
+
+    fn kv_key(self) -> &'static str {
+        match self {
+            Self::Mac => MUSIC_NOW_PLAYING_MAC_KV_KEY,
+            Self::Mobile => MUSIC_NOW_PLAYING_IOS_KV_KEY,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PlaylistMeta {
@@ -166,6 +271,10 @@ pub struct MusicTakeoverResult {
     pub status: String,
     pub detail: String,
     pub track: Option<ResolvedAppleMusicTrack>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub effective_mode: Option<String>,
 }
 
 pub fn load_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
@@ -175,27 +284,105 @@ pub fn load_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
         .and_then(|raw| serde_json::from_str::<NowPlayingState>(&raw).ok())
 }
 
-pub fn save_now_playing(db: &EpisodicDb, state: &NowPlayingState) -> Result<(), String> {
-    let mut merged = state.clone();
-    if merged.aux_mode.is_none() {
-        merged.aux_mode = load_now_playing(db).and_then(|p| p.aux_mode);
+pub fn load_device_now_playing(db: &EpisodicDb, target: PlaybackTarget) -> Option<NowPlayingState> {
+    if let Some(state) = db
+        .get_kv(target.kv_key())
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<NowPlayingState>(&raw).ok())
+    {
+        return Some(state);
     }
-    let serialized = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
-    db.set_kv(MUSIC_NOW_PLAYING_KV_KEY, &serialized)
+    // Backwards-compatible fallback to the legacy single slot if it belongs to this device.
+    load_now_playing(db).filter(|s| PlaybackTarget::from_source(&s.source) == target)
 }
 
-/// Resolve the true live playback state across Mac and iPhone:
-/// 1. Check local Mac Apple Music first (live real-time ground truth, ~25ms, 0 tokens).
-///    If Music.app is actively playing on this Mac, it wins immediately (preserving `aux_mode`).
-/// 2. Otherwise fall back to the latest iPhone/cached `now_playing` state in SQLite.
-pub async fn resolve_live_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
-    let cached = load_now_playing(db);
-    if let Some(mut mac_np) = read_mac_apple_music().await {
-        mac_np.aux_mode = cached.as_ref().and_then(|c| c.aux_mode.clone());
-        let _ = save_now_playing(db, &mac_np);
-        return Some(mac_np);
+/// Deterministic device selector across Mac and Phone playback states.
+/// Active fresh playback always beats idle/stale state; ties go to the most recently updated device.
+pub fn resolve_playback_target(
+    mac: Option<&NowPlayingState>,
+    mobile: Option<&NowPlayingState>,
+) -> (PlaybackTarget, Option<NowPlayingState>) {
+    let mac_active = mac.is_some_and(is_actively_listening);
+    let mobile_active = mobile.is_some_and(is_actively_listening);
+
+    match (mac_active, mobile_active) {
+        (true, false) => (PlaybackTarget::Mac, mac.cloned()),
+        (false, true) => (PlaybackTarget::Mobile, mobile.cloned()),
+        (true, true) => {
+            let m = mac.unwrap();
+            let p = mobile.unwrap();
+            if m.updated_at >= p.updated_at {
+                (PlaybackTarget::Mac, Some(m.clone()))
+            } else {
+                (PlaybackTarget::Mobile, Some(p.clone()))
+            }
+        }
+        (false, false) => match (mac, mobile) {
+            (Some(m), Some(p)) => {
+                if m.updated_at > p.updated_at {
+                    (PlaybackTarget::Mac, Some(m.clone()))
+                } else {
+                    (PlaybackTarget::Mobile, Some(p.clone()))
+                }
+            }
+            (Some(m), None) => (PlaybackTarget::Mac, Some(m.clone())),
+            (None, Some(p)) => (PlaybackTarget::Mobile, Some(p.clone())),
+            (None, None) => (PlaybackTarget::Mobile, None),
+        },
     }
-    cached
+}
+
+pub fn save_now_playing(db: &EpisodicDb, state: &NowPlayingState) -> Result<(), String> {
+    let prev_merged = load_now_playing(db);
+    let prev_mac = load_device_now_playing(db, PlaybackTarget::Mac);
+    let prev_mobile = load_device_now_playing(db, PlaybackTarget::Mobile);
+
+    let effective_aux = state
+        .aux_mode
+        .clone()
+        .or_else(|| prev_merged.as_ref().and_then(|p| p.aux_mode.clone()))
+        .or_else(|| prev_mobile.as_ref().and_then(|p| p.aux_mode.clone()))
+        .or_else(|| prev_mac.as_ref().and_then(|p| p.aux_mode.clone()));
+
+    let mut device_record = state.clone();
+    device_record.aux_mode = effective_aux.clone();
+
+    let target = PlaybackTarget::from_source(&device_record.source);
+    let device_json = serde_json::to_string(&device_record).map_err(|e| e.to_string())?;
+    db.set_kv(target.kv_key(), &device_json)?;
+
+    let (mac_slot, mobile_slot) = match target {
+        PlaybackTarget::Mac => (Some(device_record), prev_mobile),
+        PlaybackTarget::Mobile => (prev_mac, Some(device_record)),
+    };
+    let (_, winner) = resolve_playback_target(mac_slot.as_ref(), mobile_slot.as_ref());
+    if let Some(mut merged) = winner {
+        merged.aux_mode = effective_aux;
+        let serialized = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
+        db.set_kv(MUSIC_NOW_PLAYING_KV_KEY, &serialized)?;
+    }
+    Ok(())
+}
+
+/// Resolve the true live playback state across Mac and Phone:
+/// 1. Probe local Mac player (live real-time ground truth, ~25ms, 0 tokens) and update the Mac slot.
+/// 2. Select the active device deterministically across the Mac and Phone slots.
+pub async fn resolve_live_now_playing(db: &EpisodicDb) -> Option<NowPlayingState> {
+    let cached_aux = load_now_playing(db).and_then(|c| c.aux_mode);
+    if let Some(mut mac_np) = read_mac_apple_music().await {
+        mac_np.aux_mode = cached_aux;
+        let _ = save_now_playing(db, &mac_np);
+    } else if let Some(mut prev_mac) = load_device_now_playing(db, PlaybackTarget::Mac) {
+        if prev_mac.is_playing {
+            prev_mac.is_playing = false;
+            prev_mac.updated_at = Utc::now();
+            let _ = save_now_playing(db, &prev_mac);
+        }
+    }
+    let mac = load_device_now_playing(db, PlaybackTarget::Mac);
+    let mobile = load_device_now_playing(db, PlaybackTarget::Mobile);
+    resolve_playback_target(mac.as_ref(), mobile.as_ref()).1
 }
 
 /// Returns true only when the user is actively listening right now (and telemetry is fresh <= 30m).
@@ -487,11 +674,11 @@ pub async fn resolve_apple_music_track(query: &str) -> Result<ResolvedAppleMusic
     })
 }
 
-/// Dispatches an Apple Music queue/swap takeover to the user's iPhone via APNs.
+/// Dispatches a music queue/play action to whichever playback device (Mac or Phone) is active.
 /// Strictly honors:
-/// 1. User's `aux_mode` toggle (`off` blocks all takeovers).
-/// 2. Active-listening guardrail (`require_active_listening`: skips if not currently playing).
-/// 3. On-device iPhone `playbackState == .playing` check as final safety gate.
+/// 1. Explicit `AuxMode` policy (`Off`/`Ask` skip; `QueueNext` clamps `PlayNow` to `QueueNext`).
+/// 2. Active-listening guardrail (`require_active_listening`: skips if no device is actively playing).
+/// 3. Per-device target routing (Mac local player vs Phone APNs takeover).
 pub async fn dispatch_music_takeover(
     settings: &Settings,
     db: &EpisodicDb,
@@ -500,31 +687,50 @@ pub async fn dispatch_music_takeover(
     note: Option<&str>,
     require_active_listening: bool,
 ) -> MusicTakeoverResult {
-    let now_playing = load_now_playing(db);
-    let aux_mode = now_playing
-        .as_ref()
-        .and_then(|np| np.aux_mode.as_deref())
-        .unwrap_or("queue_next");
-
-    if aux_mode.eq_ignore_ascii_case("off") {
-        let res = MusicTakeoverResult {
-            status: "skipped".to_string(),
-            detail: "Aux Access toggle is Off on iPhone".to_string(),
-            track: None,
-        };
-        record_music_audit(db, query, requested_mode, &res);
-        return res;
+    if !settings.mock_hardware {
+        let _ = resolve_live_now_playing(db).await;
     }
 
+    let merged_state = load_now_playing(db);
+    let mac_state = load_device_now_playing(db, PlaybackTarget::Mac);
+    let mobile_state = load_device_now_playing(db, PlaybackTarget::Mobile);
+    let (target, active_state) = resolve_playback_target(mac_state.as_ref(), mobile_state.as_ref());
+
+    let raw_aux = merged_state
+        .as_ref()
+        .and_then(|np| np.aux_mode.as_deref())
+        .or_else(|| active_state.as_ref().and_then(|np| np.aux_mode.as_deref()))
+        .or_else(|| mobile_state.as_ref().and_then(|np| np.aux_mode.as_deref()))
+        .or_else(|| mac_state.as_ref().and_then(|np| np.aux_mode.as_deref()));
+    let aux_mode = AuxMode::parse(raw_aux);
+    let requested = PlaybackAction::parse(requested_mode);
+
+    let effective_action = match aux_mode.resolve_action(requested) {
+        Ok(action) => action,
+        Err(reason) => {
+            let res = MusicTakeoverResult {
+                status: "skipped".to_string(),
+                detail: reason.to_string(),
+                track: None,
+                target: Some(target.as_str().to_string()),
+                effective_mode: Some(requested.as_str().to_string()),
+            };
+            record_music_audit(db, query, requested.as_str(), &res);
+            return res;
+        }
+    };
+
     if require_active_listening {
-        let actively_playing = now_playing.as_ref().is_some_and(is_actively_listening);
+        let actively_playing = active_state.as_ref().is_some_and(is_actively_listening);
         if !actively_playing {
             let res = MusicTakeoverResult {
                 status: "skipped".to_string(),
-                detail: "Skipped: not actively listening on Apple Music right now".to_string(),
+                detail: "Skipped: no device is actively playing music right now".to_string(),
                 track: None,
+                target: Some(target.as_str().to_string()),
+                effective_mode: Some(effective_action.as_str().to_string()),
             };
-            record_music_audit(db, query, requested_mode, &res);
+            record_music_audit(db, query, effective_action.as_str(), &res);
             return res;
         }
     }
@@ -544,45 +750,92 @@ pub async fn dispatch_music_takeover(
                     status: "error".to_string(),
                     detail: err,
                     track: None,
+                    target: Some(target.as_str().to_string()),
+                    effective_mode: Some(effective_action.as_str().to_string()),
                 };
-                record_music_audit(db, query, requested_mode, &res);
+                record_music_audit(db, query, effective_action.as_str(), &res);
                 return res;
             }
         }
     };
 
-    let mode_norm = if requested_mode.eq_ignore_ascii_case("play_now")
-        || requested_mode.eq_ignore_ascii_case("direct_hijack")
-    {
-        "play_now"
-    } else {
-        "queue_next"
-    };
-
-    let agent_name = crate::load_agent_identity(db).name;
-    let push_res = try_send_apns_music_hijack(
-        settings,
-        db,
-        &agent_name,
-        &track.track_id,
-        &track.title,
-        &track.artist,
-        mode_norm,
-        note,
-    )
-    .await;
-
-    let res = match push_res {
-        Some(r) => MusicTakeoverResult {
-            status: r.status,
-            detail: r.detail,
-            track: Some(track),
+    let mode_norm = effective_action.as_str();
+    let res = match target {
+        PlaybackTarget::Mac => match effective_action {
+            PlaybackAction::QueueNext => MusicTakeoverResult {
+                status: "skipped".to_string(),
+                detail: "Mac player does not support silent Up Next queueing without interrupting playback (switch Aux to Direct Hijack to play immediately)".to_string(),
+                track: Some(track),
+                target: Some(target.as_str().to_string()),
+                effective_mode: Some(mode_norm.to_string()),
+            },
+            PlaybackAction::PlayNow => {
+                if settings.mock_hardware {
+                    MusicTakeoverResult {
+                        status: "sent".to_string(),
+                        detail: format!("Mock played \"{}\" on Mac", track.title),
+                        track: Some(track),
+                        target: Some(target.as_str().to_string()),
+                        effective_mode: Some(mode_norm.to_string()),
+                    }
+                } else {
+                    match play_on_mac_apple_music(
+                        Some(&track.track_id),
+                        Some(&track.title),
+                        Some(&track.artist),
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(detail) => MusicTakeoverResult {
+                            status: "sent".to_string(),
+                            detail,
+                            track: Some(track),
+                            target: Some(target.as_str().to_string()),
+                            effective_mode: Some(mode_norm.to_string()),
+                        },
+                        Err(err) => MusicTakeoverResult {
+                            status: "error".to_string(),
+                            detail: err,
+                            track: Some(track),
+                            target: Some(target.as_str().to_string()),
+                            effective_mode: Some(mode_norm.to_string()),
+                        },
+                    }
+                }
+            }
         },
-        None => MusicTakeoverResult {
-            status: "skipped".to_string(),
-            detail: "No iPhone APNs device registered for Apple Music takeover".to_string(),
-            track: Some(track),
-        },
+        PlaybackTarget::Mobile => {
+            let agent_name = crate::load_agent_identity(db).name;
+            let push_res = try_send_apns_music_hijack(
+                settings,
+                db,
+                &agent_name,
+                &track.track_id,
+                &track.title,
+                &track.artist,
+                mode_norm,
+                note,
+            )
+            .await;
+
+            match push_res {
+                Some(r) => MusicTakeoverResult {
+                    status: r.status,
+                    detail: r.detail,
+                    track: Some(track),
+                    target: Some(target.as_str().to_string()),
+                    effective_mode: Some(mode_norm.to_string()),
+                },
+                None => MusicTakeoverResult {
+                    status: "skipped".to_string(),
+                    detail: "No mobile push device registered for remote music takeover".to_string(),
+                    track: Some(track),
+                    target: Some(target.as_str().to_string()),
+                    effective_mode: Some(mode_norm.to_string()),
+                },
+            }
+        }
     };
 
     record_music_audit(db, query, mode_norm, &res);
@@ -595,20 +848,27 @@ fn record_music_audit(
     mode: &str,
     res: &MusicTakeoverResult,
 ) {
+    let target_label = res
+        .target
+        .as_deref()
+        .map(|t| PlaybackTarget::from_source(t).label())
+        .unwrap_or("Device");
     let summary = match &res.track {
-        Some(t) => format!("Apple Music ({mode}): \"{}\" — {}", t.title, t.artist),
-        None => format!("Apple Music ({mode}): {query}"),
+        Some(t) => format!("Music · {target_label} ({mode}): \"{}\" — {}", t.title, t.artist),
+        None => format!("Music · {target_label} ({mode}): {query}"),
     };
     let log = ActuatorActionLog {
         id: None,
         timestamp: Utc::now(),
-        actuator: "apple_music".to_string(),
+        actuator: "music".to_string(),
         tier: "tier1_device".to_string(),
         summary,
         status: res.status.clone(),
         payload_json: json!({
             "query": query,
             "mode": mode,
+            "target": res.target,
+            "effective_mode": res.effective_mode,
             "detail": res.detail,
             "track": res.track,
         })
@@ -703,6 +963,155 @@ mod tests {
         let removed = remove_track_from_agent_playlist(&db, "Dayvan Cowboy").unwrap();
         assert_eq!(removed, 1);
         assert!(load_playlist_snapshot(&db).tracks.is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn aux_mode_state_machine_enforces_clamping_and_blocks() {
+        assert_eq!(AuxMode::parse(Some("off")), AuxMode::Off);
+        assert_eq!(AuxMode::parse(Some("ASK")), AuxMode::Ask);
+        assert_eq!(AuxMode::parse(Some("queue_next")), AuxMode::QueueNext);
+        assert_eq!(AuxMode::parse(Some("direct_hijack")), AuxMode::DirectHijack);
+        assert_eq!(AuxMode::parse(None), AuxMode::QueueNext);
+
+        assert!(AuxMode::Off.resolve_action(PlaybackAction::QueueNext).is_err());
+        assert!(AuxMode::Ask.resolve_action(PlaybackAction::PlayNow).is_err());
+        // QueueNext must clamp PlayNow down to QueueNext instead of hijacking live playback
+        assert_eq!(
+            AuxMode::QueueNext.resolve_action(PlaybackAction::PlayNow),
+            Ok(PlaybackAction::QueueNext)
+        );
+        assert_eq!(
+            AuxMode::DirectHijack.resolve_action(PlaybackAction::PlayNow),
+            Ok(PlaybackAction::PlayNow)
+        );
+        assert_eq!(
+            AuxMode::DirectHijack.resolve_action(PlaybackAction::QueueNext),
+            Ok(PlaybackAction::QueueNext)
+        );
+    }
+
+    #[test]
+    fn playback_target_prefers_active_device_and_breaks_ties_by_recency() {
+        let now = Utc::now();
+        let mac_playing = NowPlayingState {
+            is_playing: true,
+            title: Some("Track Mac".to_string()),
+            artist: Some("Artist A".to_string()),
+            album: None,
+            source: "mac".to_string(),
+            aux_mode: Some("direct_hijack".to_string()),
+            updated_at: now - ChronoDuration::seconds(10),
+        };
+        let phone_idle = NowPlayingState {
+            is_playing: false,
+            title: Some("Track Phone".to_string()),
+            artist: Some("Artist B".to_string()),
+            album: None,
+            source: "ios".to_string(),
+            aux_mode: Some("direct_hijack".to_string()),
+            updated_at: now,
+        };
+        let (target, active) = resolve_playback_target(Some(&mac_playing), Some(&phone_idle));
+        assert_eq!(target, PlaybackTarget::Mac);
+        assert_eq!(active.unwrap().title.as_deref(), Some("Track Mac"));
+
+        let phone_playing_newer = NowPlayingState {
+            is_playing: true,
+            ..phone_idle
+        };
+        let (target2, active2) =
+            resolve_playback_target(Some(&mac_playing), Some(&phone_playing_newer));
+        assert_eq!(target2, PlaybackTarget::Mobile);
+        assert_eq!(active2.unwrap().title.as_deref(), Some("Track Phone"));
+    }
+
+    #[tokio::test]
+    async fn per_device_slots_do_not_clobber_active_mac_and_route_accurately() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_music_routing_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let mut settings = Settings::load();
+        settings.mock_hardware = true;
+
+        let now = Utc::now();
+        // Mac is actively playing with direct_hijack enabled
+        save_now_playing(
+            &db,
+            &NowPlayingState {
+                is_playing: true,
+                title: Some("Mac Song".to_string()),
+                artist: Some("Mac Artist".to_string()),
+                album: None,
+                source: "mac".to_string(),
+                aux_mode: Some("direct_hijack".to_string()),
+                updated_at: now,
+            },
+        )
+        .unwrap();
+
+        // Phone reports idle right after — must NOT clobber Mac as active playback
+        save_now_playing(
+            &db,
+            &NowPlayingState {
+                is_playing: false,
+                title: None,
+                artist: None,
+                album: None,
+                source: "ios".to_string(),
+                aux_mode: None,
+                updated_at: now + ChronoDuration::seconds(2),
+            },
+        )
+        .unwrap();
+
+        let merged = load_now_playing(&db).unwrap();
+        assert_eq!(merged.source, "mac");
+        assert!(merged.is_playing);
+
+        // PlayNow should route to Mac and succeed in mock mode
+        let mac_res = dispatch_music_takeover(
+            &settings,
+            &db,
+            "The Shaggs - Philosophy of the World",
+            "play_now",
+            None,
+            true,
+        )
+        .await;
+        assert_eq!(mac_res.status, "sent");
+        assert_eq!(mac_res.target.as_deref(), Some("mac"));
+        assert_eq!(mac_res.effective_mode.as_deref(), Some("play_now"));
+
+        // Switch aux_mode to queue_next — PlayNow must clamp to queue_next and NOT hijack Mac
+        save_now_playing(
+            &db,
+            &NowPlayingState {
+                is_playing: false,
+                title: None,
+                artist: None,
+                album: None,
+                source: "ios".to_string(),
+                aux_mode: Some("queue_next".to_string()),
+                updated_at: now + ChronoDuration::seconds(4),
+            },
+        )
+        .unwrap();
+        let clamped_res = dispatch_music_takeover(
+            &settings,
+            &db,
+            "The Shaggs - Philosophy of the World",
+            "play_now",
+            None,
+            true,
+        )
+        .await;
+        assert_eq!(clamped_res.status, "skipped");
+        assert_eq!(clamped_res.target.as_deref(), Some("mac"));
+        assert_eq!(clamped_res.effective_mode.as_deref(), Some("queue_next"));
 
         let _ = std::fs::remove_file(path);
     }
