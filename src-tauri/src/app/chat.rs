@@ -1241,6 +1241,18 @@ impl AppState {
             } else {
                 reply_after_media = format!("{}\n\n{note}", reply_after_media.trim_end());
             }
+        } else if let Some(reason) = tag_out.deploy_ios_reason.as_deref() {
+            let note = match self.try_dispatch_agent_ios_deploy(reason, "dm").await {
+                Ok(target_sha) => format!(
+                    "*(Building & installing merged `main` iOS `{target_sha}` onto your paired iPhone — I'll let you know when it lands.)*"
+                ),
+                Err(err) => format!("*(iOS deploy skipped: {err})*"),
+            };
+            if reply_after_media.trim().is_empty() {
+                reply_after_media = note;
+            } else {
+                reply_after_media = format!("{}\n\n{note}", reply_after_media.trim_end());
+            }
         }
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags

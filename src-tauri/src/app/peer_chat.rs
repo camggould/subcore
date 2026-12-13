@@ -23,6 +23,7 @@ pub(crate) struct ExecutedReplyTags {
     pub sandbox_res: SandboxTagResult,
     pub reactions: Vec<(Option<i64>, String)>,
     pub rebuild_reason: Option<String>,
+    pub deploy_ios_reason: Option<String>,
 }
 
 impl AppState {
@@ -328,7 +329,8 @@ impl AppState {
             extract_and_apply_meme_tags(&reply_after_media, &self.settings.gallery_dir).await;
         let (reply_after_reacts, reactions) = extract_react_tags(&reply_after_memes);
         let (reply_after_rebuild, rebuild_reason) = extract_rebuild_app_tags(&reply_after_reacts);
-        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_rebuild)
+        let (reply_after_ios, deploy_ios_reason) = extract_deploy_ios_tags(&reply_after_rebuild);
+        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_ios)
             .trim()
             .to_string();
 
@@ -365,6 +367,7 @@ impl AppState {
             sandbox_res,
             reactions,
             rebuild_reason,
+            deploy_ios_reason,
         }
     }
 
@@ -421,6 +424,40 @@ impl AppState {
                 );
                 Err(err)
             }
+        }
+    }
+
+    /// Safely validate and dispatch an agent-triggered `<deploy_ios />` request from DM or Backchannel.
+    pub(crate) async fn try_dispatch_agent_ios_deploy(
+        &self,
+        reason: &str,
+        channel: &str,
+    ) -> Result<String, String> {
+        let root_data_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let primary_cfg_path = root_data_dir.join("subcore.config.json");
+        let ident = load_agent_identity(&self.db);
+        let req = crate::core::ios_deploy::IosDeployRequest {
+            triggered_by: ident.name.clone(),
+            triggered_by_agent_id: Some(self.settings.agent_id.clone()),
+            channel: channel.to_string(),
+            reason: reason.trim().to_string(),
+            force: false,
+        };
+        let req_check = req.clone();
+        let validated = tokio::task::spawn_blocking(move || {
+            crate::core::ios_deploy::validate_ios_deploy_request(&primary_cfg_path, &req_check)
+        })
+        .await
+        .map_err(|e| format!("iOS deploy validation task failed: {e}"))?;
+
+        match validated {
+            Ok(v) => {
+                let target_sha = v.target_ios_sha.clone();
+                let _ = crate::core::ios_deploy::ios_deploy_bus().send(req);
+                Ok(target_sha)
+            }
+            Err(err) => Err(err),
         }
     }
 
@@ -1043,6 +1080,17 @@ impl AppState {
                 }
                 Err(err) => {
                     rebuild_notice = Some(format!("*(Rebuild skipped: {err})*"));
+                }
+            }
+        } else if let Some(reason) = tag_out.deploy_ios_reason.as_deref() {
+            match self.try_dispatch_agent_ios_deploy(reason, "backchannel").await {
+                Ok(target_sha) => {
+                    rebuild_notice = Some(format!(
+                        "*(Building & installing merged `main` iOS `{target_sha}` onto paired iPhone — will report back when finished.)*"
+                    ));
+                }
+                Err(err) => {
+                    rebuild_notice = Some(format!("*(iOS deploy skipped: {err})*"));
                 }
             }
         }

@@ -1186,14 +1186,38 @@ pub(crate) fn extract_react_tags(reply: &str) -> (String, Vec<(Option<i64>, Stri
 /// Extract `<rebuild_app reason="..." />` or `<rebuild_app>reason</rebuild_app>` so agents can
 /// safely request a local rebuild from human-merged `origin/main` when permitted in Preferences.
 pub(crate) fn extract_rebuild_app_tags(reply: &str) -> (String, Option<String>) {
+    extract_reason_action_tag(
+        reply,
+        "rebuild_app",
+        "Pulling latest merged main into running Subcore app",
+    )
+}
+
+/// Extract `<deploy_ios reason="..." />` so agents can safely push human-merged `ios/` changes
+/// onto the user's paired iPhone when permitted in Preferences.
+pub(crate) fn extract_deploy_ios_tags(reply: &str) -> (String, Option<String>) {
+    extract_reason_action_tag(
+        reply,
+        "deploy_ios",
+        "Deploying latest merged main iOS build to paired iPhone",
+    )
+}
+
+fn extract_reason_action_tag(
+    reply: &str,
+    tag_name: &str,
+    default_reason: &str,
+) -> (String, Option<String>) {
+    let open_needle = format!("<{tag_name}");
+    let close_needle = format!("</{tag_name}>");
     let mut current = reply.to_string();
     let mut found_reason: Option<String> = None;
 
     for _ in 0..2 {
-        let Some(start) = current.find("<rebuild_app") else {
+        let Some(start) = current.find(&open_needle) else {
             break;
         };
-        let next_ch = current[start + "<rebuild_app".len()..].chars().next();
+        let next_ch = current[start + open_needle.len()..].chars().next();
         if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
             break;
         }
@@ -1208,10 +1232,10 @@ pub(crate) fn extract_rebuild_app_tags(reply: &str) -> (String, Option<String>) 
             (start + open_end_rel + 1, None)
         } else {
             let after_open = start + open_end_rel + 1;
-            if let Some(close_rel) = current[after_open..].find("</rebuild_app>") {
+            if let Some(close_rel) = current[after_open..].find(&close_needle) {
                 let body = current[after_open..after_open + close_rel].trim().to_string();
                 (
-                    after_open + close_rel + "</rebuild_app>".len(),
+                    after_open + close_rel + close_needle.len(),
                     if body.is_empty() { None } else { Some(body) },
                 )
             } else {
@@ -1222,7 +1246,7 @@ pub(crate) fn extract_rebuild_app_tags(reply: &str) -> (String, Option<String>) 
         if found_reason.is_none() {
             let r = attr_reason
                 .or(body_reason)
-                .unwrap_or_else(|| "Pulling latest merged main into running Subcore app".to_string());
+                .unwrap_or_else(|| default_reason.to_string());
             found_reason = Some(r.chars().take(180).collect());
         }
 

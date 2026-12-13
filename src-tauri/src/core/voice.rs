@@ -94,6 +94,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "studio_checkpoint",
         "studio_finish",
         "rebuild_app",
+        "deploy_ios",
         "arc_create",
         "arc_update",
         "arc_complete",

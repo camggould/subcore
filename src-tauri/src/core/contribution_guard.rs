@@ -136,7 +136,7 @@ pub fn format_contribution_protocol(
          - Keep every PR focused, minimal, and system-agnostic (zero personal handles/names, zero `/Users/...` paths, zero workflow/signing/secret edits).\n\
          - {gate_line}\n\
          - {pr_delivery} Share the branch/PR link concisely in chat/Backchannel.\n\
-         - AFTER a human merges your PR into `origin/main`, if agent rebuilds are enabled in Preferences, you may emit `<rebuild_app reason=\"short summary\" />` to safely fast-forward pull `origin/main`, run unit tests, rebuild/re-sign Subcore.app, and restart with automatic state recovery."
+         - AFTER a human merges your PR into `origin/main`, if agent rebuilds are enabled in Preferences, you may emit `<rebuild_app reason=\"short summary\" />` to safely fast-forward pull `origin/main`, run unit tests, rebuild/re-sign Subcore.app, and restart with automatic state recovery (and auto-deploy `ios/` to the paired iPhone if `ios/` changed and auto-deploy is enabled). To push merged `ios/` changes to the paired iPhone without restarting Mac, emit `<deploy_ios reason=\"short summary\" />`."
     );
     if let Some(excerpt) = load_repo_guidelines_excerpt(repo_dir) {
         out.push_str("\n\nREPO GUIDELINES:\n");

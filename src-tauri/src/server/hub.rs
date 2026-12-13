@@ -122,6 +122,7 @@ impl AgentHub {
         Self::spawn_autonomous_backchannel_impulses(Arc::clone(self));
         Self::spawn_peer_dm_relay(Arc::clone(self));
         Self::spawn_rebuild_listener(Arc::clone(self));
+        Self::spawn_ios_deploy_listener(Arc::clone(self));
         Self::spawn_post_restart_recovery(Arc::clone(self));
     }
 
@@ -1215,6 +1216,7 @@ impl AgentHub {
             target_sha: staged.target_sha.clone(),
             commits_summary: staged.commits_summary.clone(),
             interrupted_studios,
+            ios_changed: staged.ios_changed,
             initiated_at: chrono::Utc::now().to_rfc3339(),
         };
         crate::core::local_rebuild::write_restart_handoff(&self.root_data_dir, &handoff)
@@ -1538,74 +1540,37 @@ impl AgentHub {
             }
 
             info!(
-                "Subcore post-restart recovery complete: {} -> {} (channel={}, resumed_studios={})",
+                "Subcore post-restart recovery complete: {} -> {} (channel={}, resumed_studios={}, ios_changed={})",
                 handoff.from_sha,
                 running_sha,
                 handoff.channel,
-                resumed_titles.len()
+                resumed_titles.len(),
+                handoff.ios_changed
             );
+
+            // If merged commits touched `ios/` and auto-deploy is enabled for a paired device,
+            // build and wirelessly push the iOS update cleanly in the background.
+            if handoff.ios_changed {
+                let cfg = crate::config::load_file_config(&hub.primary_state.settings.config_path);
+                if cfg.auto_deploy_ios_on_rebuild.unwrap_or(false)
+                    && cfg
+                        .ios_device_id
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                {
+                    let ios_req = crate::core::ios_deploy::IosDeployRequest {
+                        triggered_by: handoff.triggered_by.clone(),
+                        triggered_by_agent_id: handoff.triggered_by_agent_id.clone(),
+                        channel: handoff.channel.clone(),
+                        reason: format!("Auto-deploying iOS changes from {running_sha}"),
+                        force: true,
+                    };
+                    if let Err(err) = Arc::clone(&hub).start_ios_deploy(ios_req).await {
+                        warn!("Post-rebuild iOS auto-deploy skipped: {err}");
+                    }
+                }
+            }
         });
     }
-}
-
-pub(super) async fn api_hub_local_build_status(
-    State(hub): State<Arc<AgentHub>>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Json<serde_json::Value> {
-    let force_fetch = params
-        .get("fetch")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    let cfg_path = hub.primary_state.settings.config_path.clone();
-    let status = tokio::task::spawn_blocking(move || {
-        crate::core::local_rebuild::check_local_build_status(&cfg_path, force_fetch)
-    })
-    .await
-    .unwrap_or_else(|_| crate::core::local_rebuild::LocalBuildStatus {
-        configured: false,
-        local_repo_path: None,
-        codesign_identity: None,
-        allow_agent_rebuild: false,
-        running_sha: crate::core::local_rebuild::RUNNING_GIT_SHA.to_string(),
-        main_sha: None,
-        current_branch: None,
-        working_tree_clean: false,
-        behind_count: 0,
-        recent_commits: Vec::new(),
-        app_bundle_writable: false,
-        cooldown_remaining_secs: 0,
-        progress: crate::core::local_rebuild::current_progress(),
-        error: Some("Failed inspecting local build status".to_string()),
-    });
-    Json(serde_json::to_value(status).unwrap_or_else(|_| serde_json::json!({ "configured": false })))
-}
-
-#[derive(Deserialize, Default)]
-pub(super) struct LocalRebuildPayload {
-    #[serde(default)]
-    force: bool,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-pub(super) async fn api_hub_local_build_rebuild(
-    State(hub): State<Arc<AgentHub>>,
-    body: Option<Json<LocalRebuildPayload>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let payload = body.map(|Json(p)| p).unwrap_or_default();
-    let req = crate::core::local_rebuild::RebuildRequest {
-        triggered_by: "human".to_string(),
-        triggered_by_agent_id: None,
-        channel: "ui".to_string(),
-        reason: payload
-            .reason
-            .unwrap_or_else(|| "Human-triggered local rebuild from main".to_string()),
-        force: payload.force,
-    };
-    let res = hub
-        .start_local_rebuild(req)
-        .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(res))
 }
 

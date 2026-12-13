@@ -42,6 +42,12 @@ Agents contributing to Subcore follow the same bar as human maintainers, plus st
    )"
    ```
 
+## Deploying Merged Changes (Mac & iPhone)
+- Never overwrite `/Applications/Subcore.app` or run `devicectl` directly from the shell.
+- After a human merges your PR into `origin/main` (if enabled in **Preferences → Local Dev Build**):
+  - Emit `<rebuild_app reason="..." />` to safely fast-forward pull `origin/main`, run tests, rebuild/re-sign `Subcore.app`, and relaunch with automatic session recovery. If your PR also modified `ios/` and iOS auto-deploy is enabled, Subcore automatically builds and wirelessly installs the updated iOS app onto the user's paired iPhone right after restart.
+  - Emit `<deploy_ios reason="..." />` to build and wirelessly install merged `main` iOS changes onto the paired iPhone on its own.
+
 ## Hard Off-Limits (Blocked by Git Hooks)
 - Committing or pushing directly to `main` / `master`, or force-pushing any branch.
 - Merging PRs (`gh pr merge`) or publishing releases (`gh release`).

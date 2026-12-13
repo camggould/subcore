@@ -1624,8 +1624,16 @@
               <button id="btnLocalRebuild" type="button" class="ui-btn ui-btn-accent shrink-0">Pull &amp; Rebuild</button>
             </div>
 
+            <div id="cfgIosDeployBar" class="hidden rounded-xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div id="cfgIosDeployStatus" class="text-[12px] text-[#e4e6ee] truncate">Checking iOS…</div>
+                <div id="cfgIosDeploySub" class="text-[11px] text-[#8a8a94] truncate mt-0.5"></div>
+              </div>
+              <button id="btnDeployIos" type="button" class="ui-btn shrink-0">Deploy iOS</button>
+            </div>
+
             <details id="cfgLocalBuildDetails" class="rounded-xl bg-[#0f0f15] border border-white/[0.06] px-3.5 py-2.5">
-              <summary class="text-[12px] font-medium text-[#b4b8c6] cursor-pointer select-none">Local Dev Build (rebuild from merged main)</summary>
+              <summary class="text-[12px] font-medium text-[#b4b8c6] cursor-pointer select-none">Local Dev Build (Mac &amp; iPhone from merged main)</summary>
               <div class="mt-3 space-y-3">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label class="space-y-1">
@@ -1637,10 +1645,28 @@
                     <input id="cfgCodesignIdentity" type="text" placeholder="Developer ID Application: ..." class="w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
                   </label>
                 </div>
+                <div class="space-y-1.5 pt-1 border-t border-white/[0.05]">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-medium text-[#b8bcc8]">Paired iPhone UDID (wireless iOS deploy)</span>
+                    <button id="btnScanIosDevices" type="button" class="ui-btn text-[11px] py-1 px-2">Scan</button>
+                  </div>
+                  <select id="cfgIosDeviceSelect" class="hidden w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]"></select>
+                  <input id="cfgIosDeviceId" type="text" placeholder="Optional — click Scan to detect paired iPhone" class="w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                  <div id="cfgIosDeviceHint" class="text-[11px] text-[#7c7f8c]">Uses ios/LocalSigning.xcconfig (gitignored) and Xcode devicectl.</div>
+                </div>
                 <div class="flex items-center justify-between gap-3 pt-1">
                   <div class="min-w-0">
-                    <div class="text-[12px] font-medium text-[#e4e6ee]">Allow agents to trigger rebuild</div>
-                    <div class="text-[11px] text-[#7c7f8c]">Permits <code class="font-mono text-[10.5px]">&lt;rebuild_app /&gt;</code> after you merge to main. Runs tests, signs, and recovers active sessions.</div>
+                    <div class="text-[12px] font-medium text-[#e4e6ee]">Auto-deploy iOS on rebuild</div>
+                    <div class="text-[11px] text-[#7c7f8c]">Automatically install onto paired iPhone after Mac rebuild when merged commits touch <code class="font-mono text-[10.5px]">ios/</code>.</div>
+                  </div>
+                  <button id="cfgAutoDeployIosToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Auto-deploy iOS on rebuild">
+                    <span></span>
+                  </button>
+                </div>
+                <div class="flex items-center justify-between gap-3 pt-1">
+                  <div class="min-w-0">
+                    <div class="text-[12px] font-medium text-[#e4e6ee]">Allow agents to trigger rebuild &amp; iOS deploy</div>
+                    <div class="text-[11px] text-[#7c7f8c]">Permits <code class="font-mono text-[10.5px]">&lt;rebuild_app /&gt;</code> and <code class="font-mono text-[10.5px]">&lt;deploy_ios /&gt;</code> after you merge to main.</div>
                   </div>
                   <button id="cfgAllowAgentRebuildToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Allow agents to trigger rebuild">
                     <span></span>
@@ -2113,5 +2139,6 @@
   <script defer src="./js/04-voice-senses.js"></script>
   <script defer src="./js/05-settings-hub.js"></script>
   <script defer src="./js/06-backchannel.js"></script>
+  <script type="module" src="./js/ios-deploy.js"></script>
 </body>
 </html>

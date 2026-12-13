@@ -101,6 +101,9 @@ function populateConfigFields(cfg) {
   }
   setVal("cfgLocalRepoPath", cfg.local_repo_path || "");
   setVal("cfgCodesignIdentity", cfg.codesign_identity || "");
+  setVal("cfgIosDeviceId", cfg.ios_device_id || "");
+  const adIos = document.getElementById("cfgAutoDeployIosToggle");
+  if (adIos) adIos.setAttribute("aria-checked", cfg.auto_deploy_ios_on_rebuild ? "true" : "false");
   cfgAllowAgentRebuildVal = !!cfg.allow_agent_rebuild;
   const arb = document.getElementById("cfgAllowAgentRebuildToggle");
   if (arb) arb.setAttribute("aria-checked", cfgAllowAgentRebuildVal ? "true" : "false");
@@ -332,6 +335,8 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       local_repo_path: (document.getElementById("cfgLocalRepoPath")?.value || "").trim(),
       codesign_identity: (document.getElementById("cfgCodesignIdentity")?.value || "").trim(),
       allow_agent_rebuild: cfgAllowAgentRebuildVal,
+      ios_device_id: (document.getElementById("cfgIosDeviceId")?.value || "").trim(),
+      auto_deploy_ios_on_rebuild: document.getElementById("cfgAutoDeployIosToggle")?.getAttribute("aria-checked") === "true",
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);

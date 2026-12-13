@@ -83,6 +83,8 @@ pub struct RestartHandoff {
     pub target_sha: String,
     pub commits_summary: Vec<String>,
     pub interrupted_studios: Vec<InterruptedStudio>,
+    #[serde(default)]
+    pub ios_changed: bool,
     pub initiated_at: String,
 }
 
@@ -102,6 +104,7 @@ pub struct StagedRebuild {
     pub stage_dir: PathBuf,
     pub target_sha: String,
     pub commits_summary: Vec<String>,
+    pub ios_changed: bool,
 }
 
 static LOCAL_BUILD_PROGRESS: OnceLock<Mutex<LocalBuildProgress>> = OnceLock::new();
@@ -583,6 +586,7 @@ pub async fn build_and_stage_local_app(
     let pulled_sha = run_cmd_checked("git", &["rev-parse", "--short", "HEAD"], Some(&repo), "git rev-parse")
         .await
         .unwrap_or_else(|_| validated.target_sha.clone());
+    let ios_changed = crate::core::ios_deploy::ios_changed_between(&repo, RUNNING_GIT_SHA, &pulled_sha);
 
     set_progress(
         "testing",
@@ -731,6 +735,7 @@ pub async fn build_and_stage_local_app(
         stage_dir,
         target_sha: pulled_sha,
         commits_summary: validated.commits_summary,
+        ios_changed,
     })
 }
 
@@ -850,6 +855,7 @@ mod tests {
                 max_steps: 6,
                 last_note: Some("testing layout".into()),
             }],
+            ios_changed: false,
             initiated_at: Utc::now().to_rfc3339(),
         };
         write_restart_handoff(&dir, &h).unwrap();

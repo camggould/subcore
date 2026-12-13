@@ -72,6 +72,10 @@ pub(super) struct ConfigUpdatePayload {
     codesign_identity: Option<String>,
     #[serde(default)]
     allow_agent_rebuild: Option<bool>,
+    #[serde(default)]
+    ios_device_id: Option<String>,
+    #[serde(default)]
+    auto_deploy_ios_on_rebuild: Option<bool>,
 }
 
 async fn probe_local_http(url: &str) -> bool {
@@ -162,6 +166,8 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "local_repo_path": file_cfg.local_repo_path,
         "codesign_identity": file_cfg.codesign_identity,
         "allow_agent_rebuild": file_cfg.allow_agent_rebuild.unwrap_or(false),
+        "ios_device_id": file_cfg.ios_device_id,
+        "auto_deploy_ios_on_rebuild": file_cfg.auto_deploy_ios_on_rebuild.unwrap_or(false),
         "diagnostics": diagnostics,
     })
 }
@@ -339,6 +345,13 @@ pub(super) async fn api_set_config(
     }
     if let Some(v) = body.allow_agent_rebuild {
         cfg.allow_agent_rebuild = Some(v);
+    }
+    if let Some(v) = body.ios_device_id {
+        let t = v.trim().to_string();
+        cfg.ios_device_id = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.auto_deploy_ios_on_rebuild {
+        cfg.auto_deploy_ios_on_rebuild = Some(v);
     }
 
     crate::config::save_file_config(&state.settings.config_path, &cfg)
