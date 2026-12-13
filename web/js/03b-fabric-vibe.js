@@ -1021,9 +1021,3 @@ settingsCloseBtn?.addEventListener("click", () => settingsModal.classList.add("h
 settingsModal?.addEventListener("click", (e) => {
   if (e.target === settingsModal) settingsModal.classList.add("hidden");
 });
-
-// ---- Mind Tab: Paginated Private Thoughts & Actions Audit ----
-let thoughtsEntries = [];
-let thoughtsOldestId = null;
-let thoughtsHasMore = false;
-let thoughtsPaginated = false;

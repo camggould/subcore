@@ -1,4 +1,10 @@
-function renderThoughtsEntries(entries, append = false) {
+// ---- Mind Tab: Paginated Private Thoughts & Actions Audit ----
+let thoughtsEntries = [];
+let thoughtsOldestId = null;
+let thoughtsHasMore = false;
+let thoughtsPaginated = false;
+
+export function renderThoughtsEntries(entries, append = false) {
   const monoList = document.getElementById("monologueList");
   const moreBtn = document.getElementById("btnLoadMoreThoughts");
   if (!monoList) return;
@@ -112,7 +118,11 @@ async function loadThoughtsPage(beforeId = null) {
   } catch (_) {}
   if (moreBtn) moreBtn.textContent = "Load older thoughts";
 }
-function ensureThoughtsLoaded() {
+export function seedThoughtsFromSnapshot(entries) {
+  if (!thoughtsPaginated) renderThoughtsEntries(entries || [], false);
+}
+
+export function ensureThoughtsLoaded() {
   if (!thoughtsPaginated) loadThoughtsPage(null);
 }
 document.getElementById("btnLoadMoreThoughts")?.addEventListener("click", () => {
@@ -124,7 +134,7 @@ let actionsOldestId = null;
 let actionsHasMore = false;
 let actionsPaginated = false;
 
-function renderActionsAuditEntries(entries, append = false) {
+export function renderActionsAuditEntries(entries, append = false) {
   const list = document.getElementById("actionsAuditList");
   const countEl = document.getElementById("actionsAuditCount");
   const moreBtn = document.getElementById("btnLoadMoreActions");
@@ -245,7 +255,11 @@ async function loadActionsPage(beforeId = null) {
   } catch (_) {}
   if (moreBtn) moreBtn.textContent = "Load older actions";
 }
-function ensureActionsAuditLoaded() {
+export function seedActionsAuditFromSnapshot(entries) {
+  if (!actionsPaginated) renderActionsAuditEntries(entries || [], false);
+}
+
+export function ensureActionsAuditLoaded() {
   if (!actionsPaginated) loadActionsPage(null);
 }
 document.getElementById("btnLoadMoreActions")?.addEventListener("click", () => {
@@ -429,16 +443,34 @@ async function loadWorldCategoryPage(cat, reset = false) {
   } catch (_) {}
 }
 
-function ensureWorldCategoryLoaded(cat) {
+export function ensureWorldCategoryLoaded(cat) {
   if (worldCategoryState[cat] && !worldCategoryState[cat].loaded) {
     loadWorldCategoryPage(cat, true);
   }
 }
 
+export function resetFeedsState() {
+  thoughtsEntries = [];
+  thoughtsOldestId = null;
+  thoughtsHasMore = false;
+  thoughtsPaginated = false;
+  actionsEntries = [];
+  actionsOldestId = null;
+  actionsHasMore = false;
+  actionsPaginated = false;
+  Object.values(worldCategoryState).forEach((s) => {
+    s.items = [];
+    s.offset = 0;
+    s.hasMore = true;
+    s.loaded = false;
+  });
+}
+
 document.getElementById("btnLoadMoreNews")?.addEventListener("click", () => loadWorldCategoryPage("news", false));
 document.getElementById("btnLoadMoreBuilding")?.addEventListener("click", () => loadWorldCategoryPage("building", false));
 
-addCheckinForm.addEventListener("submit", async (e) => {
+const checkinFormEl = document.getElementById("addCheckinForm");
+checkinFormEl?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const label = document.getElementById("newCheckinLabel").value.trim();
   const time = document.getElementById("newCheckinTime").value.trim();
@@ -456,7 +488,7 @@ addCheckinForm.addEventListener("submit", async (e) => {
       last_fired_at: null,
     },
   });
-  addCheckinForm.reset();
+  checkinFormEl.reset();
   document.getElementById("newCheckinTime").value = "15:00";
   loadCheckins();
 });
@@ -509,7 +541,7 @@ function pulseBrainNode(ev) {
 }
 
 let activeBrainEventSource = null;
-function connectBrainStream() {
+export function connectBrainStream() {
   if (activeBrainEventSource) {
     try { activeBrainEventSource.close(); } catch {}
     activeBrainEventSource = null;

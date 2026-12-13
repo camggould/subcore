@@ -226,8 +226,8 @@ function openMindDetail(section) {
     el.classList.toggle("hidden", el.dataset.mindDetail !== section);
   });
   if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
-  if (section === "thoughts") ensureThoughtsLoaded();
-  if (section === "actions") ensureActionsAuditLoaded();
+  if (section === "thoughts") import("./js/feeds.js").then((m) => m.ensureThoughtsLoaded());
+  if (section === "actions") import("./js/feeds.js").then((m) => m.ensureActionsAuditLoaded());
 }
 
 document.getElementById("btnMindBack")?.addEventListener("click", () => openMindDetail("overview"));
@@ -280,23 +280,27 @@ function setHubTab(tabName) {
   if (tabName === "home") loadHubTotemDevices();
   if (tabName === "world") {
     refreshWorldSenses(true);
-    ensureWorldCategoryLoaded("news");
-    ensureWorldCategoryLoaded("building");
-    ensureWorldCategoryLoaded("music");
+    import("./js/feeds.js").then((m) => {
+      m.ensureWorldCategoryLoaded("news");
+      m.ensureWorldCategoryLoaded("building");
+      m.ensureWorldCategoryLoaded("music");
+    });
     if (activeWorldSubtab) openWorldDetail(activeWorldSubtab);
     else openWorldDetail(null);
   }
   if (tabName === "overview") {
     refreshWorldSenses(true);
-    ensureWorldCategoryLoaded("news");
+    import("./js/feeds.js").then((m) => m.ensureWorldCategoryLoaded("news"));
     refreshSandboxesRegistry(false);
   }
   if (tabName === "sandboxes") {
     refreshSandboxesRegistry(true);
   }
   if (tabName === "inner") {
-    ensureThoughtsLoaded();
-    ensureActionsAuditLoaded();
+    import("./js/feeds.js").then((m) => {
+      m.ensureThoughtsLoaded();
+      m.ensureActionsAuditLoaded();
+    });
   }
 }
 
@@ -833,7 +837,7 @@ function openWorldDetail(section) {
     el.classList.toggle("hidden", el.dataset.worldPanel !== section);
   });
   if (typeof updateCustomizeToolbarVisibility === "function") updateCustomizeToolbarVisibility();
-  ensureWorldCategoryLoaded(section);
+  import("./js/feeds.js").then((m) => m.ensureWorldCategoryLoaded(section));
 }
 
 document.getElementById("btnWorldBack")?.addEventListener("click", () => openWorldDetail(null));
