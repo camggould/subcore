@@ -793,6 +793,26 @@ impl AppState {
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
+        let root_data_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let my_accent = crate::config::load_agent_registry(
+            &root_data_dir,
+            &ident.name,
+            ident.tagline.as_deref(),
+        )
+        .agents
+        .into_iter()
+        .find(|a| a.id == self.settings.agent_id)
+        .map(|a| a.accent)
+        .unwrap_or_else(|| "#38bdf8".to_string());
+        let activity_agent_id = self.settings.agent_id.clone();
+        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
+            activity_agent_id.clone(),
+            ident.name.clone(),
+            my_accent.clone(),
+            ident.avatar_url.clone(),
+        );
+        let activity_run_id = _bc_activity_guard.run_id();
         let now_utc = Utc::now();
         let now_local = Local::now();
 
@@ -969,8 +989,6 @@ impl AppState {
             .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
             .unwrap_or_default();
 
-        let root_data_dir_ctx =
-            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
         let transcript: String = if recent_messages.is_empty() {
             "(The Backchannel is currently quiet.)".to_string()
         } else {
@@ -994,7 +1012,7 @@ impl AppState {
                         let sub = &rest[s + "[[image:/gallery/".len()..];
                         if let Some(e) = sub.find("]]") {
                             let fname = &sub[..e];
-                            let abs = root_data_dir_ctx.join("gallery").join(fname);
+                            let abs = root_data_dir.join("gallery").join(fname);
                             if abs.is_file() {
                                 line.push_str(&format!(
                                     "\n  [Attached image on disk: `{}` — inspect visually with `read_file`]",
@@ -1096,26 +1114,6 @@ impl AppState {
             policy.effort.as_str()
         };
         let active_studio_running = self.studio_status.lock().await.active;
-        let root_data_dir =
-            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-        let my_accent = crate::config::load_agent_registry(
-            &root_data_dir,
-            &ident.name,
-            ident.tagline.as_deref(),
-        )
-        .agents
-        .into_iter()
-        .find(|a| a.id == self.settings.agent_id)
-        .map(|a| a.accent)
-        .unwrap_or_else(|| "#38bdf8".to_string());
-
-        let activity_agent_id = self.settings.agent_id.clone();
-        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
-            activity_agent_id.clone(),
-            ident.name.clone(),
-            my_accent.clone(),
-            ident.avatar_url.clone(),
-        );
         let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
         let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
         let llm_start = Instant::now();
@@ -1129,8 +1127,9 @@ impl AppState {
                 if ev.kind == "tool" {
                     cortex_ran_tools_cb.store(true, Ordering::Relaxed);
                 }
-                crate::core::backchannel::update_backchannel_agent_progress(
+                crate::core::backchannel::update_backchannel_agent_progress_for_run(
                     &activity_agent_id,
+                    activity_run_id,
                     &ev.kind,
                     &ev.label,
                 );
@@ -1304,6 +1303,26 @@ impl AppState {
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
+        let root_data_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let my_accent = crate::config::load_agent_registry(
+            &root_data_dir,
+            &ident.name,
+            ident.tagline.as_deref(),
+        )
+        .agents
+        .into_iter()
+        .find(|a| a.id == self.settings.agent_id)
+        .map(|a| a.accent)
+        .unwrap_or_else(|| "#38bdf8".to_string());
+        let activity_agent_id = self.settings.agent_id.clone();
+        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
+            activity_agent_id.clone(),
+            ident.name.clone(),
+            my_accent.clone(),
+            ident.avatar_url.clone(),
+        );
+        let activity_run_id = _bc_activity_guard.run_id();
         let now_utc = Utc::now();
         let now_local = Local::now();
 
