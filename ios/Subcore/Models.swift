@@ -104,6 +104,18 @@ struct EpisodicEvent: Codable, Identifiable {
     }
 }
 
+struct ReplyPreview: Codable, Equatable {
+    let id: Int
+    let sender: String
+    let snippet: String
+}
+
+struct MessageReaction: Codable, Equatable, Identifiable {
+    let emoji: String
+    let by: [String]
+    var id: String { emoji }
+}
+
 struct ChatMessage: Codable, Identifiable {
     let id: Int?
     let timestamp: String
@@ -111,6 +123,50 @@ struct ChatMessage: Codable, Identifiable {
     let content: String
     let mode: String?
     let proactive: Bool
+    let replyToId: Int?
+    let replyPreview: ReplyPreview?
+    let reactions: [MessageReaction]
+
+    enum CodingKeys: String, CodingKey {
+        case id, timestamp, role, content, mode, proactive, reactions
+        case replyToId = "reply_to_id"
+        case replyPreview = "reply_preview"
+    }
+
+    init(
+        id: Int?,
+        timestamp: String,
+        role: String,
+        content: String,
+        mode: String?,
+        proactive: Bool,
+        replyToId: Int? = nil,
+        replyPreview: ReplyPreview? = nil,
+        reactions: [MessageReaction] = []
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.role = role
+        self.content = content
+        self.mode = mode
+        self.proactive = proactive
+        self.replyToId = replyToId
+        self.replyPreview = replyPreview
+        self.reactions = reactions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id)
+        timestamp = try c.decode(String.self, forKey: .timestamp)
+        role = try c.decode(String.self, forKey: .role)
+        content = try c.decode(String.self, forKey: .content)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        proactive = (try? c.decode(Bool.self, forKey: .proactive)) ?? false
+        replyToId = try c.decodeIfPresent(Int.self, forKey: .replyToId)
+        replyPreview = try c.decodeIfPresent(ReplyPreview.self, forKey: .replyPreview)
+        reactions = (try? c.decodeIfPresent([MessageReaction].self, forKey: .reactions)) ?? []
+    }
 
     var stableId: String {
         if let id { return "\(id)" }
@@ -1566,14 +1622,33 @@ struct BackchannelMessageItem: Codable, Identifiable, Equatable {
     let senderAccent: String?
     let senderAvatarUrl: String?
     let content: String
+    let replyTo: Int?
+    let replyPreview: ReplyPreview?
+    let reactions: [MessageReaction]
     let timestamp: String
 
     enum CodingKeys: String, CodingKey {
-        case id, content, timestamp
+        case id, content, timestamp, reactions
         case senderId = "sender_id"
         case senderName = "sender_name"
         case senderAccent = "sender_accent"
         case senderAvatarUrl = "sender_avatar_url"
+        case replyTo = "reply_to"
+        case replyPreview = "reply_preview"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        senderId = try c.decode(String.self, forKey: .senderId)
+        senderName = try c.decode(String.self, forKey: .senderName)
+        senderAccent = try c.decodeIfPresent(String.self, forKey: .senderAccent)
+        senderAvatarUrl = try c.decodeIfPresent(String.self, forKey: .senderAvatarUrl)
+        content = try c.decode(String.self, forKey: .content)
+        replyTo = try c.decodeIfPresent(Int.self, forKey: .replyTo)
+        replyPreview = try c.decodeIfPresent(ReplyPreview.self, forKey: .replyPreview)
+        reactions = (try? c.decodeIfPresent([MessageReaction].self, forKey: .reactions)) ?? []
+        timestamp = try c.decode(String.self, forKey: .timestamp)
     }
 }
 

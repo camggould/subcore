@@ -314,7 +314,7 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func sendChatOrCommand(_ rawText: String) async {
+    func sendChatOrCommand(_ rawText: String, replyToId: Int? = nil) async {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSending else { return }
 
@@ -376,10 +376,14 @@ final class HubClient: ObservableObject {
             var req = URLRequest(url: try endpoint("/api/message"))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode([
+            var payload: [String: Any] = [
                 "text": trimmed,
                 "source": "ios",
-            ])
+            ]
+            if let replyToId {
+                payload["reply_to_id"] = replyToId
+            }
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -882,7 +886,12 @@ final class HubClient: ObservableObject {
         await refreshWorldSenses()
     }
 
-    func sendImageMessage(imageData: Data, mimeType: String = "image/jpeg", caption: String?) async {
+    func sendImageMessage(
+        imageData: Data,
+        mimeType: String = "image/jpeg",
+        caption: String?,
+        replyToId: Int? = nil
+    ) async {
         guard !isSending else { return }
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         isSending = true
@@ -917,6 +926,9 @@ final class HubClient: ObservableObject {
             ]
             if let cleanCaption, !cleanCaption.isEmpty {
                 body["caption"] = cleanCaption
+            }
+            if let replyToId {
+                body["reply_to_id"] = replyToId
             }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, resp) = try await session.data(for: req)
@@ -1108,13 +1120,34 @@ final class HubClient: ObservableObject {
         } catch {}
     }
 
-    func sendBackchannelMessage(_ text: String) async -> Bool {
+    func reactToChatMessage(messageId: Int, emoji: String) async {
+        guard let url = try? endpoint("/api/chat/react") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "message_id": messageId,
+            "emoji": emoji,
+        ])
+        do {
+            let (_, resp) = try await session.data(for: req)
+            if (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false {
+                await refreshSnapshot()
+            }
+        } catch {}
+    }
+
+    func sendBackchannelMessage(_ text: String, replyTo: Int? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = try? endpoint("/api/backchannel/send", scopedToAgent: false) else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": trimmed])
+        var payload: [String: Any] = ["text": trimmed]
+        if let replyTo {
+            payload["reply_to"] = replyTo
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         do {
             let (_, resp) = try await session.data(for: req)
             let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
@@ -1123,6 +1156,57 @@ final class HubClient: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    func sendBackchannelImage(
+        imageData: Data,
+        mimeType: String = "image/jpeg",
+        caption: String?,
+        replyTo: Int? = nil
+    ) async -> Bool {
+        guard let url = try? endpoint("/api/backchannel/image", scopedToAgent: false) else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [
+            "image_base64": imageData.base64EncodedString(),
+            "mime_type": mimeType,
+        ]
+        if let caption {
+            let clean = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                body["caption"] = clean
+            }
+        }
+        if let replyTo {
+            body["reply_to"] = replyTo
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if ok { await refreshBackchannel() }
+            return ok
+        } catch {
+            return false
+        }
+    }
+
+    func reactToBackchannelMessage(messageId: Int, emoji: String) async {
+        guard let url = try? endpoint("/api/backchannel/react", scopedToAgent: false) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "message_id": messageId,
+            "emoji": emoji,
+        ])
+        do {
+            let (_, resp) = try await session.data(for: req)
+            if (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false {
+                await refreshBackchannel()
+            }
+        } catch {}
     }
 
     func sparkBackchannel() async {

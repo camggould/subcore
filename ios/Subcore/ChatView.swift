@@ -50,6 +50,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
+    @State private var pendingReply: ReplyPreview?
     @State private var activeSandbox: SandboxTarget?
     @State private var activeMedia: MediaTarget?
     @State private var showVoiceSheet = false
@@ -239,6 +240,15 @@ struct ChatView: View {
                 .padding(.vertical, 8)
                 .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 1))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
+            }
+            if let reply = pendingReply {
+                SubcoreReplyBannerView(
+                    sender: reply.sender,
+                    snippet: reply.snippet,
+                    onCancel: { pendingReply = nil }
+                )
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
             }
@@ -659,7 +669,42 @@ struct ChatView: View {
             messageRowBody(msg, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
                 .offset(x: -timestampReveal)
         }
-        .clipped()
+        .modifier(
+            SubcoreSwipeToReplyModifier(enabled: msg.id != nil && extractPeerDmMeta(from: msg.content) == nil) {
+                guard let mid = msg.id else { return }
+                let senderLabel = msg.role == "user" ? "You" : agentName
+                let snip = subcorePlainSnippet(msg.content)
+                pendingReply = ReplyPreview(id: mid, sender: senderLabel, snippet: snip)
+                composerFocused = true
+            }
+        )
+        .contextMenu {
+            if let mid = msg.id {
+                Section("React") {
+                    ForEach(SubcoreQuickReactions, id: \.self) { emoji in
+                        Button(emoji) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Task { await hub.reactToChatMessage(messageId: mid, emoji: emoji) }
+                        }
+                    }
+                }
+                Button {
+                    let senderLabel = msg.role == "user" ? "You" : agentName
+                    pendingReply = ReplyPreview(id: mid, sender: senderLabel, snippet: subcorePlainSnippet(msg.content))
+                    composerFocused = true
+                } label: {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
+            }
+            let copyable = subcorePlainSnippet(msg.content, maxLen: 2000)
+            if !copyable.isEmpty {
+                Button {
+                    UIPasteboard.general.string = copyable
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
+        }
     }
 
     private func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
@@ -740,6 +785,9 @@ struct ChatView: View {
             HStack {
                 Spacer(minLength: 52)
                 VStack(alignment: .trailing, spacing: 6) {
+                    if let quote = msg.replyPreview {
+                        SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: true)
+                    }
                     if let storyRef = parsedStory.story {
                         storyReplyCardView(storyRef)
                     }
@@ -753,6 +801,12 @@ struct ChatView: View {
                             userColor: hub.agentBubbleColor,
                             textScale: hub.chatTextScale
                         )
+                    }
+                    if !msg.reactions.isEmpty, let mid = msg.id {
+                        SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: true) { emoji in
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Task { await hub.reactToChatMessage(messageId: mid, emoji: emoji) }
+                        }
                     }
                 }
             }
@@ -782,6 +836,10 @@ struct ChatView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(SubcoreTheme.secondary)
                             .padding(.leading, 4)
+                    }
+
+                    if let quote = msg.replyPreview {
+                        SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: false)
                     }
 
                     ForEach(parsedImgs.images) { mediaItem in
@@ -832,6 +890,13 @@ struct ChatView: View {
                             }
                         }
                         .padding(.top, 2)
+                    }
+
+                    if !msg.reactions.isEmpty, let mid = msg.id {
+                        SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Task { await hub.reactToChatMessage(messageId: mid, emoji: emoji) }
+                        }
                     }
                 }
 
@@ -1349,17 +1414,27 @@ struct ChatView: View {
 
     private func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replyTargetId = pendingReply?.id
         if let imgData = pendingImageData {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             draft = ""
             pendingImageData = nil
-            Task { await hub.sendImageMessage(imageData: imgData, mimeType: "image/jpeg", caption: text.isEmpty ? nil : text) }
+            pendingReply = nil
+            Task {
+                await hub.sendImageMessage(
+                    imageData: imgData,
+                    mimeType: "image/jpeg",
+                    caption: text.isEmpty ? nil : text,
+                    replyToId: replyTargetId
+                )
+            }
             return
         }
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         draft = ""
-        Task { await hub.sendChatOrCommand(text) }
+        pendingReply = nil
+        Task { await hub.sendChatOrCommand(text, replyToId: replyTargetId) }
     }
 }
 
@@ -2334,13 +2409,35 @@ struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
     @State private var draft: String = ""
     @State private var isSparking: Bool = false
+    @State private var pendingReply: ReplyPreview?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pendingImageData: Data?
+    @State private var activeMedia: MediaTarget?
     @FocusState private var composerFocused: Bool
 
     private func submitBackchannel() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replyTo = pendingReply?.id
+        if let imgData = pendingImageData {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            draft = ""
+            pendingImageData = nil
+            pendingReply = nil
+            Task {
+                _ = await hub.sendBackchannelImage(
+                    imageData: imgData,
+                    mimeType: "image/jpeg",
+                    caption: text.isEmpty ? nil : text,
+                    replyTo: replyTo
+                )
+            }
+            return
+        }
         guard !text.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         draft = ""
-        Task { _ = await hub.sendBackchannelMessage(text) }
+        pendingReply = nil
+        Task { _ = await hub.sendBackchannelMessage(text, replyTo: replyTo) }
     }
 
     var body: some View {
@@ -2355,8 +2452,24 @@ struct BackchannelRoomView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 40)
                         } else {
-                            ForEach(hub.backchannelMessages) { msg in
-                                backchannelRow(msg)
+                            let msgs = hub.backchannelMessages
+                            ForEach(Array(msgs.enumerated()), id: \.element.id) { idx, msg in
+                                let msgDate = ChatTimeFormatter.parse(msg.timestamp)
+                                let prevDate = idx > 0 ? ChatTimeFormatter.parse(msgs[idx - 1].timestamp) : nil
+                                if let msgDate, ChatTimeFormatter.shouldShowDivider(previous: prevDate, current: msgDate) {
+                                    let parts = ChatTimeFormatter.dividerParts(for: msgDate)
+                                    HStack(spacing: 4) {
+                                        Text(parts.lead)
+                                            .fontWeight(.semibold)
+                                        Text(parts.tail)
+                                    }
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(SubcoreTheme.faint)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, idx == 0 ? 4 : 10)
+                                    .padding(.bottom, 2)
+                                }
+                                backchannelRow(msg, date: msgDate)
                                     .id(msg.id)
                             }
                         }
@@ -2380,6 +2493,43 @@ struct BackchannelRoomView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                if let reply = pendingReply {
+                    SubcoreReplyBannerView(
+                        sender: reply.sender,
+                        snippet: reply.snippet,
+                        onCancel: { pendingReply = nil }
+                    )
+                }
+                if let imgData = pendingImageData, let uiImg = UIImage(data: imgData) {
+                    HStack(spacing: 10) {
+                        Image(uiImage: uiImg)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 40, height: 40)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Photo attached")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.fg)
+                            Text("Shared with everyone in room")
+                                .font(.caption2)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            pendingImageData = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
                 if !hub.backchannelParticipants.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -2410,16 +2560,25 @@ struct BackchannelRoomView: View {
                     .padding(.horizontal, 4)
                 }
 
-                // Reuses the exact same SubcoreComposerPill component as 1-on-1 DM chat
+                // Reuses the exact same SubcoreComposerPill + PhotosPicker as 1-on-1 DM chat
                 SubcoreComposerPill(
                     placeholder: "Message the room… (@name)",
                     draft: $draft,
                     focused: $composerFocused,
-                    canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil,
                     accentColor: hub.agentBubbleColor,
                     textScale: hub.chatTextScale,
                     onSubmit: submitBackchannel,
-                    leading: { EmptyView() },
+                    leading: {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary)
+                                .frame(width: 34, height: 34)
+                                .background(SubcoreTheme.elevated, in: Circle())
+                        }
+                        .accessibilityLabel("Share a photo in Backchannel")
+                    },
                     idleTrailing: { EmptyView() }
                 )
             }
@@ -2431,6 +2590,30 @@ struct BackchannelRoomView: View {
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Backchannel")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(item: $activeMedia) { media in
+            MediaLightboxView(media: media)
+        }
+        .onChange(of: selectedPhotoItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let raw = try? await item.loadTransferable(type: Data.self),
+                   let uiImg = UIImage(data: raw) {
+                    let size = uiImg.size
+                    let longest = max(size.width, size.height)
+                    let scale = longest > 1400 ? (1400 / longest) : 1.0
+                    let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+                    let fmt = UIGraphicsImageRendererFormat()
+                    fmt.scale = 1.0
+                    let resized = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
+                        uiImg.draw(in: CGRect(origin: .zero, size: target))
+                    }
+                    if let jpeg = resized.jpegData(compressionQuality: 0.78) {
+                        await MainActor.run { pendingImageData = jpeg }
+                    }
+                }
+                await MainActor.run { selectedPhotoItem = nil }
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -2463,38 +2646,357 @@ struct BackchannelRoomView: View {
     }
 
     @ViewBuilder
-    private func backchannelRow(_ msg: BackchannelMessageItem) -> some View {
-        if msg.senderId == "user" {
-            HStack {
-                Spacer(minLength: 52)
-                SubcoreMessageTextBubble(
-                    text: msg.content,
-                    isUser: true,
-                    userColor: hub.agentBubbleColor,
-                    textScale: hub.chatTextScale
-                )
+    private func backchannelMediaButton(_ imgPath: String, maxDim: CGFloat) -> some View {
+        if let imgURL = hub.resolvedAssetURL(imgPath) {
+            let fname = (imgPath as NSString).lastPathComponent
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeMedia = MediaTarget(url: imgURL, svgMarkup: nil, filename: fname)
+            } label: {
+                ChatMediaThumbnailView(url: imgURL, svgMarkup: nil, maxDim: maxDim)
             }
-        } else {
-            let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
-            let livePart = hub.backchannelParticipants.first(where: { $0.id == msg.senderId })
-            let avPath = livePart?.avatarUrl ?? msg.senderAvatarUrl
-            let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
-            HStack(alignment: .bottom, spacing: 8) {
-                AgentAvatarView(url: avURL, fallbackTint: accent, size: 26)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(msg.senderName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(accent)
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func backchannelRow(_ msg: BackchannelMessageItem, date: Date?) -> some View {
+        let clockStr = date.map { ChatTimeFormatter.shortClock(for: $0) } ?? ""
+        let parsed = subcoreExtractImagePaths(from: msg.content)
+        let isUser = msg.senderId == "user"
+
+        Group {
+            if isUser {
+                HStack(alignment: .bottom, spacing: 6) {
+                    Spacer(minLength: 42)
+                    if !clockStr.isEmpty {
+                        Text(clockStr)
+                            .font(.system(size: 10, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(SubcoreTheme.faint)
+                            .padding(.bottom, 4)
+                    }
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if let quote = msg.replyPreview {
+                            SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: true)
+                        }
+                        ForEach(parsed.paths, id: \.self) { path in
+                            backchannelMediaButton(path, maxDim: 220)
+                        }
+                        if !parsed.cleaned.isEmpty {
+                            SubcoreMessageTextBubble(
+                                text: parsed.cleaned,
+                                isUser: true,
+                                userColor: hub.agentBubbleColor,
+                                textScale: hub.chatTextScale
+                            )
+                        }
+                        if !msg.reactions.isEmpty {
+                            SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: true) { emoji in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
+                let livePart = hub.backchannelParticipants.first(where: { $0.id == msg.senderId })
+                let avPath = livePart?.avatarUrl ?? msg.senderAvatarUrl
+                let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
+                HStack(alignment: .bottom, spacing: 8) {
+                    AgentAvatarView(url: avURL, fallbackTint: accent, size: 26)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(msg.senderName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accent)
+                            if !clockStr.isEmpty {
+                                Text(clockStr)
+                                    .font(.system(size: 10, weight: .regular))
+                                    .monospacedDigit()
+                                    .foregroundStyle(SubcoreTheme.faint)
+                            }
+                        }
                         .padding(.leading, 4)
-                    SubcoreMessageTextBubble(
-                        text: msg.content,
-                        isUser: false,
-                        userColor: hub.agentBubbleColor,
-                        textScale: hub.chatTextScale
+                        if let quote = msg.replyPreview {
+                            SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: false)
+                        }
+                        ForEach(parsed.paths, id: \.self) { path in
+                            backchannelMediaButton(path, maxDim: 250)
+                        }
+                        if !parsed.cleaned.isEmpty {
+                            SubcoreMessageTextBubble(
+                                text: parsed.cleaned,
+                                isUser: false,
+                                userColor: hub.agentBubbleColor,
+                                textScale: hub.chatTextScale
+                            )
+                        }
+                        if !msg.reactions.isEmpty {
+                            SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 36)
+                }
+            }
+        }
+        .modifier(
+            SubcoreSwipeToReplyModifier(enabled: true) {
+                pendingReply = ReplyPreview(
+                    id: msg.id,
+                    sender: isUser ? "You" : msg.senderName,
+                    snippet: subcorePlainSnippet(msg.content)
+                )
+                composerFocused = true
+            }
+        )
+        .contextMenu {
+            Section("React") {
+                ForEach(SubcoreQuickReactions, id: \.self) { emoji in
+                    Button(emoji) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                    }
+                }
+            }
+            Button {
+                pendingReply = ReplyPreview(
+                    id: msg.id,
+                    sender: isUser ? "You" : msg.senderName,
+                    snippet: subcorePlainSnippet(msg.content)
+                )
+                composerFocused = true
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+            let copyable = subcorePlainSnippet(msg.content, maxLen: 2000)
+            if !copyable.isEmpty {
+                Button {
+                    UIPasteboard.general.string = copyable
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
+        }
+    }
+}
+
+private let SubcoreQuickReactions: [String] = ["❤️", "😂", "🔥", "👍", "👀", "💀"]
+
+private func subcorePlainSnippet(_ raw: String, maxLen: Int = 110) -> String {
+    var s = raw
+    if let regex = try? NSRegularExpression(pattern: #"\[\[[^\]]+\]\]"#, options: []) {
+        let ns = s as NSString
+        s = regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+    }
+    let clean = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    if clean.isEmpty { return "Photo" }
+    return clean.count > maxLen ? String(clean.prefix(maxLen)) + "…" : clean
+}
+
+private func subcoreExtractImagePaths(from raw: String) -> (cleaned: String, paths: [String]) {
+    var text = raw
+    var paths: [String] = []
+    let patterns = [
+        #"\[\[image:(/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+)\]\]"#,
+        #"!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)"#,
+    ]
+    for pattern in patterns {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { continue }
+        let mutable = NSMutableString(string: text)
+        var found: [String] = []
+        for m in matches.reversed() {
+            if m.numberOfRanges >= 2 {
+                found.insert(ns.substring(with: m.range(at: 1)), at: 0)
+            }
+            mutable.replaceCharacters(in: m.range, with: "")
+        }
+        paths.append(contentsOf: found)
+        text = mutable as String
+    }
+    return (text.trimmingCharacters(in: .whitespacesAndNewlines), paths)
+}
+
+private struct SubcoreSwipeToReplyModifier: ViewModifier {
+    let enabled: Bool
+    let onReply: () -> Void
+
+    @State private var offsetX: CGFloat = 0
+    @State private var armed: Bool = false
+
+    private let triggerThreshold: CGFloat = 46
+    private let maxPull: CGFloat = 66
+
+    func body(content: Content) -> some View {
+        ZStack(alignment: .leading) {
+            if offsetX > 3 {
+                let progress = min(1.0, Double(offsetX / triggerThreshold))
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(armed ? Color.white : Color(hex: 0x7DD3FC))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        (armed ? Color(hex: 0x0A84FF) : Color(hex: 0x38BDF8).opacity(0.22)),
+                        in: Circle()
+                    )
+                    .scaleEffect(0.65 + progress * 0.35)
+                    .opacity(progress)
+                    .padding(.leading, 4)
+            }
+
+            content
+                .offset(x: offsetX)
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14, coordinateSpace: .local)
+                .onChanged { value in
+                    guard enabled else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard dx > 0, dx > abs(dy) * 1.35 else {
+                        if offsetX > 0 { offsetX = 0; armed = false }
+                        return
+                    }
+                    let pulled = min(maxPull, dx * 0.65)
+                    offsetX = pulled
+                    let nowArmed = pulled >= triggerThreshold
+                    if nowArmed && !armed {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    armed = nowArmed
+                }
+                .onEnded { _ in
+                    guard offsetX > 0 else { return }
+                    let shouldFire = armed
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                        offsetX = 0
+                    }
+                    armed = false
+                    if shouldFire {
+                        onReply()
+                    }
+                }
+        )
+    }
+}
+
+private struct SubcoreReplyBannerView: View {
+    let sender: String
+    let snippet: String
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color(hex: 0x38BDF8))
+                .frame(width: 3, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Replying to \(sender)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(hex: 0x7DD3FC))
+                    .lineLimit(1)
+                Text(snippet)
+                    .font(.caption)
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(Color(hex: 0x14151E), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.09), lineWidth: 1)
+        )
+    }
+}
+
+private struct SubcoreQuotedReplyChip: View {
+    let preview: ReplyPreview
+    let agentName: String
+    let alignTrailing: Bool
+
+    private var displaySender: String {
+        if preview.sender == "assistant" { return agentName.isEmpty ? "Agent" : agentName }
+        if preview.sender == "user" { return "You" }
+        return preview.sender
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color(hex: 0x7DD3FC).opacity(0.8))
+                .frame(width: 2.5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(displaySender)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x7DD3FC))
+                    .lineLimit(1)
+                Text(subcorePlainSnippet(preview.snippet, maxLen: 90))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+        .frame(maxWidth: 260, alignment: alignTrailing ? .trailing : .leading)
+    }
+}
+
+private struct SubcoreReactionsBar: View {
+    let reactions: [MessageReaction]
+    let alignTrailing: Bool
+    let onTap: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if alignTrailing { Spacer(minLength: 0) }
+            ForEach(reactions) { r in
+                Button {
+                    onTap(r.emoji)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(r.emoji)
+                            .font(.system(size: 13))
+                        if r.by.count > 1 {
+                            Text("\(r.by.count)")
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: 0x191B26), in: Capsule())
+                    .overlay(
+                        Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1)
                     )
                 }
-                Spacer(minLength: 40)
+                .buttonStyle(.plain)
             }
+            if !alignTrailing { Spacer(minLength: 0) }
         }
     }
 }

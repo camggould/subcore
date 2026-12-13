@@ -1028,6 +1028,91 @@ function createMessageActionsPill(onReply, onReact, isUser) {
   return pill;
 }
 
+let activeMsgContextMenu = null;
+
+function closeMessageContextMenu() {
+  if (activeMsgContextMenu) {
+    activeMsgContextMenu.remove();
+    activeMsgContextMenu = null;
+  }
+}
+
+function showMessageContextMenu(e, { onReply, onReact, copyText }) {
+  if (typeof onReply !== "function" && typeof onReact !== "function" && !copyText) return;
+  e.preventDefault();
+  closeMessageContextMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "msg-ctx-menu";
+
+  if (typeof onReact === "function") {
+    const row = document.createElement("div");
+    row.className = "msg-ctx-reacts";
+    for (const em of QUICK_REACT_EMOJIS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "msg-react-opt";
+      b.textContent = em;
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeMessageContextMenu();
+        onReact(em);
+      });
+      row.appendChild(b);
+    }
+    menu.appendChild(row);
+  }
+
+  if (typeof onReply === "function") {
+    const replyBtn = document.createElement("button");
+    replyBtn.type = "button";
+    replyBtn.className = "msg-ctx-item";
+    replyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg><span>Reply</span>`;
+    replyBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeMessageContextMenu();
+      onReply();
+    });
+    menu.appendChild(replyBtn);
+  }
+
+  if (copyText) {
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-ctx-item";
+    copyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy text</span>`;
+    copyBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeMessageContextMenu();
+      navigator.clipboard?.writeText(copyText).catch(() => {});
+    });
+    menu.appendChild(copyBtn);
+  }
+
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  const x = Math.min(Math.max(8, e.clientX), window.innerWidth - rect.width - 8);
+  const y = Math.min(Math.max(8, e.clientY), window.innerHeight - rect.height - 8);
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+  activeMsgContextMenu = menu;
+
+  const dismiss = () => {
+    closeMessageContextMenu();
+    document.removeEventListener("click", dismiss);
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("scroll", dismiss, true);
+  };
+  const onKey = (ke) => {
+    if (ke.key === "Escape") dismiss();
+  };
+  setTimeout(() => {
+    document.addEventListener("click", dismiss);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", dismiss, true);
+  }, 0);
+}
+
 function attachSwipeToReply(rowEl, innerEl, indicatorEl, onReply) {
   if (!rowEl || !innerEl || typeof onReply !== "function") return;
   const TRIGGER_PX = 46;
@@ -1050,7 +1135,7 @@ function attachSwipeToReply(rowEl, innerEl, indicatorEl, onReply) {
     if (fire) onReply();
   };
 
-  // 1. Touch swipe right (iOS / iPad / mobile web)
+  // Touch swipe right (mobile / touch web only — desktop uses right-click context menu!)
   let tStartX = 0, tStartY = 0, tTracking = false, tLocked = false, tPull = 0;
   rowEl.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1) return;
@@ -1099,32 +1184,6 @@ function attachSwipeToReply(rowEl, innerEl, indicatorEl, onReply) {
     tPull = 0;
     resetPull(false);
   }, { passive: true });
-
-  // 2. macOS Trackpad two-finger horizontal swipe right (native iMessage feel on Mac!)
-  let wheelPull = 0;
-  let wheelTimer = null;
-  let wheelFired = false;
-  rowEl.addEventListener("wheel", (e) => {
-    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.45 || Math.abs(e.deltaX) < 3) return;
-    // Natural scrolling on macOS emits negative deltaX when swiping fingers to the right;
-    // support both directions smoothly if pulling right-ward.
-    const push = e.deltaX < 0 ? -e.deltaX : (wheelPull > 0 ? -e.deltaX : 0);
-    if (wheelPull <= 0 && push <= 0) return;
-    e.preventDefault();
-    innerEl.classList.add("is-dragging");
-    wheelPull = Math.max(0, Math.min(MAX_PX, wheelPull + push * 0.45));
-    setPull(wheelPull);
-    if (wheelPull >= TRIGGER_PX && !wheelFired) {
-      wheelFired = true;
-    }
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {
-      const fire = wheelFired || wheelPull >= TRIGGER_PX;
-      wheelPull = 0;
-      wheelFired = false;
-      resetPull(fire);
-    }, 110);
-  }, { passive: false });
 }
 
 function buildMessageElement(role, text, mode, proactive = false, timestamp = null, opts = {}) {
@@ -1326,6 +1385,19 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
   el.appendChild(inner);
   if (canReply) {
     attachSwipeToReply(el, inner, swipeIndicator, triggerReply);
+  }
+  if (canReply || canReact) {
+    const plainCopy = String(text || "")
+      .replace(/\[\[image:[^\]]+\]\]/g, "")
+      .replace(/\[\[[^\]]+\]\]/g, "")
+      .trim();
+    el.addEventListener("contextmenu", (ev) => {
+      showMessageContextMenu(ev, {
+        onReply: triggerReply,
+        onReact: triggerReact,
+        copyText: plainCopy,
+      });
+    });
   }
   return el;
 }
