@@ -695,7 +695,7 @@ function createChatMediaThumb(imgPath, label = "Shared image") {
   img.loading = "lazy";
   img.className = isSvg
     ? "block w-full min-h-[150px] max-h-[300px] object-contain p-2.5 transition-transform duration-200 group-hover/media:scale-[1.01]"
-    : "block max-w-[260px] max-h-[260px] object-cover transition-transform duration-200 group-hover/media:scale-[1.02]";
+    : "block max-w-[280px] max-h-[260px] w-auto h-auto object-contain transition-transform duration-200 group-hover/media:scale-[1.01]";
   wrap.appendChild(img);
 
   const bar = document.createElement("div");
@@ -948,8 +948,16 @@ function renderMessageReactionsBar(barEl, reactions, onReact, alignEnd = false) 
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = `msg-reaction-pill${isMine ? " is-mine" : ""}`;
-    pill.title = r.by.join(", ");
-    pill.innerHTML = `<span>${escapeHtml(r.emoji)}</span>${r.by.length > 1 ? `<span class="text-[10.5px] text-[#aeb3c2] tabular-nums">${r.by.length}</span>` : ""}`;
+    const whoNames = r.by.map((w) => {
+      const low = String(w || "").toLowerCase();
+      if (low === "user" || (userName && low === userName.toLowerCase())) return "You";
+      return String(w || "");
+    }).filter(Boolean);
+    const shortWho = whoNames.length <= 2
+      ? whoNames.join(", ")
+      : `${whoNames[0]} +${whoNames.length - 1}`;
+    pill.dataset.reactWho = whoNames.join(", ");
+    pill.innerHTML = `<span>${escapeHtml(r.emoji)}</span><span class="text-[10.5px] text-[#aeb3c2]">${escapeHtml(shortWho)}</span>`;
     if (typeof onReact === "function") {
       pill.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1277,23 +1285,19 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
   const actionsPill = createMessageActionsPill(triggerReply, triggerReact, role === "user");
 
   if (role === "user") {
-    const metaSide = document.createElement("div");
-    metaSide.className = "flex items-center gap-1.5 pb-1 shrink-0";
-    if (actionsPill) metaSide.appendChild(actionsPill);
     if (clockText) {
       const ts = document.createElement("span");
       ts.className = opts.showTimestamp
-        ? "text-[10px] text-[#7c808f] select-none tabular-nums shrink-0"
-        : "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity select-none tabular-nums shrink-0";
+        ? "text-[10px] text-[#7c808f] pb-1 select-none tabular-nums shrink-0"
+        : "text-[10px] text-[#6e6e77] opacity-0 group-hover:opacity-100 transition-opacity pb-1 select-none tabular-nums shrink-0";
       ts.textContent = clockText;
-      metaSide.appendChild(ts);
+      inner.appendChild(ts);
     }
-    if (metaSide.childNodes.length) inner.appendChild(metaSide);
 
     const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
     const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
     const col = document.createElement("div");
-    col.className = opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]";
+    col.className = (opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]") + " relative";
     const quoteEl = createReplyQuoteChip(opts.replyPreview, true);
     if (quoteEl) col.appendChild(quoteEl);
     if (storyRef) {
@@ -1316,13 +1320,17 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     reactRow.dataset.reactionsRow = "1";
     renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, true);
     col.appendChild(reactRow);
+    if (actionsPill) {
+      actionsPill.classList.add("msg-actions-under", "align-right");
+      col.appendChild(actionsPill);
+    }
     inner.appendChild(col);
   } else {
     const sender = opts.sender || null;
     inner.appendChild(createAvatarNode("w-7 h-7", sender));
 
     const col = document.createElement("div");
-    col.className = "flex-1 min-w-0 space-y-1.5";
+    col.className = "flex-1 min-w-0 flex flex-col items-start gap-1.5 relative";
 
     const meta = document.createElement("div");
     meta.className = "flex items-center gap-2 text-[11px] font-medium text-[#9a9aa3] pl-1";
@@ -1338,7 +1346,6 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       ts.textContent = clockText;
       meta.appendChild(ts);
     }
-    if (actionsPill) meta.appendChild(actionsPill);
     col.appendChild(meta);
 
     const quoteEl = createReplyQuoteChip(opts.replyPreview, false);
@@ -1347,9 +1354,6 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const { cleaned: withoutImgs, images: agentImages } = extractChatImages(text);
     const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(withoutImgs);
     const { cleaned: proseText, actions: actionCards } = extractActionCards(withoutBsky);
-    for (const imgPath of agentImages) {
-      col.appendChild(createChatMediaThumb(imgPath, "Shared image"));
-    }
     if (proseText) {
       const bubble = document.createElement("div");
       bubble.className = "agent-bubble";
@@ -1363,6 +1367,9 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       wireFileLinks(body);
       bubble.appendChild(body);
       col.appendChild(bubble);
+    }
+    for (const imgPath of agentImages) {
+      col.appendChild(createChatMediaThumb(imgPath, "Shared image"));
     }
     for (const cardData of bskyCards) {
       col.appendChild(createBskyPostCard(cardData));
@@ -1379,6 +1386,10 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     reactRow.dataset.reactionsRow = "1";
     renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, false);
     col.appendChild(reactRow);
+    if (actionsPill) {
+      actionsPill.classList.add("msg-actions-under", "align-left");
+      col.appendChild(actionsPill);
+    }
     inner.appendChild(col);
   }
 

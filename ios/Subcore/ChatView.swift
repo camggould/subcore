@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import Photos
 import PhotosUI
 import Speech
@@ -841,10 +842,6 @@ struct ChatView: View {
                         SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: false)
                     }
 
-                    ForEach(parsedImgs.images) { mediaItem in
-                        chatMediaButton(mediaItem, maxDim: 270)
-                    }
-
                     if !cleaned.isEmpty {
                         SubcoreMessageTextBubble(
                             text: cleaned,
@@ -852,6 +849,10 @@ struct ChatView: View {
                             userColor: hub.agentBubbleColor,
                             textScale: hub.chatTextScale
                         )
+                    }
+
+                    ForEach(parsedImgs.images) { mediaItem in
+                        chatMediaButton(mediaItem, maxDim: 270)
                     }
 
                     ForEach(bskyCards) { card in
@@ -1995,6 +1996,10 @@ private struct ChatMediaThumbnailView: View {
         svgMarkup != nil || url?.pathExtension.lowercased() == "svg"
     }
 
+    private var isGIF: Bool {
+        url?.pathExtension.lowercased() == "gif"
+    }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if isSVG {
@@ -2003,13 +2008,17 @@ private struct ChatMediaThumbnailView: View {
                     .background(Color(hex: 0x11121A))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            } else if isGIF, let url {
+                AnimatedGIFThumbView(url: url, maxDim: maxDim)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
             } else if let url {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
                         image
                             .resizable()
-                            .scaledToFill()
+                            .scaledToFit()
                             .frame(maxWidth: maxDim, maxHeight: maxDim)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
@@ -2040,6 +2049,100 @@ private struct ChatMediaThumbnailView: View {
                 .padding(6)
                 .background(Color.black.opacity(0.55), in: Circle())
                 .padding(8)
+        }
+    }
+}
+
+private struct AnimatedGIFThumbView: View {
+    let url: URL
+    let maxDim: CGFloat
+    @State private var animatedImage: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let img = animatedImage {
+                let sz = img.size
+                let scale = min(maxDim / max(sz.width, 1), maxDim / max(sz.height, 1), 1.0)
+                let w = max(90, sz.width * scale)
+                let h = max(70, sz.height * scale)
+                UIKitAnimatedImageView(image: img)
+                    .frame(width: w, height: h)
+            } else if failed {
+                VStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                    Text("Tap to open")
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
+                .frame(width: 180, height: 130)
+                .background(SubcoreTheme.card)
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SubcoreTheme.card)
+                    .frame(width: 180, height: 140)
+                    .overlay(ProgressView().tint(SubcoreTheme.secondary))
+            }
+        }
+        .task(id: url) {
+            if animatedImage != nil { return }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if let img = Self.decodeAnimatedGIF(data) {
+                    await MainActor.run { animatedImage = img }
+                } else {
+                    await MainActor.run { failed = true }
+                }
+            } catch {
+                await MainActor.run { failed = true }
+            }
+        }
+    }
+
+    private static func decodeAnimatedGIF(_ data: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return UIImage(data: data)
+        }
+        let count = CGImageSourceGetCount(src)
+        guard count > 1 else { return UIImage(data: data) }
+        var frames: [UIImage] = []
+        var totalDuration: Double = 0
+        for i in 0..<min(count, 90) {
+            guard let cg = CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
+            var frameDelay = 0.08
+            if let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any],
+               let gifProps = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+                if let unclamped = gifProps[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0.01 {
+                    frameDelay = unclamped
+                } else if let clamped = gifProps[kCGImagePropertyGIFDelayTime] as? Double, clamped > 0.01 {
+                    frameDelay = clamped
+                }
+            }
+            totalDuration += frameDelay
+            frames.append(UIImage(cgImage: cg))
+        }
+        guard !frames.isEmpty else { return UIImage(data: data) }
+        return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.25))
+    }
+}
+
+private struct UIKitAnimatedImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIImageView {
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        iv.clipsToBounds = true
+        iv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        iv.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return iv
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {
+        if uiView.image !== image {
+            uiView.image = image
         }
     }
 }
@@ -2723,9 +2826,6 @@ struct BackchannelRoomView: View {
                         if let quote = msg.replyPreview {
                             SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: false)
                         }
-                        ForEach(parsed.paths, id: \.self) { path in
-                            backchannelMediaButton(path, maxDim: 250)
-                        }
                         if !parsed.cleaned.isEmpty {
                             SubcoreMessageTextBubble(
                                 text: parsed.cleaned,
@@ -2733,6 +2833,9 @@ struct BackchannelRoomView: View {
                                 userColor: hub.agentBubbleColor,
                                 textScale: hub.chatTextScale
                             )
+                        }
+                        ForEach(parsed.paths, id: \.self) { path in
+                            backchannelMediaButton(path, maxDim: 250)
                         }
                         if !msg.reactions.isEmpty {
                             SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
@@ -2970,24 +3073,33 @@ private struct SubcoreReactionsBar: View {
     let alignTrailing: Bool
     let onTap: (String) -> Void
 
+    private func shortWhoLabel(_ by: [String]) -> String {
+        let cleaned = by.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return "" }
+        if cleaned.count == 1 { return cleaned[0] }
+        if cleaned.count == 2 { return "\(cleaned[0]), \(cleaned[1])" }
+        return "\(cleaned[0]) +\(cleaned.count - 1)"
+    }
+
     var body: some View {
         HStack(spacing: 5) {
             if alignTrailing { Spacer(minLength: 0) }
             ForEach(reactions) { r in
+                let whoLabel = shortWhoLabel(r.by)
                 Button {
                     onTap(r.emoji)
                 } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Text(r.emoji)
                             .font(.system(size: 13))
-                        if r.by.count > 1 {
-                            Text("\(r.by.count)")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
+                        if !whoLabel.isEmpty {
+                            Text(whoLabel)
+                                .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(SubcoreTheme.secondary)
+                                .lineLimit(1)
                         }
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Color(hex: 0x191B26), in: Capsule())
                     .overlay(
@@ -2995,6 +3107,16 @@ private struct SubcoreReactionsBar: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Section("Reacted with \(r.emoji)") {
+                        ForEach(r.by, id: \.self) { person in
+                            Text(person)
+                        }
+                    }
+                    Button("Toggle my \(r.emoji)") {
+                        onTap(r.emoji)
+                    }
+                }
             }
             if !alignTrailing { Spacer(minLength: 0) }
         }
