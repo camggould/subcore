@@ -1303,26 +1303,6 @@ impl AppState {
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
-        let root_data_dir =
-            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-        let my_accent = crate::config::load_agent_registry(
-            &root_data_dir,
-            &ident.name,
-            ident.tagline.as_deref(),
-        )
-        .agents
-        .into_iter()
-        .find(|a| a.id == self.settings.agent_id)
-        .map(|a| a.accent)
-        .unwrap_or_else(|| "#38bdf8".to_string());
-        let activity_agent_id = self.settings.agent_id.clone();
-        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
-            activity_agent_id.clone(),
-            ident.name.clone(),
-            my_accent.clone(),
-            ident.avatar_url.clone(),
-        );
-        let activity_run_id = _bc_activity_guard.run_id();
         let now_utc = Utc::now();
         let now_local = Local::now();
 
