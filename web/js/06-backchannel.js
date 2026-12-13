@@ -8,7 +8,7 @@ let bcPendingImagePayload = null;
 let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
 let bcActiveAgentsMap = new Map();
-const bcStudioModulePromise = import("./js/backchannel-studio.js");
+const bcStudioModulePromise = import("./backchannel-studio.js");
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -486,7 +486,7 @@ bcInputEl?.addEventListener("click", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("blur", () => setTimeout(closeBcMentionPopover, 120));
 
 let bcTypingIndicatorMod = null;
-const bcTypingIndicatorModPromise = import("./js/backchannel-typing.js")
+const bcTypingIndicatorModPromise = import("./backchannel-typing.js")
   .then((mod) => {
     bcTypingIndicatorMod = mod;
     return mod;
