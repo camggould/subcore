@@ -657,7 +657,13 @@ impl HarnessSelfModel {
         let need_music = self.music.actively_playing
             || has(&["music", "song", "track", "album", "playlist", "aux", "listen", "artist", "band", "spotify", "queue"]);
         let need_studio = studio_active
-            || has(&["build", "code", "site", "website", "studio", "sandbox", "deploy", "project", "arc", "image", "pic", "photo", "draw", "svg", "screenshot", "render", "skill", "tool"]);
+            || has(&[
+                "build", "code", "site", "website", "studio", "sandbox", "deploy", "project",
+                "arc", "image", "pic", "photo", "draw", "svg", "screenshot", "render", "skill",
+                "tool", "fix", "bug", "refactor", "audit", "pr", "branch", "repo", "test",
+                "tests", "debug", "implement", "wire", "patch", "ship", "task", "investigate",
+                "commit", "push", "clean up", "cleanup",
+            ]);
         let need_home = has(&["light", "lamp", "totem", "dim", "bright", "warm", "kelvin", "color", "scene", "room", "camera", "look", "vision", "see me"]);
         let need_bluesky = has(&["bluesky", "bsky", "scroll", "feed", "post", "reply", "follow", "repost", "social", "timeline", "mutual"]);
         let need_meta = has(&["name", "avatar", "pfp", "identity", "voice", "speaker", "wife", "remind", "ping", "schedule", "check-in", "checkin"]);
@@ -699,7 +705,7 @@ impl HarnessSelfModel {
         }
         if need_studio {
             tools.push(format!(
-                "- Studio & Sandboxes (site: {}, ceiling {} steps): `<studio_delegate title=\"...\" goal=\"...\">focus</studio_delegate>`, `<studio_steer>note</studio_steer>`, `<sandbox_register id=\"slug\" name=\"Title\" dir=\"slug\" entry=\"/sandbox/slug/index.html\" repo=\"optional\" bench=\"optional\" tick=\"optional\">optional protocol</sandbox_register>` (ONLY when the user explicitly asks to add/set up a sandbox — NEVER autonomously), `<send_image path=\"/gallery/...\" />` (or `camera=\"true\"` or inline `<svg>`), `<sandbox_write path=\"...\">...</sandbox_write>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_screenshot url=\"...\" />`.",
+                "- Studio & Sandboxes (site: {}, ceiling {} steps): `<studio_delegate title=\"...\" goal=\"...\">focus</studio_delegate>`, `<studio_steer>note</studio_steer>`, `<sandbox_register id=\"slug\" name=\"Title\" dir=\"slug\" entry=\"/sandbox/slug/index.html\" repo=\"optional\" bench=\"optional\" tick=\"optional\">optional protocol</sandbox_register>` (ONLY when the user explicitly asks to add/set up a sandbox — NEVER autonomously), `<send_image path=\"/gallery/...\" />` (or `camera=\"true\"` or inline `<svg>`), `<sandbox_write path=\"...\">...</sandbox_write>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_screenshot url=\"...\" />`. Never claim you are starting or running background work unless you emit `<studio_delegate ...>` or execute tools in this turn.",
                 self.sandbox.deploy_url.as_deref().unwrap_or("/sandbox"),
                 self.sandbox.studio_max_steps
             ));
