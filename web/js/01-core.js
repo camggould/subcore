@@ -584,6 +584,25 @@ function openSandboxModal(editingSb = null) {
     : (editingSb?.repo ? [editingSb.repo] : []);
   document.getElementById("sbFormRepo").value = existingRepos.join("\n");
   document.getElementById("sbFormBench").value = editingSb?.bench_cmd || "";
+  const contribCb = document.getElementById("sbFormContribution");
+  const contribFields = document.getElementById("sbFormContribFields");
+  if (contribCb) {
+    contribCb.checked = Boolean(editingSb?.contribution_mode);
+    if (contribFields) contribFields.classList.toggle("hidden", !contribCb.checked);
+  }
+  const prPolEl = document.getElementById("sbFormPrPolicy");
+  if (prPolEl) prPolEl.value = editingSb?.pr_policy || "draft_pr";
+  const maxPrEl = document.getElementById("sbFormMaxPrs");
+  if (maxPrEl) maxPrEl.value = String(editingSb?.max_open_prs || 2);
+  const bpEl = document.getElementById("sbFormBranchPrefix");
+  if (bpEl) bpEl.value = editingSb?.branch_prefix || "agent/";
+  const protEl = document.getElementById("sbFormProtectedBranches");
+  if (protEl) {
+    const protList = Array.isArray(editingSb?.protected_branches) && editingSb.protected_branches.length
+      ? editingSb.protected_branches
+      : ["main", "master"];
+    protEl.value = protList.join(", ");
+  }
   document.getElementById("sbFormTick").value = editingSb?.tick_cmd || "";
   document.getElementById("sbFormInstructions").value = editingSb?.instructions || "";
   document.getElementById("sbFormError").classList.add("hidden");
@@ -700,6 +719,11 @@ document.getElementById("sandboxManageModal")?.addEventListener("click", (e) => 
   if (e.target.id === "sandboxManageModal") closeSandboxModal();
 });
 
+document.getElementById("sbFormContribution")?.addEventListener("change", (e) => {
+  const fields = document.getElementById("sbFormContribFields");
+  if (fields) fields.classList.toggle("hidden", !e.target.checked);
+});
+
 document.getElementById("sandboxManageForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const errEl = document.getElementById("sbFormError");
@@ -722,6 +746,22 @@ document.getElementById("sandboxManageForm")?.addEventListener("submit", async (
     bench_cmd: document.getElementById("sbFormBench").value.trim() || null,
     tick_cmd: document.getElementById("sbFormTick").value.trim() || null,
     instructions: document.getElementById("sbFormInstructions").value.trim() || null,
+    contribution_mode: document.getElementById("sbFormContribution")?.checked ? true : null,
+    pr_policy: document.getElementById("sbFormContribution")?.checked
+      ? (document.getElementById("sbFormPrPolicy")?.value || "draft_pr")
+      : null,
+    branch_prefix: document.getElementById("sbFormContribution")?.checked
+      ? (document.getElementById("sbFormBranchPrefix")?.value.trim() || "agent/")
+      : null,
+    protected_branches: document.getElementById("sbFormContribution")?.checked
+      ? (document.getElementById("sbFormProtectedBranches")?.value || "main, master")
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [],
+    max_open_prs: document.getElementById("sbFormContribution")?.checked
+      ? Math.max(1, Math.min(20, Number(document.getElementById("sbFormMaxPrs")?.value || 2) || 2))
+      : null,
     share_with: Array.from(document.querySelectorAll(".sb-form-share-cb:checked")).map((el) => el.value),
   };
   try {

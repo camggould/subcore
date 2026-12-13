@@ -189,6 +189,11 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
                 "tick_cmd": sb.tick_cmd,
                 "instructions": sb.instructions,
                 "shared_path": sb.shared_path,
+                "contribution_mode": sb.is_contribution_mode(),
+                "pr_policy": sb.effective_pr_policy(),
+                "branch_prefix": sb.effective_branch_prefix(),
+                "protected_branches": sb.effective_protected_branches(),
+                "max_open_prs": sb.effective_max_open_prs(),
                 "installed": installed,
                 "file_count": file_count,
                 "last_modified": last_modified,
@@ -215,6 +220,10 @@ pub(super) async fn api_sandboxes_upsert(
         body,
     )
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if saved.is_contribution_mode() {
+        let dir = saved.resolve_dir(&state.settings.sandbox_dir);
+        let _ = crate::core::contribution_guard::install_contribution_git_hooks(&dir, &saved);
+    }
     Ok(Json(serde_json::json!({ "ok": true, "sandbox": saved })))
 }
 
@@ -649,6 +658,10 @@ pub(super) async fn api_hub_sandboxes_upsert(
         body.sandbox,
     )
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if saved.is_contribution_mode() {
+        let dir = saved.resolve_dir(&owner_state.settings.sandbox_dir);
+        let _ = crate::core::contribution_guard::install_contribution_git_hooks(&dir, &saved);
+    }
 
     if !body.share_with.is_empty() {
         let abs_dir = saved.resolve_dir(&owner_state.settings.sandbox_dir);

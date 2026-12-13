@@ -603,6 +603,11 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
             tick_cmd,
             instructions,
             shared_path: None,
+            contribution_mode: None,
+            pr_policy: None,
+            branch_prefix: None,
+            protected_branches: Vec::new(),
+            max_open_prs: None,
         };
         match crate::config::upsert_sandbox_config(&settings.config_path, &settings.sandbox_dir, cfg) {
             Ok(saved) => {
@@ -893,6 +898,12 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
             if looks_like_file_write {
                 wrote_files = true;
             }
+            if let Err(blocked) =
+                crate::core::contribution_guard::check_contribution_shell_command(&shell_cmd, sandboxes)
+            {
+                exec_logs.push(format!("EXEC BLOCKED (`{shell_cmd}`): {blocked}"));
+                continue;
+            }
             let exec_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &shell_cmd);
             match exec_in_sandbox(&exec_root, &shell_cmd, "exec", "sh", 45).await {
                 Ok(run) => {
@@ -936,6 +947,12 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
 
         if !bg_cmd.is_empty() {
             had_actions = true;
+            if let Err(blocked) =
+                crate::core::contribution_guard::check_contribution_shell_command(&bg_cmd, sandboxes)
+            {
+                exec_logs.push(format!("BG DAEMON BLOCKED: {blocked}"));
+                continue;
+            }
             let bg_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &bg_cmd);
             match exec_bg_in_sandbox(&bg_root, &bg_cmd).await {
                 Ok(run) => {
@@ -1104,6 +1121,11 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
             tick_cmd: None,
             instructions: None,
             shared_path: Some("/tmp/primary/sandbox/lab".to_string()),
+            contribution_mode: None,
+            pr_policy: None,
+            branch_prefix: None,
+            protected_branches: Vec::new(),
+            max_open_prs: None,
         }];
         let (root, rel) = resolve_sandbox_write_root_and_rel(
             std::path::Path::new("/tmp/agent2/sandbox"),

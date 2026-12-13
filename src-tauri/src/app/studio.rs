@@ -483,8 +483,20 @@ impl AppState {
                                 Some(sp) => format!("shared `{sp}` — full read/write co-working"),
                                 None => format!("`/workspace/{}` (host `{}`)", sb.dir, sb_dir.display()),
                             };
+                            let contrib_note = if sb.is_contribution_mode() {
+                                format!(
+                                    "\n{}\n",
+                                    crate::core::contribution_guard::format_contribution_protocol(
+                                        sb,
+                                        &sb_dir,
+                                        &settings.agent_id,
+                                    )
+                                )
+                            } else {
+                                String::new()
+                            };
                             blocks.push(format!(
-                                "\nREGISTERED SANDBOX — {} ({path_label}{repo_str}, UI `{}`):{instr_note}{bench_note}\n - Latest telemetry: {}\n",
+                                "\nREGISTERED SANDBOX — {} ({path_label}{repo_str}, UI `{}`):{instr_note}{bench_note}{contrib_note}\n - Latest telemetry: {}\n",
                                 sb.name,
                                 sb.entry_url,
                                 tel_line.chars().take(360).collect::<String>()

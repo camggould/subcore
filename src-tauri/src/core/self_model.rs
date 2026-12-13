@@ -555,6 +555,9 @@ impl HarnessSelfModel {
                     if let Some(ref b) = sb.bench_cmd {
                         meta.push(format!("gate `{b}`"));
                     }
+                    if sb.is_contribution_mode() {
+                        meta.push("Contribution mode (Draft PRs only)".to_string());
+                    }
                     let mut line = format!("{} (`{}`: {})", sb.name, sb.id, meta.join(", "));
                     if include_studio_details {
                         if let Some(ref instr) = sb.instructions {

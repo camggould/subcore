@@ -1731,7 +1731,43 @@
           <span class="text-[11.5px] font-medium text-[#c8ccd8]">Share read/write access</span>
           <div id="sbFormShareList" class="flex flex-wrap gap-1.5"></div>
         </div>
-        <input id="sbFormBench" type="hidden" />
+        <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#0d0d13] border border-white/[0.08] cursor-pointer">
+          <input id="sbFormContribution" type="checkbox" class="mt-0.5 accent-sky-400 cursor-pointer" />
+          <div class="min-w-0">
+            <div class="text-[12px] font-medium text-[#eceef6]">Git &amp; PR guardrails</div>
+            <div class="text-[11px] text-[#7c8090]">Enforce feature branches, protected branches, PR policy, and verification gate via git hooks.</div>
+          </div>
+        </label>
+        <div id="sbFormContribFields" class="hidden space-y-2.5 p-3 rounded-xl bg-[#0b0b11] border border-white/[0.07]">
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="space-y-1 block">
+              <span class="text-[11px] font-medium text-[#c8ccd8]">PR delivery</span>
+              <select id="sbFormPrPolicy" class="w-full bg-[#12121b] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]">
+                <option value="draft_pr">Draft PRs only</option>
+                <option value="ready_pr">Ready PRs</option>
+                <option value="local_branch">Local branches only</option>
+              </select>
+            </label>
+            <label class="space-y-1 block">
+              <span class="text-[11px] font-medium text-[#c8ccd8]">Max open PRs / agent</span>
+              <input id="sbFormMaxPrs" type="number" min="1" max="20" value="2" class="w-full bg-[#12121b] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]" />
+            </label>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="space-y-1 block">
+              <span class="text-[11px] font-medium text-[#c8ccd8]">Branch prefix</span>
+              <input id="sbFormBranchPrefix" type="text" placeholder="agent/" class="w-full bg-[#12121b] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+            </label>
+            <label class="space-y-1 block">
+              <span class="text-[11px] font-medium text-[#c8ccd8]">Protected branches</span>
+              <input id="sbFormProtectedBranches" type="text" placeholder="main, master" class="w-full bg-[#12121b] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+            </label>
+          </div>
+          <label class="space-y-1 block">
+            <span class="text-[11px] font-medium text-[#c8ccd8]">Verification gate (runs before push)</span>
+            <input id="sbFormBench" type="text" placeholder="./scripts/verify_agent_pr.sh" class="w-full bg-[#12121b] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          </label>
+        </div>
         <input id="sbFormTick" type="hidden" />
         <div id="sbFormError" class="hidden text-[12px] text-rose-300"></div>
         <div class="flex items-center justify-between pt-2 border-t border-white/[0.06]">

@@ -395,9 +395,68 @@ pub struct SandboxAppConfig {
     /// read/write access to the exact same sandbox folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_path: Option<String>,
+    /// When true, hard git hooks and command guards enforce branch/PR contribution rules
+    /// and automatically load the repo's `AGENTS.md` / `CONTRIBUTING*.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution_mode: Option<bool>,
+    /// PR delivery policy when `contribution_mode` is enabled: `"draft_pr"` (default), `"ready_pr"`, or `"local_branch"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_policy: Option<String>,
+    /// Required branch prefix for agent work in contribution mode (default `"agent/"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_prefix: Option<String>,
+    /// Protected branches that agents can never commit or push to (default `["main", "master"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected_branches: Vec<String>,
+    /// Max open PRs per agent at a time in contribution mode (default `2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_open_prs: Option<u32>,
 }
 
 impl SandboxAppConfig {
+    pub fn is_contribution_mode(&self) -> bool {
+        self.contribution_mode.unwrap_or(false)
+    }
+
+    pub fn effective_pr_policy(&self) -> &str {
+        match self.pr_policy.as_deref().map(str::trim) {
+            Some("ready_pr") => "ready_pr",
+            Some("local_branch") => "local_branch",
+            _ => "draft_pr",
+        }
+    }
+
+    pub fn effective_branch_prefix(&self) -> String {
+        let raw = self
+            .branch_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("agent/");
+        if raw.ends_with('/') {
+            raw.to_string()
+        } else {
+            format!("{raw}/")
+        }
+    }
+
+    pub fn effective_protected_branches(&self) -> Vec<String> {
+        let cleaned: Vec<String> = self
+            .protected_branches
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            vec!["main".to_string(), "master".to_string()]
+        } else {
+            cleaned
+        }
+    }
+
+    pub fn effective_max_open_prs(&self) -> u32 {
+        self.max_open_prs.unwrap_or(2).clamp(1, 20)
+    }
     /// Resolve the real directory on disk for this sandbox: uses `shared_path` when set (shared
     /// co-working sandbox across agents), otherwise `default_sandbox_dir/<dir>`.
     pub fn resolve_dir(&self, default_sandbox_dir: &Path) -> PathBuf {

@@ -7,6 +7,7 @@ pub mod basal_ganglia;
 pub mod broca;
 pub mod chronos;
 pub mod consolidator;
+pub mod contribution_guard;
 pub mod curiosity;
 pub mod dmn;
 pub mod energy;

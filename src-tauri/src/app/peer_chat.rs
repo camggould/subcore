@@ -437,15 +437,27 @@ impl AppState {
                 .unwrap_or_else(|_| dir.clone())
                 .display()
                 .to_string();
-            let shared_note = if sb.shared_path.is_some() {
-                "SHARED CO-WORKING SANDBOX (read/write by all attached agents)"
-            } else {
-                "Agent sandbox"
+            let shared_note = match (sb.shared_path.is_some(), sb.is_contribution_mode()) {
+                (true, true) => "SHARED CONTRIBUTION SANDBOX (Draft PRs only · read/write co-working)",
+                (false, true) => "CONTRIBUTION SANDBOX (Draft PRs only)",
+                (true, false) => "SHARED CO-WORKING SANDBOX (read/write by all attached agents)",
+                (false, false) => "Agent sandbox",
             };
             let mut info_lines = vec![format!(
                 "- {} (`{}` · {shared_note})\n  Host path: `{abs_str}` | Container path: `/workspace/{}`",
                 sb.name, sb.id, sb.dir
             )];
+            if sb.is_contribution_mode() {
+                info_lines.push(format!(
+                    "  {}",
+                    crate::core::contribution_guard::format_contribution_protocol(
+                        sb,
+                        &dir,
+                        &self.settings.agent_id,
+                    )
+                    .replace('\n', "\n  ")
+                ));
+            }
             if dir.is_dir() {
                 // Recent modified files (top 8 by mtime, skipping .git/node_modules)
                 let mut files: Vec<(std::time::SystemTime, String)> = Vec::new();
