@@ -510,33 +510,48 @@ function renderBcLiveActivityStack() {
   if (!stackEl) return;
   const active = Array.from(bcActiveAgentsMap.values());
   if (!active.length) {
+    if (typeof isSameDomSig === "function") isSameDomSig(stackEl, "");
     stackEl.classList.add("hidden");
     stackEl.innerHTML = "";
     return;
   }
+
+  const sig = active
+    .map((agent) => {
+      const part = bcParticipantsCache.find((p) => p.id === agent.agent_id);
+      const avatarUrl = (part && part.avatar_url) || agent.avatar_url || "";
+      const accent = (part && part.accent) || agent.accent || "#38bdf8";
+      const name = agent.name || part?.name || "Agent";
+      return `${agent.agent_id}|${name}|${accent}|${avatarUrl}|${agent.kind || ""}|${agent.label || ""}`;
+    })
+    .join(";");
   stackEl.classList.remove("hidden");
-  stackEl.innerHTML = "";
+  if (typeof isSameDomSig === "function" && isSameDomSig(stackEl, sig)) return;
+
+  const frag = document.createDocumentFragment();
   for (const agent of active) {
     const row = document.createElement("div");
     row.dataset.agentId = agent.agent_id;
-    row.className =
-      "flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#14141c]/90 border border-white/[0.08] text-[12px] min-w-0";
+    row.className = "flex items-center gap-1.5 text-[11.5px] leading-snug text-[#8a8e9c] min-w-0";
 
     const part = bcParticipantsCache.find((p) => p.id === agent.agent_id);
     const avatarUrl = (part && part.avatar_url) || agent.avatar_url || "";
     const accent = (part && part.accent) || agent.accent || "#38bdf8";
     const name = agent.name || part?.name || "Agent";
 
-    if (typeof createAvatarNodeForAgent === "function") {
-      row.appendChild(
-        createAvatarNodeForAgent(
-          { name, accent, avatar_url: avatarUrl },
-          "w-5 h-5"
-        )
+    if (typeof renderAgentAvatarHtml === "function") {
+      const avWrap = document.createElement("span");
+      avWrap.className = "inline-flex shrink-0";
+      avWrap.innerHTML = renderAgentAvatarHtml(
+        { id: agent.agent_id, name, accent, avatar_url: avatarUrl },
+        "w-4 h-4",
+        "text-[9px]",
+        ""
       );
+      row.appendChild(avWrap);
     } else {
       const dot = document.createElement("span");
-      dot.className = "w-2 h-2 rounded-full shrink-0";
+      dot.className = "w-1.5 h-1.5 rounded-full shrink-0";
       dot.style.background = accent;
       row.appendChild(dot);
     }
@@ -548,22 +563,21 @@ function renderBcLiveActivityStack() {
     row.appendChild(nameEl);
 
     const dots = document.createElement("span");
-    dots.className = "inline-flex items-center gap-[3px] shrink-0 opacity-80";
+    dots.className = "bc-typing-dots";
+    dots.setAttribute("aria-hidden", "true");
     dots.innerHTML =
-      '<span class="imessage-dot"></span><span class="imessage-dot"></span><span class="imessage-dot"></span>';
+      '<span class="bc-typing-dot"></span><span class="bc-typing-dot"></span><span class="bc-typing-dot"></span>';
     row.appendChild(dots);
 
     const labelEl = document.createElement("span");
-    labelEl.className =
-      agent.kind === "tool"
-        ? "font-mono text-[11px] text-[#9ea3b2] truncate"
-        : "text-[#9ea3b2] truncate";
-    labelEl.textContent =
-      agent.kind === "tool" ? `→ ${agent.label}` : agent.label || "Thinking…";
+    labelEl.className = "text-[#8a8e9c] truncate";
+    labelEl.textContent = agent.label || "Thinking…";
     row.appendChild(labelEl);
 
-    stackEl.appendChild(row);
+    frag.appendChild(row);
   }
+  stackEl.innerHTML = "";
+  stackEl.appendChild(frag);
 }
 
 async function loadBackchannel(scrollIfNew = false) {
