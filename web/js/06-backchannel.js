@@ -414,6 +414,14 @@ async function loadBackchannel(scrollIfNew = false) {
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
     const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
+    const newestUnreadCandidateId = bcMessagesCache.reduce(
+      (maxId, m) => (m && m.sender_id !== "user" && m.id > maxId ? m.id : maxId),
+      0
+    );
+    if (bcLastSeenId > newestId) {
+      bcLastSeenId = newestId;
+      localStorage.setItem("subcore_bc_seen_id", String(bcLastSeenId));
+    }
 
     if (globalStage === "backchannel") {
       if (newestId > bcLastSeenId) {
@@ -423,7 +431,9 @@ async function loadBackchannel(scrollIfNew = false) {
       document.getElementById("backchannelUnreadDot")?.classList.add("hidden");
       renderBackchannelView(scrollIfNew || newestId > prevLastId);
     } else {
-      document.getElementById("backchannelUnreadDot")?.classList.toggle("hidden", newestId <= bcLastSeenId);
+      document
+        .getElementById("backchannelUnreadDot")
+        ?.classList.toggle("hidden", newestUnreadCandidateId <= bcLastSeenId);
     }
   } catch {}
 }
@@ -503,6 +513,9 @@ document.getElementById("btnBcClear")?.addEventListener("click", async () => {
   if (!confirm("Clear Backchannel messages?")) return;
   try {
     await fetch(resolveHubAssetUrl("/api/backchannel/clear"), { method: "POST" });
+    bcLastSeenId = 0;
+    localStorage.setItem("subcore_bc_seen_id", "0");
+    document.getElementById("backchannelUnreadDot")?.classList.add("hidden");
     await loadBackchannel(true);
   } catch {}
 });

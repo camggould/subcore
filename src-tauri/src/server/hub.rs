@@ -487,13 +487,26 @@ impl AgentHub {
             return;
         }
 
-        // Stage 1 (0 tokens): detect explicitly addressed agents vs uninvolved bystanders.
+        // Stage 1 (0 tokens): detect explicitly addressed agents (via @mention/name or direct reply_to)
+        // vs uninvolved bystanders.
+        let bc_now = crate::core::backchannel::load_backchannel(&self.root_data_dir);
         let id_name_pairs: Vec<(String, String)> = candidates
             .iter()
             .map(|(p, _, name)| (p.id.clone(), name.clone()))
             .collect();
-        let addressed_ids =
+        let mut addressed_ids =
             crate::core::backchannel::detect_addressed_agent_ids(&trigger.content, &id_name_pairs);
+        if let Some(reply_agent_id) = crate::core::backchannel::resolve_reply_target_agent_id(
+            &bc_now.messages,
+            trigger.reply_to,
+            &trigger.sender_id,
+        ) {
+            if candidates.iter().any(|(p, _, _)| p.id == reply_agent_id)
+                && !addressed_ids.contains(&reply_agent_id)
+            {
+                addressed_ids.push(reply_agent_id);
+            }
+        }
         let addressed_names: Vec<String> = candidates
             .iter()
             .filter(|(p, _, _)| addressed_ids.contains(&p.id))
@@ -545,7 +558,6 @@ impl AgentHub {
         } else {
             // Open room message (no specific agent named): score by 0-token topical relevance +
             // recent conversational continuity, then consult at most 2 (human msg) or 1 (agent msg).
-            let bc_now = crate::core::backchannel::load_backchannel(&self.root_data_dir);
             let recent_speakers: Vec<String> = bc_now
                 .messages
                 .iter()
