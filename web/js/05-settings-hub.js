@@ -968,7 +968,7 @@ function renderWidgetGallery() {
         cachedHubLayout = next;
         applyTabGridPositions("overview", next);
         saveConnectionsAndWidgets({ hub_layout: next });
-        if (id === "discoveries") ensureWorldCategoryLoaded("news");
+        if (id === "discoveries") import("./feeds.js").then((m) => m.ensureWorldCategoryLoaded("news"));
         if (id === "sandboxes") refreshSandboxesRegistry(false);
       }
     });
@@ -1312,25 +1312,15 @@ async function switchActiveAgent(nextId) {
   lastRenderedMsgId = 0;
   oldestRenderedMsgId = null;
   chatLoadMoreBanner?.classList.add("hidden");
-  thoughtsEntries = [];
-  thoughtsOldestId = null;
-  thoughtsPaginated = false;
-  actionsEntries = [];
-  actionsOldestId = null;
-  actionsPaginated = false;
-  Object.values(worldCategoryState).forEach((s) => {
-    s.items = [];
-    s.offset = 0;
-    s.hasMore = true;
-    s.loaded = false;
-  });
+  const feeds = await import("./feeds.js");
+  feeds.resetFeedsState();
   liveVisualState.fabric = null;
   selectedSandboxId = null;
   activeSandboxViewMode = "grid";
   openMindDetail("overview");
   openWorldDetail(null);
 
-  connectBrainStream();
+  feeds.connectBrainStream();
   await Promise.all([
     loadConnectionsAndWidgets(),
     refreshSnapshot(),

@@ -909,8 +909,8 @@ function renderPlaylistTracklist(tracks) {
   refreshWorldSenses();
 
   const mono = snap.monologue;
-  if (mono && !thoughtsPaginated) {
-    renderThoughtsEntries(mono.recent_entries || [], false);
+  if (mono) {
+    import("./feeds.js").then((m) => m.seedThoughtsFromSnapshot(mono.recent_entries || []));
   }
 
   // Collapsible Recent Topics & Focus tray (click to explore, × to drop, form above to steer)
@@ -971,8 +971,8 @@ function renderPlaylistTracklist(tracks) {
   }
 
   // Seed Actions Audit from snapshot if not paginated yet
-  if (Array.isArray(snap.recent_actions) && !actionsPaginated) {
-    renderActionsAuditEntries(snap.recent_actions, false);
+  if (Array.isArray(snap.recent_actions)) {
+    import("./feeds.js").then((m) => m.seedActionsAuditFromSnapshot(snap.recent_actions));
   }
 
   const msgs = snap.chat_history || [];

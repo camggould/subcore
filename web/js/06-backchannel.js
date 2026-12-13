@@ -611,7 +611,7 @@ document.getElementById("btnBcClear")?.addEventListener("click", async () => {
 loadAgentsRegistry();
 loadConnectionsAndWidgets();
 loadBackchannel(false);
-connectBrainStream();
+import("./feeds.js").then((m) => m.connectBrainStream());
 refreshSnapshot();
 loadHubConfig(true);
 loadHubTotemDevices();
