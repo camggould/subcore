@@ -18,6 +18,20 @@ final class PushNotificationManager: ObservableObject {
     weak var hubClient: HubClient?
 
     var apnsEnvironment: String {
+        // Inspect the embedded provisioning profile first so Release builds signed with an
+        // Apple Development profile still report "sandbox" accurately (avoiding 403 BadEnvironmentKeyInToken).
+        if let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let raw = String(data: data, encoding: .isoLatin1),
+           let keyRange = raw.range(of: "<key>aps-environment</key>") {
+            let tail = raw[keyRange.upperBound...].prefix(120)
+            if tail.contains("<string>development</string>") {
+                return "sandbox"
+            }
+            if tail.contains("<string>production</string>") {
+                return "production"
+            }
+        }
         #if DEBUG
         return "sandbox"
         #else

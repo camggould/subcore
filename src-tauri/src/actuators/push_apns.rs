@@ -245,7 +245,11 @@ pub async fn try_send_apns_custom_payload(
             Ok((200..=299, _)) => {
                 delivered += 1;
             }
-            Ok((400, ref text)) if text.contains("BadDeviceToken") => {
+            Ok((status, ref text))
+                if (status == 400 || status == 403)
+                    && (text.contains("BadDeviceToken")
+                        || text.contains("BadEnvironmentKeyInToken")) =>
+            {
                 let alt_env = opposite_env(&device.environment);
                 match post_apns_once(
                     &client,
