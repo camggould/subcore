@@ -610,44 +610,61 @@ impl AgentHub {
             .unwrap_or_default();
 
         let mut responded = 0usize;
-        for (prof, st, mode, others) in plan {
-            if responded >= max_responders {
-                break;
+        let mut remaining: std::collections::VecDeque<_> = plan.into();
+        while responded < max_responders && !remaining.is_empty() {
+            let batch_slots = (max_responders - responded).min(remaining.len());
+            let bc_messages = crate::core::backchannel::load_backchannel(&self.root_data_dir).messages;
+            let mut join_set = tokio::task::JoinSet::new();
+
+            for _ in 0..batch_slots {
+                let Some((prof, st, mode, others)) = remaining.pop_front() else {
+                    break;
+                };
+                let ident = crate::load_agent_identity(&st.db);
+                let peers_line = all_names
+                    .iter()
+                    .filter(|n| **n != ident.name)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let peers_str = if peers_line.is_empty() {
+                    "none yet".to_string()
+                } else {
+                    peers_line
+                };
+                let msgs_snapshot = bc_messages.clone();
+                join_set.spawn(async move {
+                    let res = st
+                        .compose_backchannel_reply(&peers_str, &msgs_snapshot, mode, &others)
+                        .await;
+                    (prof, ident, res)
+                });
             }
-            let bc_state = crate::core::backchannel::load_backchannel(&self.root_data_dir);
-            let ident = crate::load_agent_identity(&st.db);
-            let peers_line = all_names
-                .iter()
-                .filter(|n| **n != ident.name)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ");
-            let peers_str = if peers_line.is_empty() {
-                "none yet".to_string()
-            } else {
-                peers_line
-            };
-            match st
-                .compose_backchannel_reply(&peers_str, &bc_state.messages, mode, &others)
-                .await
-            {
-                Ok(Some(reply_text)) => {
-                    if crate::core::backchannel::append_backchannel_message(
-                        &self.root_data_dir,
-                        &prof.id,
-                        &ident.name,
-                        &prof.accent,
-                        ident.avatar_url.clone(),
-                        &reply_text,
-                        Some(trigger.id),
-                    )
-                    .is_ok()
-                    {
-                        responded += 1;
+
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok((prof, ident, Ok(Some(reply_text)))) => {
+                        if responded < max_responders
+                            && crate::core::backchannel::append_backchannel_message(
+                                &self.root_data_dir,
+                                &prof.id,
+                                &ident.name,
+                                &prof.accent,
+                                ident.avatar_url.clone(),
+                                &reply_text,
+                                Some(trigger.id),
+                            )
+                            .is_ok()
+                        {
+                            responded += 1;
+                        }
                     }
+                    Ok((_prof, _ident, Ok(None))) => {}
+                    Ok((prof, _ident, Err(err))) => {
+                        warn!("Backchannel reply failed for '{}': {err}", prof.id);
+                    }
+                    Err(err) => warn!("Backchannel reply task panicked: {err}"),
                 }
-                Ok(None) => {}
-                Err(err) => warn!("Backchannel reply failed for '{}': {err}", prof.id),
             }
         }
     }
