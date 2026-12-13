@@ -137,6 +137,47 @@ html, body {
   background: rgba(255, 255, 255, 0.22);
   color: inherit;
 }
+#bcLiveActivityStack .bc-typing-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #8a8e9c;
+}
+#bcLiveActivityStack .bc-typing-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+#bcLiveActivityStack .bc-typing-avatar {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+#bcLiveActivityStack .bc-typing-avatars.is-multi .bc-typing-avatar + .bc-typing-avatar {
+  margin-left: -5px;
+}
+#bcLiveActivityStack .bc-typing-avatars.is-multi .bc-typing-avatar > span {
+  box-shadow: 0 0 0 1.5px #0a0a0c;
+}
+#bcLiveActivityStack .bc-typing-names {
+  display: block;
+  min-width: 0;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#bcLiveActivityStack .bc-typing-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8a8e9c;
+}
 #bcLiveActivityStack .bc-typing-dots {
   display: inline-flex;
   align-items: center;

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,16 @@ const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
 
 static BACKCHANNEL_TX: OnceLock<broadcast::Sender<BackchannelMessage>> = OnceLock::new();
 static PEER_DM_TX: OnceLock<broadcast::Sender<PeerDmEvent>> = OnceLock::new();
-static BACKCHANNEL_LIVE_ACTIVITY: OnceLock<RwLock<HashMap<String, BackchannelAgentActivity>>> =
+static BACKCHANNEL_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static NEXT_ACTIVITY_RUN_ID: AtomicU64 = AtomicU64::new(1);
+static BACKCHANNEL_LIVE_ACTIVITY: OnceLock<RwLock<HashMap<String, LiveActivityEntry>>> =
     OnceLock::new();
+
+#[derive(Debug, Clone)]
+struct LiveActivityEntry {
+    run_id: u64,
+    activity: BackchannelAgentActivity,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BackchannelAgentActivity {
@@ -33,17 +42,28 @@ pub struct BackchannelAgentActivity {
     pub updated_at_ms: i64,
 }
 
-fn live_activity_map() -> &'static RwLock<HashMap<String, BackchannelAgentActivity>> {
+fn live_activity_map() -> &'static RwLock<HashMap<String, LiveActivityEntry>> {
     BACKCHANNEL_LIVE_ACTIVITY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn backchannel_io_lock() -> &'static Mutex<()> {
+    BACKCHANNEL_IO_LOCK.get_or_init(|| Mutex::new(()))
 }
 
 pub struct BackchannelActivityGuard {
     agent_id: String,
+    run_id: u64,
+}
+
+impl BackchannelActivityGuard {
+    pub fn run_id(&self) -> u64 {
+        self.run_id
+    }
 }
 
 impl Drop for BackchannelActivityGuard {
     fn drop(&mut self) {
-        clear_backchannel_agent_active(&self.agent_id);
+        clear_backchannel_agent_active_for_run(&self.agent_id, self.run_id);
     }
 }
 
@@ -54,24 +74,44 @@ pub fn start_backchannel_agent_activity(
     avatar_url: Option<String>,
 ) -> BackchannelActivityGuard {
     let id = agent_id.into();
+    let run_id = NEXT_ACTIVITY_RUN_ID.fetch_add(1, Ordering::Relaxed);
     let now_ms = Utc::now().timestamp_millis();
     if let Ok(mut map) = live_activity_map().write() {
         map.insert(
             id.clone(),
-            BackchannelAgentActivity {
-                agent_id: id.clone(),
-                name: name.into(),
-                accent: accent.into(),
-                avatar_url,
-                kind: "thinking".to_string(),
-                label: "Thinking…".to_string(),
-                steps: Vec::new(),
-                started_at_ms: now_ms,
-                updated_at_ms: now_ms,
+            LiveActivityEntry {
+                run_id,
+                activity: BackchannelAgentActivity {
+                    agent_id: id.clone(),
+                    name: name.into(),
+                    accent: accent.into(),
+                    avatar_url,
+                    kind: "thinking".to_string(),
+                    label: "Thinking…".to_string(),
+                    steps: Vec::new(),
+                    started_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                },
             },
         );
     }
-    BackchannelActivityGuard { agent_id: id }
+    BackchannelActivityGuard {
+        agent_id: id,
+        run_id,
+    }
+}
+
+fn apply_activity_progress(entry: &mut BackchannelAgentActivity, kind: &str, trimmed: &str) {
+    entry.kind = kind.to_string();
+    entry.label = trimmed.to_string();
+    entry.updated_at_ms = Utc::now().timestamp_millis();
+    if kind == "tool" && entry.steps.last().map(|s| s.as_str()) != Some(trimmed) {
+        entry.steps.push(trimmed.to_string());
+        if entry.steps.len() > MAX_ACTIVITY_STEPS {
+            let excess = entry.steps.len() - MAX_ACTIVITY_STEPS;
+            entry.steps.drain(0..excess);
+        }
+    }
 }
 
 pub fn update_backchannel_agent_progress(agent_id: &str, kind: &str, label: &str) {
@@ -81,17 +121,25 @@ pub fn update_backchannel_agent_progress(agent_id: &str, kind: &str, label: &str
     }
     if let Ok(mut map) = live_activity_map().write() {
         if let Some(entry) = map.get_mut(agent_id) {
-            entry.kind = kind.to_string();
-            entry.label = trimmed.to_string();
-            entry.updated_at_ms = Utc::now().timestamp_millis();
-            if kind == "tool" {
-                if entry.steps.last().map(|s| s.as_str()) != Some(trimmed) {
-                    entry.steps.push(trimmed.to_string());
-                    if entry.steps.len() > MAX_ACTIVITY_STEPS {
-                        let excess = entry.steps.len() - MAX_ACTIVITY_STEPS;
-                        entry.steps.drain(0..excess);
-                    }
-                }
+            apply_activity_progress(&mut entry.activity, kind, trimmed);
+        }
+    }
+}
+
+pub fn update_backchannel_agent_progress_for_run(
+    agent_id: &str,
+    run_id: u64,
+    kind: &str,
+    label: &str,
+) {
+    let trimmed = label.trim();
+    if trimmed.is_empty() || kind == "done" {
+        return;
+    }
+    if let Ok(mut map) = live_activity_map().write() {
+        if let Some(entry) = map.get_mut(agent_id) {
+            if entry.run_id == run_id {
+                apply_activity_progress(&mut entry.activity, kind, trimmed);
             }
         }
     }
@@ -103,12 +151,20 @@ pub fn clear_backchannel_agent_active(agent_id: &str) {
     }
 }
 
+fn clear_backchannel_agent_active_for_run(agent_id: &str, run_id: u64) {
+    if let Ok(mut map) = live_activity_map().write() {
+        if map.get(agent_id).is_some_and(|e| e.run_id == run_id) {
+            map.remove(agent_id);
+        }
+    }
+}
+
 pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
     let now_ms = Utc::now().timestamp_millis();
     let mut items = Vec::new();
     if let Ok(mut map) = live_activity_map().write() {
-        map.retain(|_, v| now_ms.saturating_sub(v.updated_at_ms) <= ACTIVITY_STALE_MS);
-        items.extend(map.values().cloned());
+        map.retain(|_, v| now_ms.saturating_sub(v.activity.updated_at_ms) <= ACTIVITY_STALE_MS);
+        items.extend(map.values().map(|e| e.activity.clone()));
     }
     items.sort_by(|a, b| {
         a.started_at_ms
@@ -420,47 +476,53 @@ pub fn append_backchannel_message(
     if clean.is_empty() {
         return Err("Message content cannot be empty.".to_string());
     }
-    let mut state = load_backchannel(root_data_dir);
-    let reply_preview = reply_to.and_then(|rid| {
-        state.messages.iter().find(|m| m.id == rid).map(|target| {
-            let cleaned = target
-                .content
-                .replace('\n', " ")
-                .trim()
-                .chars()
-                .take(110)
-                .collect::<String>();
-            crate::schemas::ReplyPreview {
-                id: target.id as i64,
-                sender: target.sender_name.clone(),
-                snippet: if cleaned.is_empty() {
-                    "Image".to_string()
-                } else {
-                    cleaned
-                },
-            }
-        })
-    });
-    let id = state.next_id.max(1);
-    state.next_id = id + 1;
-    let msg = BackchannelMessage {
-        id,
-        sender_id: sender_id.to_string(),
-        sender_name: sender_name.to_string(),
-        sender_accent: sender_accent.to_string(),
-        sender_avatar_url,
-        content: clean.chars().take(2400).collect(),
-        reply_to,
-        reply_preview,
-        reactions: Vec::new(),
-        timestamp: Utc::now().to_rfc3339(),
+    let msg = {
+        let _io_guard = backchannel_io_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut state = load_backchannel(root_data_dir);
+        let reply_preview = reply_to.and_then(|rid| {
+            state.messages.iter().find(|m| m.id == rid).map(|target| {
+                let cleaned = target
+                    .content
+                    .replace('\n', " ")
+                    .trim()
+                    .chars()
+                    .take(110)
+                    .collect::<String>();
+                crate::schemas::ReplyPreview {
+                    id: target.id as i64,
+                    sender: target.sender_name.clone(),
+                    snippet: if cleaned.is_empty() {
+                        "Image".to_string()
+                    } else {
+                        cleaned
+                    },
+                }
+            })
+        });
+        let id = state.next_id.max(1);
+        state.next_id = id + 1;
+        let msg = BackchannelMessage {
+            id,
+            sender_id: sender_id.to_string(),
+            sender_name: sender_name.to_string(),
+            sender_accent: sender_accent.to_string(),
+            sender_avatar_url,
+            content: clean.chars().take(2400).collect(),
+            reply_to,
+            reply_preview,
+            reactions: Vec::new(),
+            timestamp: Utc::now().to_rfc3339(),
+        };
+        state.messages.push(msg.clone());
+        if state.messages.len() > MAX_BACKCHANNEL_MESSAGES {
+            let drop_n = state.messages.len() - MAX_BACKCHANNEL_MESSAGES;
+            state.messages.drain(0..drop_n);
+        }
+        save_backchannel(root_data_dir, &state)?;
+        msg
     };
-    state.messages.push(msg.clone());
-    if state.messages.len() > MAX_BACKCHANNEL_MESSAGES {
-        let drop_n = state.messages.len() - MAX_BACKCHANNEL_MESSAGES;
-        state.messages.drain(0..drop_n);
-    }
-    save_backchannel(root_data_dir, &state)?;
     let _ = backchannel_bus().send(msg.clone());
     Ok(msg)
 }
@@ -480,6 +542,9 @@ pub fn toggle_backchannel_reaction(
     if clean_actor.is_empty() {
         return Err("Invalid reaction actor.".to_string());
     }
+    let _io_guard = backchannel_io_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut state = load_backchannel(root_data_dir);
     let Some(msg) = state.messages.iter_mut().find(|m| m.id == msg_id) else {
         return Err(format!("Backchannel message #{msg_id} not found."));
@@ -770,5 +835,67 @@ mod tests {
         drop(guard_b);
         let snap_after_b = snapshot_backchannel_activity();
         assert!(snap_after_b.iter().all(|e| e.agent_id != "agent-b"));
+    }
+
+    #[test]
+    fn live_activity_guard_drop_does_not_clobber_newer_run_for_same_agent() {
+        let guard_1 = start_backchannel_agent_activity("agent-overlap", "Alpha", "#38bdf8", None);
+        let run_1 = guard_1.run_id();
+        let guard_2 = start_backchannel_agent_activity("agent-overlap", "Alpha", "#38bdf8", None);
+        let run_2 = guard_2.run_id();
+        assert_ne!(run_1, run_2);
+
+        update_backchannel_agent_progress_for_run(
+            "agent-overlap",
+            run_2,
+            "tool",
+            "Checking peer_chat.rs",
+        );
+        // Stale run_1 progress must not overwrite run_2
+        update_backchannel_agent_progress_for_run("agent-overlap", run_1, "thinking", "Stale…");
+
+        drop(guard_1);
+        let snap = snapshot_backchannel_activity();
+        let entry = snap
+            .iter()
+            .find(|e| e.agent_id == "agent-overlap")
+            .expect("newer run should stay active after older guard drops");
+        assert_eq!(entry.label, "Checking peer_chat.rs");
+
+        drop(guard_2);
+        let snap_after = snapshot_backchannel_activity();
+        assert!(snap_after.iter().all(|e| e.agent_id != "agent-overlap"));
+    }
+
+    #[test]
+    fn live_activity_tracks_three_concurrent_agents_independently() {
+        let g1 = start_backchannel_agent_activity("multi-1", "Alpha", "#38bdf8", None);
+        let g2 = start_backchannel_agent_activity("multi-2", "Beta", "#f472b6", None);
+        let g3 = start_backchannel_agent_activity("multi-3", "Gamma", "#34d399", None);
+
+        update_backchannel_agent_progress_for_run("multi-1", g1.run_id(), "tool", "Reading app.css");
+        update_backchannel_agent_progress_for_run("multi-3", g3.run_id(), "tool", "Running tests");
+
+        let snap = snapshot_backchannel_activity();
+        let ids: Vec<&str> = snap
+            .iter()
+            .filter(|e| e.agent_id.starts_with("multi-"))
+            .map(|e| e.agent_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["multi-1", "multi-2", "multi-3"]);
+
+        drop(g2);
+        let snap_mid = snapshot_backchannel_activity();
+        let mid_ids: Vec<&str> = snap_mid
+            .iter()
+            .filter(|e| e.agent_id.starts_with("multi-"))
+            .map(|e| e.agent_id.as_str())
+            .collect();
+        assert_eq!(mid_ids, vec!["multi-1", "multi-3"]);
+
+        drop(g1);
+        drop(g3);
+        let snap_end = snapshot_backchannel_activity();
+        assert!(snap_end.iter().all(|e| !e.agent_id.starts_with("multi-")));
     }
 }

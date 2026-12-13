@@ -485,6 +485,14 @@ bcInputEl?.addEventListener("input", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("click", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("blur", () => setTimeout(closeBcMentionPopover, 120));
 
+let bcTypingIndicatorMod = null;
+const bcTypingIndicatorModPromise = import("./js/backchannel-typing.js")
+  .then((mod) => {
+    bcTypingIndicatorMod = mod;
+    return mod;
+  })
+  .catch(() => null);
+
 function syncBcActiveAgents(list) {
   const next = new Map();
   if (Array.isArray(list)) {
@@ -502,75 +510,36 @@ function renderBcLiveActivityStack() {
   const stackEl = document.getElementById("bcLiveActivityStack");
   if (!stackEl) return;
   const active = Array.from(bcActiveAgentsMap.values());
+  const helpers = {
+    renderAgentAvatarHtml:
+      typeof renderAgentAvatarHtml === "function" ? renderAgentAvatarHtml : null,
+    isSameDomSig: typeof isSameDomSig === "function" ? isSameDomSig : null,
+  };
+  if (bcTypingIndicatorMod?.renderBackchannelTypingIndicator) {
+    bcTypingIndicatorMod.renderBackchannelTypingIndicator(
+      stackEl,
+      active,
+      bcParticipantsCache,
+      helpers
+    );
+    return;
+  }
   if (!active.length) {
-    if (typeof isSameDomSig === "function") isSameDomSig(stackEl, "");
+    if (helpers.isSameDomSig) helpers.isSameDomSig(stackEl, "");
     stackEl.classList.add("hidden");
     stackEl.innerHTML = "";
     return;
   }
-
-  const sig = active
-    .map((agent) => {
-      const part = bcParticipantsCache.find((p) => p.id === agent.agent_id);
-      const avatarUrl = (part && part.avatar_url) || agent.avatar_url || "";
-      const accent = (part && part.accent) || agent.accent || "#38bdf8";
-      const name = agent.name || part?.name || "Agent";
-      return `${agent.agent_id}|${name}|${accent}|${avatarUrl}|${agent.kind || ""}|${agent.label || ""}`;
-    })
-    .join(";");
-  stackEl.classList.remove("hidden");
-  if (typeof isSameDomSig === "function" && isSameDomSig(stackEl, sig)) return;
-
-  const frag = document.createDocumentFragment();
-  for (const agent of active) {
-    const row = document.createElement("div");
-    row.dataset.agentId = agent.agent_id;
-    row.className = "flex items-center gap-1.5 text-[11.5px] leading-snug text-[#8a8e9c] min-w-0";
-
-    const part = bcParticipantsCache.find((p) => p.id === agent.agent_id);
-    const avatarUrl = (part && part.avatar_url) || agent.avatar_url || "";
-    const accent = (part && part.accent) || agent.accent || "#38bdf8";
-    const name = agent.name || part?.name || "Agent";
-
-    if (typeof renderAgentAvatarHtml === "function") {
-      const avWrap = document.createElement("span");
-      avWrap.className = "inline-flex shrink-0";
-      avWrap.innerHTML = renderAgentAvatarHtml(
-        { id: agent.agent_id, name, accent, avatar_url: avatarUrl },
-        "w-4 h-4",
-        "text-[9px]",
-        ""
+  bcTypingIndicatorModPromise.then((mod) => {
+    if (mod?.renderBackchannelTypingIndicator) {
+      mod.renderBackchannelTypingIndicator(
+        stackEl,
+        Array.from(bcActiveAgentsMap.values()),
+        bcParticipantsCache,
+        helpers
       );
-      row.appendChild(avWrap);
-    } else {
-      const dot = document.createElement("span");
-      dot.className = "w-1.5 h-1.5 rounded-full shrink-0";
-      dot.style.background = accent;
-      row.appendChild(dot);
     }
-
-    const nameEl = document.createElement("span");
-    nameEl.className = "font-medium shrink-0";
-    nameEl.style.color = accent;
-    nameEl.textContent = name;
-    row.appendChild(nameEl);
-
-    const dots = document.createElement("span");
-    dots.className = "bc-typing-dots";
-    dots.setAttribute("aria-hidden", "true");
-    dots.innerHTML =
-      '<span class="bc-typing-dot"></span><span class="bc-typing-dot"></span><span class="bc-typing-dot"></span>';
-    row.appendChild(dots);
-
-    const labelEl = document.createElement("span");
-    labelEl.className = "text-[#8a8e9c] truncate";
-    labelEl.textContent = agent.label || "Thinking…";
-    row.appendChild(labelEl);
-
-    frag.appendChild(row);
-  }
-  stackEl.innerHTML = "";
-  stackEl.appendChild(frag);
+  });
 }
 
 async function loadBackchannel(scrollIfNew = false) {
