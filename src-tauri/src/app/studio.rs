@@ -580,8 +580,10 @@ impl AppState {
                      Continue directly from your working memory above (do NOT re-read files you already have in this conversation). Emit `<studio_status .../>` + your sandbox tool tags, or `<studio_checkpoint>` / `<studio_finish>` when ready."
                 );
 
-                // Enable multimodal `read_file` tool access when screenshots are waiting to be visually inspected!
-                let needs_vision_tools = !pending_screenshots.is_empty();
+                // Headless Studio sessions cannot answer interactive CLI permission prompts, so
+                // always allow tool execution (file/shell/vision) rather than gating it on
+                // pending screenshots and triggering auto-deny failures on normal steps.
+                let allow_studio_tools = true;
                 pending_screenshots.clear();
 
                 let llm_start = Instant::now();
@@ -594,7 +596,7 @@ impl AppState {
                     match generate_with_agy_session(
                         &delta_step_prompt,
                         &settings,
-                        needs_vision_tools,
+                        allow_studio_tools,
                         Some(&effort),
                         Some(timeout_sec),
                         Some(cid),
@@ -619,7 +621,7 @@ impl AppState {
                                 generate_with_agy_session(
                                     &full_step_prompt,
                                     &settings,
-                                    needs_vision_tools,
+                                    allow_studio_tools,
                                     Some(&effort),
                                     Some(timeout_sec),
                                     None,
@@ -633,7 +635,7 @@ impl AppState {
                     generate_with_agy_session(
                         &full_step_prompt,
                         &settings,
-                        needs_vision_tools,
+                        allow_studio_tools,
                         Some(&effort),
                         Some(timeout_sec),
                         None,
