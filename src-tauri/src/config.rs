@@ -620,6 +620,15 @@ pub struct SubcoreFileConfig {
     pub hub_widgets: Vec<String>,
     #[serde(default)]
     pub hub_layout: Vec<HubWidgetPlacement>,
+    /// Optional local source checkout path for human- or agent-triggered "Pull, Rebuild & Relaunch" from main.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_repo_path: Option<String>,
+    /// Optional macOS codesign identity (e.g. "Developer ID Application: ...") used during local rebuilds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codesign_identity: Option<String>,
+    /// When true, agents may safely trigger a local rebuild from human-merged `origin/main` via `<rebuild_app />`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_agent_rebuild: Option<bool>,
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();

@@ -1589,15 +1589,50 @@
             </div>
           </div>
 
-          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
-            <div class="min-w-0">
-              <div class="text-[13px] font-semibold text-[#f0f0f2]">App Updates</div>
-              <div id="cfgUpdateStatus" class="text-[11.5px] text-[#8a8a94] mt-0.5">Checking version…</div>
+          <div class="pt-4 border-t border-white/[0.07] space-y-3">
+            <div class="flex items-center justify-between gap-4">
+              <div class="min-w-0">
+                <div class="text-[13px] font-semibold text-[#f0f0f2]">App Updates</div>
+                <div id="cfgUpdateStatus" class="text-[11.5px] text-[#8a8a94] mt-0.5">Checking version…</div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btnCheckUpdates" type="button" class="ui-btn">Check</button>
+                <button id="btnDownloadUpdate" type="button" class="hidden ui-btn ui-btn-accent">Download</button>
+              </div>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button id="btnCheckUpdates" type="button" class="ui-btn">Check</button>
-              <button id="btnDownloadUpdate" type="button" class="hidden ui-btn ui-btn-accent">Download</button>
+
+            <div id="cfgLocalBuildBar" class="hidden rounded-xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div id="cfgLocalBuildStatus" class="text-[12px] text-[#e4e6ee] truncate">Checking main…</div>
+                <div id="cfgLocalBuildSub" class="text-[11px] text-[#8a8a94] truncate mt-0.5"></div>
+              </div>
+              <button id="btnLocalRebuild" type="button" class="ui-btn ui-btn-accent shrink-0">Pull &amp; Rebuild</button>
             </div>
+
+            <details id="cfgLocalBuildDetails" class="rounded-xl bg-[#0f0f15] border border-white/[0.06] px-3.5 py-2.5">
+              <summary class="text-[12px] font-medium text-[#b4b8c6] cursor-pointer select-none">Local Dev Build (rebuild from merged main)</summary>
+              <div class="mt-3 space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label class="space-y-1">
+                    <span class="text-[11px] font-medium text-[#b8bcc8]">Local repo path</span>
+                    <input id="cfgLocalRepoPath" type="text" placeholder="/path/to/subcore" class="w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                  </label>
+                  <label class="space-y-1">
+                    <span class="text-[11px] font-medium text-[#b8bcc8]">Codesign identity (optional)</span>
+                    <input id="cfgCodesignIdentity" type="text" placeholder="Developer ID Application: ..." class="w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                  </label>
+                </div>
+                <div class="flex items-center justify-between gap-3 pt-1">
+                  <div class="min-w-0">
+                    <div class="text-[12px] font-medium text-[#e4e6ee]">Allow agents to trigger rebuild</div>
+                    <div class="text-[11px] text-[#7c7f8c]">Permits <code class="font-mono text-[10.5px]">&lt;rebuild_app /&gt;</code> after you merge to main. Runs tests, signs, and recovers active sessions.</div>
+                  </div>
+                  <button id="cfgAllowAgentRebuildToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Allow agents to trigger rebuild">
+                    <span></span>
+                  </button>
+                </div>
+              </div>
+            </details>
           </div>
 
           <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">

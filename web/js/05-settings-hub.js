@@ -4,6 +4,7 @@ let obStepIndex = 0;
 let obSelectedProvider = "auto";
 let obMockVal = false;
 let cfgMockVal = false;
+let cfgAllowAgentRebuildVal = false;
 const OB_SUBTITLES = [
   "Step 1 of 3 — Name your companion",
   "Step 2 of 3 — Connect a reasoning cortex",
@@ -94,7 +95,15 @@ function populateConfigFields(cfg) {
   const pl = document.getElementById("cfgPathLabel");
   if (pl && cfg.config_path) pl.textContent = cfg.config_path;
   const verEl = document.getElementById("settingsVersionLabel");
-  if (verEl && cfg.app_version) verEl.textContent = `Subcore ${cfg.app_version}`;
+  if (verEl && cfg.app_version) {
+    const shaSuffix = cfg.running_git_sha && cfg.running_git_sha !== "unknown" ? ` (${cfg.running_git_sha})` : "";
+    verEl.textContent = `Subcore ${cfg.app_version}${shaSuffix}`;
+  }
+  setVal("cfgLocalRepoPath", cfg.local_repo_path || "");
+  setVal("cfgCodesignIdentity", cfg.codesign_identity || "");
+  cfgAllowAgentRebuildVal = !!cfg.allow_agent_rebuild;
+  const arb = document.getElementById("cfgAllowAgentRebuildToggle");
+  if (arb) arb.setAttribute("aria-checked", cfgAllowAgentRebuildVal ? "true" : "false");
   const sb = document.getElementById("cfgSmallBackendLabel");
   if (sb && cfg.small_llm_backend) sb.textContent = `Active: ${cfg.small_llm_backend}`;
   cfgMockVal = !!cfg.mock_hardware;
@@ -320,6 +329,9 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       small_llm_url: (document.getElementById("cfgSmallUrl")?.value || "").trim(),
       small_llm_model: (document.getElementById("cfgSmallModel")?.value || "").trim(),
       mock_hardware: cfgMockVal,
+      local_repo_path: (document.getElementById("cfgLocalRepoPath")?.value || "").trim(),
+      codesign_identity: (document.getElementById("cfgCodesignIdentity")?.value || "").trim(),
+      allow_agent_rebuild: cfgAllowAgentRebuildVal,
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);
@@ -331,6 +343,7 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
     if (!r.ok) throw new Error(await r.text());
     const saved = await r.json();
     populateConfigFields(saved);
+    checkLocalBuildStatus(true);
     if (fb) {
       fb.textContent = "Saved to ./data/subcore.config.json — active immediately.";
       fb.classList.remove("hidden");
@@ -1418,6 +1431,166 @@ let latestUpdateDownloadUrl = null;
 let latestUpdateInPlace = false;
 let latestUpdateVersion = null;
 let updatePollTimer = null;
+let localBuildState = null;
+let localBuildPollTimer = null;
+let railActionMode = "release"; // "release" | "local_rebuild"
+
+document.getElementById("cfgAllowAgentRebuildToggle")?.addEventListener("click", () => {
+  cfgAllowAgentRebuildVal = !cfgAllowAgentRebuildVal;
+  document.getElementById("cfgAllowAgentRebuildToggle")?.setAttribute("aria-checked", cfgAllowAgentRebuildVal ? "true" : "false");
+});
+
+function waitForSubcoreReconnect() {
+  setTimeout(() => {
+    const waitBoot = setInterval(async () => {
+      try {
+        const ping = await fetch(resolveHubAssetUrl("/api/config"), { cache: "no-store" });
+        if (ping.ok) {
+          clearInterval(waitBoot);
+          window.location.reload();
+        }
+      } catch (_) {}
+    }, 1000);
+  }, 1600);
+}
+
+function renderLocalBuildUI(data) {
+  localBuildState = data;
+  const bar = document.getElementById("cfgLocalBuildBar");
+  const statusEl = document.getElementById("cfgLocalBuildStatus");
+  const subEl = document.getElementById("cfgLocalBuildSub");
+  const btn = document.getElementById("btnLocalRebuild");
+  const railBtn = document.getElementById("railUpdateBtn");
+
+  if (!data || !data.configured) {
+    if (bar) bar.classList.add("hidden");
+    return;
+  }
+  if (bar) bar.classList.remove("hidden");
+
+  const prog = data.progress || {};
+  const busy = ["checking", "pulling", "testing", "building", "signing", "restarting"].includes(prog.phase);
+  const behind = Number(data.behind_count || 0);
+  const runSha = data.running_sha || "?";
+  const mainSha = data.main_sha || "?";
+
+  if (busy) {
+    if (statusEl) statusEl.textContent = prog.detail || `Rebuilding (${prog.phase})…`;
+    if (subEl) subEl.textContent = prog.triggered_by ? `Triggered by ${prog.triggered_by}` : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = prog.phase === "restarting" ? "Restarting…" : `${prog.progress_pct || 0}%`;
+    }
+    if (railBtn) {
+      railActionMode = "local_rebuild";
+      railBtn.classList.remove("hidden");
+      railBtn.disabled = true;
+      railBtn.title = prog.detail || "Rebuilding Subcore from main…";
+      const span = railBtn.querySelector("span");
+      if (span) span.textContent = prog.phase === "restarting" ? "…" : `${prog.progress_pct || 0}%`;
+    }
+    ensureLocalBuildPolling();
+    if (prog.phase === "restarting") {
+      waitForSubcoreReconnect();
+    }
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = !data.app_bundle_writable;
+    btn.textContent = behind > 0 ? `Pull & Rebuild (${behind})` : "Rebuild";
+  }
+
+  if (prog.phase === "error" && prog.detail) {
+    if (statusEl) statusEl.textContent = `Rebuild failed: ${prog.detail}`;
+    if (subEl) subEl.textContent = `Running ${runSha} · main ${mainSha}`;
+  } else if (data.error) {
+    if (statusEl) statusEl.textContent = `Local repo: ${data.error}`;
+    if (subEl) subEl.textContent = `Running ${runSha}`;
+  } else if (behind > 0) {
+    if (statusEl) statusEl.textContent = `${behind} new commit${behind === 1 ? "" : "s"} on main (${runSha} → ${mainSha})`;
+    const firstCommit = Array.isArray(data.recent_commits) && data.recent_commits.length > 0 ? data.recent_commits[0] : "";
+    if (subEl) subEl.textContent = !data.working_tree_clean
+      ? "Local checkout has uncommitted changes"
+      : (data.current_branch !== "main" ? `Repo on branch ${data.current_branch} (switch to main)` : firstCommit);
+    if (railBtn) {
+      railActionMode = "local_rebuild";
+      railBtn.disabled = false;
+      railBtn.classList.remove("hidden");
+      railBtn.title = `${behind} new commit${behind === 1 ? "" : "s"} on main — Pull, Rebuild & Relaunch`;
+      const span = railBtn.querySelector("span");
+      if (span) span.textContent = "Rebuild";
+    }
+  } else {
+    if (statusEl) statusEl.textContent = `Up to date with main (${runSha})`;
+    if (subEl) subEl.textContent = data.allow_agent_rebuild
+      ? "Agent rebuilds enabled (merged main only)"
+      : "Human-triggered rebuilds only";
+    if (railBtn && railActionMode === "local_rebuild") {
+      railBtn.classList.add("hidden");
+    }
+  }
+}
+
+function ensureLocalBuildPolling() {
+  if (localBuildPollTimer) return;
+  localBuildPollTimer = setInterval(async () => {
+    try {
+      const r = await fetch(resolveHubAssetUrl("/api/app/local-build"), { cache: "no-store" });
+      if (!r.ok) return;
+      const data = await r.json();
+      renderLocalBuildUI(data);
+      const phase = data?.progress?.phase || "idle";
+      if (phase === "idle" || phase === "error") {
+        clearInterval(localBuildPollTimer);
+        localBuildPollTimer = null;
+      } else if (phase === "restarting") {
+        clearInterval(localBuildPollTimer);
+        localBuildPollTimer = null;
+        waitForSubcoreReconnect();
+      }
+    } catch (_) {
+      // Server exited for atomic bundle swap — reload once it comes back
+      clearInterval(localBuildPollTimer);
+      localBuildPollTimer = null;
+      waitForSubcoreReconnect();
+    }
+  }, 900);
+}
+
+async function checkLocalBuildStatus(forceFetch = false) {
+  try {
+    const q = forceFetch ? "?fetch=1" : "";
+    const r = await fetch(resolveHubAssetUrl(`/api/app/local-build${q}`), { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    renderLocalBuildUI(data);
+  } catch (_) {}
+}
+
+async function startLocalRebuild() {
+  const statusEl = document.getElementById("cfgLocalBuildStatus");
+  const btn = document.getElementById("btnLocalRebuild");
+  const behind = Number(localBuildState?.behind_count || 0);
+  if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
+  if (statusEl) statusEl.textContent = "Starting local rebuild from main…";
+  try {
+    const r = await fetch(resolveHubAssetUrl("/api/app/local-build/rebuild"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: behind === 0, reason: "Human-triggered local rebuild" }),
+    });
+    if (!r.ok) {
+      const msg = await r.text();
+      throw new Error(msg || `HTTP ${r.status}`);
+    }
+    ensureLocalBuildPolling();
+    await checkLocalBuildStatus(false);
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Rebuild declined: ${err.message || err}`;
+    if (btn) { btn.disabled = false; btn.textContent = "Pull & Rebuild"; }
+  }
+}
 
 function setUpdateButtonsBusy(busy, label = "") {
   const dlBtn = document.getElementById("btnDownloadUpdate");
@@ -1519,9 +1692,12 @@ async function checkForAppUpdates(silent = false) {
         dlBtn.classList.remove("hidden");
       }
       if (railBtn) {
+        railActionMode = "release";
         railBtn.title = latestUpdateInPlace
           ? `Install Subcore v${data.latest_version} & restart`
           : `Download Subcore v${data.latest_version}`;
+        const span = railBtn.querySelector("span");
+        if (span) span.textContent = "Update";
         railBtn.classList.remove("hidden");
       }
     } else if (data.ok) {
@@ -1529,7 +1705,7 @@ async function checkForAppUpdates(silent = false) {
       latestUpdateInPlace = false;
       if (statusEl) statusEl.textContent = `Subcore ${cur} is up to date.`;
       if (dlBtn) dlBtn.classList.add("hidden");
-      if (railBtn) railBtn.classList.add("hidden");
+      if (railBtn && railActionMode === "release") railBtn.classList.add("hidden");
     } else if (!silent && statusEl) {
       statusEl.textContent = `${cur ? `Subcore ${cur} — ` : ""}${data.error || "Could not check for updates"}`;
     } else if (statusEl && cur) {
@@ -1542,7 +1718,24 @@ async function checkForAppUpdates(silent = false) {
   }
 }
 
-document.getElementById("btnCheckUpdates")?.addEventListener("click", () => checkForAppUpdates(false));
+document.getElementById("btnCheckUpdates")?.addEventListener("click", () => {
+  checkForAppUpdates(false);
+  checkLocalBuildStatus(true);
+});
 document.getElementById("btnDownloadUpdate")?.addEventListener("click", () => startInPlaceAppUpdate());
-document.getElementById("railUpdateBtn")?.addEventListener("click", () => startInPlaceAppUpdate());
+document.getElementById("btnLocalRebuild")?.addEventListener("click", () => startLocalRebuild());
+document.getElementById("railUpdateBtn")?.addEventListener("click", () => {
+  if (railActionMode === "local_rebuild") {
+    startLocalRebuild();
+  } else {
+    startInPlaceAppUpdate();
+  }
+});
 checkForAppUpdates(true);
+checkLocalBuildStatus(false);
+// Quietly check for newly merged commits on main every 2 minutes when local dev build is configured.
+setInterval(() => {
+  if (localBuildState?.configured && !localBuildPollTimer) {
+    checkLocalBuildStatus(false);
+  }
+}, 120000);

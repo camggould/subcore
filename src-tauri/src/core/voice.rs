@@ -93,6 +93,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "studio_steer",
         "studio_checkpoint",
         "studio_finish",
+        "rebuild_app",
         "arc_create",
         "arc_update",
         "arc_complete",

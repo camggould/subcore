@@ -40,6 +40,13 @@ impl EpisodicDb {
         Ok(db)
     }
 
+    /// Flush SQLite WAL frames cleanly before graceful app restart/rebuild.
+    pub fn checkpoint_wal(&self) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
     fn init_schema(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(

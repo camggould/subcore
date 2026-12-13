@@ -29,6 +29,9 @@ pub fn check_contribution_shell_command(
     if norm.contains("/applications/") && (norm.contains("cp ") || norm.contains("mv ") || norm.contains("rm ") || norm.contains("codesign")) {
         return Err("Blocked by contribution guardrail: agents cannot overwrite or re-sign installed app bundles.".to_string());
     }
+    if norm.contains("/api/app/local-build") || norm.contains("/api/app/update/install") {
+        return Err("Blocked by contribution guardrail: rebuilding or updating the running app is human-only.".to_string());
+    }
     if norm.contains("git push") {
         if norm.contains(" --force") || norm.contains(" -f ") || norm.ends_with(" -f") || norm.contains("--force-with-lease") {
             return Err("Blocked by contribution guardrail: force-pushing is disabled.".to_string());
@@ -132,7 +135,8 @@ pub fn format_contribution_protocol(
          - Always branch off latest `origin/main` as `{prefix}{slug}/<short-topic>` (`git fetch origin && git checkout -B {prefix}{slug}/<topic> origin/main`). NEVER commit or push to protected branches ({protected_csv}).\n\
          - Keep every PR focused, minimal, and system-agnostic (zero personal handles/names, zero `/Users/...` paths, zero workflow/signing/secret edits).\n\
          - {gate_line}\n\
-         - {pr_delivery} Share the branch/PR link concisely in chat/Backchannel."
+         - {pr_delivery} Share the branch/PR link concisely in chat/Backchannel.\n\
+         - AFTER a human merges your PR into `origin/main`, if agent rebuilds are enabled in Preferences, you may emit `<rebuild_app reason=\"short summary\" />` to safely fast-forward pull `origin/main`, run unit tests, rebuild/re-sign Subcore.app, and restart with automatic state recovery."
     );
     if let Some(excerpt) = load_repo_guidelines_excerpt(repo_dir) {
         out.push_str("\n\nREPO GUIDELINES:\n");

@@ -13,6 +13,7 @@ pub mod dmn;
 pub mod energy;
 pub mod fabric;
 pub mod insula;
+pub mod local_rebuild;
 pub mod locus_coeruleus;
 pub mod memory;
 pub mod monologue;

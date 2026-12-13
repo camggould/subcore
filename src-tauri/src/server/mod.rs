@@ -213,6 +213,8 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/backchannel/spark", post(api_backchannel_spark))
         .route("/api/backchannel/settings", post(api_backchannel_settings))
         .route("/api/backchannel/clear", post(api_backchannel_clear))
+        .route("/api/app/local-build", get(api_hub_local_build_status))
+        .route("/api/app/local-build/rebuild", post(api_hub_local_build_rebuild))
         .fallback(dispatch_to_agent)
         .layer(middleware::from_fn(tauri_cors_middleware))
         .with_state(hub)

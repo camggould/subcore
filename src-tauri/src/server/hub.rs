@@ -121,6 +121,8 @@ impl AgentHub {
         Self::spawn_backchannel_relay(Arc::clone(self));
         Self::spawn_autonomous_backchannel_impulses(Arc::clone(self));
         Self::spawn_peer_dm_relay(Arc::clone(self));
+        Self::spawn_rebuild_listener(Arc::clone(self));
+        Self::spawn_post_restart_recovery(Arc::clone(self));
     }
 
     /// Lightweight pure-Rust background impulse loop (~0 mW idle): periodically checks whether
@@ -1113,6 +1115,483 @@ pub(super) async fn api_agents_dm(
     };
     let res = hub
         .deliver_peer_dm(ev)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(res))
+}
+
+impl AgentHub {
+    /// Listen for validated agent-triggered `<rebuild_app />` requests dispatched from DM or Backchannel.
+    fn spawn_rebuild_listener(hub: Arc<Self>) {
+        tokio::spawn(async move {
+            let mut rx = crate::core::local_rebuild::rebuild_bus().subscribe();
+            loop {
+                match rx.recv().await {
+                    Ok(req) => {
+                        if let Err(err) = Arc::clone(&hub).start_local_rebuild(req).await {
+                            warn!("Agent-triggered local rebuild declined: {err}");
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    /// Gracefully quiesce all running agents, pause active Studio loops with full goal snapshots,
+    /// flush SQLite WALs & insula state, stop managed `totemd`, and persist `restart_handoff.json`.
+    async fn prepare_graceful_shutdown(
+        &self,
+        req: &crate::core::local_rebuild::RebuildRequest,
+        staged: &crate::core::local_rebuild::StagedRebuild,
+    ) -> Result<(), String> {
+        let entries: Vec<(crate::config::AgentProfile, Arc<AppState>)> = self
+            .entries
+            .read()
+            .map(|m| {
+                m.values()
+                    .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut interrupted_studios = Vec::new();
+        for (prof, st) in &entries {
+            // Capture and cleanly cancel any active Studio session so it resumes automatically post-boot.
+            {
+                let mut studio = st.studio_status.lock().await;
+                if studio.active {
+                    st.studio_cancel
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    interrupted_studios.push(crate::core::local_rebuild::InterruptedStudio {
+                        agent_id: prof.id.clone(),
+                        agent_name: crate::load_agent_identity(&st.db).name,
+                        title: studio
+                            .title
+                            .clone()
+                            .unwrap_or_else(|| "Active Studio session".to_string()),
+                        goal: studio
+                            .goal
+                            .clone()
+                            .unwrap_or_else(|| "Continue active workbench task".to_string()),
+                        step: studio.step,
+                        max_steps: studio.max_steps,
+                        last_note: studio.last_note.clone(),
+                    });
+                    studio.phase = Some("Paused for clean rebuild…".to_string());
+                }
+            }
+            // Persist latest insula state & checkpoint SQLite WAL so zero state is lost.
+            {
+                let ins = st.insula.lock().await;
+                if let Ok(json) = serde_json::to_string(&ins.state) {
+                    let _ = st.db.set_kv(crate::INSULA_STATE_KV_KEY, &json);
+                }
+            }
+            st.db.checkpoint_wal();
+        }
+
+        crate::actuators::totem::stop_managed_totemd().await;
+
+        let handoff = crate::core::local_rebuild::RestartHandoff {
+            triggered_by: req.triggered_by.clone(),
+            triggered_by_agent_id: req.triggered_by_agent_id.clone(),
+            channel: req.channel.clone(),
+            reason: req.reason.clone(),
+            from_sha: crate::core::local_rebuild::RUNNING_GIT_SHA.to_string(),
+            target_sha: staged.target_sha.clone(),
+            commits_summary: staged.commits_summary.clone(),
+            interrupted_studios,
+            initiated_at: chrono::Utc::now().to_rfc3339(),
+        };
+        crate::core::local_rebuild::write_restart_handoff(&self.root_data_dir, &handoff)
+    }
+
+    /// Validate and launch the background Pull -> Test -> Release Build -> Sign -> Quiesce -> Swap pipeline.
+    pub async fn start_local_rebuild(
+        self: Arc<Self>,
+        req: crate::core::local_rebuild::RebuildRequest,
+    ) -> Result<serde_json::Value, String> {
+        if crate::core::local_rebuild::is_rebuild_in_progress() {
+            let p = crate::core::local_rebuild::current_progress();
+            return Ok(serde_json::json!({
+                "ok": true,
+                "already_running": true,
+                "progress": p,
+            }));
+        }
+
+        let cfg_path = self.primary_state.settings.config_path.clone();
+        let req_check = req.clone();
+        let validated = tokio::task::spawn_blocking(move || {
+            crate::core::local_rebuild::validate_rebuild_request(&cfg_path, &req_check)
+        })
+        .await
+        .map_err(|e| format!("Rebuild validation task failed: {e}"))??;
+
+        let target_sha = validated.target_sha.clone();
+        crate::core::local_rebuild::set_progress(
+            "checking",
+            4,
+            format!("Starting local rebuild to {target_sha}…"),
+            Some(req.triggered_by.clone()),
+            Some(target_sha.clone()),
+        );
+
+        let hub_bg = Arc::clone(&self);
+        tokio::spawn(async move {
+            let who = req.triggered_by.clone();
+            match crate::core::local_rebuild::build_and_stage_local_app(validated, who.clone())
+                .await
+            {
+                Ok(staged) => {
+                    crate::core::local_rebuild::set_progress(
+                        "restarting",
+                        96,
+                        format!(
+                            "Verified {}. Quiescing agents & relaunching…",
+                            staged.target_sha
+                        ),
+                        Some(who.clone()),
+                        Some(staged.target_sha.clone()),
+                    );
+                    if let Err(err) = hub_bg.prepare_graceful_shutdown(&req, &staged).await {
+                        crate::core::local_rebuild::set_progress(
+                            "error",
+                            0,
+                            format!("Graceful shutdown prep failed: {err}"),
+                            Some(who),
+                            Some(staged.target_sha),
+                        );
+                        return;
+                    }
+                    // Give the UI one beat to observe "restarting" before exiting.
+                    tokio::time::sleep(Duration::from_millis(650)).await;
+                    if let Err(err) =
+                        crate::core::local_rebuild::spawn_atomic_swap_and_exit(&staged)
+                    {
+                        crate::core::local_rebuild::set_progress(
+                            "error",
+                            0,
+                            err,
+                            Some(who),
+                            Some(staged.target_sha),
+                        );
+                    }
+                }
+                Err(err) => {
+                    warn!("Local rebuild failed: {err}");
+                    crate::core::local_rebuild::set_progress(
+                        "error",
+                        0,
+                        err,
+                        Some(who),
+                        None,
+                    );
+                }
+            }
+        });
+
+        Ok(serde_json::json!({
+            "ok": true,
+            "started": true,
+            "target_sha": target_sha,
+            "progress": crate::core::local_rebuild::current_progress(),
+        }))
+    }
+
+    /// Runs once on startup: if `restart_handoff.json` exists, restores continuity across all
+    /// agents, resumes any Studio sessions paused by the rebuild, and posts a concise check-in.
+    fn spawn_post_restart_recovery(hub: Arc<Self>) {
+        let Some(handoff) =
+            crate::core::local_rebuild::take_restart_handoff(&hub.root_data_dir)
+        else {
+            return;
+        };
+        tokio::spawn(async move {
+            // Let HTTP listener, totemd auto-start, and background loops finish booting cleanly.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+
+            let running_sha = crate::core::local_rebuild::RUNNING_GIT_SHA.to_string();
+            let upgraded = running_sha != handoff.from_sha;
+            let commits_brief = if handoff.commits_summary.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " ({})",
+                    handoff
+                        .commits_summary
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            };
+
+            let all_entries: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
+                .entries
+                .read()
+                .map(|m| {
+                    m.values()
+                        .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let payload_json = serde_json::json!({
+                "from_sha": handoff.from_sha,
+                "running_sha": running_sha,
+                "target_sha": handoff.target_sha,
+                "upgraded": upgraded,
+                "triggered_by": handoff.triggered_by,
+                "channel": handoff.channel,
+                "reason": handoff.reason,
+                "commits": handoff.commits_summary,
+                "resumed_studios": handoff.interrupted_studios.len(),
+            })
+            .to_string();
+
+            for (_prof, st) in &all_entries {
+                let _ = st
+                    .db
+                    .insert_episodic_event("app_restarted_after_rebuild", &payload_json);
+                let _ = st
+                    .emit_activation(
+                        "chat_sync",
+                        0.85,
+                        0.2,
+                        "rebuild_recovered",
+                        format!("Back online on {running_sha}"),
+                    )
+                    .await;
+            }
+
+            // Resume any Studio sessions that were cleanly paused right before the rebuild.
+            let mut resumed_titles: Vec<String> = Vec::new();
+            for paused in &handoff.interrupted_studios {
+                if let Some((_prof, st)) = all_entries.iter().find(|(p, _)| p.id == paused.agent_id)
+                {
+                    let resume_goal = format!(
+                        "{}\n\n[Restart recovery: Subcore rebuilt cleanly from {} to {}. Your previous Studio session '{}' paused at step {}/{} (last note: {}). Verify state and continue cleanly without duplicating completed work.]",
+                        paused.goal,
+                        handoff.from_sha,
+                        running_sha,
+                        paused.title,
+                        paused.step,
+                        paused.max_steps,
+                        paused.last_note.as_deref().unwrap_or("none"),
+                    );
+                    let _ = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&st.settings.inner_notebook_path)
+                        .and_then(|mut f| {
+                            use std::io::Write;
+                            writeln!(
+                                f,
+                                "\n- [{}] Restart recovery ({} -> {}): resuming Studio '{}' from step {}/{}.",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M"),
+                                handoff.from_sha,
+                                running_sha,
+                                paused.title,
+                                paused.step,
+                                paused.max_steps
+                            )
+                        });
+                    if st
+                        .spawn_creative_studio_loop(
+                            resume_goal,
+                            Some(paused.title.clone()),
+                            format!("Recovered on {running_sha} — resuming…"),
+                            None,
+                            format!(
+                                "Recovered automatically after Subcore rebuild ({} -> {}).",
+                                handoff.from_sha, running_sha
+                            ),
+                            Vec::new(),
+                        )
+                        .await
+                    {
+                        resumed_titles.push(format!("{}: {}", paused.agent_name, paused.title));
+                    }
+                }
+            }
+
+            let resumed_suffix = if resumed_titles.is_empty() {
+                String::new()
+            } else {
+                format!(" Resuming paused Studio: {}.", resumed_titles.join(", "))
+            };
+            let status_line = if upgraded {
+                format!(
+                    "Back online on `{running_sha}` (from `{}`{commits_brief}). Systems recovered.{resumed_suffix}",
+                    handoff.from_sha
+                )
+            } else {
+                format!(
+                    "Back online on `{running_sha}` after rebuild. Systems recovered.{resumed_suffix}"
+                )
+            };
+
+            match handoff.channel.as_str() {
+                "backchannel" => {
+                    let (sender_id, sender_name, sender_accent, sender_avatar) = handoff
+                        .triggered_by_agent_id
+                        .as_deref()
+                        .and_then(|aid| all_entries.iter().find(|(p, _)| p.id == aid))
+                        .map(|(p, st)| {
+                            let ident = crate::load_agent_identity(&st.db);
+                            (p.id.clone(), ident.name, p.accent.clone(), ident.avatar_url)
+                        })
+                        .unwrap_or_else(|| {
+                            (
+                                "primary".to_string(),
+                                handoff.triggered_by.clone(),
+                                "#38bdf8".to_string(),
+                                None,
+                            )
+                        });
+                    let _ = crate::core::backchannel::append_backchannel_message(
+                        &hub.root_data_dir,
+                        &sender_id,
+                        &sender_name,
+                        &sender_accent,
+                        sender_avatar,
+                        &status_line,
+                        None,
+                    );
+                    let _ = hub
+                        .primary_state
+                        .emit_activation(
+                            "chat_sync",
+                            0.9,
+                            0.2,
+                            "backchannel_sync",
+                            "post_rebuild_recovery",
+                        )
+                        .await;
+                }
+                "dm" => {
+                    let target_state = handoff
+                        .triggered_by_agent_id
+                        .as_deref()
+                        .and_then(|aid| all_entries.iter().find(|(p, _)| p.id == aid))
+                        .map(|(_, st)| Arc::clone(st))
+                        .unwrap_or_else(|| Arc::clone(&hub.primary_state));
+                    let ident = crate::load_agent_identity(&target_state.db);
+                    let _ = target_state.db.insert_chat_message(
+                        "assistant",
+                        &status_line,
+                        Some("Rebuild recovery"),
+                        true,
+                    );
+                    let _ = target_state
+                        .emit_activation(
+                            "chat_sync",
+                            0.95,
+                            0.25,
+                            "assistant_reply",
+                            "rebuild_recovered",
+                        )
+                        .await;
+                    let _ = crate::actuators::push_apns::try_send_apns_push_with_kind(
+                        &target_state.settings,
+                        &target_state.db,
+                        &ident.name,
+                        &status_line,
+                        Some("chat_reply"),
+                    )
+                    .await;
+                }
+                _ => {
+                    // Human UI rebuild: notify any agent whose Studio session was resumed.
+                    for paused in &handoff.interrupted_studios {
+                        if let Some((_, st)) =
+                            all_entries.iter().find(|(p, _)| p.id == paused.agent_id)
+                        {
+                            let _ = st.db.insert_chat_message(
+                                "assistant",
+                                &format!(
+                                    "Back online on `{running_sha}` — picking Studio `{}` back up from step {}/{}.",
+                                    paused.title, paused.step, paused.max_steps
+                                ),
+                                Some("Rebuild recovery"),
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
+
+            info!(
+                "Subcore post-restart recovery complete: {} -> {} (channel={}, resumed_studios={})",
+                handoff.from_sha,
+                running_sha,
+                handoff.channel,
+                resumed_titles.len()
+            );
+        });
+    }
+}
+
+pub(super) async fn api_hub_local_build_status(
+    State(hub): State<Arc<AgentHub>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let force_fetch = params
+        .get("fetch")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let cfg_path = hub.primary_state.settings.config_path.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        crate::core::local_rebuild::check_local_build_status(&cfg_path, force_fetch)
+    })
+    .await
+    .unwrap_or_else(|_| crate::core::local_rebuild::LocalBuildStatus {
+        configured: false,
+        local_repo_path: None,
+        codesign_identity: None,
+        allow_agent_rebuild: false,
+        running_sha: crate::core::local_rebuild::RUNNING_GIT_SHA.to_string(),
+        main_sha: None,
+        current_branch: None,
+        working_tree_clean: false,
+        behind_count: 0,
+        recent_commits: Vec::new(),
+        app_bundle_writable: false,
+        cooldown_remaining_secs: 0,
+        progress: crate::core::local_rebuild::current_progress(),
+        error: Some("Failed inspecting local build status".to_string()),
+    });
+    Json(serde_json::to_value(status).unwrap_or_else(|_| serde_json::json!({ "configured": false })))
+}
+
+#[derive(Deserialize, Default)]
+pub(super) struct LocalRebuildPayload {
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+pub(super) async fn api_hub_local_build_rebuild(
+    State(hub): State<Arc<AgentHub>>,
+    body: Option<Json<LocalRebuildPayload>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let payload = body.map(|Json(p)| p).unwrap_or_default();
+    let req = crate::core::local_rebuild::RebuildRequest {
+        triggered_by: "human".to_string(),
+        triggered_by_agent_id: None,
+        channel: "ui".to_string(),
+        reason: payload
+            .reason
+            .unwrap_or_else(|| "Human-triggered local rebuild from main".to_string()),
+        force: payload.force,
+    };
+    let res = hub
+        .start_local_rebuild(req)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(res))

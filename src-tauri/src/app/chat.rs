@@ -1228,7 +1228,20 @@ impl AppState {
         }
         let parsed_studio = tag_out.parsed_studio;
         let sandbox_res = tag_out.sandbox_res;
-        let reply_after_media = tag_out.cleaned_reply;
+        let mut reply_after_media = tag_out.cleaned_reply;
+        if let Some(reason) = tag_out.rebuild_reason.as_deref() {
+            let note = match self.try_dispatch_agent_rebuild(reason, "dm").await {
+                Ok(target_sha) => format!(
+                    "*(Pulling merged `main` `{target_sha}`, running tests, rebuilding & relaunching — I'll check back in once Subcore restarts.)*"
+                ),
+                Err(err) => format!("*(Rebuild skipped: {err})*"),
+            };
+            if reply_after_media.trim().is_empty() {
+                reply_after_media = note;
+            } else {
+                reply_after_media = format!("{}\n\n{note}", reply_after_media.trim_end());
+            }
+        }
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).

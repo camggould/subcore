@@ -22,6 +22,7 @@ pub(crate) struct ExecutedReplyTags {
     pub parsed_studio: StudioTagParse,
     pub sandbox_res: SandboxTagResult,
     pub reactions: Vec<(Option<i64>, String)>,
+    pub rebuild_reason: Option<String>,
 }
 
 impl AppState {
@@ -326,7 +327,8 @@ impl AppState {
         let reply_after_memes =
             extract_and_apply_meme_tags(&reply_after_media, &self.settings.gallery_dir).await;
         let (reply_after_reacts, reactions) = extract_react_tags(&reply_after_memes);
-        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_reacts)
+        let (reply_after_rebuild, rebuild_reason) = extract_rebuild_app_tags(&reply_after_reacts);
+        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_rebuild)
             .trim()
             .to_string();
 
@@ -362,6 +364,63 @@ impl AppState {
             parsed_studio,
             sandbox_res,
             reactions,
+            rebuild_reason,
+        }
+    }
+
+    /// Safely validate and dispatch an agent-triggered `<rebuild_app />` request from either DM
+    /// or Backchannel. Only succeeds when permitted in Preferences, on a clean `main` checkout,
+    /// with at least 1 human-merged commit on `origin/main` and cooldown clear.
+    pub(crate) async fn try_dispatch_agent_rebuild(
+        &self,
+        reason: &str,
+        channel: &str,
+    ) -> Result<String, String> {
+        let root_data_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let primary_cfg_path = root_data_dir.join("subcore.config.json");
+        let ident = load_agent_identity(&self.db);
+        let req = crate::core::local_rebuild::RebuildRequest {
+            triggered_by: ident.name.clone(),
+            triggered_by_agent_id: Some(self.settings.agent_id.clone()),
+            channel: channel.to_string(),
+            reason: reason.trim().to_string(),
+            force: false,
+        };
+        let req_check = req.clone();
+        let validated = tokio::task::spawn_blocking(move || {
+            crate::core::local_rebuild::validate_rebuild_request(&primary_cfg_path, &req_check)
+        })
+        .await
+        .map_err(|e| format!("Rebuild check task failed: {e}"))?;
+
+        match validated {
+            Ok(v) => {
+                let target_sha = v.target_sha.clone();
+                let _ = self.db.insert_episodic_event(
+                    "agent_rebuild_requested",
+                    &serde_json::json!({
+                        "channel": channel,
+                        "reason": req.reason,
+                        "target_sha": target_sha,
+                    })
+                    .to_string(),
+                );
+                let _ = crate::core::local_rebuild::rebuild_bus().send(req);
+                Ok(target_sha)
+            }
+            Err(err) => {
+                let _ = self.db.insert_episodic_event(
+                    "agent_rebuild_blocked",
+                    &serde_json::json!({
+                        "channel": channel,
+                        "reason": req.reason,
+                        "error": err,
+                    })
+                    .to_string(),
+                );
+                Err(err)
+            }
         }
     }
 
@@ -974,6 +1033,19 @@ impl AppState {
                 }
             }
         }
+        let mut rebuild_notice: Option<String> = None;
+        if let Some(reason) = tag_out.rebuild_reason.as_deref() {
+            match self.try_dispatch_agent_rebuild(reason, "backchannel").await {
+                Ok(target_sha) => {
+                    rebuild_notice = Some(format!(
+                        "*(Pulling merged `main` `{target_sha}`, running tests, rebuilding & relaunching — will check back in after restart.)*"
+                    ));
+                }
+                Err(err) => {
+                    rebuild_notice = Some(format!("*(Rebuild skipped: {err})*"));
+                }
+            }
+        }
         self.apply_studio_tags_lifecycle(
             tag_out.parsed_studio,
             active_studio_running,
@@ -995,10 +1067,11 @@ impl AppState {
             .or_else(|| cleaned.strip_prefix(&format!("{}:", ident.name)))
             .unwrap_or(cleaned)
             .trim();
-        if clean_no_prefix.is_empty()
+        if (clean_no_prefix.is_empty()
             || clean_no_prefix.eq_ignore_ascii_case("quiet")
             || clean_no_prefix.eq_ignore_ascii_case("pass")
-            || clean_no_prefix.eq_ignore_ascii_case("silence")
+            || clean_no_prefix.eq_ignore_ascii_case("silence"))
+            && rebuild_notice.is_none()
         {
             return Ok(None);
         }
@@ -1016,8 +1089,12 @@ impl AppState {
             &overused_tics,
         )
         .await;
-        let final_text = broca_res.text.trim();
-        let clipped: String = final_text.chars().take(2200).collect();
+        let final_body = match rebuild_notice {
+            Some(note) if broca_res.text.trim().is_empty() => note,
+            Some(note) => format!("{}\n\n{note}", broca_res.text.trim()),
+            None => broca_res.text.trim().to_string(),
+        };
+        let clipped: String = final_body.chars().take(2200).collect();
 
         // Fold our own Backchannel utterance back into PatternFabric + episodic log so we remember it.
         {

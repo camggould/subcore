@@ -66,6 +66,12 @@ pub(super) struct ConfigUpdatePayload {
     ntfy_topic_url: Option<String>,
     #[serde(default)]
     apns_bundle_id: Option<String>,
+    #[serde(default)]
+    local_repo_path: Option<String>,
+    #[serde(default)]
+    codesign_identity: Option<String>,
+    #[serde(default)]
+    allow_agent_rebuild: Option<bool>,
 }
 
 async fn probe_local_http(url: &str) -> bool {
@@ -121,6 +127,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
 
     serde_json::json!({
         "app_version": env!("CARGO_PKG_VERSION"),
+        "running_git_sha": crate::core::local_rebuild::RUNNING_GIT_SHA,
         "onboarding_completed": onboarding_completed,
         "config_path": state.settings.config_path.display().to_string(),
         "user_name": eff.user_name,
@@ -152,6 +159,9 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "sandbox_deploy_url": eff.sandbox_deploy_url,
         "ntfy_topic_url": eff.ntfy_topic_url,
         "apns_bundle_id": eff.apns_bundle_id,
+        "local_repo_path": file_cfg.local_repo_path,
+        "codesign_identity": file_cfg.codesign_identity,
+        "allow_agent_rebuild": file_cfg.allow_agent_rebuild.unwrap_or(false),
         "diagnostics": diagnostics,
     })
 }
@@ -318,6 +328,17 @@ pub(super) async fn api_set_config(
         if !t.is_empty() {
             cfg.apns_bundle_id = Some(t);
         }
+    }
+    if let Some(v) = body.local_repo_path {
+        let t = v.trim().to_string();
+        cfg.local_repo_path = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.codesign_identity {
+        let t = v.trim().to_string();
+        cfg.codesign_identity = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.allow_agent_rebuild {
+        cfg.allow_agent_rebuild = Some(v);
     }
 
     crate::config::save_file_config(&state.settings.config_path, &cfg)

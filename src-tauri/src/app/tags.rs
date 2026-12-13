@@ -2134,3 +2134,58 @@ pub(crate) async fn extract_and_apply_meme_tags(
     }
     current
 }
+
+/// Extract `<rebuild_app reason="..." />` or `<rebuild_app>reason</rebuild_app>` so agents can
+/// safely request a local rebuild from human-merged `origin/main` when permitted in Preferences.
+pub(crate) fn extract_rebuild_app_tags(reply: &str) -> (String, Option<String>) {
+    let mut current = reply.to_string();
+    let mut found_reason: Option<String> = None;
+
+    for _ in 0..2 {
+        let Some(start) = current.find("<rebuild_app") else {
+            break;
+        };
+        let next_ch = current[start + "<rebuild_app".len()..].chars().next();
+        if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
+            break;
+        }
+        let rest = &current[start..];
+        let Some(open_end_rel) = rest.find('>') else {
+            break;
+        };
+        let open_tag = &rest[..=open_end_rel];
+        let is_self_closing = open_tag.trim_end().ends_with("/>");
+        let attr_reason = parse_tag_attr(open_tag, "reason");
+        let (after, body_reason) = if is_self_closing {
+            (start + open_end_rel + 1, None)
+        } else {
+            let after_open = start + open_end_rel + 1;
+            if let Some(close_rel) = current[after_open..].find("</rebuild_app>") {
+                let body = current[after_open..after_open + close_rel].trim().to_string();
+                (
+                    after_open + close_rel + "</rebuild_app>".len(),
+                    if body.is_empty() { None } else { Some(body) },
+                )
+            } else {
+                (after_open, None)
+            }
+        };
+
+        if found_reason.is_none() {
+            let r = attr_reason
+                .or(body_reason)
+                .unwrap_or_else(|| "Pulling latest merged main into running Subcore app".to_string());
+            found_reason = Some(r.chars().take(180).collect());
+        }
+
+        current = format!(
+            "{} {}",
+            current[..start].trim_end(),
+            current[after..].trim_start()
+        )
+        .trim()
+        .to_string();
+    }
+
+    (current, found_reason)
+}
