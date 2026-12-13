@@ -215,6 +215,8 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/backchannel/spark", post(api_backchannel_spark))
         .route("/api/backchannel/settings", post(api_backchannel_settings))
         .route("/api/backchannel/clear", post(api_backchannel_clear))
+        .route("/api/backchannel/studio/{id}/stop", post(api_backchannel_studio_stop))
+        .route("/api/backchannel/studio/{id}/steer", post(api_backchannel_studio_steer))
         .route("/api/app/local-build", get(api_hub_local_build_status))
         .route("/api/app/local-build/rebuild", post(api_hub_local_build_rebuild))
         .route("/api/app/local-build/ios", get(api_hub_ios_deploy_status))

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -227,27 +227,30 @@ pub(super) struct BackchannelSettingsPayload {
 pub(super) async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
     let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
     let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
-    let participants: Vec<serde_json::Value> = hub
+    let agent_entries: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
         .entries
         .read()
         .map(|map| {
             order
                 .iter()
-                .filter_map(|id| {
-                    map.get(id).map(|e| {
-                        let ident = crate::load_agent_identity(&e.state.db);
-                        serde_json::json!({
-                            "id": e.profile.id,
-                            "name": if ident.name.trim().is_empty() { e.profile.name.clone() } else { ident.name },
-                            "tagline": e.profile.tagline.clone().or(ident.tagline),
-                            "accent": e.profile.accent,
-                            "avatar_url": ident.avatar_url,
-                        })
-                    })
-                })
+                .filter_map(|id| map.get(id).map(|e| (e.profile.clone(), Arc::clone(&e.state))))
                 .collect()
         })
         .unwrap_or_default();
+
+    let mut participants: Vec<serde_json::Value> = Vec::with_capacity(agent_entries.len());
+    for (profile, state) in agent_entries {
+        let ident = crate::load_agent_identity(&state.db);
+        let studio = state.studio_status.lock().await.clone();
+        participants.push(serde_json::json!({
+            "id": profile.id,
+            "name": if ident.name.trim().is_empty() { profile.name } else { ident.name },
+            "tagline": profile.tagline.or(ident.tagline),
+            "accent": profile.accent,
+            "avatar_url": ident.avatar_url,
+            "studio": studio,
+        }));
+    }
 
     let workspaces = collect_hub_workspaces(&hub).await;
     let active_agents = crate::core::backchannel::snapshot_backchannel_activity();
@@ -453,6 +456,56 @@ pub(super) async fn api_backchannel_clear(
     crate::core::backchannel::save_backchannel(&hub.root_data_dir, &bc)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct BackchannelStudioSteerPayload {
+    note: String,
+}
+
+pub(super) async fn api_backchannel_studio_stop(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(agent_id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let state = hub
+        .entries
+        .read()
+        .ok()
+        .and_then(|m| m.get(&agent_id).map(|e| Arc::clone(&e.state)))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))?;
+    state
+        .studio_cancel
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    {
+        let mut st = state.studio_status.lock().await;
+        if st.active {
+            st.phase = Some("Stopping studio…".to_string());
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "agent_id": agent_id })))
+}
+
+pub(super) async fn api_backchannel_studio_steer(
+    State(hub): State<Arc<AgentHub>>,
+    AxumPath(agent_id): AxumPath<String>,
+    Json(body): Json<BackchannelStudioSteerPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let note = body.note.trim();
+    if note.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Steer note cannot be empty".to_string()));
+    }
+    let state = hub
+        .entries
+        .read()
+        .ok()
+        .and_then(|m| m.get(&agent_id).map(|e| Arc::clone(&e.state)))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))?;
+    let active = state.studio_status.lock().await.active;
+    if !active {
+        return Err((StatusCode::CONFLICT, "Agent has no active Studio run".to_string()));
+    }
+    state.studio_inbox.lock().await.push(note.to_string());
+    Ok(Json(serde_json::json!({ "ok": true, "agent_id": agent_id })))
 }
 
 #[cfg(test)]

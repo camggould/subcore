@@ -273,9 +273,33 @@ pub fn has_concrete_work_target(reply_text: &str, trigger_text: &str) -> bool {
         "studio", "deploy", "site", "ios", "rust", "typescript", "javascript", "python",
         "schema", "migration", "hook", "trigger", "parser", "handler", "worker", "daemon",
         "crash", "error", "issue", "ticket", "docs", "readme", "debug", "implement",
-        "wire", "wiring", "subcore",
+        "wire", "wiring", "subcore", "layout", "redesign", "component", "modal",
+        "feature", "view", "screen", "pass", "card", "widget", "dashboard",
     ];
     WORK_TERMS.iter().any(|t| contains_word_phrase(&combined, t))
+}
+
+/// Returns true when the reply reports an already-completed deliverable (opened PR, pushed commit,
+/// finished patch) rather than promising to start ongoing work.
+fn looks_like_completed_work_report(stripped_lower: &str) -> bool {
+    const DONE_MARKERS: &[&str] = &[
+        "opened draft pr",
+        "opened pr #",
+        "opened a draft pr",
+        "opened pull request",
+        "github.com/",
+        "just patched",
+        "just fixed",
+        "just pushed",
+        "already fixed",
+        "already pushed",
+        "already merged",
+        "all tests green",
+        "tests pass",
+        "pushed to ",
+        "committed to ",
+    ];
+    DONE_MARKERS.iter().any(|m| stripped_lower.contains(m))
 }
 
 fn extract_declarative_clauses(prose: &str) -> Vec<String> {
@@ -343,16 +367,25 @@ pub fn detect_unbacked_task_claim(
     // Tier 1: Explicit ongoing/background run claims (require a real background trigger even if
     // the cortex ran a read-only CLI tool earlier in the turn).
     const STRONG_BACKGROUND_CUES: &[&str] = &[
-        "firing up a studio", "firing an actual studio", "fire up a studio",
-        "spinning up a studio", "spin up a studio", "starting a studio", "start a studio",
-        "kicking off a studio", "kick off a studio", "launching a studio", "running a studio",
-        "opening a studio", "handing this to studio", "handing that to studio",
-        "handing it to studio", "starting a background", "spinning up a background",
+        "firing up a studio", "firing up studio", "firing up the studio",
+        "firing an actual studio", "firing the studio", "firing studio",
+        "fire up a studio", "fire up studio", "fire up the studio",
+        "spinning up a studio", "spinning up studio", "spinning up the studio",
+        "spin up a studio", "spin up studio", "spin up the studio",
+        "starting a studio", "starting studio", "starting the studio",
+        "start a studio", "start studio", "start the studio",
+        "kicking off a studio", "kicking off studio", "kicking off the studio",
+        "kick off a studio", "kick off studio", "launching a studio", "launching studio",
+        "running a studio", "running studio", "opening a studio", "opening studio",
+        "opening the studio", "pulling up studio", "pulling up the studio",
+        "handing this to studio", "handing that to studio", "handing it to studio",
+        "starting a background", "spinning up a background",
         "kicking off a background", "launching a background", "running in the background",
-        "firing up a branch", "spinning up a branch", "opening a draft pr",
-        "i'll open a draft pr", "ill open a draft pr", "opening a pr now",
+        "firing up a branch", "spinning up a branch", "cutting a branch", "opening a branch",
+        "opening a draft pr", "i'll open a draft pr", "ill open a draft pr", "opening a pr now",
         "starting the refactor now", "starting a refactor now", "kicking off the refactor",
         "kicking off the fix", "kicking off the audit", "kicking off the build",
+        "starting work on", "starting the layout", "starting the pass",
         "i'll report back", "ill report back", "will report back",
         "i'll ping you when", "ill ping you when",
         "let you know when it's done", "let you know once it's",
@@ -391,7 +424,13 @@ pub fn detect_unbacked_task_claim(
         return None;
     }
 
-    let allow_immediate = !evidence.cortex_ran_tools && !evidence.had_deferred_trigger;
+    let completed_report =
+        evidence.cortex_ran_tools && looks_like_completed_work_report(&stripped_prose);
+    if completed_report {
+        return None;
+    }
+
+    let allow_immediate = !evidence.had_deferred_trigger;
     let mut matched: Vec<&'static str> = Vec::new();
 
     for clause in &clauses {

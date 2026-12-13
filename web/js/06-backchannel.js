@@ -8,6 +8,7 @@ let bcPendingImagePayload = null;
 let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
 let bcActiveAgentsMap = new Map();
+const bcStudioModulePromise = import("./js/backchannel-studio.js");
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -350,15 +351,7 @@ function renderBackchannelView(scrollBottom = false) {
   }
 
   const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
-  if (partRow) {
-    setHtmlIfChanged(
-      partRow,
-      bcParticipantsCache
-        .map((p) => `<span title="${escapeHtml(p.name)}">${renderAgentAvatarHtml(p, "w-7 h-7", "text-[10.5px]", "ring-2 ring-[#0a0a0c]")}</span>`)
-        .join(""),
-      partSig
-    );
-  }
+  bcStudioModulePromise.then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention)).catch(() => {});
 
   if (mentionBar && !isSameDomSig(mentionBar, `mb:${partSig}`)) {
     mentionBar.innerHTML = bcParticipantsCache.map((p) => {

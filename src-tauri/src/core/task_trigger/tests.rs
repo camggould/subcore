@@ -48,6 +48,22 @@ fn catches_background_studio_claim_even_after_readonly_cli_tool() {
     )
     .expect("infinitive studio claim after read-only tool must still trigger");
     assert!(res_inf.matched_cues.contains(&"spin up a studio"));
+
+    let res_no_article = detect_unbacked_task_claim(
+        "since you've got the billboard, i'm spinning up studio on the alexandria layout pass now, keeping it orthogonal to #300 and #301",
+        "how are we looking on redesigning that alexandria ui",
+        &ev,
+    )
+    .expect("article-less 'spinning up studio' claim must trigger even after read-only CLI tool");
+    assert!(res_no_article.matched_cues.contains(&"spinning up studio"));
+
+    let res_firing = detect_unbacked_task_claim(
+        "actually firing the studio card now for the alexandria layout pass",
+        "still don't see anyone pulling up the studio card",
+        &ev,
+    )
+    .expect("'firing the studio' claim must trigger even after read-only CLI tool");
+    assert!(res_firing.matched_cues.contains(&"firing the studio"));
 }
 
 #[test]

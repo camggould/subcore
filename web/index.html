@@ -1078,7 +1078,7 @@
             <div class="flex items-center gap-3 min-w-0">
               <div class="flex items-center gap-2.5 shrink-0">
                 <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Backchannel</h2>
-                <div id="bcParticipantsRow" class="flex items-center -space-x-1.5"></div>
+                <div id="bcParticipantsRow" class="flex items-center gap-1.5 flex-wrap"></div>
               </div>
               <div id="bcWorkspacePillWrap" class="hidden relative min-w-0">
                 <button
@@ -2096,6 +2096,46 @@
   </div>
 
   <!-- Create New Agent Modal -->
+  <!-- Backchannel Multi-Agent Studio Inspector Modal -->
+  <div id="bcStudioModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="relative w-full max-w-lg rounded-2xl bg-[#101118] border border-white/[0.11] shadow-2xl overflow-hidden">
+      <div id="bcStudioModalGlow" class="pointer-events-none absolute inset-x-0 top-0 h-28"></div>
+      <div class="relative z-10 p-5 space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="bcStudioModalAvatar" class="shrink-0"></div>
+            <div class="min-w-0">
+              <div id="bcStudioModalTitle" class="text-[14.5px] font-semibold text-[#f7f8fc] truncate">Creative Studio</div>
+              <div id="bcStudioModalMeta" class="text-[11.5px] text-white/55 tabular mt-0.5"></div>
+            </div>
+          </div>
+          <button id="bcStudioModalCloseBtn" type="button" aria-label="Close Studio inspector" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer shrink-0">✕</button>
+        </div>
+
+        <div id="bcStudioModalTabs" class="hidden flex items-center gap-1.5 flex-wrap"></div>
+
+        <div class="space-y-2">
+          <div class="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+            <div id="bcStudioModalProgress" class="h-full rounded-full transition-all duration-500" style="width: 12%"></div>
+          </div>
+          <div id="bcStudioModalPhase" class="text-[12.5px] text-[#e4e9f7]/85 leading-snug">Working in studio…</div>
+        </div>
+
+        <div id="bcStudioModalSteps" class="max-h-52 overflow-y-auto space-y-2 pt-2 border-t border-white/[0.08]"></div>
+
+        <div id="bcStudioModalFeedback" class="hidden text-[11.5px] text-emerald-300"></div>
+
+        <div class="pt-2 border-t border-white/[0.08] flex items-center gap-2">
+          <form id="bcStudioModalSteerForm" class="flex-1 flex items-center gap-2 min-w-0">
+            <input id="bcStudioModalSteerInput" type="text" placeholder="Steer or nudge next step…" class="flex-1 min-w-0 bg-[#0a0b10] border border-white/[0.10] rounded-xl px-3 py-1.5 text-[12px] text-[#f0f2f8] placeholder:text-[#5c6070] focus:outline-none focus:border-sky-400" />
+            <button type="submit" class="ui-btn ui-btn-accent text-[11.5px] shrink-0">Nudge</button>
+          </form>
+          <button id="bcStudioModalStopBtn" type="button" class="px-3 py-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-[11.5px] font-medium cursor-pointer shrink-0">Halt build</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="createAgentModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
       <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
