@@ -655,20 +655,19 @@ struct ChatView: View {
         let clockLabel = date.map { ChatTimeFormatter.shortClock(for: $0) }
         let revealProgress = min(1.0, Double(timestampReveal / 48.0))
 
-        ZStack(alignment: .trailing) {
-            if let clockLabel, timestampReveal > 2 {
-                Text(clockLabel)
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(SubcoreTheme.faint)
-                    .opacity(revealProgress)
-                    .frame(width: 54, alignment: .trailing)
-                    .offset(x: 54 - timestampReveal)
+        messageRowBody(msg, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
+            .offset(x: -timestampReveal)
+            .overlay(alignment: .trailing) {
+                if let clockLabel, timestampReveal > 2 {
+                    Text(clockLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(SubcoreTheme.faint)
+                        .opacity(revealProgress)
+                        .frame(width: 54, alignment: .trailing)
+                        .offset(x: 54 - timestampReveal)
+                }
             }
-
-            messageRowBody(msg, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
-                .offset(x: -timestampReveal)
-        }
         .modifier(
             SubcoreSwipeToReplyModifier(enabled: msg.id != nil && extractPeerDmMeta(from: msg.content) == nil) {
                 guard let mid = msg.id else { return }
@@ -2341,6 +2340,8 @@ private struct SubcoreMessageTextBubble: View {
         }
         .font(.system(size: 15.5 * textScale))
         .lineSpacing(2.5)
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(fg)
         .tint(Color(hex: 0x7DD3FC))
         .textSelection(.enabled)
@@ -2835,26 +2836,25 @@ private struct SubcoreSwipeToReplyModifier: ViewModifier {
     private let maxPull: CGFloat = 66
 
     func body(content: Content) -> some View {
-        ZStack(alignment: .leading) {
-            if offsetX > 3 {
-                let progress = min(1.0, Double(offsetX / triggerThreshold))
-                Image(systemName: "arrowshape.turn.up.left.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(armed ? Color.white : Color(hex: 0x7DD3FC))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        (armed ? Color(hex: 0x0A84FF) : Color(hex: 0x38BDF8).opacity(0.22)),
-                        in: Circle()
-                    )
-                    .scaleEffect(0.65 + progress * 0.35)
-                    .opacity(progress)
-                    .padding(.leading, 4)
+        content
+            .offset(x: offsetX)
+            .background(alignment: .leading) {
+                if offsetX > 3 {
+                    let progress = min(1.0, Double(offsetX / triggerThreshold))
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(armed ? Color.white : Color(hex: 0x7DD3FC))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            (armed ? Color(hex: 0x0A84FF) : Color(hex: 0x38BDF8).opacity(0.22)),
+                            in: Circle()
+                        )
+                        .scaleEffect(0.65 + progress * 0.35)
+                        .opacity(progress)
+                        .padding(.leading, 4)
+                }
             }
-
-            content
-                .offset(x: offsetX)
-        }
-        .simultaneousGesture(
+            .simultaneousGesture(
             DragGesture(minimumDistance: 14, coordinateSpace: .local)
                 .onChanged { value in
                     guard enabled else { return }
