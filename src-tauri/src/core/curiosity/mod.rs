@@ -586,8 +586,14 @@ mod tests {
     #[tokio::test]
     async fn forage_once_stores_experience_and_matches_organically_in_chat() {
         let (db, path) = temp_db("forage");
+        let nb_path = std::env::temp_dir().join(format!(
+            "subcore_test_forage_nb_{}_{}.md",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
         let mut settings = Settings::load();
         settings.mock_hardware = true;
+        settings.inner_notebook_path = nb_path.clone();
 
         let mut engine = CuriosityEngine::new(None);
         let exp = engine
@@ -611,6 +617,7 @@ mod tests {
         assert_eq!(db.count_unshared_experiences(), 0);
 
         let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(nb_path);
     }
 
     #[test]
