@@ -109,7 +109,7 @@ function renderTasksModal() {
     return `<div class="group flex items-start gap-2.5 px-2 py-2 rounded-xl hover:bg-white/[0.04]" data-task-id="${t.id}">
       <button type="button" data-action="cycle" title="${esc(meta.title)}" class="mt-0.5 shrink-0 cursor-pointer ${meta.cls}">${meta.svg}</button>
       <div class="flex-1 min-w-0">
-        <div class="text-[12.5px] leading-snug ${isDone ? "line-through text-[#717585]" : "text-[#eef0f6]"}">${esc(t.title)}</div>
+        <div class="text-[12.5px] leading-snug break-words ${isDone ? "line-through text-[#717585]" : "text-[#eef0f6]"}">${esc(t.title)}</div>
         ${t.note ? `<div class="text-[11px] text-[#7c8092] truncate mt-0.5">${esc(t.note)}</div>` : ""}
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
