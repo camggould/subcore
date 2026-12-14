@@ -2418,6 +2418,103 @@ private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
     }
 }
 
+private struct BackchannelActiveWorkItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let accentHex: String
+    let avatarPath: String?
+    let isStudio: Bool
+    let summary: String
+    let stepBadge: String?
+    let participant: BackchannelParticipant?
+
+    static func studioSummary(
+        title: String?,
+        phase: String?,
+        lastNote: String?,
+        goal: String?,
+        liveLabel: String?
+    ) -> String {
+        let cleanTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPhase = (phase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNote = (lastNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanGoal = (goal ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLive = (liveLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let meaningfulTitle = !cleanTitle.isEmpty && cleanTitle.lowercased() != "creative studio"
+        let activeDetail = !cleanPhase.isEmpty ? cleanPhase : cleanLive
+        if meaningfulTitle && !activeDetail.isEmpty {
+            let lowerDetail = activeDetail.lowercased()
+            let lowerTitle = cleanTitle.lowercased()
+            if lowerDetail == lowerTitle || lowerDetail.hasPrefix(lowerTitle) {
+                return activeDetail
+            }
+            return "\(cleanTitle): \(activeDetail)"
+        }
+        if !activeDetail.isEmpty { return activeDetail }
+        if meaningfulTitle { return cleanTitle }
+        if !cleanNote.isEmpty { return cleanNote }
+        if !cleanGoal.isEmpty { return cleanGoal }
+        return "Working in studio…"
+    }
+
+    static func build(
+        participants: [BackchannelParticipant],
+        activeAgents: [BackchannelAgentActivity]
+    ) -> [BackchannelActiveWorkItem] {
+        let liveById = Dictionary(activeAgents.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
+        let participantsById = Dictionary(participants.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var items: [BackchannelActiveWorkItem] = []
+
+        for p in participants {
+            guard let st = p.studio, st.active else { continue }
+            seen.insert(p.id)
+            let summary = studioSummary(
+                title: st.title,
+                phase: st.phase,
+                lastNote: st.lastNote,
+                goal: st.goal,
+                liveLabel: liveById[p.id]?.label
+            )
+            let badge = st.maxSteps > 0 ? "\(st.step)/\(st.maxSteps)" : nil
+            items.append(
+                BackchannelActiveWorkItem(
+                    id: p.id,
+                    name: p.name,
+                    accentHex: p.accent ?? "#38bdf8",
+                    avatarPath: p.avatarUrl,
+                    isStudio: true,
+                    summary: summary,
+                    stepBadge: badge,
+                    participant: p
+                )
+            )
+        }
+
+        for act in activeAgents {
+            guard !seen.contains(act.agentId) else { continue }
+            seen.insert(act.agentId)
+            let p = participantsById[act.agentId]
+            let label = act.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(
+                BackchannelActiveWorkItem(
+                    id: act.agentId,
+                    name: p?.name ?? act.name,
+                    accentHex: p?.accent ?? act.accent ?? "#38bdf8",
+                    avatarPath: p?.avatarUrl ?? act.avatarUrl,
+                    isStudio: false,
+                    summary: label.isEmpty ? "Thinking…" : label,
+                    stepBadge: nil,
+                    participant: p
+                )
+            )
+        }
+
+        return items
+    }
+}
+
 struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
     @State private var draft: String = ""
@@ -2427,9 +2524,39 @@ struct BackchannelRoomView: View {
     @State private var pendingImageData: Data?
     @State private var activeMedia: MediaTarget?
     @State private var inspectedStudioParticipant: BackchannelParticipant?
+    @State private var pendingStudioParticipant: BackchannelParticipant?
+    @State private var showRosterSheet: Bool = false
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
     @FocusState private var composerFocused: Bool
+
+    private var activeWorkItems: [BackchannelActiveWorkItem] {
+        BackchannelActiveWorkItem.build(
+            participants: hub.backchannelParticipants,
+            activeAgents: hub.backchannelActiveAgents
+        )
+    }
+
+    private var headerSubtitle: (text: String, isActive: Bool)? {
+        let activeCount = activeWorkItems.count
+        if activeCount > 0 {
+            return ("\(activeCount) working", true)
+        }
+        if !hub.backchannelAutoReply {
+            return ("Paused", false)
+        }
+        let count = hub.backchannelParticipants.count
+        guard count > 0 else { return nil }
+        return (count == 1 ? "1 agent" : "\(count) agents", false)
+    }
+
+    private func insertMention(for name: String) {
+        let tag = "@\(name) "
+        if !draft.contains(tag) {
+            draft = tag + draft
+        }
+        composerFocused = true
+    }
 
     private func submitBackchannel() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2457,15 +2584,21 @@ struct BackchannelRoomView: View {
     }
 
     var body: some View {
+        let liveWork = activeWorkItems
         VStack(spacing: 0) {
+            if !liveWork.isEmpty {
+                backchannelActiveWorkHeader(liveWork)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             if hub.backchannelMessages.isEmpty {
-                                Text("The Backchannel room is quiet. Drop a message below or tap Spark.")
+                                Text("No messages yet. Send a note below or prompt a reply from the menu.")
                                     .font(.subheadline)
                                     .foregroundStyle(SubcoreTheme.secondary)
+                                    .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 40)
                             } else {
@@ -2603,53 +2736,33 @@ struct BackchannelRoomView: View {
                     .padding(.vertical, 7)
                     .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                if !hub.backchannelActiveAgents.isEmpty {
-                    backchannelActiveIndicatorRow(hub.backchannelActiveAgents)
-                        .padding(.horizontal, 6)
-                }
                 if !hub.backchannelParticipants.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(hub.backchannelParticipants) { p in
-                                let isStudioActive = p.studio?.active == true
-                                let isLiveReplying = hub.backchannelActiveAgents.contains(where: { $0.agentId == p.id })
+                                let isBusy = (p.studio?.active == true)
+                                    || hub.backchannelActiveAgents.contains(where: { $0.agentId == p.id })
                                 let accentColor = Color(hexString: p.accent ?? "#38bdf8")
                                 Button {
-                                    if isStudioActive {
-                                        inspectedStudioParticipant = p
-                                    } else {
-                                        let tag = "@\(p.name) "
-                                        if !draft.contains(tag) {
-                                            draft = tag + draft
-                                        }
-                                        composerFocused = true
-                                    }
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    insertMention(for: p.name)
                                 } label: {
-                                    HStack(spacing: 5) {
-                                        Circle()
-                                            .fill(accentColor)
-                                            .frame(width: 6, height: 6)
-                                        Text(isStudioActive ? p.name : "@\(p.name)")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(SubcoreTheme.fg)
-                                        if isStudioActive, let st = p.studio {
-                                            Text("\(st.step)/\(max(st.maxSteps, 1))")
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(SubcoreTheme.secondary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        (isStudioActive || isLiveReplying ? accentColor.opacity(0.16) : Color.white.opacity(0.06)),
-                                        in: Capsule()
-                                    )
-                                    .overlay(
-                                        Capsule().stroke(
-                                            isStudioActive || isLiveReplying ? accentColor.opacity(0.55) : Color.clear,
-                                            lineWidth: 1
+                                    Text("@\(p.name)")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(isBusy ? accentColor : SubcoreTheme.fg)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            (isBusy ? accentColor.opacity(0.14) : Color.white.opacity(0.06)),
+                                            in: Capsule()
                                         )
-                                    )
+                                        .overlay(
+                                            Capsule().stroke(
+                                                isBusy ? accentColor.opacity(0.42) : Color.clear,
+                                                lineWidth: 1
+                                            )
+                                        )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -2685,8 +2798,8 @@ struct BackchannelRoomView: View {
             .padding(.bottom, 6)
             .background(SubcoreTheme.canvas)
         }
+        .animation(.easeOut(duration: 0.2), value: liveWork)
         .background(SubcoreTheme.canvas.ignoresSafeArea())
-        .navigationTitle("Backchannel")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $activeMedia) { media in
             MediaLightboxView(media: media)
@@ -2694,7 +2807,17 @@ struct BackchannelRoomView: View {
         .sheet(item: $inspectedStudioParticipant) { participant in
             let liveParticipant = hub.backchannelParticipants.first(where: { $0.id == participant.id }) ?? participant
             backchannelStudioSheet(liveParticipant)
-                .presentationDetents([.fraction(0.35), .medium])
+                .presentationDetents([.fraction(0.42), .medium])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showRosterSheet, onDismiss: {
+            if let pending = pendingStudioParticipant {
+                pendingStudioParticipant = nil
+                inspectedStudioParticipant = pending
+            }
+        }) {
+            backchannelRosterSheet(activeWork: liveWork)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: selectedPhotoItem) { _, item in
@@ -2719,25 +2842,84 @@ struct BackchannelRoomView: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .principal) {
                 Button {
-                    Task { await hub.toggleBackchannelAutoReply() }
-                } label: {
-                    Text(hub.backchannelAutoReply ? "Auto" : "Paused")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(hub.backchannelAutoReply ? Color(hex: 0x34D399) : SubcoreTheme.secondary)
-                }
-                Button {
-                    isSparking = true
-                    Task {
-                        await hub.sparkBackchannel()
-                        isSparking = false
+                    if !hub.backchannelParticipants.isEmpty {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showRosterSheet = true
                     }
                 } label: {
-                    Text(isSparking ? "…" : "Spark")
-                        .font(.caption.weight(.semibold))
+                    VStack(spacing: 1) {
+                        Text("Backchannel")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                            .lineLimit(1)
+                        if let subtitle = headerSubtitle {
+                            HStack(spacing: 3) {
+                                Text(subtitle.text)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(subtitle.isActive ? Color(hex: 0x34D399) : SubcoreTheme.secondary)
+                                    .lineLimit(1)
+                                if !hub.backchannelParticipants.isEmpty {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(SubcoreTheme.faint)
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .disabled(isSparking)
+                .buttonStyle(.plain)
+                .disabled(hub.backchannelParticipants.isEmpty)
+                .accessibilityLabel("Backchannel\(headerSubtitle.map { ", \($0.text)" } ?? "")")
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.toggleBackchannelAutoReply() }
+                    } label: {
+                        Label(
+                            hub.backchannelAutoReply ? "Auto-reply: On" : "Auto-reply: Paused",
+                            systemImage: hub.backchannelAutoReply ? "checkmark.circle.fill" : "pause.circle"
+                        )
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        isSparking = true
+                        Task {
+                            await hub.sparkBackchannel()
+                            isSparking = false
+                        }
+                    } label: {
+                        Label(
+                            isSparking ? "Prompting…" : "Prompt a reply",
+                            systemImage: "bolt"
+                        )
+                    }
+                    .disabled(isSparking)
+
+                    if !hub.backchannelParticipants.isEmpty {
+                        Divider()
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showRosterSheet = true
+                        } label: {
+                            Label(
+                                "Agents (\(hub.backchannelParticipants.count))",
+                                systemImage: "person.2"
+                            )
+                        }
+                    }
+                } label: {
+                    Image(systemName: isSparking ? "ellipsis" : "slider.horizontal.3")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(hub.backchannelAutoReply ? SubcoreTheme.fg : SubcoreTheme.secondary)
+                }
+                .accessibilityLabel("Backchannel settings")
             }
         }
         .task {
@@ -2749,85 +2931,244 @@ struct BackchannelRoomView: View {
         }
     }
 
-    private func backchannelActiveIndicatorRow(_ active: [BackchannelAgentActivity]) -> some View {
-        let namesText: String = {
-            switch active.count {
-            case 1: return active[0].name
-            case 2: return "\(active[0].name) and \(active[1].name)"
-            case 3: return "\(active[0].name), \(active[1].name), and \(active[2].name)"
-            default: return "\(active[0].name), \(active[1].name), and \(active.count - 2) others"
-            }
-        }()
-        let statusLabel: String = {
-            if active.count == 1 {
-                return active[0].label.isEmpty ? "Thinking…" : active[0].label
-            }
-            let specific = active.filter {
-                $0.kind == "tool" || !["thinking", "thinking…", "typing", "typing…", ""].contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-            }
-            if specific.isEmpty { return "Thinking…" }
-            return specific.map { "\($0.name): \($0.label)" }.joined(separator: " · ")
-        }()
-        return HStack(spacing: 6) {
-            HStack(spacing: -5) {
-                ForEach(active.prefix(3)) { item in
-                    let accent = Color(hexString: item.accent ?? "#38bdf8")
-                    Text(String(item.name.prefix(1)).uppercased())
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 16, height: 16)
-                        .background(accent.opacity(0.35), in: Circle())
-                        .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
+    private func backchannelActiveWorkHeader(_ items: [BackchannelActiveWorkItem]) -> some View {
+        VStack(spacing: 0) {
+            if items.count == 1, let item = items.first {
+                activeWorkCard(item, fullWidth: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(items) { item in
+                            activeWorkCard(item, fullWidth: false)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
             }
-            Text(namesText)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color(hexString: active.first?.accent ?? "#38bdf8"))
-                .lineLimit(1)
-            Text("·")
-                .font(.caption2)
-                .foregroundStyle(SubcoreTheme.secondary)
-            Text(statusLabel)
-                .font(.caption2)
-                .foregroundStyle(SubcoreTheme.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+            Rectangle()
+                .fill(SubcoreTheme.hairline)
+                .frame(height: 0.5)
         }
+        .background(SubcoreTheme.canvas)
+    }
+
+    private func activeWorkCard(_ item: BackchannelActiveWorkItem, fullWidth: Bool) -> some View {
+        let accent = Color(hexString: item.accentHex)
+        let avatarURL = item.avatarPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: item.id) }
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if item.isStudio, let participant = item.participant {
+                inspectedStudioParticipant = participant
+            } else {
+                insertMention(for: item.name)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                AgentAvatarView(url: avatarURL, fallbackTint: accent, size: 28)
+                    .overlay(Circle().stroke(accent.opacity(item.isStudio ? 0.85 : 0.50), lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.name)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
+                            .layoutPriority(2)
+                        Spacer(minLength: 4)
+                        if let step = item.stepBadge {
+                            Text(step)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .layoutPriority(1)
+                        }
+                        if item.isStudio {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(SubcoreTheme.faint)
+                        }
+                    }
+                    Text(item.summary)
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.fg.opacity(0.86))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.tail)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(
+                minWidth: fullWidth ? nil : 220,
+                maxWidth: fullWidth ? .infinity : 276,
+                maxHeight: fullWidth ? nil : .infinity,
+                alignment: .leading
+            )
+            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(accent.opacity(item.isStudio ? 0.38 : 0.22), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.name), \(item.summary)\(item.stepBadge.map { ", step \($0)" } ?? "")")
+    }
+
+    private func backchannelRosterSheet(activeWork: [BackchannelActiveWorkItem]) -> some View {
+        let activeById = Dictionary(activeWork.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let orderedParticipants = hub.backchannelParticipants.sorted { lhs, rhs in
+            let lhsRank = lhs.studio?.active == true ? 0 : (activeById[lhs.id] != nil ? 1 : 2)
+            let rhsRank = rhs.studio?.active == true ? 0 : (activeById[rhs.id] != nil ? 1 : 2)
+            return lhsRank < rhsRank
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Agents")
+                    .font(.headline)
+                    .foregroundStyle(SubcoreTheme.fg)
+                Spacer()
+                Text(activeWork.isEmpty ? "\(orderedParticipants.count) in room" : "\(activeWork.count) working")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(activeWork.isEmpty ? SubcoreTheme.secondary : Color(hex: 0x34D399))
+            }
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(orderedParticipants) { p in
+                        let accent = Color(hexString: p.accent ?? "#38bdf8")
+                        let avURL = p.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: p.id) }
+                        let work = activeById[p.id]
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            if work?.isStudio == true {
+                                pendingStudioParticipant = p
+                            } else {
+                                insertMention(for: p.name)
+                            }
+                            showRosterSheet = false
+                        } label: {
+                            HStack(spacing: 10) {
+                                AgentAvatarView(url: avURL, fallbackTint: accent, size: 32)
+                                    .overlay(
+                                        Circle().stroke(
+                                            work != nil ? accent.opacity(0.8) : Color.clear,
+                                            lineWidth: 1.5
+                                        )
+                                    )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(work != nil ? accent : SubcoreTheme.fg)
+                                        .lineLimit(1)
+                                    if let work {
+                                        Text(work.summary)
+                                            .font(.caption)
+                                            .foregroundStyle(SubcoreTheme.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                if let step = work?.stepBadge {
+                                    Text(step)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(SubcoreTheme.secondary)
+                                }
+                                if work?.isStudio == true {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(SubcoreTheme.faint)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(work != nil ? accent.opacity(0.28) : SubcoreTheme.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SubcoreTheme.canvas)
     }
 
     private func backchannelStudioSheet(_ participant: BackchannelParticipant) -> some View {
         let st = participant.studio
         let accent = Color(hexString: participant.accent ?? "#38bdf8")
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(accent.opacity(0.25))
-                    .frame(width: 34, height: 34)
-                    .overlay(
-                        Text(String(participant.name.prefix(1)).uppercased())
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(accent)
-                    )
-                    .overlay(Circle().stroke(accent.opacity(0.75), lineWidth: 1.5))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(participant.name) · \(st?.title ?? "Creative Studio")")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .lineLimit(1)
-                    if let st, st.active {
-                        Text("Step \(st.step)/\(max(st.maxSteps, 1))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(SubcoreTheme.secondary)
-                    } else {
-                        Text("Studio finished")
-                            .font(.caption)
-                            .foregroundStyle(SubcoreTheme.secondary)
+        let avURL = participant.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: participant.id) }
+        let activeWorkers = hub.backchannelParticipants.filter { $0.studio?.active == true }
+        let cleanTitle = (st?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText = cleanTitle.isEmpty ? "Creative Studio" : cleanTitle
+        let phaseText = (st?.phase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyStatus = !phaseText.isEmpty ? phaseText : (st?.lastNote ?? "Working in studio…")
+        return VStack(alignment: .leading, spacing: 14) {
+            if activeWorkers.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(activeWorkers) { worker in
+                            let selected = worker.id == participant.id
+                            let wAccent = Color(hexString: worker.accent ?? "#38bdf8")
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                inspectedStudioParticipant = worker
+                            } label: {
+                                Text(worker.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(selected ? SubcoreTheme.fg : SubcoreTheme.secondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        selected ? wAccent.opacity(0.22) : SubcoreTheme.card,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            selected ? wAccent.opacity(0.65) : SubcoreTheme.hairline,
+                                            lineWidth: 1
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                Spacer()
             }
-            Text(st?.phase ?? st?.lastNote ?? "Working in studio…")
+            HStack(alignment: .top, spacing: 10) {
+                AgentAvatarView(url: avURL, fallbackTint: accent, size: 36)
+                    .overlay(Circle().stroke(accent.opacity(0.8), lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(participant.name)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(accent)
+                        if let st, st.active {
+                            Text("Step \(st.step)/\(max(st.maxSteps, 1))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        } else {
+                            Text("Finished")
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            Text(bodyStatus)
                 .font(.footnote)
                 .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
             if let steps = st?.recentSteps, !steps.isEmpty {
