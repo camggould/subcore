@@ -1,24 +1,37 @@
 // Preferences -> Permissions tab + live Subcore UI permission approval prompt.
 const apiUrl = (p) => (typeof window.resolveHubAssetUrl === "function" ? window.resolveHubAssetUrl(p) : p);
-const esc = (s) =>
-  String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const SCOPE_LABELS = { sandbox: "Sandbox", tool: "Tool", network: "Network", path: "Path" };
 const DECISION_OPTS = [["allow", "Allow"], ["ask", "Ask"], ["deny", "Deny"]];
 const AUTONOMY_OPTS = [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]];
 const PR_LABELS = { draft_pr: "Draft PRs", ready_pr: "Ready PRs", local_branch: "Local branch" };
-const state = {
-  system: { allow_agent_rebuild: false, auto_deploy_ios_on_rebuild: false },
-  sandboxes: [],
-  approvals: [],
-  pending: [],
-  connections: [],
-  feedback: null,
-};
+const state = { system: { allow_agent_rebuild: false, auto_deploy_ios_on_rebuild: false }, sandboxes: [], approvals: [], pending: [], connections: [], agents: [], pendingSig: "", feedback: null };
+let agentsFetchPending = false;
+function agentLabel(req) {
+  if (req?.agent_name) return String(req.agent_name);
+  const id = String(req?.agent_id || "").trim();
+  const list = typeof cachedAgentsList !== "undefined" && Array.isArray(cachedAgentsList) && cachedAgentsList.length ? cachedAgentsList : state.agents;
+  const hit = id && list.find((a) => a && a.id === id && a.name);
+  if (hit) return hit.name;
+  const actId = typeof activeAgentId !== "undefined" ? activeAgentId : "";
+  const curName = typeof currentAgentName !== "undefined" ? String(currentAgentName || "").trim() : "";
+  if (curName && (!id || id === actId)) return curName;
+  return id || "Agent";
+}
+async function ensureAgentsLoaded() {
+  if ((typeof cachedAgentsList !== "undefined" && cachedAgentsList?.length) || state.agents.length || agentsFetchPending) return;
+  agentsFetchPending = true;
+  try {
+    const r = await fetch(apiUrl("/api/agents"), { cache: "no-store" });
+    const d = r.ok ? await r.json().catch(() => ({})) : {};
+    if (Array.isArray(d.agents) && d.agents.length) {
+      state.agents = d.agents;
+      renderLivePrompt();
+      const panel = document.getElementById("permissionsSettingsPanel");
+      if (panel && !panel.classList.contains("hidden")) renderPermissionsPanel();
+    }
+  } catch {} finally { agentsFetchPending = false; }
+}
 async function apiJson(path, opts = {}) {
   const r = await fetch(apiUrl(path), opts);
   const data = await r.json().catch(() => ({}));
@@ -28,13 +41,8 @@ function setFeedback(text, isError = false) {
   state.feedback = text ? { text, isError } : null;
   const el = document.getElementById("permSettingsFeedback");
   if (!el) return;
-  if (!text) {
-    el.className = "hidden";
-    el.textContent = "";
-    return;
-  }
-  el.textContent = text;
-  el.className = isError
+  el.textContent = text || "";
+  el.className = !text ? "hidden" : isError
     ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/25 bg-rose-500/10 text-rose-200"
     : "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/25 bg-emerald-500/10 text-emerald-200";
 }
@@ -50,19 +58,21 @@ function renderActionButtons(reqId) {
         class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 border border-rose-400/20 cursor-pointer transition-colors">Reject</button>
     </div>`;
 }
-function renderPendingRow(req) {
+function renderReqBody(req, targetCls, reasonCls) {
   const scope = SCOPE_LABELS[req.scope] || req.scope;
-  return `
-    <div class="flex flex-col gap-2.5 px-3.5 py-3 rounded-xl bg-[#0d0d13] border border-amber-400/20">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200 shrink-0">${esc(scope)}</span>
-          <span class="text-[13px] font-medium text-[#f4f4f6] truncate">${esc(req.target)}</span>
-        </div>
-        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-1 leading-snug">${esc(req.reason)}</p>` : ""}
-      </div>
-      ${renderActionButtons(req.id)}
-    </div>`;
+  return `<div class="min-w-0 flex-1">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <span class="text-[11px] font-medium text-[#d4d7e0] truncate">${esc(agentLabel(req))}</span>
+      <span class="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200 shrink-0">${esc(scope)}</span>
+    </div>
+    <div class="${targetCls} text-[#f4f4f6] truncate mt-1">${esc(req.target)}</div>
+    ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-1 ${reasonCls}">${esc(req.reason)}</p>` : ""}
+  </div>`;
+}
+function renderPendingRow(req) {
+  return `<div class="flex flex-col gap-2.5 px-3.5 py-3 rounded-xl bg-[#0d0d13] border border-white/[0.08]">
+    ${renderReqBody(req, "text-[13px] font-medium", "leading-snug")}${renderActionButtons(req.id)}
+  </div>`;
 }
 async function resolvePendingRequest(id, resolution) {
   try {
@@ -77,12 +87,7 @@ async function resolvePendingRequest(id, resolution) {
     }
     state.pending = Array.isArray(data.pending) ? data.pending : [];
     if (Array.isArray(data.approvals)) state.approvals = data.approvals;
-    const msg =
-      resolution === "always_allow"
-        ? "Saved permanent allow rule."
-        : resolution === "allow_once"
-        ? "Allowed once."
-        : "Permission request rejected.";
+    const msg = resolution === "always_allow" ? "Saved permanent allow rule." : resolution === "allow_once" ? "Allowed once." : "Permission request rejected.";
     state.feedback = { text: msg, isError: false };
     renderLivePrompt();
     renderPermissionsPanel();
@@ -92,10 +97,7 @@ async function resolvePendingRequest(id, resolution) {
 }
 function bindResolveButtons(root) {
   root.querySelectorAll("[data-perm-resolve]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      btn.disabled = true;
-      resolvePendingRequest(btn.dataset.permResolve, btn.dataset.permAction);
-    });
+    btn.addEventListener("click", () => { btn.disabled = true; resolvePendingRequest(btn.dataset.permResolve, btn.dataset.permAction); });
   });
 }
 function updateTabBadge() {
@@ -107,6 +109,7 @@ function updateTabBadge() {
     : "Permissions";
 }
 function renderLivePrompt() {
+  state.pendingSig = state.pending.map((r) => `${r.id}:${agentLabel(r)}`).join("|");
   updateTabBadge();
   let host = document.getElementById("livePermissionPrompt");
   if (!state.pending.length) {
@@ -121,20 +124,13 @@ function renderLivePrompt() {
   }
   const req = state.pending[0];
   const extra = state.pending.length - 1;
-  const scope = SCOPE_LABELS[req.scope] || req.scope;
+  if (!req.agent_name) ensureAgentsLoaded();
   host.classList.remove("hidden");
   host.innerHTML = `
     <div class="flex items-start justify-between gap-2">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200">${esc(scope)}</span>
-          <span class="text-[12.5px] font-semibold text-[#f4f4f6] truncate">${esc(req.target)}</span>
-        </div>
-        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-1 line-clamp-2">${esc(req.reason)}</p>` : ""}
-      </div>
+      ${renderReqBody(req, "text-[12.5px] font-semibold", "line-clamp-2")}
       ${extra > 0 ? `<button type="button" id="livePermOpenTab" class="text-[11px] text-amber-200/90 hover:text-amber-100 shrink-0 cursor-pointer">+${extra} more</button>` : ""}
-    </div>
-    ${renderActionButtons(req.id)}`;
+    </div>${renderActionButtons(req.id)}`;
   bindResolveButtons(host);
   host.querySelector("#livePermOpenTab")?.addEventListener("click", () => {
     if (typeof window.openSettingsModal === "function") window.openSettingsModal("permissions");
@@ -296,8 +292,10 @@ async function pollPendingRequests() {
     const { ok, data } = await apiJson("/api/permissions/requests");
     if (!ok) return;
     const next = Array.isArray(data.pending) ? data.pending : [];
-    const changed = JSON.stringify(next.map((r) => r.id)) !== JSON.stringify(state.pending.map((r) => r.id));
+    const nextSig = next.map((r) => `${r.id}:${agentLabel(r)}`).join("|");
+    const changed = nextSig !== state.pendingSig;
     state.pending = next;
+    state.pendingSig = nextSig;
     if (changed) {
       renderLivePrompt();
       const panel = document.getElementById("permissionsSettingsPanel");
