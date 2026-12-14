@@ -147,6 +147,7 @@ impl AppState {
         &self,
         raw_reply: &str,
         trigger_text: &str,
+        trigger_is_human: bool,
         active_studio_running: bool,
     ) -> ExecutedReplyTags {
         let parsed_studio = extract_studio_tags(raw_reply);
@@ -278,8 +279,24 @@ impl AppState {
                 .await;
         let after_music =
             extract_and_apply_music_tags(&after_playlist, &self.settings, &self.db, false).await;
-        let reply_after_totem =
-            extract_and_apply_totem_actions(&after_music, &self.settings, &self.db).await;
+        let focus_mode = self
+            .thalamus
+            .lock()
+            .await
+            .state
+            .ios_state
+            .as_ref()
+            .and_then(|ios| ios.focus_mode.clone());
+        let explicit_smart_home_req =
+            is_explicit_smart_home_user_request(trigger_is_human, trigger_text);
+        let reply_after_totem = extract_and_apply_totem_actions(
+            &after_music,
+            &self.settings,
+            &self.db,
+            focus_mode.as_deref(),
+            explicit_smart_home_req,
+        )
+        .await;
         if reply_after_totem.contains("Smart Home — Failed") {
             let mut ins = self.insula.lock().await;
             ins.on_friction_event(0.55);
@@ -1159,8 +1176,17 @@ impl AppState {
         // Execute the exact same shared action-tag pipeline as 1-on-1 DM chat (including
         // `<dm to="user|UserName">` -> 1-on-1 DM delivery, `<dm to="Peer">`, sandbox, Studio,
         // music, Bluesky, lights, notes, intentions, and stories).
+        let trigger_is_human = !matches!(
+            address_mode,
+            crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse
+        ) && latest_msg.is_some_and(|m| m.sender_id == "user");
         let tag_out = self
-            .execute_shared_reply_tags(raw.trim(), trigger_text, active_studio_running)
+            .execute_shared_reply_tags(
+                raw.trim(),
+                trigger_text,
+                trigger_is_human,
+                active_studio_running,
+            )
             .await;
         // Apply any <react emoji="..." /> tags emitted by this agent onto the Backchannel message
         if !tag_out.reactions.is_empty() {

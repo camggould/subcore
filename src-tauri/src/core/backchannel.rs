@@ -13,6 +13,43 @@ use crate::config::{load_agent_registry, AgentProfile};
 const MAX_BACKCHANNEL_MESSAGES: usize = 200;
 const MAX_ACTIVITY_STEPS: usize = 4;
 const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
+pub const AUTONOMOUS_POST_COOLDOWN_MINS: i64 = 45;
+pub const AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS: i64 = 10;
+
+/// Compute the next eligible UTC timestamp for an agent's autonomous Backchannel impulse.
+/// Actual posts keep a calm 45m cooldown, while `QUIET` declines use a brief 10m cooldown
+/// so internal energy (not an overlong decline lockout) governs cadence.
+pub fn autonomous_impulse_cooldown_until(
+    now: chrono::DateTime<Utc>,
+    posted: bool,
+) -> chrono::DateTime<Utc> {
+    let mins = if posted {
+        AUTONOMOUS_POST_COOLDOWN_MINS
+    } else {
+        AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS
+    };
+    now + chrono::Duration::minutes(mins)
+}
+
+/// Score an unaddressed OpenRoom candidate using 0-token topical relevance, recent thread
+/// continuity, and live internal energy so charged agents naturally surface ahead of tired peers.
+pub fn score_open_room_candidate(
+    topical_relevance: f32,
+    is_recent_speaker: bool,
+    internal_energy: f32,
+) -> f32 {
+    let continuity_bonus = if is_recent_speaker { 0.15 } else { 0.0 };
+    let energy_bias = internal_energy.clamp(0.0, 1.0) * 0.15;
+    topical_relevance + continuity_bonus + energy_bias
+}
+
+/// Consultation queue depth for OpenRoom triggers. Actual replies remain bounded by
+/// `max_responders` (1 for agent messages, 2 for human messages), while keeping fallback
+/// peers queued so a single `QUIET` decline does not drop other sibling agents.
+pub fn open_room_consult_cap(is_user_sender: bool, candidate_count: usize) -> usize {
+    let max_consults = if is_user_sender { 4 } else { 3 };
+    candidate_count.min(max_consults)
+}
 
 static BACKCHANNEL_TX: OnceLock<broadcast::Sender<BackchannelMessage>> = OnceLock::new();
 static PEER_DM_TX: OnceLock<broadcast::Sender<PeerDmEvent>> = OnceLock::new();
@@ -897,5 +934,37 @@ mod tests {
         drop(g3);
         let snap_end = snapshot_backchannel_activity();
         assert!(snap_end.iter().all(|e| !e.agent_id.starts_with("multi-")));
+    }
+
+    #[test]
+    fn autonomous_quiet_decline_uses_shorter_cooldown_than_post() {
+        let now = Utc::now();
+        let after_post = autonomous_impulse_cooldown_until(now, true);
+        let after_quiet = autonomous_impulse_cooldown_until(now, false);
+        assert_eq!((after_post - now).num_minutes(), AUTONOMOUS_POST_COOLDOWN_MINS);
+        assert_eq!(
+            (after_quiet - now).num_minutes(),
+            AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS
+        );
+        assert!(after_quiet < after_post);
+    }
+
+    #[test]
+    fn open_room_retains_fallback_peers_and_prefers_higher_energy_on_ties() {
+        // Agent-sent OpenRoom messages keep up to 3 peers in the fallback plan (not dropped to 1)
+        assert_eq!(open_room_consult_cap(false, 1), 1);
+        assert_eq!(open_room_consult_cap(false, 2), 2);
+        assert_eq!(open_room_consult_cap(false, 3), 3);
+        assert_eq!(open_room_consult_cap(false, 8), 3);
+        // User-sent OpenRoom messages keep up to 4 peers in the fallback plan
+        assert_eq!(open_room_consult_cap(true, 3), 3);
+        assert_eq!(open_room_consult_cap(true, 6), 4);
+
+        // Equal topical relevance breaks ties by internal energy; strong relevance still wins
+        let tired = score_open_room_candidate(0.0, false, 0.20);
+        let charged = score_open_room_candidate(0.0, false, 0.85);
+        assert!(charged > tired);
+        let topical_tired = score_open_room_candidate(0.55, false, 0.20);
+        assert!(topical_tired > charged);
     }
 }

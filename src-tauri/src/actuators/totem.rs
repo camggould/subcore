@@ -182,6 +182,12 @@ pub fn format_totem_card_copy(
     value: Option<&str>,
     status: &str,
 ) -> (String, String) {
+    if status == "blocked_quiet_hours" {
+        return (
+            format!("Held {target_label} (quiet hours)"),
+            "Smart Home — Quiet Hours".to_string(),
+        );
+    }
     let act = action.trim().to_ascii_lowercase();
     let title = match act.as_str() {
         "on" => format!("Turned on {target_label}"),

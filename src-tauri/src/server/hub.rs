@@ -131,7 +131,7 @@ impl AgentHub {
     /// in the shared Backchannel room on its own. Strictly rate-limited and defaults to QUIET.
     fn spawn_autonomous_backchannel_impulses(hub: Arc<Self>) {
         tokio::spawn(async move {
-            let mut last_agent_post: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
+            let mut cooldown_until: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
             // Wait 8 minutes after boot so startup stays quiet and calm
             tokio::time::sleep(Duration::from_secs(480)).await;
             let mut ticker = tokio::time::interval(Duration::from_secs(360));
@@ -165,11 +165,12 @@ impl AgentHub {
                     })
                     .unwrap_or_default();
 
-                // Pick the single agent with the highest live internal impulse (energy + drive), respecting >= 45m cooldown
+                // Pick the single agent with the highest live internal impulse (energy + drive),
+                // respecting per-agent cooldowns (45m after a post, brief 10m after a QUIET decline).
                 let mut best: Option<(f64, crate::config::AgentProfile, Arc<AppState>)> = None;
                 for (prof, st) in candidates {
-                    if let Some(prev) = last_agent_post.get(&prof.id) {
-                        if (now - *prev).num_minutes() < 45 {
+                    if let Some(until) = cooldown_until.get(&prof.id) {
+                        if now < *until {
                             continue;
                         }
                     }
@@ -234,12 +235,18 @@ impl AgentHub {
                         )
                         .is_ok()
                         {
-                            last_agent_post.insert(prof.id.clone(), now);
+                            cooldown_until.insert(
+                                prof.id.clone(),
+                                crate::core::backchannel::autonomous_impulse_cooldown_until(now, true),
+                            );
                             info!("Autonomous Backchannel impulse posted by '{}'", ident.name);
                         }
                     }
                     Ok(None) => {
-                        last_agent_post.insert(prof.id.clone(), now);
+                        cooldown_until.insert(
+                            prof.id.clone(),
+                            crate::core::backchannel::autonomous_impulse_cooldown_until(now, false),
+                        );
                     }
                     Err(err) => warn!("Autonomous Backchannel impulse failed for '{}': {err}", prof.id),
                 }
@@ -557,8 +564,10 @@ impl AgentHub {
                 ));
             }
         } else {
-            // Open room message (no specific agent named): score by 0-token topical relevance +
-            // recent conversational continuity, then consult at most 2 (human msg) or 1 (agent msg).
+            // Open room message (no specific agent named): rank by 0-token topical relevance,
+            // recent thread continuity, and live internal energy. Keep fallback peers in `plan`
+            // while `max_responders` caps actual replies, so a single QUIET decline does not
+            // silently drop other sibling agents.
             let recent_speakers: Vec<String> = bc_now
                 .messages
                 .iter()
@@ -566,17 +575,24 @@ impl AgentHub {
                 .take(4)
                 .map(|m| m.sender_id.clone())
                 .collect();
+            let now_utc = chrono::Utc::now();
             let mut scored: Vec<(f32, crate::config::AgentProfile, Arc<AppState>)> = Vec::new();
             for (prof, st, _) in &candidates {
-                let mut rel = st.compute_backchannel_relevance(&trigger.content).await;
-                if recent_speakers.contains(&prof.id) {
-                    rel += 0.15;
-                }
-                scored.push((rel, prof.clone(), Arc::clone(st)));
+                let rel = st.compute_backchannel_relevance(&trigger.content).await;
+                let energy = st.insula.lock().await.snapshot(now_utc).energy as f32;
+                let score = crate::core::backchannel::score_open_room_candidate(
+                    rel,
+                    recent_speakers.contains(&prof.id),
+                    energy,
+                );
+                scored.push((score, prof.clone(), Arc::clone(st)));
             }
             scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            let consult_cap = if trigger.sender_id == "user" { 2 } else { 1 };
-            for (_rel, prof, st) in scored.into_iter().take(consult_cap) {
+            let consult_cap = crate::core::backchannel::open_room_consult_cap(
+                trigger.sender_id == "user",
+                scored.len(),
+            );
+            for (_score, prof, st) in scored.into_iter().take(consult_cap) {
                 plan.push((
                     prof,
                     st,

@@ -1216,7 +1216,7 @@ impl AppState {
         };
 
         let tag_out = self
-            .execute_shared_reply_tags(&raw_reply, user_text, active_studio.active)
+            .execute_shared_reply_tags(&raw_reply, user_text, true, active_studio.active)
             .await;
         // Apply any <react emoji="..." /> tags emitted by the agent directly onto the user's message
         if !tag_out.reactions.is_empty() {

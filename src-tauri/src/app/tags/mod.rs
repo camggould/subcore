@@ -28,7 +28,9 @@ pub use media::vision_latest_frame_path;
 pub(crate) use media::{
     extract_and_apply_meme_tags, extract_and_apply_send_image_tags, mentions_camera_look,
 };
-pub(crate) use smart_home::{extract_and_apply_totem_actions, mentions_smart_home};
+pub(crate) use smart_home::{
+    extract_and_apply_totem_actions, is_explicit_smart_home_user_request, mentions_smart_home,
+};
 pub(crate) use social::{detect_bluesky_scroll_tag, extract_and_apply_bluesky_tags};
 
 
