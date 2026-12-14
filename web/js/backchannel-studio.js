@@ -1,6 +1,7 @@
 // Native ES module for Backchannel multi-agent Studio avatar rings and inspector modal.
 
 let cachedParticipants = [];
+let cachedActiveAgents = new Map();
 let selectedAgentId = null;
 let modalOpen = false;
 let lastRowSig = "";
@@ -60,13 +61,15 @@ function activeStudioParticipants() {
 
 function participantSig(p) {
   const st = p?.studio;
+  const act = p?.id ? cachedActiveAgents.get(p.id) : null;
+  const actSig = act ? `live:${act.kind || "thinking"}:${act.label || ""}` : "quiet";
   if (!st || !st.active) {
-    return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|idle`;
+    return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|idle|${actSig}`;
   }
   const lastStep = Array.isArray(st.recent_steps) && st.recent_steps.length
     ? st.recent_steps[st.recent_steps.length - 1]?.phase || ""
     : "";
-  return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|active|${st.title || ""}|${st.phase || ""}|${st.step || 0}|${st.max_steps || 0}|${st.progress ?? ""}|${lastStep}`;
+  return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|active|${actSig}|${st.title || ""}|${st.phase || ""}|${st.step || 0}|${st.max_steps || 0}|${st.progress ?? ""}|${lastStep}`;
 }
 
 function renderParticipantsStrip() {
@@ -80,6 +83,7 @@ function renderParticipantsStrip() {
     .map((p) => {
       const accent = p.accent || "#38bdf8";
       const st = p.studio;
+      const act = cachedActiveAgents.get(p.id) || null;
       const isWorking = !!(st && st.active);
       if (isWorking) {
         const stepBadge = st.step && st.max_steps ? `${st.step}/${st.max_steps}` : "Studio";
@@ -101,6 +105,22 @@ function renderParticipantsStrip() {
               <span class="font-medium text-[#f4f6fb]">${esc(p.name)}</span>
               <span class="text-white/55 tabular">${esc(stepBadge)}</span>
             </span>
+          </button>`;
+      }
+      if (act) {
+        const liveLabel = String(act.label || "Thinking…").trim() || "Thinking…";
+        const liveTip = `${p.name} — ${liveLabel} (click to @mention)`;
+        return `
+          <button
+            type="button"
+            data-bc-idle-agent="${esc(p.id)}"
+            data-bc-live-agent="${esc(p.id)}"
+            title="${esc(liveTip)}"
+            aria-label="${esc(liveTip)}"
+            class="bc-live-avatar-btn relative rounded-full p-0.5 cursor-pointer"
+            style="--bc-accent:${esc(accent)}"
+          >
+            ${avatarMarkup(p, "w-7 h-7", "text-[10.5px]")}
           </button>`;
       }
       return `
@@ -135,9 +155,9 @@ function renderStudioModal() {
 
   const working = activeStudioParticipants();
   let agent = cachedParticipants.find((p) => p.id === selectedAgentId);
-  if (!agent || (!agent.studio?.active && working.length > 0)) {
-    agent = working[0] || agent;
-    if (agent) selectedAgentId = agent.id;
+  if (!agent && working.length > 0) {
+    agent = working[0];
+    selectedAgentId = agent.id;
   }
 
   const tabsEl = document.getElementById("bcStudioModalTabs");
@@ -280,8 +300,15 @@ export function closeBackchannelStudioModal() {
   modal?.classList.add("hidden");
 }
 
-export function syncBackchannelStudios(participants, idleClickHandler) {
+export function syncBackchannelStudios(participants, idleClickHandler, activeAgents = null) {
   cachedParticipants = Array.isArray(participants) ? participants : [];
+  if (Array.isArray(activeAgents)) {
+    const next = new Map();
+    for (const item of activeAgents) {
+      if (item && item.agent_id) next.set(item.agent_id, item);
+    }
+    cachedActiveAgents = next;
+  }
   if (typeof idleClickHandler === "function") {
     onIdleAgentClick = idleClickHandler;
   }

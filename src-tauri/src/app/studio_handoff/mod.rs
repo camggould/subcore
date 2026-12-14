@@ -275,7 +275,6 @@ pub(crate) async fn deliver_studio_handoff(
         },
     )
     .await;
-    drop(bc_activity_guard);
 
     let studio_card_kind = if input.halted_by_user { "studio_halt" } else { "studio_complete" };
     let studio_card = format_action_card(
@@ -306,6 +305,7 @@ pub(crate) async fn deliver_studio_handoff(
             &bc_origin.root_data_dir, &bc_origin.agent_id, &bc_origin.agent_name,
             &bc_origin.agent_accent, bc_origin.avatar_url.clone(), &bc_body, None,
         );
+        drop(bc_activity_guard);
         let valence = if input.fatigue_aborted || input.halted_by_user { -0.10 } else { 0.25 };
         let reply_ctx = SensoryContextInput {
             text: bc_body.clone(),

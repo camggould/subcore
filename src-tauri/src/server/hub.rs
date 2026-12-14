@@ -932,6 +932,7 @@ pub(super) async fn api_agents_delete(
     if let Ok(mut ord) = hub.order.write() {
         ord.retain(|x| x != &id);
     }
+    crate::core::backchannel::clear_backchannel_agent_active(&id);
     if let Ok(mut act) = hub.active_id.write() {
         if *act == id {
             *act = "primary".to_string();

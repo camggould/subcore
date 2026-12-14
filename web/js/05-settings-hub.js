@@ -493,6 +493,12 @@ function setGlobalStage(stage) {
   document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
   document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
   document.getElementById("backchannelStageView")?.classList.toggle("hidden", !isBc);
+  document.getElementById("headerAgentIdentity")?.classList.toggle("hidden", isBc);
+  const bcHeaderCtx = document.getElementById("headerBackchannelContext");
+  if (bcHeaderCtx) {
+    bcHeaderCtx.classList.toggle("hidden", !isBc);
+    bcHeaderCtx.classList.toggle("flex", isBc);
+  }
 
   // Give the global Backchannel room the full viewport width & height (hide the 1-on-1 agent chat rail)
   const ws = document.getElementById("hubWorkspace");
@@ -511,6 +517,7 @@ function setGlobalStage(stage) {
     }
     syncSidebarToggleStyle();
   }
+  document.getElementById("sidebarToggleBtn")?.classList.toggle("hidden", isBc);
 
   const connBtn = document.getElementById("railConnectionsBtn");
   if (connBtn) {

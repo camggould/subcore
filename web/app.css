@@ -159,7 +159,7 @@ html, body {
 #bcLiveActivityStack .bc-typing-avatars.is-multi .bc-typing-avatar + .bc-typing-avatar {
   margin-left: -5px;
 }
-#bcLiveActivityStack .bc-typing-avatars.is-multi .bc-typing-avatar > span {
+#bcLiveActivityStack .bc-typing-avatars.is-multi .bc-typing-avatar > * {
   box-shadow: 0 0 0 1.5px #0a0a0c;
 }
 #bcLiveActivityStack .bc-typing-names {
@@ -1065,4 +1065,30 @@ details > summary::-webkit-details-marker {
   font-size: 11.5px;
   line-height: 1;
   white-space: nowrap;
+}
+@keyframes bcLivePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 72%, transparent),
+      0 0 0 4px color-mix(in srgb, var(--bc-accent, #38bdf8) 16%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--bc-accent, #38bdf8) 95%, transparent),
+      0 0 0 5.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 28%, transparent);
+  }
+}
+.bc-live-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: bcLivePulse 1.8s ease-in-out infinite;
+  transition: transform 140ms ease;
+}
+.bc-live-avatar-btn:hover {
+  transform: scale(1.04);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bc-live-avatar-btn {
+    animation: none;
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 80%, transparent);
+  }
 }

@@ -23,28 +23,35 @@
   <!-- Sticky Top Bar (persists identity + abstract charge aura, top-right Chat toggle) -->
   <header data-tauri-drag-region class="h-12 pl-[82px] max-sm:pl-3 max-sm:pr-3 pr-3.5 border-b border-white/[0.06] bg-[#0b0b0f]/95 backdrop-blur-md flex items-center justify-between shrink-0 z-30 gap-3">
     <div data-tauri-drag-region class="flex items-center gap-3 min-w-0">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <button id="storyAvatarTrigger" type="button" title="View Story" class="relative rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-default">
-          <img id="agentAvatarImg" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-[#0b0b0f] bg-[#14141a] shrink-0" />
-          <div id="headerAvatarFallback" class="w-7 h-7 rounded-full bg-[#181824] border border-white/[0.12] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
-        </button>
-        <div class="flex items-baseline gap-2 min-w-0">
-          <span id="agentNameTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Subcore</span>
-          <span id="agentTagline" class="text-[11.5px] text-[#7a7a85] truncate max-md:hidden">quietly mutating</span>
-          <button id="storyUnseenPill" type="button" class="hidden text-[11px] font-medium text-violet-300 hover:text-violet-200 px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/25 cursor-pointer shrink-0 transition-colors"></button>
+      <div id="headerAgentIdentity" class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button id="storyAvatarTrigger" type="button" title="View Story" class="relative rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-default">
+            <img id="agentAvatarImg" src="" alt="" class="hidden w-7 h-7 rounded-full object-cover border border-[#0b0b0f] bg-[#14141a] shrink-0" />
+            <div id="headerAvatarFallback" class="w-7 h-7 rounded-full bg-[#181824] border border-white/[0.12] flex items-center justify-center text-[11px] font-semibold text-[#e4e4e7] shrink-0">S</div>
+          </button>
+          <div class="flex items-baseline gap-2 min-w-0">
+            <span id="agentNameTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Subcore</span>
+            <span id="agentTagline" class="text-[11.5px] text-[#7a7a85] truncate max-md:hidden">quietly mutating</span>
+            <button id="storyUnseenPill" type="button" class="hidden text-[11px] font-medium text-violet-300 hover:text-violet-200 px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/25 cursor-pointer shrink-0 transition-colors"></button>
+          </div>
+        </div>
+
+        <!-- Abstract glowing charge aura (zero raw percentage pill) -->
+        <div id="hubEnergyAura" class="charge-aura shrink-0" title="Vitality resonance">
+          <div id="chargeAuraBars" class="charge-aura-bars">
+            <span style="height:5px"></span>
+            <span style="height:8px"></span>
+            <span style="height:11px"></span>
+            <span style="height:9px"></span>
+            <span style="height:6px"></span>
+          </div>
+          <span id="hubEnergyStateLabel" class="text-[11px] font-medium text-[#b4b8c6]">Charged</span>
         </div>
       </div>
 
-      <!-- Abstract glowing charge aura (zero raw percentage pill) -->
-      <div id="hubEnergyAura" class="charge-aura shrink-0" title="Vitality resonance">
-        <div id="chargeAuraBars" class="charge-aura-bars">
-          <span style="height:5px"></span>
-          <span style="height:8px"></span>
-          <span style="height:11px"></span>
-          <span style="height:9px"></span>
-          <span style="height:6px"></span>
-        </div>
-        <span id="hubEnergyStateLabel" class="text-[11px] font-medium text-[#b4b8c6]">Charged</span>
+      <div id="headerBackchannelContext" class="hidden items-center gap-2 min-w-0">
+        <span class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] shrink-0">Room</span>
+        <span id="headerBackchannelMeta" class="text-[11.5px] text-[#7a7a85] truncate"></span>
       </div>
     </div>
 
@@ -1073,11 +1080,11 @@
         </section>
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
-        <section id="backchannelStageView" class="hidden h-full w-full flex flex-col">
-          <div class="flex flex-wrap items-center justify-between gap-3 px-6 max-sm:px-4 py-3.5 border-b border-white/[0.07] shrink-0">
-            <div class="flex flex-wrap items-center gap-3 min-w-0">
-              <div class="flex items-center gap-2.5 shrink-0">
-                <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Backchannel</h2>
+        <section id="backchannelStageView" class="hidden h-full w-full min-w-0 overflow-x-hidden flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2.5 px-6 max-sm:px-4 py-3.5 border-b border-white/[0.07] shrink-0 min-w-0">
+            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+              <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
+                <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight shrink-0">Backchannel</h2>
                 <div id="bcParticipantsRow" class="flex items-center gap-1.5 flex-wrap"></div>
               </div>
               <div id="bcWorkspacePillWrap" class="hidden relative min-w-0 max-w-full">

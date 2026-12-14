@@ -2426,6 +2426,7 @@ struct BackchannelRoomView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
     @State private var activeMedia: MediaTarget?
+    @State private var inspectedStudioParticipant: BackchannelParticipant?
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
     @FocusState private var composerFocused: Bool
@@ -2602,28 +2603,53 @@ struct BackchannelRoomView: View {
                     .padding(.vertical, 7)
                     .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                if !hub.backchannelActiveAgents.isEmpty {
+                    backchannelActiveIndicatorRow(hub.backchannelActiveAgents)
+                        .padding(.horizontal, 6)
+                }
                 if !hub.backchannelParticipants.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(hub.backchannelParticipants) { p in
+                                let isStudioActive = p.studio?.active == true
+                                let isLiveReplying = hub.backchannelActiveAgents.contains(where: { $0.agentId == p.id })
+                                let accentColor = Color(hexString: p.accent ?? "#38bdf8")
                                 Button {
-                                    let tag = "@\(p.name) "
-                                    if !draft.contains(tag) {
-                                        draft = tag + draft
+                                    if isStudioActive {
+                                        inspectedStudioParticipant = p
+                                    } else {
+                                        let tag = "@\(p.name) "
+                                        if !draft.contains(tag) {
+                                            draft = tag + draft
+                                        }
+                                        composerFocused = true
                                     }
-                                    composerFocused = true
                                 } label: {
                                     HStack(spacing: 5) {
                                         Circle()
-                                            .fill(Color(hexString: p.accent ?? "#38bdf8"))
+                                            .fill(accentColor)
                                             .frame(width: 6, height: 6)
-                                        Text("@\(p.name)")
+                                        Text(isStudioActive ? p.name : "@\(p.name)")
                                             .font(.caption.weight(.medium))
                                             .foregroundStyle(SubcoreTheme.fg)
+                                        if isStudioActive, let st = p.studio {
+                                            Text("\(st.step)/\(max(st.maxSteps, 1))")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(SubcoreTheme.secondary)
+                                        }
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.06), in: Capsule())
+                                    .background(
+                                        (isStudioActive || isLiveReplying ? accentColor.opacity(0.16) : Color.white.opacity(0.06)),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            isStudioActive || isLiveReplying ? accentColor.opacity(0.55) : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -2664,6 +2690,12 @@ struct BackchannelRoomView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $activeMedia) { media in
             MediaLightboxView(media: media)
+        }
+        .sheet(item: $inspectedStudioParticipant) { participant in
+            let liveParticipant = hub.backchannelParticipants.first(where: { $0.id == participant.id }) ?? participant
+            backchannelStudioSheet(liveParticipant)
+                .presentationDetents([.fraction(0.35), .medium])
+                .presentationDragIndicator(.visible)
         }
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
@@ -2711,10 +2743,114 @@ struct BackchannelRoomView: View {
         .task {
             await hub.refreshBackchannel()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(2))
                 await hub.refreshBackchannel()
             }
         }
+    }
+
+    private func backchannelActiveIndicatorRow(_ active: [BackchannelAgentActivity]) -> some View {
+        let namesText: String = {
+            switch active.count {
+            case 1: return active[0].name
+            case 2: return "\(active[0].name) and \(active[1].name)"
+            case 3: return "\(active[0].name), \(active[1].name), and \(active[2].name)"
+            default: return "\(active[0].name), \(active[1].name), and \(active.count - 2) others"
+            }
+        }()
+        let statusLabel: String = {
+            if active.count == 1 {
+                return active[0].label.isEmpty ? "Thinking…" : active[0].label
+            }
+            let specific = active.filter {
+                $0.kind == "tool" || !["thinking", "thinking…", "typing", "typing…", ""].contains($0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+            if specific.isEmpty { return "Thinking…" }
+            return specific.map { "\($0.name): \($0.label)" }.joined(separator: " · ")
+        }()
+        return HStack(spacing: 6) {
+            HStack(spacing: -5) {
+                ForEach(active.prefix(3)) { item in
+                    let accent = Color(hexString: item.accent ?? "#38bdf8")
+                    Text(String(item.name.prefix(1)).uppercased())
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(accent.opacity(0.35), in: Circle())
+                        .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
+                }
+            }
+            Text(namesText)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color(hexString: active.first?.accent ?? "#38bdf8"))
+                .lineLimit(1)
+            Text("·")
+                .font(.caption2)
+                .foregroundStyle(SubcoreTheme.secondary)
+            Text(statusLabel)
+                .font(.caption2)
+                .foregroundStyle(SubcoreTheme.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func backchannelStudioSheet(_ participant: BackchannelParticipant) -> some View {
+        let st = participant.studio
+        let accent = Color(hexString: participant.accent ?? "#38bdf8")
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(accent.opacity(0.25))
+                    .frame(width: 34, height: 34)
+                    .overlay(
+                        Text(String(participant.name.prefix(1)).uppercased())
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(accent)
+                    )
+                    .overlay(Circle().stroke(accent.opacity(0.75), lineWidth: 1.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(participant.name) · \(st?.title ?? "Creative Studio")")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .lineLimit(1)
+                    if let st, st.active {
+                        Text("Step \(st.step)/\(max(st.maxSteps, 1))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    } else {
+                        Text("Studio finished")
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
+                }
+                Spacer()
+            }
+            Text(st?.phase ?? st?.lastNote ?? "Working in studio…")
+                .font(.footnote)
+                .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
+            if let steps = st?.recentSteps, !steps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(steps.suffix(5)) { step in
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle()
+                                .fill(accent.opacity(0.8))
+                                .frame(width: 5, height: 5)
+                                .padding(.top, 5)
+                            Text(step.phase)
+                                .font(.caption)
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SubcoreTheme.canvas)
     }
 
     @ViewBuilder

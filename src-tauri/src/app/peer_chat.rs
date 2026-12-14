@@ -1158,6 +1158,7 @@ impl AppState {
         let active_studio_running = self.studio_status.lock().await.active;
         let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
         let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
+        let activity_agent_id_cb = activity_agent_id.clone();
         let llm_start = Instant::now();
         let raw = crate::cortex::agy::generate_with_agy_streaming_custom(
             &prompt,
@@ -1170,7 +1171,7 @@ impl AppState {
                     cortex_ran_tools_cb.store(true, Ordering::Relaxed);
                 }
                 crate::core::backchannel::update_backchannel_agent_progress_for_run(
-                    &activity_agent_id,
+                    &activity_agent_id_cb,
                     activity_run_id,
                     &ev.kind,
                     &ev.label,
@@ -1179,6 +1180,14 @@ impl AppState {
         )
         .await?;
         let cortex_ran_tools = cortex_ran_tools_flag.load(Ordering::Relaxed);
+        if cortex_ran_tools {
+            crate::core::backchannel::update_backchannel_agent_progress_for_run(
+                &activity_agent_id,
+                activity_run_id,
+                "thinking",
+                "Polishing reply…",
+            );
+        }
         EnergyMeter::record_cortical_call(
             &self.db,
             &self.settings,

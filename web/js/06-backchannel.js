@@ -8,6 +8,7 @@ let bcPendingImagePayload = null;
 let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
 let bcActiveAgentsMap = new Map();
+let bcLoadSeq = 0;
 const bcStudioModulePromise = import("./backchannel-studio.js");
 const bcTasksModulePromise = import("./backchannel-tasks.js");
 
@@ -352,7 +353,12 @@ function renderBackchannelView(scrollBottom = false) {
   }
 
   const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
-  bcStudioModulePromise.then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention)).catch(() => {});
+  const activeAgentsList = Array.from(bcActiveAgentsMap.values());
+  bcStudioModulePromise
+    .then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention, activeAgentsList))
+    .catch(() => {});
+  updateBcHeaderContext();
+  renderBcLiveActivityStack();
 
   if (mentionBar && !isSameDomSig(mentionBar, `mb:${partSig}`)) {
     mentionBar.innerHTML = bcParticipantsCache.map((p) => {
@@ -494,6 +500,20 @@ const bcTypingIndicatorModPromise = import("./backchannel-typing.js")
   })
   .catch(() => null);
 
+function updateBcHeaderContext() {
+  const metaEl = document.getElementById("headerBackchannelMeta");
+  if (!metaEl) return;
+  const activeCount = bcActiveAgentsMap.size;
+  const studioCount = bcParticipantsCache.filter((p) => p && p.studio && p.studio.active).length;
+  const totalCount = bcParticipantsCache.length;
+  const parts = [];
+  if (totalCount > 0) parts.push(`${totalCount} ${totalCount === 1 ? "agent" : "agents"}`);
+  if (activeCount > 0) parts.push(`${activeCount} replying`);
+  else if (studioCount > 0) parts.push(`${studioCount} in studio`);
+  const nextText = parts.join(" · ");
+  if (metaEl.textContent !== nextText) metaEl.textContent = nextText;
+}
+
 function syncBcActiveAgents(list) {
   const next = new Map();
   if (Array.isArray(list)) {
@@ -504,6 +524,11 @@ function syncBcActiveAgents(list) {
     }
   }
   bcActiveAgentsMap = next;
+  const activeAgentsList = Array.from(bcActiveAgentsMap.values());
+  bcStudioModulePromise
+    .then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention, activeAgentsList))
+    .catch(() => {});
+  updateBcHeaderContext();
   renderBcLiveActivityStack();
 }
 
@@ -544,10 +569,12 @@ function renderBcLiveActivityStack() {
 }
 
 async function loadBackchannel(scrollIfNew = false) {
+  const reqSeq = ++bcLoadSeq;
   try {
     const r = await fetch(resolveHubAssetUrl("/api/backchannel"), { cache: "no-store" });
-    if (!r.ok) return;
+    if (!r.ok || reqSeq !== bcLoadSeq) return;
     const data = await r.json();
+    if (reqSeq !== bcLoadSeq) return;
     const prevLastId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
     bcAutoReply = data.auto_reply !== false;
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
@@ -666,7 +693,7 @@ document.getElementById("btnBcClear")?.addEventListener("click", async () => {
 loadAgentsRegistry();
 loadConnectionsAndWidgets();
 loadBackchannel(false);
-import("./js/feeds.js").then((m) => m.connectBrainStream());
+import("./feeds.js").then((m) => m.connectBrainStream());
 refreshSnapshot();
 loadHubConfig(true);
 loadHubTotemDevices();
