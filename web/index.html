@@ -1081,42 +1081,97 @@
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
         <section id="backchannelStageView" class="hidden h-full w-full min-w-0 overflow-x-hidden flex flex-col">
-          <div class="flex flex-wrap items-center justify-between gap-2.5 px-6 max-sm:px-4 py-3.5 border-b border-white/[0.07] shrink-0 min-w-0">
-            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-              <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
-                <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight shrink-0">Backchannel</h2>
-                <div id="bcParticipantsRow" class="flex items-center gap-1.5 flex-wrap"></div>
+          <div class="relative flex items-center justify-between gap-2 px-6 max-sm:px-3.5 py-2.5 max-sm:py-2 border-b border-white/[0.07] shrink-0 min-w-0">
+            <div class="flex items-center gap-2.5 max-sm:gap-1.5 min-w-0 flex-1">
+              <h2 class="text-[16px] max-sm:text-[15px] font-semibold text-[#f4f4f6] tracking-tight shrink-0">Backchannel</h2>
+              <div id="bcParticipantsWrap" class="sm:relative flex items-center min-w-0">
+                <div id="bcParticipantsRow" class="flex items-center gap-1.5 max-sm:gap-1 flex-nowrap min-w-0"></div>
+                <div
+                  id="bcRosterPopover"
+                  role="dialog"
+                  aria-label="Room agents"
+                  class="hidden absolute left-3.5 right-3.5 sm:left-0 sm:right-auto top-full mt-1.5 sm:w-72 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-2 z-40"
+                ></div>
               </div>
-              <div id="bcWorkspacePillWrap" class="hidden relative min-w-0 max-w-full">
+              <div id="bcWorkspacePillWrap" class="hidden max-sm:hidden relative min-w-0 max-w-[240px]">
                 <button
                   id="btnBcWorkspacePill"
                   type="button"
                   aria-expanded="false"
                   aria-controls="bcWorkspacePopover"
-                  class="inline-flex items-center h-7 max-w-full sm:max-w-[260px] px-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11.5px] font-medium text-[#b4b8c6] hover:text-[#f0f2f8] transition-colors cursor-pointer"
+                  class="inline-flex items-center h-7 max-w-[240px] px-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11.5px] font-medium text-[#b4b8c6] hover:text-[#f0f2f8] transition-colors cursor-pointer"
                 >
                   <span id="bcWorkspacePillText" class="truncate"></span>
                 </button>
                 <div
                   id="bcWorkspacePopover"
-                  class="hidden absolute left-0 top-full mt-2 w-80 max-w-[85vw] rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-2.5 z-30 space-y-2"
+                  class="hidden absolute left-0 top-full mt-2 w-80 max-w-[85vw] rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-2.5 z-40 space-y-2"
                 ></div>
               </div>
+            </div>
+
+            <div class="flex items-center gap-2 max-sm:gap-1.5 shrink-0">
               <button
                 id="btnBcTasksPill"
                 type="button"
                 aria-expanded="false"
                 aria-controls="bcTasksModal"
-                class="inline-flex items-center h-7 px-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11.5px] font-medium text-[#b4b8c6] hover:text-[#f0f2f8] transition-colors cursor-pointer shrink-0"
+                class="inline-flex items-center h-7 px-2.5 max-sm:px-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11.5px] font-medium text-[#b4b8c6] hover:text-[#f0f2f8] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <span id="bcTasksPillText">Tasks</span>
               </button>
-            </div>
 
-            <div class="flex items-center gap-2 shrink-0">
-              <button id="btnBcAutoToggle" type="button" title="Allow agents to reply to each other automatically" class="ui-btn text-[11.5px]">Auto: On</button>
-              <button id="btnBcSpark" type="button" title="Prompt an agent to share a thought in the room" class="ui-btn ui-btn-accent text-[11.5px]">Spark</button>
-              <button id="btnBcClear" type="button" title="Clear room history" class="ui-btn text-[11.5px] text-[#8a8e9c]">Clear</button>
+              <div id="bcRoomSettingsWrap" class="relative flex items-center shrink-0">
+                <button
+                  id="btnBcRoomSettings"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="bcRoomSettingsPopover"
+                  aria-label="Chat settings"
+                  title="Chat settings"
+                  class="w-8 h-8 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.08] text-[#a1a1aa] hover:text-[#f4f4f6] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/>
+                    <line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/>
+                    <line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/>
+                    <line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>
+                  </svg>
+                </button>
+                <div
+                  id="bcRoomSettingsPopover"
+                  role="menu"
+                  aria-label="Chat settings"
+                  class="hidden absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-1.75rem)] rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-40 space-y-0.5"
+                >
+                  <div id="bcRoomSettingsWorkspaces" class="hidden sm:hidden pb-1.5 mb-1 border-b border-white/[0.07] space-y-1.5"></div>
+                  <button id="btnBcAutoToggle" type="button" role="menuitemcheckbox" aria-checked="true" title="Allow agents to reply to each other automatically" class="bc-settings-item justify-between">
+                    <span class="inline-flex items-center gap-2 min-w-0">
+                      <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="opacity-75 shrink-0" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+                      </svg>
+                      <span class="truncate">Auto-reply</span>
+                    </span>
+                    <span id="bcAutoToggleState" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0">On</span>
+                  </button>
+                  <button id="btnBcSpark" type="button" role="menuitem" title="Prompt an agent to share a thought in the room" class="bc-settings-item justify-between">
+                    <span class="inline-flex items-center gap-2 min-w-0">
+                      <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="text-sky-300 shrink-0" aria-hidden="true">
+                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                      </svg>
+                      <span id="bcSparkLabel" class="truncate">Spark</span>
+                    </span>
+                    <span class="text-[11px] text-[#7c8090] shrink-0">Prompt peer</span>
+                  </button>
+                  <div class="my-1 border-t border-white/[0.07]"></div>
+                  <button id="btnBcClear" type="button" role="menuitem" title="Clear room history" class="bc-settings-item bc-settings-item-danger">
+                    <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="opacity-80 shrink-0" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                    </svg>
+                    <span class="truncate">Clear history</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1126,7 +1181,7 @@
 
           <div class="relative px-6 max-sm:px-4 pt-1 pb-3 shrink-0">
             <!-- Live @mention autocomplete popover -->
-            <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
+            <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 max-h-56 overflow-y-auto rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
 
             <!-- Live multi-agent typing indicator (keyed by agent_id) -->
             <div id="bcLiveActivityStack" class="hidden w-full max-w-[42rem] mx-auto mb-1.5 px-2.5" aria-live="polite"></div>
@@ -1160,15 +1215,14 @@
             <form id="bcForm" class="dh-prompt dh-prompt-full">
               <div id="bcComposerChips" class="hidden items-center gap-1 flex-wrap px-3 pt-2.5"></div>
               <textarea id="bcInput" rows="1" placeholder="Message the room… type @ to mention" aria-label="Message the room"></textarea>
-              <div class="dh-prompt-bar">
-                <button id="btnBcAttachImage" class="dh-prompt-tool" type="button" aria-label="Share an image" title="Share an image">
+              <div class="dh-prompt-bar min-w-0">
+                <button id="btnBcAttachImage" class="dh-prompt-tool shrink-0" type="button" aria-label="Share an image" title="Share an image">
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path fill="currentColor" d="M8 2.25a1 1 0 0 1 1 1V7h3.75a1 1 0 1 1 0 2H9v3.75a1 1 0 1 1-2 0V9H3.25a1 1 0 0 1 0-2H7V3.25a1 1 0 0 1 1-1Z" />
                   </svg>
                 </button>
-                <div id="bcMentionBar" class="flex items-center gap-1.5 flex-wrap min-w-0"></div>
-                <span class="flex-1"></span>
-                <button id="btnBcSend" class="dh-prompt-send" type="submit" aria-label="Send" disabled>
+                <div id="bcMentionBar" class="bc-mention-bar flex items-center gap-1.5 flex-nowrap overflow-x-auto min-w-0 flex-1"></div>
+                <button id="btnBcSend" class="dh-prompt-send shrink-0" type="submit" aria-label="Send" disabled>
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path fill="currentColor" d="M8 2a1 1 0 0 1 .7.3l4 4a1 1 0 1 1-1.4 1.4L9 5.4V13a1 1 0 1 1-2 0V5.4L4.7 7.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 8 2Z" />
                   </svg>

@@ -7,6 +7,7 @@ let bcPendingReply = null;
 let bcPendingImagePayload = null;
 let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
+let bcSettingsPopoverOpen = false;
 let bcActiveAgentsMap = new Map();
 let bcLoadSeq = 0;
 const bcStudioModulePromise = import("./backchannel-studio.js");
@@ -260,6 +261,20 @@ function closeBcWorkspacePopover() {
   document.getElementById("btnBcWorkspacePill")?.setAttribute("aria-expanded", "false");
 }
 
+function closeBcSettingsPopover() {
+  bcSettingsPopoverOpen = false;
+  document.getElementById("bcRoomSettingsPopover")?.classList.add("hidden");
+  document.getElementById("btnBcRoomSettings")?.setAttribute("aria-expanded", "false");
+}
+
+function renderBcSettingsPopover() {
+  const pop = document.getElementById("bcRoomSettingsPopover");
+  const btn = document.getElementById("btnBcRoomSettings");
+  if (!pop || !btn) return;
+  pop.classList.toggle("hidden", !bcSettingsPopoverOpen);
+  btn.setAttribute("aria-expanded", bcSettingsPopoverOpen ? "true" : "false");
+}
+
 function formatBcWorkspacePillLabel(workspaces) {
   if (!Array.isArray(workspaces) || !workspaces.length) return "";
   const primary = workspaces[0];
@@ -276,11 +291,16 @@ function renderBcWorkspacePill() {
   const btn = document.getElementById("btnBcWorkspacePill");
   const textEl = document.getElementById("bcWorkspacePillText");
   const pop = document.getElementById("bcWorkspacePopover");
+  const mobileWsBox = document.getElementById("bcRoomSettingsWorkspaces");
   if (!wrap || !btn || !textEl || !pop) return;
 
   if (!bcWorkspacesCache.length) {
     wrap.classList.add("hidden");
     closeBcWorkspacePopover();
+    if (mobileWsBox) {
+      mobileWsBox.classList.add("hidden");
+      mobileWsBox.innerHTML = "";
+    }
     return;
   }
 
@@ -296,23 +316,31 @@ function renderBcWorkspacePill() {
     .slice(0, 5)
     .map((w) => `${w.id}|${w.branch}|${w.dirty_count}|${w.commit_hash || ""}|${w.commit_at || ""}`)
     .join(";");
+  const wsCardsHtml = bcWorkspacesCache.slice(0, 5).map((w) => {
+    const statusText = w.dirty_count > 0 ? `${w.dirty_count} edited` : "Clean";
+    const relTime = w.commit_at ? formatRelativeTime(w.commit_at) : "";
+    const commitLine = w.commit_subject
+      ? `<div class="text-[11.5px] text-[#cfd3df] truncate">${escapeHtml(w.commit_subject)}${relTime ? `<span class="text-[#7c8090]"> · ${escapeHtml(relTime)}</span>` : ""}</div>`
+      : "";
+    return `
+      <div class="rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 space-y-0.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12px] font-medium text-[#f0f2f8] truncate">${escapeHtml(w.name || w.id)}</span>
+          <span class="text-[11px] text-[#9ea3b2] shrink-0">${escapeHtml(statusText)}</span>
+        </div>
+        <div class="text-[11px] text-[#8a8e9c] truncate">${escapeHtml(w.branch || "")}</div>
+        ${commitLine}
+      </div>`;
+  }).join("");
+
   if (!isSameDomSig(pop, `ws:${popSig}`)) {
-    pop.innerHTML = bcWorkspacesCache.slice(0, 5).map((w) => {
-      const statusText = w.dirty_count > 0 ? `${w.dirty_count} edited` : "Clean";
-      const relTime = w.commit_at ? formatRelativeTime(w.commit_at) : "";
-      const commitLine = w.commit_subject
-        ? `<div class="text-[11.5px] text-[#cfd3df] truncate">${escapeHtml(w.commit_subject)}${relTime ? `<span class="text-[#7c8090]"> · ${escapeHtml(relTime)}</span>` : ""}</div>`
-        : "";
-      return `
-        <div class="rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 space-y-0.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[12px] font-medium text-[#f0f2f8] truncate">${escapeHtml(w.name || w.id)}</span>
-            <span class="text-[11px] text-[#9ea3b2] shrink-0">${escapeHtml(statusText)}</span>
-          </div>
-          <div class="text-[11px] text-[#8a8e9c] truncate">${escapeHtml(w.branch || "")}</div>
-          ${commitLine}
-        </div>`;
-    }).join("");
+    pop.innerHTML = wsCardsHtml;
+  }
+  if (mobileWsBox) {
+    mobileWsBox.classList.remove("hidden");
+    if (!isSameDomSig(mobileWsBox, `mws:${popSig}`)) {
+      mobileWsBox.innerHTML = wsCardsHtml;
+    }
   }
 
   pop.classList.toggle("hidden", !bcWorkspacePopoverOpen);
@@ -322,18 +350,49 @@ function renderBcWorkspacePill() {
 document.getElementById("btnBcWorkspacePill")?.addEventListener("click", (e) => {
   e.stopPropagation();
   bcWorkspacePopoverOpen = !bcWorkspacePopoverOpen;
+  if (bcWorkspacePopoverOpen) {
+    closeBcSettingsPopover();
+    document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "workspace" } }));
+  }
   renderBcWorkspacePill();
 });
-document.addEventListener("click", (e) => {
-  if (!bcWorkspacePopoverOpen) return;
-  const wrap = document.getElementById("bcWorkspacePillWrap");
-  if (wrap && !wrap.contains(e.target)) {
+document.getElementById("btnBcRoomSettings")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  bcSettingsPopoverOpen = !bcSettingsPopoverOpen;
+  if (bcSettingsPopoverOpen) {
     closeBcWorkspacePopover();
+    document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "settings" } }));
+  }
+  renderBcSettingsPopover();
+});
+document.getElementById("btnBcTasksPill")?.addEventListener("click", () => {
+  closeBcWorkspacePopover();
+  closeBcSettingsPopover();
+  document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "tasks" } }));
+});
+document.addEventListener("subcore:bc-popover-open", (e) => {
+  const src = e.detail?.source;
+  if (src !== "workspace" && bcWorkspacePopoverOpen) closeBcWorkspacePopover();
+  if (src !== "settings" && bcSettingsPopoverOpen) closeBcSettingsPopover();
+});
+document.addEventListener("click", (e) => {
+  if (bcWorkspacePopoverOpen) {
+    const wrap = document.getElementById("bcWorkspacePillWrap");
+    if (wrap && !wrap.contains(e.target)) {
+      closeBcWorkspacePopover();
+    }
+  }
+  if (bcSettingsPopoverOpen) {
+    const wrap = document.getElementById("bcRoomSettingsWrap");
+    if (wrap && !wrap.contains(e.target)) {
+      closeBcSettingsPopover();
+    }
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && bcWorkspacePopoverOpen) {
-    closeBcWorkspacePopover();
+  if (e.key === "Escape") {
+    if (bcWorkspacePopoverOpen) closeBcWorkspacePopover();
+    if (bcSettingsPopoverOpen) closeBcSettingsPopover();
   }
 });
 
@@ -346,10 +405,16 @@ function renderBackchannelView(scrollBottom = false) {
   renderBcWorkspacePill();
 
   if (autoBtn) {
-    autoBtn.textContent = bcAutoReply ? "Auto: On" : "Auto: Paused";
-    autoBtn.className = bcAutoReply
-      ? "ui-btn text-[11.5px] text-emerald-300 border-emerald-400/25"
-      : "ui-btn text-[11.5px] text-[#8a8e9c]";
+    autoBtn.setAttribute("aria-checked", bcAutoReply ? "true" : "false");
+    const stateEl = document.getElementById("bcAutoToggleState");
+    if (stateEl) {
+      stateEl.textContent = bcAutoReply ? "On" : "Paused";
+      stateEl.className = bcAutoReply
+        ? "text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0"
+        : "text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] text-[#8a8e9c] border border-white/[0.08] shrink-0";
+    } else {
+      autoBtn.textContent = bcAutoReply ? "Auto: On" : "Auto: Paused";
+    }
   }
 
   const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
@@ -363,7 +428,7 @@ function renderBackchannelView(scrollBottom = false) {
   if (mentionBar && !isSameDomSig(mentionBar, `mb:${partSig}`)) {
     mentionBar.innerHTML = bcParticipantsCache.map((p) => {
       const av = renderAgentAvatarHtml(p, "w-4 h-4", "text-[9px]", "");
-      return `<button type="button" data-bc-mention-id="${escapeHtml(p.id)}" class="dh-prompt-chip !h-[26px] !pl-1 !pr-2.5 !text-[11px]">${av}<span>@${escapeHtml(p.name)}</span></button>`;
+      return `<button type="button" data-bc-mention-id="${escapeHtml(p.id)}" class="dh-prompt-chip shrink-0 !h-[26px] !pl-1 !pr-2.5 !text-[11px]">${av}<span>@${escapeHtml(p.name)}</span></button>`;
     }).join("");
     mentionBar.querySelectorAll("[data-bc-mention-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -654,8 +719,10 @@ bcFormEl?.addEventListener("submit", async (e) => {
 
 document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
   const btn = e.currentTarget;
+  const labelEl = document.getElementById("bcSparkLabel");
   btn.disabled = true;
-  btn.textContent = "Sparking…";
+  if (labelEl) labelEl.textContent = "Sparking…";
+  else btn.textContent = "Sparking…";
   try {
     await fetch(resolveHubAssetUrl("/api/backchannel/spark"), {
       method: "POST",
@@ -663,9 +730,11 @@ document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
       body: JSON.stringify({}),
     });
     await loadBackchannel(true);
+    closeBcSettingsPopover();
   } catch {}
   btn.disabled = false;
-  btn.textContent = "Spark";
+  if (labelEl) labelEl.textContent = "Spark";
+  else btn.textContent = "Spark";
 });
 
 document.getElementById("btnBcAutoToggle")?.addEventListener("click", async () => {
@@ -680,6 +749,7 @@ document.getElementById("btnBcAutoToggle")?.addEventListener("click", async () =
 });
 
 document.getElementById("btnBcClear")?.addEventListener("click", async () => {
+  closeBcSettingsPopover();
   if (!confirm("Clear Backchannel messages?")) return;
   try {
     await fetch(resolveHubAssetUrl("/api/backchannel/clear"), { method: "POST" });

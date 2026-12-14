@@ -89,7 +89,11 @@ function buildStatusText(agents) {
   if (!specific.length) {
     return "Thinking…";
   }
-  return specific.map((a) => `${a.name}: ${a.label}`).join(" · ");
+  const shown = specific.slice(0, 2).map((a) => `${a.name}: ${a.label}`);
+  if (specific.length > 2) {
+    shown.push(`+${specific.length - 2} more`);
+  }
+  return shown.join(" · ");
 }
 
 export function buildMultiAgentTypingModel(activeAgents, participants = []) {

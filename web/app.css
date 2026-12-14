@@ -1066,6 +1066,120 @@ details > summary::-webkit-details-marker {
   line-height: 1;
   white-space: nowrap;
 }
+.bc-studio-pill-name {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 639px) {
+  .bc-studio-pill-name {
+    max-width: 54px;
+  }
+  .bc-hide-mobile {
+    display: none !important;
+  }
+  .bc-studio-pill-mobile-compact {
+    padding: 0 !important;
+    gap: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+  }
+  .bc-roster-overflow-btn {
+    height: 26px;
+    padding: 0 7px;
+  }
+}
+@media (min-width: 640px) {
+  .bc-hide-desktop {
+    display: none !important;
+  }
+}
+.bc-studio-avatar-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+.bc-studio-avatar-compact:hover {
+  transform: scale(1.05);
+}
+.bc-roster-overflow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #c2c6d4;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.bc-roster-overflow-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+@media (max-width: 639px) {
+  .bc-roster-overflow-btn.bc-roster-overflow-live-mobile {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.36);
+    color: #bae6fd;
+  }
+}
+@media (min-width: 640px) {
+  .bc-roster-overflow-btn.bc-roster-overflow-live-desktop {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.36);
+    color: #bae6fd;
+  }
+}
+.bc-settings-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #e4e6f0;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.bc-settings-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.bc-settings-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bc-settings-item-danger {
+  color: #fda4af;
+}
+.bc-settings-item-danger:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.13);
+  color: #fecdd3;
+}
+.bc-mention-bar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.bc-mention-bar::-webkit-scrollbar {
+  display: none;
+}
 @keyframes bcLivePulse {
   0%, 100% {
     box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 72%, transparent),
