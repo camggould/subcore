@@ -1112,9 +1112,14 @@ final class HubClient: ObservableObject {
             let (data, resp) = try await session.data(from: url)
             guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
             let decoded = try JSONDecoder().decode(BackchannelStateResponse.self, from: data)
-            backchannelAutoReply = decoded.autoReply ?? true
-            backchannelMessages = decoded.messages
-            if let parts = decoded.participants {
+            let nextAuto = decoded.autoReply ?? true
+            if backchannelAutoReply != nextAuto {
+                backchannelAutoReply = nextAuto
+            }
+            if backchannelMessages != decoded.messages {
+                backchannelMessages = decoded.messages
+            }
+            if let parts = decoded.participants, backchannelParticipants != parts {
                 backchannelParticipants = parts
             }
         } catch {}

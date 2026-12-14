@@ -2517,6 +2517,8 @@ struct BackchannelRoomView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
     @State private var activeMedia: MediaTarget?
+    @State private var isNearBottom: Bool = true
+    @State private var didInitialScroll: Bool = false
     @FocusState private var composerFocused: Bool
 
     private func submitBackchannel() {
@@ -2547,51 +2549,108 @@ struct BackchannelRoomView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if hub.backchannelMessages.isEmpty {
-                            Text("The Backchannel room is quiet. Drop a message below or tap Spark.")
-                                .font(.subheadline)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 40)
-                        } else {
-                            let msgs = hub.backchannelMessages
-                            ForEach(Array(msgs.enumerated()), id: \.element.id) { idx, msg in
-                                let msgDate = ChatTimeFormatter.parse(msg.timestamp)
-                                let prevDate = idx > 0 ? ChatTimeFormatter.parse(msgs[idx - 1].timestamp) : nil
-                                if let msgDate, ChatTimeFormatter.shouldShowDivider(previous: prevDate, current: msgDate) {
-                                    let parts = ChatTimeFormatter.dividerParts(for: msgDate)
-                                    HStack(spacing: 4) {
-                                        Text(parts.lead)
-                                            .fontWeight(.semibold)
-                                        Text(parts.tail)
-                                    }
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(SubcoreTheme.faint)
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            if hub.backchannelMessages.isEmpty {
+                                Text("The Backchannel room is quiet. Drop a message below or tap Spark.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(SubcoreTheme.secondary)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.top, idx == 0 ? 4 : 10)
-                                    .padding(.bottom, 2)
-                                }
-                                backchannelRow(msg, date: msgDate)
+                                    .padding(.vertical, 40)
+                            } else {
+                                let msgs = hub.backchannelMessages
+                                ForEach(Array(msgs.enumerated()), id: \.element.id) { idx, msg in
+                                    let msgDate = ChatTimeFormatter.parse(msg.timestamp)
+                                    let prevDate = idx > 0 ? ChatTimeFormatter.parse(msgs[idx - 1].timestamp) : nil
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if let msgDate, ChatTimeFormatter.shouldShowDivider(previous: prevDate, current: msgDate) {
+                                            let parts = ChatTimeFormatter.dividerParts(for: msgDate)
+                                            HStack(spacing: 4) {
+                                                Text(parts.lead)
+                                                    .fontWeight(.semibold)
+                                                Text(parts.tail)
+                                            }
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(SubcoreTheme.faint)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.top, idx == 0 ? 4 : 10)
+                                            .padding(.bottom, 2)
+                                        }
+                                        backchannelRow(msg, date: msgDate)
+                                    }
                                     .id(msg.id)
+                                }
+                            }
+                            Color.clear
+                                .frame(height: 10)
+                                .id("bc-bottom-anchor")
+                                .onAppear { isNearBottom = true }
+                                .onDisappear { isNearBottom = false }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollDismissesKeyboard(.interactively)
+                    .refreshable {
+                        await hub.refreshBackchannel()
+                    }
+                    .onAppear {
+                        if !hub.backchannelMessages.isEmpty {
+                            didInitialScroll = true
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
                             }
                         }
-                        Color.clear.frame(height: 1).id("bc-bottom-anchor")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 14)
-                }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .onAppear {
-                    proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
-                }
-                .onChange(of: hub.backchannelMessages.last?.id) { _, newId in
-                    if let newId {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(newId, anchor: .bottom)
+                    .onChange(of: hub.backchannelMessages.last?.id) { oldId, newId in
+                        guard newId != nil else { return }
+                        let isInitialLoad = !didInitialScroll || oldId == nil
+                        let sentByUser = hub.backchannelMessages.last?.senderId == "user"
+                        if isInitialLoad {
+                            didInitialScroll = true
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
+                            }
+                        } else if isNearBottom || sentByUser {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
+                            }
                         }
+                    }
+                    .onChange(of: composerFocused) { _, focused in
+                        if focused && isNearBottom {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+
+                    if !isNearBottom && !hub.backchannelMessages.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SubcoreTheme.fg)
+                                .frame(width: 34, height: 34)
+                                .background(SubcoreTheme.elevated.opacity(0.95), in: Circle())
+                                .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 10)
+                        .accessibilityLabel("Jump to latest messages")
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
                 }
             }
@@ -2934,6 +2993,8 @@ private struct SubcoreSwipeToReplyModifier: ViewModifier {
 
     @State private var offsetX: CGFloat = 0
     @State private var armed: Bool = false
+    /// 0 = undecided, 1 = horizontal reply swipe, -1 = vertical scroll (yield to ScrollView)
+    @State private var axisLock: Int = 0
 
     private let triggerThreshold: CGFloat = 46
     private let maxPull: CGFloat = 66
@@ -2958,35 +3019,46 @@ private struct SubcoreSwipeToReplyModifier: ViewModifier {
                 }
             }
             .simultaneousGesture(
-            DragGesture(minimumDistance: 14, coordinateSpace: .local)
-                .onChanged { value in
-                    guard enabled else { return }
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard dx > 0, dx > abs(dy) * 1.35 else {
-                        if offsetX > 0 { offsetX = 0; armed = false }
-                        return
+                DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard enabled else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if axisLock == 0 {
+                            if dx > 14 && dx > abs(dy) * 1.8 {
+                                axisLock = 1
+                            } else {
+                                axisLock = -1
+                            }
+                        }
+                        guard axisLock == 1 else { return }
+                        guard dx > 0 else {
+                            if offsetX > 0 { offsetX = 0; armed = false }
+                            return
+                        }
+                        let pulled = min(maxPull, dx * 0.65)
+                        offsetX = pulled
+                        let nowArmed = pulled >= triggerThreshold
+                        if nowArmed && !armed {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                        armed = nowArmed
                     }
-                    let pulled = min(maxPull, dx * 0.65)
-                    offsetX = pulled
-                    let nowArmed = pulled >= triggerThreshold
-                    if nowArmed && !armed {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    .onEnded { _ in
+                        let wasReplyDrag = axisLock == 1 && offsetX > 0
+                        let shouldFire = wasReplyDrag && armed
+                        axisLock = 0
+                        armed = false
+                        if offsetX > 0 {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                                offsetX = 0
+                            }
+                        }
+                        if shouldFire {
+                            onReply()
+                        }
                     }
-                    armed = nowArmed
-                }
-                .onEnded { _ in
-                    guard offsetX > 0 else { return }
-                    let shouldFire = armed
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                        offsetX = 0
-                    }
-                    armed = false
-                    if shouldFire {
-                        onReply()
-                    }
-                }
-        )
+            )
     }
 }
 
