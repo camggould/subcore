@@ -1107,7 +1107,41 @@ struct ActionCardPayload: Codable, Identifiable {
     let subtitle: String?
     let url: String?
 
-    var id: String { "\(kind)-\(title)-\(subtitle ?? "")" }
+    var id: String { "\(kind)-\(title)-\(subtitle ?? "")-\(url ?? "")" }
+
+    init(kind: String = "action", title: String, subtitle: String? = nil, url: String? = nil) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.url = url
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, title, subtitle, url
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawTitle = (try container.decode(String.self, forKey: .title))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .title,
+                in: container,
+                debugDescription: "ActionCardPayload title must not be empty"
+            )
+        }
+        let rawKind = (try container.decodeIfPresent(String.self, forKey: .kind))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawSub = (try container.decodeIfPresent(String.self, forKey: .subtitle))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawUrl = (try container.decodeIfPresent(String.self, forKey: .url))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.kind = rawKind.isEmpty ? "action" : rawKind
+        self.title = rawTitle
+        self.subtitle = (rawSub?.isEmpty == false) ? rawSub : nil
+        self.url = (rawUrl?.isEmpty == false) ? rawUrl : nil
+    }
 }
 
 enum ScreenTimeRange: String, CaseIterable, Identifiable {
