@@ -254,6 +254,7 @@ pub(super) async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Jso
 
     let workspaces = collect_hub_workspaces(&hub).await;
     let active_agents = crate::core::backchannel::snapshot_backchannel_activity();
+    let tasks = crate::core::backchannel_tasks::list_tasks(&hub.root_data_dir);
 
     Json(serde_json::json!({
         "auto_reply": bc.auto_reply,
@@ -261,6 +262,7 @@ pub(super) async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Jso
         "participants": participants,
         "workspaces": workspaces,
         "active_agents": active_agents,
+        "tasks": tasks,
     }))
 }
 

@@ -170,8 +170,30 @@ impl AppState {
         );
         let (after_bc_tags, bc_outbound) =
             crate::core::backchannel::extract_backchannel_tags(&after_sb_reg_raw);
+        let (after_task_tags, task_cmds) =
+            crate::core::backchannel_tasks::extract_task_tags(&after_bc_tags);
         let (after_sb_reg, dm_outbound) =
-            crate::core::backchannel::extract_dm_tags(&after_bc_tags);
+            crate::core::backchannel::extract_dm_tags(&after_task_tags);
+
+        if !task_cmds.is_empty() {
+            let bc_root =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let ident_task = load_agent_identity(&self.db);
+            let user_name = self.settings.effective_user_name();
+            let outcomes = crate::core::backchannel_tasks::apply_task_tags(
+                &bc_root,
+                &task_cmds,
+                &self.settings.agent_id,
+                &ident_task.name,
+                &user_name,
+            );
+            for o in outcomes {
+                let _ = self.db.insert_episodic_event(
+                    "backchannel_task_updated",
+                    &serde_json::to_string(&o).unwrap_or_default(),
+                );
+            }
+        }
 
         if !bc_outbound.is_empty() {
             let bc_root =
@@ -1073,6 +1095,7 @@ impl AppState {
         };
 
         let shared_sandbox_block = self.build_shared_sandboxes_live_context();
+        let tasks_block = crate::core::backchannel_tasks::format_tasks_prompt_block(&root_data_dir);
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\
@@ -1097,6 +1120,7 @@ impl AppState {
              - To drop a reaction photo/GIF meme that fits the moment, include `<meme query=\"side eye dog\" />` (or custom caption `<meme query=\"this is fine\" top=\"...\" bottom=\"...\" />`).\n\
              - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). Only use this when explicitly asked or truly private — do NOT mirror Backchannel sandbox work into 1-on-1 DM.\n\
              - To send a private direct message to another agent's dedicated chat, include `<dm to=\"AgentName\">message</dm>`.\n\n\
+             {tasks_block}\n\n\
              RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output your room reply (no name prefix, no surrounding quotes) plus any tool/reaction/meme/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
@@ -1122,6 +1146,7 @@ impl AppState {
             peers = peers_line,
             mood = ins_snap.endocrine.emotion_label,
             energy = ins_snap.energy * 100.0,
+            tasks_block = tasks_block,
         );
 
         // 4. Use the exact same cortex model, effort, and full tool capabilities as 1-on-1 chat.

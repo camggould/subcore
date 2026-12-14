@@ -115,6 +115,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "follow_pull",
         "next",
         "silent",
+        "task",
     ];
 
     let mut out = text.to_string();
