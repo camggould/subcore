@@ -45,6 +45,36 @@ pub(crate) fn mentions_camera_look(text: &str) -> bool {
     .any(|kw| low.contains(kw))
 }
 
+fn resolve_sandbox_image_path(settings: &Settings, rel: &str) -> Option<std::path::PathBuf> {
+    let clean_rel = rel.trim_start_matches('/');
+    if clean_rel.is_empty() {
+        return None;
+    }
+    let eff = settings.effective();
+    for sb in &eff.sandboxes {
+        let matched_sub = clean_rel
+            .strip_prefix(&format!("{}/", sb.dir))
+            .or_else(|| clean_rel.strip_prefix(&format!("{}/", sb.id)));
+        if let Some(sub) = matched_sub {
+            let root = sb.resolve_dir(&settings.sandbox_dir);
+            let joined = root.join(sub);
+            if let (Ok(b), Ok(f)) = (std::fs::canonicalize(&root), std::fs::canonicalize(&joined)) {
+                if f.starts_with(&b) && f.is_file() {
+                    return Some(f);
+                }
+            }
+        }
+    }
+    let joined = settings.sandbox_dir.join(clean_rel);
+    let base_canon = std::fs::canonicalize(&settings.sandbox_dir).ok()?;
+    let file_canon = std::fs::canonicalize(&joined).ok()?;
+    if file_canon.starts_with(&base_canon) && file_canon.is_file() {
+        Some(file_canon)
+    } else {
+        None
+    }
+}
+
 pub(crate) async fn extract_and_apply_send_image_tags(
     reply: &str,
     settings: &Settings,
@@ -55,7 +85,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
     let mut emitted_markers: Vec<String> = Vec::new();
     let _ = std::fs::create_dir_all(&settings.gallery_dir);
 
-    for _ in 0..4 {
+    for img_idx in 0..4 {
         let Some(start) = current.find("<send_image") else {
             break;
         };
@@ -97,6 +127,11 @@ pub(crate) async fn extract_and_apply_send_image_tags(
         .to_string();
 
         let stamp = Utc::now().timestamp_millis();
+        let idx_suffix = if img_idx == 0 {
+            String::new()
+        } else {
+            format!("-{img_idx}")
+        };
         let mut gallery_rel: Option<String> = None;
 
         // 1. Inline SVG artwork/diagram inside <send_image><svg ...>...</svg></send_image>
@@ -105,7 +140,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                 let svg_clean = &inner_body[svg_start..svg_start + svg_end_rel + "</svg>".len()];
                 if !svg_clean.to_ascii_lowercase().contains("<script") && svg_clean.len() <= 512_000
                 {
-                    let fname = format!("subcore-art-{stamp}.svg");
+                    let fname = format!("subcore-art-{stamp}{idx_suffix}.svg");
                     let dest = settings.gallery_dir.join(&fname);
                     if std::fs::write(&dest, svg_clean.as_bytes()).is_ok() {
                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -127,7 +162,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
             if vis.state.enabled && vis.state.allow_llm_glances {
                 let _ = vis.glance_once(db, Some(&frame_path)).await;
                 if frame_path.is_file() {
-                    let fname = format!("subcore-cam-{stamp}.jpg");
+                    let fname = format!("subcore-cam-{stamp}{idx_suffix}.jpg");
                     let dest = settings.gallery_dir.join(&fname);
                     if std::fs::copy(&frame_path, &dest).is_ok() {
                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -151,28 +186,32 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                         .strip_prefix("/sandbox/")
                         .or_else(|| raw_path.strip_prefix("/workspace/"))
                     {
-                        let joined = settings.sandbox_dir.join(rel);
-                        let base_canon = std::fs::canonicalize(&settings.sandbox_dir).ok();
-                        let file_canon = std::fs::canonicalize(&joined).ok();
-                        match (base_canon, file_canon) {
-                            (Some(b), Some(f)) if f.starts_with(&b) && f.is_file() => Some(f),
-                            _ => None,
-                        }
+                        resolve_sandbox_image_path(settings, rel)
                     } else {
                         let latest_cam = vision_latest_frame_path(settings);
                         let p = std::path::PathBuf::from(raw_path);
+                        let p_canon = std::fs::canonicalize(&p).ok();
                         let cam_match = std::fs::canonicalize(&latest_cam)
                             .ok()
-                            .zip(std::fs::canonicalize(&p).ok())
-                            .map(|(a, b)| a == b)
+                            .zip(p_canon.as_ref())
+                            .map(|(a, b)| a == *b)
                             .unwrap_or(false);
                         let gal_match = std::fs::canonicalize(&settings.gallery_dir)
                             .ok()
-                            .zip(std::fs::canonicalize(&p).ok())
+                            .zip(p_canon.as_ref())
                             .map(|(g, f)| f.starts_with(&g) && f.is_file())
                             .unwrap_or(false);
-                        if cam_match || gal_match {
-                            Some(p)
+                        let sb_match = p_canon.as_ref().is_some_and(|f| {
+                            f.is_file()
+                                && settings.effective().sandboxes.iter().any(|sb| {
+                                    let root = sb.resolve_dir(&settings.sandbox_dir);
+                                    std::fs::canonicalize(&root)
+                                        .ok()
+                                        .is_some_and(|r| f.starts_with(&r))
+                                })
+                        });
+                        if cam_match || gal_match || sb_match {
+                            p_canon
                         } else {
                             None
                         }
@@ -187,7 +226,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                         if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") {
                             if let Ok(meta) = std::fs::metadata(&src_path) {
                                 if meta.len() > 0 && meta.len() <= 12 * 1024 * 1024 {
-                                    let fname = format!("subcore-{stamp}.{ext}");
+                                    let fname = format!("subcore-{stamp}{idx_suffix}.{ext}");
                                     let dest = settings.gallery_dir.join(&fname);
                                     if std::fs::copy(&src_path, &dest).is_ok() {
                                         gallery_rel = Some(format!("/gallery/{fname}"));
@@ -234,7 +273,7 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                             if let Some(ext) = ext {
                                 if let Ok(bytes) = resp.bytes().await {
                                     if !bytes.is_empty() && bytes.len() <= 12 * 1024 * 1024 {
-                                        let fname = format!("subcore-web-{stamp}.{ext}");
+                                        let fname = format!("subcore-web-{stamp}{idx_suffix}.{ext}");
                                         let dest = settings.gallery_dir.join(&fname);
                                         if std::fs::write(&dest, &bytes).is_ok() {
                                             gallery_rel = Some(format!("/gallery/{fname}"));
