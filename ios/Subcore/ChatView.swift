@@ -813,7 +813,7 @@ struct ChatView: View {
         } else {
             let parsedImgs = extractChatImages(from: sanitizedDisplayText(msg.content))
             let parsedBsky = extractBskyCards(from: parsedImgs.cleaned)
-            let parsedActions = extractActionCards(from: parsedBsky.cleaned)
+            let parsedActions = subcoreExtractActionCards(from: parsedBsky.cleaned)
             let cleaned = parsedActions.cleaned
             let bskyCards = parsedBsky.cards
             let actionCards = parsedActions.actions
@@ -861,8 +861,8 @@ struct ChatView: View {
 
                     if !actionCards.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(actionCards) { action in
-                                actionCardChipView(action)
+                            ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                                SubcoreActionCardChip(action: action)
                             }
                         }
                         .padding(.top, 2)
@@ -1100,97 +1100,6 @@ struct ChatView: View {
         }
         let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
         return (cleaned, cards)
-    }
-
-    private func extractActionCards(from raw: String) -> (cleaned: String, actions: [ActionCardPayload]) {
-        let pattern = #"\[\[action_card:(\{[^\n]*?\})\]\]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            return (raw, [])
-        }
-        let ns = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        if matches.isEmpty { return (raw, []) }
-
-        var actions: [ActionCardPayload] = []
-        let mutable = NSMutableString(string: raw)
-        for m in matches.reversed() {
-            if m.numberOfRanges >= 2 {
-                let jsonStr = ns.substring(with: m.range(at: 1))
-                if let data = jsonStr.data(using: .utf8),
-                   let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
-                    actions.insert(payload, at: 0)
-                }
-            }
-            mutable.replaceCharacters(in: m.range, with: "")
-        }
-        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (cleaned, actions)
-    }
-
-    private func actionChipStyle(for kind: String) -> (icon: String, tint: Color) {
-        switch kind {
-        case "bluesky_like": return ("heart.fill", Color(hex: 0xF472B6))
-        case "bluesky_repost": return ("arrow.2.squarepath", Color(hex: 0x34D399))
-        case "bluesky_follow": return ("person.badge.plus", Color(hex: 0x38BDF8))
-        case "bluesky_unfollow": return ("person.badge.minus", Color(hex: 0x94A3B8))
-        case "bluesky_profile": return ("sparkles", Color(hex: 0x38BDF8))
-        case "bluesky_scroll": return ("wind", Color(hex: 0x38BDF8))
-        case "music_play": return ("play.circle.fill", Color(hex: 0xFB7185))
-        case "music_queue": return ("music.note", Color(hex: 0xFB7185))
-        case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
-        case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
-        case "camera_glance": return ("camera.fill", Color(hex: 0x22D3EE))
-        case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
-        case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
-        case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
-        default: return ("bolt.fill", Color(hex: 0x93C5FD))
-        }
-    }
-
-    @ViewBuilder
-    private func actionCardChipView(_ action: ActionCardPayload) -> some View {
-        let style = actionChipStyle(for: action.kind)
-        let chipBody = HStack(spacing: 9) {
-            ZStack {
-                Circle()
-                    .fill(style.tint.opacity(0.20))
-                    .frame(width: 26, height: 26)
-                Image(systemName: style.icon)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(style.tint)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(action.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if let sub = action.subtitle, !sub.isEmpty {
-                    Text(sub.replacingOccurrences(of: " · ", with: " — "))
-                        .font(.caption2)
-                        .foregroundStyle(SubcoreTheme.secondary)
-                        .lineLimit(2)
-                }
-            }
-            if action.url != nil {
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(style.tint)
-            }
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 7)
-        .background(style.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(style.tint.opacity(0.30), lineWidth: 1)
-        )
-
-        if let urlStr = action.url, let url = URL(string: urlStr) {
-            Link(destination: url) { chipBody }
-        } else {
-            chipBody
-        }
     }
 
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
@@ -2867,6 +2776,9 @@ struct BackchannelRoomView: View {
                 let livePart = hub.backchannelParticipants.first(where: { $0.id == msg.senderId })
                 let avPath = livePart?.avatarUrl ?? msg.senderAvatarUrl
                 let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
+                let parsedActions = subcoreExtractActionCards(from: parsed.cleaned)
+                let cleanedText = parsedActions.cleaned
+                let actionCards = parsedActions.actions
                 HStack(alignment: .bottom, spacing: 8) {
                     AgentAvatarView(url: avURL, fallbackTint: accent, size: 26)
                     VStack(alignment: .leading, spacing: 5) {
@@ -2885,9 +2797,9 @@ struct BackchannelRoomView: View {
                         if let quote = msg.replyPreview {
                             SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: false)
                         }
-                        if !parsed.cleaned.isEmpty {
+                        if !cleanedText.isEmpty {
                             SubcoreMessageTextBubble(
-                                text: parsed.cleaned,
+                                text: cleanedText,
                                 isUser: false,
                                 userColor: hub.agentBubbleColor,
                                 textScale: hub.chatTextScale
@@ -2895,6 +2807,14 @@ struct BackchannelRoomView: View {
                         }
                         ForEach(parsed.paths, id: \.self) { path in
                             backchannelMediaButton(path, maxDim: 250)
+                        }
+                        if !actionCards.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                                    SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                                }
+                            }
+                            .padding(.top, 2)
                         }
                         if !msg.reactions.isEmpty {
                             SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
@@ -2950,15 +2870,246 @@ struct BackchannelRoomView: View {
 
 private let SubcoreQuickReactions: [String] = ["❤️", "😂", "🔥", "👍", "👀", "💀"]
 
+private func subcoreFindBalancedJsonObjectEnd(in chars: [Character], from openIdx: Int) -> Int? {
+    guard openIdx < chars.count, chars[openIdx] == "{" else { return nil }
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for i in openIdx..<chars.count {
+        let ch = chars[i]
+        if inString {
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "\"" {
+                inString = false
+            }
+            continue
+        }
+        if ch == "\"" {
+            inString = true
+        } else if ch == "{" {
+            depth += 1
+        } else if ch == "}" {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    return nil
+}
+
+private func subcoreExtractActionCards(from raw: String) -> (cleaned: String, actions: [ActionCardPayload]) {
+    guard !raw.isEmpty else { return ("", []) }
+    let prefix = Array("[[action_card:")
+    let chars = Array(raw)
+    let count = chars.count
+    var actions: [ActionCardPayload] = []
+    var out: [Character] = []
+    out.reserveCapacity(count)
+
+    func matchesPrefix(at idx: Int) -> Bool {
+        guard idx + prefix.count <= count else { return false }
+        for offset in 0..<prefix.count {
+            if chars[idx + offset] != prefix[offset] { return false }
+        }
+        return true
+    }
+
+    var cursor = 0
+    while cursor < count {
+        if matchesPrefix(at: cursor) {
+            var jsonStart = cursor + prefix.count
+            while jsonStart < count && chars[jsonStart].isWhitespace {
+                jsonStart += 1
+            }
+            if let jsonEnd = subcoreFindBalancedJsonObjectEnd(in: chars, from: jsonStart) {
+                var closeIdx = jsonEnd + 1
+                while closeIdx < count && chars[closeIdx].isWhitespace {
+                    closeIdx += 1
+                }
+                if closeIdx + 1 < count && chars[closeIdx] == "]" && chars[closeIdx + 1] == "]" {
+                    let jsonStr = String(chars[jsonStart...jsonEnd])
+                    if let data = jsonStr.data(using: .utf8),
+                       let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
+                        actions.append(payload)
+                        cursor = closeIdx + 2
+                        continue
+                    }
+                }
+            }
+            out.append(contentsOf: prefix)
+            cursor += prefix.count
+            continue
+        }
+        out.append(chars[cursor])
+        cursor += 1
+    }
+
+    var intermediate = String(out)
+    let fencedPattern = #"```[ \t]*action_card[ \t]*\r?\n([\s\S]*?)```"#
+    if let regex = try? NSRegularExpression(pattern: fencedPattern, options: [.caseInsensitive]) {
+        let ns = intermediate as NSString
+        let matches = regex.matches(in: intermediate, range: NSRange(location: 0, length: ns.length))
+        if !matches.isEmpty {
+            let mutable = NSMutableString(string: intermediate)
+            var fencedActions: [ActionCardPayload] = []
+            for m in matches.reversed() {
+                guard m.numberOfRanges >= 2 else { continue }
+                let body = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let data = body.data(using: .utf8),
+                   let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
+                    fencedActions.insert(payload, at: 0)
+                    mutable.replaceCharacters(in: m.range, with: "")
+                }
+            }
+            actions.append(contentsOf: fencedActions)
+            intermediate = mutable as String
+        }
+    }
+
+    if let collapseRegex = try? NSRegularExpression(pattern: #"\n{3,}"#, options: []) {
+        let ns = intermediate as NSString
+        intermediate = collapseRegex.stringByReplacingMatches(
+            in: intermediate,
+            range: NSRange(location: 0, length: ns.length),
+            withTemplate: "\n\n"
+        )
+    }
+    return (intermediate.trimmingCharacters(in: .whitespacesAndNewlines), actions)
+}
+
+private func subcoreActionChipStyle(for kind: String) -> (icon: String, tint: Color) {
+    switch kind {
+    case "bluesky_like": return ("heart.fill", Color(hex: 0xF472B6))
+    case "bluesky_repost": return ("arrow.2.squarepath", Color(hex: 0x34D399))
+    case "bluesky_follow": return ("person.badge.plus", Color(hex: 0x38BDF8))
+    case "bluesky_unfollow": return ("person.badge.minus", Color(hex: 0x94A3B8))
+    case "bluesky_profile": return ("sparkles", Color(hex: 0x38BDF8))
+    case "bluesky_scroll": return ("wind", Color(hex: 0x38BDF8))
+    case "music_play": return ("play.circle.fill", Color(hex: 0xFB7185))
+    case "music_queue": return ("music.note", Color(hex: 0xFB7185))
+    case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
+    case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
+    case "camera_glance": return ("camera.fill", Color(hex: 0x22D3EE))
+    case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
+    case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
+    case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
+    default: return ("bolt.fill", Color(hex: 0x93C5FD))
+    }
+}
+
+@MainActor
+private func subcoreSafeActionCardURL(_ rawUrl: String?, hub: HubClient, ownerAgentId: String? = nil) -> URL? {
+    guard let trimmed = rawUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    if trimmed.hasPrefix("/") && !trimmed.hasPrefix("//") {
+        return hub.resolvedAssetURL(trimmed, ownerAgentId: ownerAgentId)
+    }
+    guard let url = URL(string: trimmed),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https" else {
+        return nil
+    }
+    return url
+}
+
+private struct SubcoreActionCardChip: View {
+    @EnvironmentObject private var hub: HubClient
+    let action: ActionCardPayload
+    var ownerAgentId: String? = nil
+
+    var body: some View {
+        let style = subcoreActionChipStyle(for: action.kind)
+        let safeURL = subcoreSafeActionCardURL(action.url, hub: hub, ownerAgentId: ownerAgentId)
+        let chipBody = HStack(spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(style.tint.opacity(0.20))
+                    .frame(width: 26, height: 26)
+                Image(systemName: style.icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(action.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let sub = action.subtitle, !sub.isEmpty {
+                    Text(sub.replacingOccurrences(of: " · ", with: " — "))
+                        .font(.caption2)
+                        .foregroundStyle(SubcoreTheme.secondary)
+                        .lineLimit(2)
+                }
+            }
+            if safeURL != nil {
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(style.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(style.tint.opacity(0.30), lineWidth: 1)
+        )
+
+        if let url = safeURL {
+            Link(destination: url) { chipBody }
+        } else {
+            chipBody
+        }
+    }
+}
+
 private func subcorePlainSnippet(_ raw: String, maxLen: Int = 110) -> String {
-    var s = raw
+    let hadImage = raw.range(of: #"\[\[image:[^\]]+\]\]"#, options: [.regularExpression, .caseInsensitive]) != nil
+    let parsedActions = subcoreExtractActionCards(from: raw)
+    var s = parsedActions.cleaned
+    if let trailingIncomplete = try? NSRegularExpression(pattern: #"\[\[action_card:[\s\S]*$"#, options: [.caseInsensitive]) {
+        let ns = s as NSString
+        s = trailingIncomplete.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+    }
     if let regex = try? NSRegularExpression(pattern: #"\[\[[^\]]+\]\]"#, options: []) {
         let ns = s as NSString
         s = regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
     }
-    let clean = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-    if clean.isEmpty { return "Photo" }
-    return clean.count > maxLen ? String(clean.prefix(maxLen)) + "…" : clean
+    let clean = s
+        .replacingOccurrences(of: "\n", with: " ")
+        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolved: String
+    if !clean.isEmpty {
+        resolved = clean
+    } else if let firstTitle = parsedActions.actions.first?.title, !firstTitle.isEmpty {
+        resolved = firstTitle
+    } else if let salvaged = subcoreSalvageTruncatedActionCardTitle(from: raw) {
+        resolved = salvaged
+    } else if hadImage {
+        resolved = "Photo"
+    } else {
+        resolved = ""
+    }
+    return resolved.count > maxLen ? String(resolved.prefix(maxLen)) + "…" : resolved
+}
+
+private func subcoreSalvageTruncatedActionCardTitle(from raw: String) -> String? {
+    guard raw.range(of: "[[action_card:", options: .caseInsensitive) != nil else { return nil }
+    let pattern = #""title"\s*:\s*("((?:\\.|[^"\\])+)")"#
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
+    let ns = raw as NSString
+    guard let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)),
+          match.numberOfRanges >= 2 else { return nil }
+    let quoted = ns.substring(with: match.range(at: 1))
+    guard let data = quoted.data(using: .utf8),
+          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+    let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
 }
 
 private func subcoreExtractImagePaths(from raw: String) -> (cleaned: String, paths: [String]) {
