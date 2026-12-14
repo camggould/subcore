@@ -21,6 +21,7 @@ pub mod monologue;
 pub mod plasticity;
 pub mod predictive;
 pub mod sandbox;
+pub mod sandbox_seatbelt;
 pub mod self_model;
 pub mod social_rhythm;
 pub mod style_learner;
