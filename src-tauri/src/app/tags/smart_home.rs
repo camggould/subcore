@@ -1,3 +1,5 @@
+use chrono::{DateTime, Local};
+
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::config::Settings;
 use crate::db::EpisodicDb;
@@ -16,10 +18,41 @@ pub(crate) fn mentions_smart_home(text: &str) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
+/// Returns true only when the current turn was directly initiated by a human who explicitly
+/// asked about a smart-home/physical device or room control. Autonomous impulses, peer-agent
+/// chatter, and unrelated human messages never bypass the quiet-hours guard.
+pub(crate) fn is_explicit_smart_home_user_request(
+    trigger_is_human: bool,
+    trigger_text: &str,
+) -> bool {
+    trigger_is_human && mentions_smart_home(trigger_text)
+}
+
 pub(crate) async fn extract_and_apply_totem_actions(
     reply: &str,
     settings: &Settings,
     db: &EpisodicDb,
+    focus_mode: Option<&str>,
+    explicit_user_request: bool,
+) -> String {
+    extract_and_apply_totem_actions_at(
+        reply,
+        settings,
+        db,
+        Local::now(),
+        focus_mode,
+        explicit_user_request,
+    )
+    .await
+}
+
+async fn extract_and_apply_totem_actions_at(
+    reply: &str,
+    settings: &Settings,
+    db: &EpisodicDb,
+    now_local: DateTime<Local>,
+    focus_mode: Option<&str>,
+    explicit_user_request: bool,
 ) -> String {
     let mut current = reply.to_string();
     let mut notes: Vec<String> = Vec::new();
@@ -67,7 +100,7 @@ pub(crate) async fn extract_and_apply_totem_actions(
                 .get(&target)
                 .cloned()
                 .unwrap_or_else(|| target.clone());
-            let log = MotorCortex::execute(
+            let log = MotorCortex::execute_with_guard(
                 ActuatorRequest::TotemAction {
                     action: action.clone(),
                     target: target.clone(),
@@ -77,6 +110,9 @@ pub(crate) async fn extract_and_apply_totem_actions(
                 },
                 settings,
                 db,
+                now_local,
+                focus_mode,
+                explicit_user_request,
             )
             .await;
             let (card_title, card_subtitle) = crate::actuators::totem::format_totem_card_copy(
@@ -102,4 +138,71 @@ pub(crate) async fn extract_and_apply_totem_actions(
         current.push_str(&notes.join("\n"));
     }
     current
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+
+    fn local_at(hour: u32, min: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(2026, 6, 15, hour, min, 0)
+            .single()
+            .expect("valid local timestamp")
+    }
+
+    #[test]
+    fn explicit_smart_home_request_requires_human_and_smart_home_intent() {
+        assert!(is_explicit_smart_home_user_request(
+            true,
+            "please dim the bedroom lamp"
+        ));
+        assert!(!is_explicit_smart_home_user_request(
+            false,
+            "please dim the bedroom lamp"
+        ));
+        assert!(!is_explicit_smart_home_user_request(
+            true,
+            "how is the build looking?"
+        ));
+    }
+
+    #[tokio::test]
+    async fn totem_tag_pipeline_blocks_unrequested_calls_during_quiet_hours() {
+        let mut settings = Settings::load();
+        settings.mock_hardware = true;
+        let path = std::env::temp_dir().join(format!(
+            "subcore_smart_home_quiet_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).expect("open temp db");
+        let reply = r#"Checking in <totem_action action="on" target="Bedroom Lamp" />"#;
+
+        let blocked = extract_and_apply_totem_actions_at(
+            reply,
+            &settings,
+            &db,
+            local_at(2, 0),
+            None,
+            false,
+        )
+        .await;
+        assert!(blocked.contains("Held Bedroom Lamp (quiet hours)"));
+        assert!(blocked.contains("Smart Home — Quiet Hours"));
+
+        let allowed = extract_and_apply_totem_actions_at(
+            reply,
+            &settings,
+            &db,
+            local_at(2, 0),
+            Some("sleep"),
+            true,
+        )
+        .await;
+        assert!(allowed.contains("Turned on Bedroom Lamp"));
+        assert!(!allowed.contains("Quiet Hours"));
+
+        let _ = std::fs::remove_file(path);
+    }
 }

@@ -5,7 +5,7 @@ pub mod push_apns;
 pub mod push_ntfy;
 pub mod totem;
 
-use chrono::Utc;
+use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -92,6 +92,61 @@ impl ActuatorRequest {
             ActuatorRequest::StagedProposal { .. } => TrustTier::Tier2FinancialCommit,
         }
     }
+
+    pub fn is_disruptive_physical(&self) -> bool {
+        matches!(
+            self,
+            ActuatorRequest::WizScene { .. } | ActuatorRequest::TotemAction { .. }
+        )
+    }
+}
+
+fn normalize_focus_mode(focus_mode: Option<&str>) -> Option<&'static str> {
+    let raw = focus_mode?.trim().to_ascii_lowercase();
+    match raw.as_str() {
+        "sleep" => Some("sleep"),
+        "dnd" | "do_not_disturb" | "do not disturb" => Some("dnd"),
+        _ => None,
+    }
+}
+
+/// Quiet-hours / sleep window check (`23:00..=07:59` local time, or active Sleep/DND Focus).
+/// Guards disruptive physical/smart-home tool calls so autonomous or accidental agent actions
+/// cannot disturb a sleeping household.
+pub fn is_physical_quiet_hours(hour: u32, focus_mode: Option<&str>) -> bool {
+    if !(8..=22).contains(&hour) {
+        return true;
+    }
+    normalize_focus_mode(focus_mode).is_some()
+}
+
+/// Returns `Some(reason)` when a physical/smart-home actuator call must be blocked during
+/// quiet/sleep hours. Explicit human-initiated requests (`explicit_user_request == true`)
+/// are always allowed.
+pub fn quiet_hours_block_reason(
+    req: &ActuatorRequest,
+    now_local: DateTime<Local>,
+    focus_mode: Option<&str>,
+    explicit_user_request: bool,
+) -> Option<String> {
+    if explicit_user_request || !req.is_disruptive_physical() {
+        return None;
+    }
+    if !is_physical_quiet_hours(now_local.hour(), focus_mode) {
+        return None;
+    }
+    let why = match normalize_focus_mode(focus_mode) {
+        Some("sleep") => "Sleep Focus is active".to_string(),
+        Some("dnd") => "Do Not Disturb Focus is active".to_string(),
+        _ => format!(
+            "quiet hours ({:02}:{:02} local; sleep window 23:00-08:00)",
+            now_local.hour(),
+            now_local.minute()
+        ),
+    };
+    Some(format!(
+        "Blocked disruptive smart-home/physical action during {why} (requires explicit user request)"
+    ))
 }
 
 /// Returns true if either native iOS APNs (with at least one registered device) or `ntfy` is configured.
@@ -122,6 +177,83 @@ pub async fn deliver_iphone_push(
 pub struct MotorCortex;
 
 impl MotorCortex {
+    /// Execute an actuator request with quiet-hours protection for disruptive physical/smart-home
+    /// actions (`WizScene`, `TotemAction`). When blocked, no hardware command is sent and a
+    /// `blocked_quiet_hours` audit entry is persisted to SQLite.
+    pub async fn execute_with_guard(
+        req: ActuatorRequest,
+        settings: &Settings,
+        db: &EpisodicDb,
+        now_local: DateTime<Local>,
+        focus_mode: Option<&str>,
+        explicit_user_request: bool,
+    ) -> ActuatorActionLog {
+        if let Some(blocked_reason) =
+            quiet_hours_block_reason(&req, now_local, focus_mode, explicit_user_request)
+        {
+            let now = Utc::now();
+            let tier = req.trust_tier();
+            let mut log = match &req {
+                ActuatorRequest::WizScene {
+                    brightness,
+                    colortemp,
+                    reason,
+                } => ActuatorActionLog {
+                    id: None,
+                    timestamp: now,
+                    actuator: "wiz_lights".to_string(),
+                    tier: tier.as_str().to_string(),
+                    summary: format!(
+                        "Quiet-hours guard blocked WiZ scene ({colortemp}K @ {:.0}%, {reason})",
+                        (*brightness as f64 / 255.0) * 100.0
+                    ),
+                    status: "blocked_quiet_hours".to_string(),
+                    payload_json: json!({
+                        "brightness": brightness,
+                        "colortemp": colortemp,
+                        "reason": reason,
+                        "blocked_reason": blocked_reason,
+                    })
+                    .to_string(),
+                    reversible: true,
+                },
+                ActuatorRequest::TotemAction {
+                    action,
+                    target,
+                    setting,
+                    value,
+                    reason,
+                } => ActuatorActionLog {
+                    id: None,
+                    timestamp: now,
+                    actuator: "totem_home".to_string(),
+                    tier: tier.as_str().to_string(),
+                    summary: format!(
+                        "Quiet-hours guard blocked Totem {action} \"{target}\" ({reason})"
+                    ),
+                    status: "blocked_quiet_hours".to_string(),
+                    payload_json: json!({
+                        "action": action,
+                        "target": target,
+                        "setting": setting,
+                        "value": value,
+                        "reason": reason,
+                        "blocked_reason": blocked_reason,
+                    })
+                    .to_string(),
+                    reversible: true,
+                },
+                _ => unreachable!("quiet_hours_block_reason only blocks disruptive physical actions"),
+            };
+            tracing::info!("{}", log.summary);
+            if let Ok(saved) = db.insert_actuator_action(&log) {
+                log.id = saved.id;
+            }
+            return log;
+        }
+        Self::execute(req, settings, db).await
+    }
+
     pub async fn execute(
         req: ActuatorRequest,
         settings: &Settings,
@@ -326,6 +458,14 @@ impl MotorCortex {
         );
         let is_strained = state.energy < 0.55 || state.friction > 0.58 || thalamus.fused_strain > 0.55;
 
+        let focus_mode = payload.focus_mode.as_deref().or_else(|| {
+            thalamus
+                .ios_state
+                .as_ref()
+                .and_then(|ios| ios.focus_mode.as_deref())
+        });
+        let now_local = Local::now();
+
         if matches!(ev, "arriving_home" | "arrived_home") && (is_evening || is_strained) {
             let reason = if is_strained {
                 "high-strain arrival reflex".to_string()
@@ -333,9 +473,9 @@ impl MotorCortex {
                 format!("{} arrival reflex", thalamus.solar_phase)
             };
 
-            // Tier 0: Anomaly Totem arrival scene (if configured)
+            // Tier 0: Anomaly Totem arrival scene (guarded during quiet/sleep hours)
             if let Some(scene) = settings.totem_arrival_scene.as_deref() {
-                let totem_log = Self::execute(
+                let totem_log = Self::execute_with_guard(
                     ActuatorRequest::TotemAction {
                         action: "scene".to_string(),
                         target: scene.to_string(),
@@ -345,14 +485,17 @@ impl MotorCortex {
                     },
                     settings,
                     db,
+                    now_local,
+                    focus_mode,
+                    false,
                 )
                 .await;
                 fired.push(totem_log);
             }
 
-            // Tier 0: Warm WiZ arrival lights (0 tokens)
+            // Tier 0: Warm WiZ arrival lights (0 tokens, guarded during quiet/sleep hours)
             if settings.mock_hardware || !settings.wiz_bulb_ips.is_empty() {
-                let wiz_log = Self::execute(
+                let wiz_log = Self::execute_with_guard(
                     ActuatorRequest::WizScene {
                         brightness: settings.home_arrival_wiz_brightness,
                         colortemp: settings.home_arrival_wiz_temp,
@@ -360,6 +503,9 @@ impl MotorCortex {
                     },
                     settings,
                     db,
+                    now_local,
+                    focus_mode,
+                    false,
                 )
                 .await;
                 fired.push(wiz_log);
@@ -403,9 +549,9 @@ impl MotorCortex {
             }
         }
 
-        // Bedtime charging reflex: dim/warm lights if still on in evening
+        // Bedtime charging reflex: dim/warm lights if still on in evening (guarded during quiet/sleep hours)
         if ev == "charging_night" && (settings.mock_hardware || !settings.wiz_bulb_ips.is_empty()) {
-            let wiz_log = Self::execute(
+            let wiz_log = Self::execute_with_guard(
                 ActuatorRequest::WizScene {
                     brightness: 26,
                     colortemp: 2200,
@@ -413,11 +559,123 @@ impl MotorCortex {
                 },
                 settings,
                 db,
+                now_local,
+                focus_mode,
+                false,
             )
             .await;
             fired.push(wiz_log);
         }
 
         fired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn local_at(hour: u32, min: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(2026, 6, 15, hour, min, 0)
+            .single()
+            .expect("valid local timestamp")
+    }
+
+    #[test]
+    fn quiet_hours_window_and_focus_modes_match_sleep_policy() {
+        assert!(is_physical_quiet_hours(23, None));
+        assert!(is_physical_quiet_hours(0, None));
+        assert!(is_physical_quiet_hours(3, None));
+        assert!(is_physical_quiet_hours(7, None));
+        assert!(!is_physical_quiet_hours(8, None));
+        assert!(!is_physical_quiet_hours(14, None));
+        assert!(!is_physical_quiet_hours(22, None));
+        assert!(is_physical_quiet_hours(14, Some("sleep")));
+        assert!(is_physical_quiet_hours(14, Some("Sleep")));
+        assert!(is_physical_quiet_hours(14, Some("dnd")));
+        assert!(is_physical_quiet_hours(14, Some("Do Not Disturb")));
+        assert!(!is_physical_quiet_hours(14, Some("work")));
+
+        // Non-physical actuators (e.g. FocusMode) are never blocked by the physical quiet-hours guard
+        let non_physical = ActuatorRequest::FocusMode {
+            enabled: true,
+            reason: "protect rest".to_string(),
+        };
+        assert!(quiet_hours_block_reason(&non_physical, local_at(2, 0), Some("sleep"), false).is_none());
+    }
+
+    #[tokio::test]
+    async fn motor_cortex_guard_blocks_unrequested_physical_actions_during_quiet_hours() {
+        let mut settings = Settings::load();
+        settings.mock_hardware = true;
+        let path = std::env::temp_dir().join(format!(
+            "subcore_quiet_guard_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).expect("open temp db");
+
+        let totem_req = ActuatorRequest::TotemAction {
+            action: "on".to_string(),
+            target: "Bedroom Lamp".to_string(),
+            setting: None,
+            value: None,
+            reason: "autonomous chat".to_string(),
+        };
+        let blocked = MotorCortex::execute_with_guard(
+            totem_req.clone(),
+            &settings,
+            &db,
+            local_at(2, 15),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(blocked.status, "blocked_quiet_hours");
+        assert!(blocked.summary.contains("Quiet-hours guard blocked"));
+
+        // Sleep Focus blocks even during daytime
+        let wiz_req = ActuatorRequest::WizScene {
+            brightness: 180,
+            colortemp: 4000,
+            reason: "autonomic reflex".to_string(),
+        };
+        let blocked_sleep = MotorCortex::execute_with_guard(
+            wiz_req.clone(),
+            &settings,
+            &db,
+            local_at(14, 0),
+            Some("sleep"),
+            false,
+        )
+        .await;
+        assert_eq!(blocked_sleep.status, "blocked_quiet_hours");
+
+        // Explicit user request is respected even during quiet hours
+        let explicit_ok = MotorCortex::execute_with_guard(
+            totem_req.clone(),
+            &settings,
+            &db,
+            local_at(2, 15),
+            Some("sleep"),
+            true,
+        )
+        .await;
+        assert_eq!(explicit_ok.status, "simulated");
+
+        // Daytime without Sleep/DND Focus executes normally
+        let daytime_ok = MotorCortex::execute_with_guard(
+            wiz_req,
+            &settings,
+            &db,
+            local_at(14, 0),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(daytime_ok.status, "simulated");
+
+        let _ = std::fs::remove_file(path);
     }
 }

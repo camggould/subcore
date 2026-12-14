@@ -5,7 +5,7 @@ mod proactive;
 
 use std::time::Instant;
 
-use chrono::{Local, Utc};
+use chrono::{Local, Timelike, Utc};
 use tracing::{info, warn};
 
 use crate::actuators::music::{
@@ -909,7 +909,27 @@ impl AppState {
                 reason,
             } = auto_cmd
             {
-                let pct = ((brightness as f64 / 255.0) * 100.0).round().clamp(5.0, 100.0) as u8;
+                let now_local = Local::now();
+                let focus_mode = thalamus_snap
+                    .ios_state
+                    .as_ref()
+                    .and_then(|ios| ios.focus_mode.as_deref());
+                if crate::actuators::is_physical_quiet_hours(now_local.hour(), focus_mode) {
+                    let _ = MotorCortex::execute_with_guard(
+                        ActuatorRequest::WizScene {
+                            brightness: brightness as i64,
+                            colortemp: color_temp as i64,
+                            reason: reason.clone(),
+                        },
+                        &self.settings,
+                        &self.db,
+                        now_local,
+                        focus_mode,
+                        false,
+                    )
+                    .await;
+                } else {
+                    let pct = ((brightness as f64 / 255.0) * 100.0).round().clamp(5.0, 100.0) as u8;
                 let mut adjusted_labels: Vec<String> = Vec::new();
                 if !eff.mock_hardware {
                     let mut snap = read_totem_snapshot(&eff).await;
@@ -1042,6 +1062,7 @@ impl AppState {
                     reason,
                 )
                 .await;
+                }
             }
 
             // Fast Bluesky sensory nerve (every 90s, 0 LLM tokens when quiet!):
