@@ -477,6 +477,7 @@ impl HarnessSelfModel {
                * `<sandbox_write path=\"dir/file.ext\">...</sandbox_write>` (keep inline files <= 7 KB and close the tag; larger files via python/node in `<sandbox_exec>`).\n\
                * `<sandbox_run lang=\"node|python|bash\" filename=\"...\">...</sandbox_run>`, `<sandbox_exec>cmd</sandbox_exec>`, `<sandbox_bg>daemon cmd</sandbox_bg>` (bind HTTP servers to `0.0.0.0:9000..9009`, fetch via `/sandbox-api/<port>/...`).\n\
                * `<sandbox_screenshot url=\"https://...\" viewport=\"both|desktop|mobile\" />` — capture real headless-Chrome PNGs into `/gallery/` so you can visually inspect your own rendered pixels via `read_file`!\n\
+               * `<request_permission scope=\"sandbox|tool|network|path\" target=\"...\" reason=\"short reason\" />` — ask the user for live approval (Allow once / Reject / Always allow) before using a gated path, network host, sandbox, or tool.\n\
              - Side-Channel Creative Studio (non-blocking, high-effort worker — supports multi-session ambitions!):\n\
                * `<studio_delegate title=\"Short Title\" goal=\"Complete build goal\">initial focus</studio_delegate>` — spin off ambitious multi-file builds/deploys so chat stays uninterrupted.\n\
                * `<studio_steer>adjustment</studio_steer>` — pin a high-priority pivot onto your own active Studio session mid-flight.\n\

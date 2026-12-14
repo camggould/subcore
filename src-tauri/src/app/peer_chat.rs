@@ -381,7 +381,8 @@ impl AppState {
         let (reply_after_reacts, reactions) = extract_react_tags(&reply_after_memes);
         let (reply_after_rebuild, rebuild_reason) = extract_rebuild_app_tags(&reply_after_reacts);
         let (reply_after_ios, deploy_ios_reason) = extract_deploy_ios_tags(&reply_after_rebuild);
-        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_ios)
+        let reply_after_perms = self.apply_permission_request_tags(&reply_after_ios, "chat");
+        let cleaned_reply = crate::core::voice::strip_internal_tool_tags(&reply_after_perms)
             .trim()
             .to_string();
 
@@ -424,6 +425,34 @@ impl AppState {
             ran_skills_count,
             had_deferred_trigger,
         }
+    }
+
+
+    pub(crate) fn apply_permission_request_tags(&self, text: &str, source: &str) -> String {
+        let (cleaned, parsed) = crate::core::permissions::extract_permission_request_tags(text);
+        if parsed.is_empty() {
+            return cleaned;
+        }
+        let file_cfg = crate::config::load_file_config(&self.settings.config_path);
+        if let Ok(mut queue) = self.permission_requests.lock() {
+            for req in parsed {
+                if crate::core::permissions::evaluate_saved_decision(
+                    &file_cfg.permission_approvals,
+                    req.scope,
+                    &req.target,
+                ) == crate::core::permissions::PermissionDecision::Ask
+                {
+                    let _ = queue.enqueue(
+                        &self.settings.agent_id,
+                        req.scope,
+                        &req.target,
+                        &req.reason,
+                        Some(source),
+                    );
+                }
+            }
+        }
+        cleaned
     }
 
     /// Safely validate and dispatch an agent-triggered `<rebuild_app />` request from either DM

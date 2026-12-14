@@ -164,6 +164,8 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/permissions/approvals", post(api_upsert_permission_approval))
         .route("/api/permissions/approvals/{id}", axum::routing::delete(api_delete_permission_approval))
         .route("/api/permissions/system", post(api_update_system_permissions))
+        .route("/api/permissions/requests", get(api_list_permission_requests).post(api_create_permission_request))
+        .route("/api/permissions/requests/{id}/resolve", post(api_resolve_permission_request))
         .route("/api/config/test-cortex", post(api_test_cortex))
         .route("/api/feedback", post(api_feedback))
         .route("/api/vibe/correct", post(api_vibe_correct))

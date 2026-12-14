@@ -194,6 +194,7 @@ impl AppState {
         let studio_cancel = Arc::clone(&self.studio_cancel);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let studio_notes = Arc::clone(&self.studio_notes);
+        let permission_requests = Arc::clone(&self.permission_requests);
         let insula_arc = Arc::clone(&self.insula);
         let fabric_arc = Arc::clone(&self.fabric);
         let brain_tx = self.brain_tx.clone();
@@ -695,14 +696,38 @@ impl AppState {
                 let after_priv =
                     extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
                 let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
+                let (after_perm, perm_reqs) = crate::core::permissions::extract_permission_request_tags(&after_pl);
+                let mut perm_notes = Vec::new();
+                if !perm_reqs.is_empty() {
+                    let file_cfg = crate::config::load_file_config(&settings.config_path);
+                    for req in perm_reqs {
+                        match crate::core::permissions::evaluate_saved_decision(&file_cfg.permission_approvals, req.scope, &req.target) {
+                            crate::core::permissions::PermissionDecision::Allow => perm_notes.push(format!("PERMISSION ALLOWED (saved): {} {}", req.scope.as_str(), req.target)),
+                            crate::core::permissions::PermissionDecision::Deny => perm_notes.push(format!("PERMISSION DENIED (saved): {} {}", req.scope.as_str(), req.target)),
+                            crate::core::permissions::PermissionDecision::Ask => {
+                                if let Ok(mut q) = permission_requests.lock() {
+                                    match q.enqueue(&settings.agent_id, req.scope, &req.target, &req.reason, Some("studio")) {
+                                        Ok(queued) => perm_notes.push(format!("PERMISSION QUEUED ({}): awaiting user decision for {} {}", queued.id, queued.scope.as_str(), queued.target)),
+                                        Err(e) => perm_notes.push(format!("PERMISSION REQUEST REJECTED: {e}")),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let eff_now = settings.effective();
-                let sb_res = extract_and_apply_sandbox_tags_with_log(
-                    &after_pl,
+                let mut sb_res = extract_and_apply_sandbox_tags_with_log(
+                    &after_perm,
                     &settings.sandbox_dir,
                     &settings.gallery_dir,
                     &eff_now.sandboxes,
                 )
                 .await;
+                if !perm_notes.is_empty() {
+                    if !sb_res.execution_log.is_empty() { sb_res.execution_log.push('\n'); }
+                    sb_res.execution_log.push_str(&perm_notes.join("\n"));
+                    sb_res.had_actions = true;
+                }
 
                 repeated_cmd_spin = false;
                 if !sb_res.wrote_files && !sb_res.executed_commands.is_empty() {

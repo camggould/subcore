@@ -1,9 +1,5 @@
-// Preferences -> Permissions tab: unified management of saved approval rules,
-// system action approvals, agent autonomy levels, and sandbox policies.
-
-const apiUrl = (path) =>
-  typeof window.resolveHubAssetUrl === "function" ? window.resolveHubAssetUrl(path) : path;
-
+// Preferences -> Permissions tab + live Subcore UI permission approval prompt.
+const apiUrl = (p) => (typeof window.resolveHubAssetUrl === "function" ? window.resolveHubAssetUrl(p) : p);
 const esc = (s) =>
   String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -11,47 +7,29 @@ const esc = (s) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-
-const SCOPE_LABELS = {
-  sandbox: "Sandbox",
-  tool: "Tool",
-  network: "Network",
-  path: "Path",
-};
-
-const DECISION_OPTS = [
-  ["allow", "Allow"],
-  ["ask", "Ask"],
-  ["deny", "Deny"],
-];
-
-const AUTONOMY_OPTS = [
-  ["off", "Off"],
-  ["read_only", "Read only"],
-  ["ask", "Ask"],
-  ["autonomous", "Autonomous"],
-];
-
-const PR_POLICY_LABELS = {
-  draft_pr: "Draft PRs",
-  ready_pr: "Ready PRs",
-  local_branch: "Local branch",
-};
-
-let state = {
+const SCOPE_LABELS = { sandbox: "Sandbox", tool: "Tool", network: "Network", path: "Path" };
+const DECISION_OPTS = [["allow", "Allow"], ["ask", "Ask"], ["deny", "Deny"]];
+const AUTONOMY_OPTS = [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]];
+const PR_LABELS = { draft_pr: "Draft PRs", ready_pr: "Ready PRs", local_branch: "Local branch" };
+const state = {
   system: { allow_agent_rebuild: false, auto_deploy_ios_on_rebuild: false },
   sandboxes: [],
   approvals: [],
+  pending: [],
   connections: [],
   feedback: null,
 };
-
+async function apiJson(path, opts = {}) {
+  const r = await fetch(apiUrl(path), opts);
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok && data.ok !== false, data };
+}
 function setFeedback(text, isError = false) {
   state.feedback = text ? { text, isError } : null;
   const el = document.getElementById("permSettingsFeedback");
   if (!el) return;
   if (!text) {
-    el.classList.add("hidden");
+    el.className = "hidden";
     el.textContent = "";
     return;
   }
@@ -60,87 +38,160 @@ function setFeedback(text, isError = false) {
     ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/25 bg-rose-500/10 text-rose-200"
     : "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/25 bg-emerald-500/10 text-emerald-200";
 }
-
+function renderActionButtons(reqId) {
+  const id = esc(reqId);
+  return `
+    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+      <button type="button" data-perm-resolve="${id}" data-perm-action="allow_once"
+        class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/25 cursor-pointer transition-colors">Allow once</button>
+      <button type="button" data-perm-resolve="${id}" data-perm-action="always_allow"
+        class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-white/[0.08] hover:bg-white/[0.14] text-[#f4f4f6] border border-white/[0.12] cursor-pointer transition-colors">Always allow</button>
+      <button type="button" data-perm-resolve="${id}" data-perm-action="reject"
+        class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 border border-rose-400/20 cursor-pointer transition-colors">Reject</button>
+    </div>`;
+}
+function renderPendingRow(req) {
+  const scope = SCOPE_LABELS[req.scope] || req.scope;
+  return `
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#0d0d13] border border-amber-400/20">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2">
+          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200">${esc(scope)}</span>
+          <span class="text-[13px] font-medium text-[#f4f4f6] truncate">${esc(req.target)}</span>
+        </div>
+        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-0.5 truncate">${esc(req.reason)}</p>` : ""}
+      </div>
+      ${renderActionButtons(req.id)}
+    </div>`;
+}
+async function resolvePendingRequest(id, resolution) {
+  try {
+    const { ok, data } = await apiJson(`/api/permissions/requests/${encodeURIComponent(id)}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resolution }),
+    });
+    if (!ok) {
+      setFeedback(data.error || "Could not resolve permission request.", true);
+      return;
+    }
+    state.pending = Array.isArray(data.pending) ? data.pending : [];
+    if (Array.isArray(data.approvals)) state.approvals = data.approvals;
+    const msg =
+      resolution === "always_allow"
+        ? "Saved permanent allow rule."
+        : resolution === "allow_once"
+        ? "Allowed once."
+        : "Permission request rejected.";
+    state.feedback = { text: msg, isError: false };
+    renderLivePrompt();
+    renderPermissionsPanel();
+  } catch {
+    setFeedback("Network error resolving permission request.", true);
+  }
+}
+function bindResolveButtons(root) {
+  root.querySelectorAll("[data-perm-resolve]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      resolvePendingRequest(btn.dataset.permResolve, btn.dataset.permAction);
+    });
+  });
+}
+function updateTabBadge() {
+  const tabBtn = document.querySelector('[data-settings-tab="permissions"]');
+  if (!tabBtn) return;
+  const n = state.pending.length;
+  tabBtn.innerHTML = n > 0
+    ? `<span class="flex items-center justify-between gap-2"><span>Permissions</span><span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-400/20 text-amber-200">${n}</span></span>`
+    : "Permissions";
+}
+function renderLivePrompt() {
+  updateTabBadge();
+  let host = document.getElementById("livePermissionPrompt");
+  if (!state.pending.length) {
+    if (host) host.classList.add("hidden");
+    return;
+  }
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "livePermissionPrompt";
+    host.className = "fixed bottom-20 right-4 z-40 w-[min(420px,calc(100vw-2rem))] rounded-2xl bg-[#13131b]/95 backdrop-blur-md border border-amber-400/25 shadow-2xl p-3.5 space-y-2.5";
+    document.body.appendChild(host);
+  }
+  const req = state.pending[0];
+  const extra = state.pending.length - 1;
+  const scope = SCOPE_LABELS[req.scope] || req.scope;
+  host.classList.remove("hidden");
+  host.innerHTML = `
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200">${esc(scope)}</span>
+          <span class="text-[12.5px] font-semibold text-[#f4f4f6] truncate">${esc(req.target)}</span>
+        </div>
+        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-1 line-clamp-2">${esc(req.reason)}</p>` : ""}
+      </div>
+      ${extra > 0 ? `<button type="button" id="livePermOpenTab" class="text-[11px] text-amber-200/90 hover:text-amber-100 shrink-0 cursor-pointer">+${extra} more</button>` : ""}
+    </div>
+    ${renderActionButtons(req.id)}`;
+  bindResolveButtons(host);
+  host.querySelector("#livePermOpenTab")?.addEventListener("click", () => {
+    if (typeof window.openSettingsModal === "function") window.openSettingsModal("permissions");
+  });
+}
 function renderPermissionsPanel() {
   const panel = document.getElementById("permissionsSettingsPanel");
   if (!panel) return;
-
-  const feedbackHtml = state.feedback
-    ? `<div id="permSettingsFeedback" class="text-[12px] rounded-xl px-3.5 py-2 border ${
-        state.feedback.isError
-          ? "border-rose-400/25 bg-rose-500/10 text-rose-200"
-          : "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
-      }">${esc(state.feedback.text)}</div>`
+  const fb = state.feedback
+    ? `<div id="permSettingsFeedback" class="text-[12px] rounded-xl px-3.5 py-2 border ${state.feedback.isError ? "border-rose-400/25 bg-rose-500/10 text-rose-200" : "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"}">${esc(state.feedback.text)}</div>`
     : `<div id="permSettingsFeedback" class="hidden"></div>`;
-
+  const pendingSection = `
+    <div class="rounded-2xl border ${state.pending.length ? "border-amber-400/25 bg-amber-500/[0.03]" : "border-white/[0.08] bg-white/[0.02]"} p-4 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-[13px] font-semibold text-[#f4f4f6]">Pending Requests</h3>
+        <span class="text-[11.5px] ${state.pending.length ? "text-amber-200" : "text-[#7c8090]"}">${state.pending.length} waiting</span>
+      </div>
+      <div class="space-y-2">${state.pending.length ? state.pending.map(renderPendingRow).join("") : `<p class="text-[12px] text-[#7c8090] px-1">No live permission requests waiting.</p>`}</div>
+    </div>`;
   const approvalRows = state.approvals.length
-    ? state.approvals
-        .map(
-          (rule) => `
+    ? state.approvals.map((rule) => `
       <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0d0d13] border border-white/[0.07]">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
-            <span class="text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[#b4b8c5]">${esc(
-              SCOPE_LABELS[rule.scope] || rule.scope
-            )}</span>
+            <span class="text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[#b4b8c5]">${esc(SCOPE_LABELS[rule.scope] || rule.scope)}</span>
             <span class="text-[13px] text-[#f4f4f6] truncate">${esc(rule.target)}</span>
           </div>
           ${rule.note ? `<p class="text-[11.5px] text-[#7c8090] mt-0.5 truncate">${esc(rule.note)}</p>` : ""}
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <select data-perm-rule-decision="${esc(rule.id)}" aria-label="Decision for ${esc(rule.target)}"
-            class="bg-[#15151e] border border-white/[0.1] rounded-lg px-2 py-1 text-[12px] text-[#e4e4e7]">
-            ${DECISION_OPTS.map(
-              ([v, lbl]) => `<option value="${v}" ${rule.decision === v ? "selected" : ""}>${lbl}</option>`
-            ).join("")}
+          <select data-perm-rule-decision="${esc(rule.id)}" aria-label="Decision for ${esc(rule.target)}" class="bg-[#15151e] border border-white/[0.1] rounded-lg px-2 py-1 text-[12px] text-[#e4e4e7]">
+            ${DECISION_OPTS.map(([v, lbl]) => `<option value="${v}" ${rule.decision === v ? "selected" : ""}>${lbl}</option>`).join("")}
           </select>
-          <button type="button" data-perm-rule-revoke="${esc(rule.id)}" title="Revoke"
-            class="w-7 h-7 rounded-lg hover:bg-rose-500/15 text-[#8a8e9c] hover:text-rose-300 flex items-center justify-center cursor-pointer transition-colors">×</button>
+          <button type="button" data-perm-rule-revoke="${esc(rule.id)}" title="Revoke" class="w-7 h-7 rounded-lg hover:bg-rose-500/15 text-[#8a8e9c] hover:text-rose-300 flex items-center justify-center cursor-pointer transition-colors">×</button>
         </div>
-      </div>`
-        )
-        .join("")
+      </div>`).join("")
     : `<p class="text-[12px] text-[#7c8090] px-1">No custom approval rules saved yet.</p>`;
-
-  const connRows = state.connections
-    .map((it) => {
-      const current = it.enabled ? it.permission || "read_only" : "off";
-      return `
-      <div class="flex items-center justify-between gap-3 py-2 border-b border-white/[0.06] last:border-b-0">
-        <span class="text-[13px] text-[#e4e4e7] truncate">${esc(it.name || it.id)}</span>
-        <select data-perm-conn-id="${esc(it.id)}" aria-label="Autonomy for ${esc(it.name || it.id)}"
-          class="bg-[#0d0d13] border border-white/[0.1] rounded-lg px-2.5 py-1 text-[12px] text-[#e4e4e7] shrink-0">
-          ${AUTONOMY_OPTS.map(
-            ([v, lbl]) => `<option value="${v}" ${current === v ? "selected" : ""}>${lbl}</option>`
-          ).join("")}
-        </select>
-      </div>`;
-    })
-    .join("");
-
+  const connRows = state.connections.map((it) => {
+    const cur = it.enabled ? it.permission || "read_only" : "off";
+    return `<div class="flex items-center justify-between gap-3 py-2 border-b border-white/[0.06] last:border-b-0">
+      <span class="text-[13px] text-[#e4e4e7] truncate">${esc(it.name || it.id)}</span>
+      <select data-perm-conn-id="${esc(it.id)}" aria-label="Autonomy for ${esc(it.name || it.id)}" class="bg-[#0d0d13] border border-white/[0.1] rounded-lg px-2.5 py-1 text-[12px] text-[#e4e4e7] shrink-0">
+        ${AUTONOMY_OPTS.map(([v, lbl]) => `<option value="${v}" ${cur === v ? "selected" : ""}>${lbl}</option>`).join("")}
+      </select>
+    </div>`;
+  }).join("");
   const sandboxSection = state.sandboxes.length
-    ? `
-    <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-2.5">
+    ? `<div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-2.5">
       <h3 class="text-[13px] font-semibold text-[#f4f4f6]">Sandbox Policies</h3>
-      <div class="divide-y divide-white/[0.06]">
-        ${state.sandboxes
-          .map((sb) => {
-            const label = sb.contribution_mode
-              ? PR_POLICY_LABELS[sb.pr_policy] || "Draft PRs"
-              : "Standard";
-            return `
-            <div class="flex items-center justify-between gap-3 py-2">
-              <span class="text-[13px] text-[#e4e4e7] truncate">${esc(sb.name || sb.id)}</span>
-              <span class="text-[12px] text-[#8a8e9c] shrink-0">${esc(label)}</span>
-            </div>`;
-          })
-          .join("")}
-      </div>
+      <div class="divide-y divide-white/[0.06]">${state.sandboxes.map((sb) => `
+        <div class="flex items-center justify-between gap-3 py-2">
+          <span class="text-[13px] text-[#e4e4e7] truncate">${esc(sb.name || sb.id)}</span>
+          <span class="text-[12px] text-[#8a8e9c] shrink-0">${esc(sb.contribution_mode ? PR_LABELS[sb.pr_policy] || "Draft PRs" : "Standard")}</span>
+        </div>`).join("")}</div>
     </div>`
     : "";
-
-  panel.innerHTML = `
-    ${feedbackHtml}
+  panel.innerHTML = `${fb}${pendingSection}
     <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h3 class="text-[13px] font-semibold text-[#f4f4f6]">Approval Rules</h3>
@@ -149,211 +200,135 @@ function renderPermissionsPanel() {
       <div class="space-y-2">${approvalRows}</div>
       <form id="permAddRuleForm" class="pt-2 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-12 gap-2">
         <select id="permNewScope" class="sm:col-span-3 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-[12px] text-[#e4e4e7]">
-          <option value="sandbox">Sandbox</option>
-          <option value="tool">Tool</option>
-          <option value="network">Network</option>
-          <option value="path">Path</option>
+          <option value="sandbox">Sandbox</option><option value="tool">Tool</option><option value="network">Network</option><option value="path">Path</option>
         </select>
-        <input id="permNewTarget" type="text" required placeholder="Target (id, tool, host, or path)"
-          class="sm:col-span-5 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-3 py-1.5 text-[12px] text-[#f4f4f6] placeholder-[#626675]" />
+        <input id="permNewTarget" type="text" required placeholder="Target (id, tool, host, or path)" class="sm:col-span-5 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-3 py-1.5 text-[12px] text-[#f4f4f6] placeholder-[#626675]" />
         <select id="permNewDecision" class="sm:col-span-2 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-2 py-1.5 text-[12px] text-[#e4e4e7]">
-          <option value="allow">Allow</option>
-          <option value="ask" selected>Ask</option>
-          <option value="deny">Deny</option>
+          <option value="allow">Allow</option><option value="ask" selected>Ask</option><option value="deny">Deny</option>
         </select>
         <button type="submit" class="sm:col-span-2 ui-btn ui-btn-accent justify-center text-[12px] py-1.5">Add</button>
-        <input id="permNewNote" type="text" placeholder="Optional note"
-          class="sm:col-span-12 bg-[#0d0d13] border border-white/[0.08] rounded-xl px-3 py-1.5 text-[12px] text-[#d4d8e4] placeholder-[#626675]" />
+        <input id="permNewNote" type="text" placeholder="Optional note" class="sm:col-span-12 bg-[#0d0d13] border border-white/[0.08] rounded-xl px-3 py-1.5 text-[12px] text-[#d4d8e4] placeholder-[#626675]" />
       </form>
     </div>
-
     <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
       <h3 class="text-[13px] font-semibold text-[#f4f4f6]">System Approvals</h3>
-      <label class="flex items-center justify-between gap-3 cursor-pointer">
-        <div>
-          <div class="text-[13px] text-[#e4e4e7]">Agent self-rebuild</div>
-          <div class="text-[11.5px] text-[#7c8090]">Allow rebuilding from human-merged main</div>
-        </div>
-        <input id="permSysRebuild" type="checkbox" ${state.system.allow_agent_rebuild ? "checked" : ""}
-          class="w-4 h-4 accent-indigo-400 cursor-pointer" />
-      </label>
-      <label class="flex items-center justify-between gap-3 cursor-pointer pt-2 border-t border-white/[0.06]">
-        <div>
-          <div class="text-[13px] text-[#e4e4e7]">Auto-deploy iOS</div>
-          <div class="text-[11.5px] text-[#7c8090]">Install merged iOS updates onto paired device</div>
-        </div>
-        <input id="permSysIos" type="checkbox" ${state.system.auto_deploy_ios_on_rebuild ? "checked" : ""}
-          class="w-4 h-4 accent-indigo-400 cursor-pointer" />
-      </label>
+      <label class="flex items-center justify-between gap-3 cursor-pointer"><span class="text-[13px] text-[#e4e4e7]">Allow agent app rebuilds</span><input id="permSysRebuild" type="checkbox" ${state.system.allow_agent_rebuild ? "checked" : ""} class="w-4 h-4 accent-[#c89a64] cursor-pointer" /></label>
+      <label class="flex items-center justify-between gap-3 cursor-pointer"><span class="text-[13px] text-[#e4e4e7]">Auto-deploy iOS on rebuild</span><input id="permSysIos" type="checkbox" ${state.system.auto_deploy_ios_on_rebuild ? "checked" : ""} class="w-4 h-4 accent-[#c89a64] cursor-pointer" /></label>
     </div>
-
-    ${
-      connRows
-        ? `<div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-1.5">
-            <h3 class="text-[13px] font-semibold text-[#f4f4f6] mb-1">Agent Autonomy</h3>
-            ${connRows}
-          </div>`
-        : ""
-    }
-
-    ${sandboxSection}
-  `;
-
-  bindPermissionsHandlers(panel);
-}
-
-function bindPermissionsHandlers(panel) {
-  const form = panel.querySelector("#permAddRuleForm");
-  form?.addEventListener("submit", async (e) => {
+    <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-2">
+      <h3 class="text-[13px] font-semibold text-[#f4f4f6]">Agent Autonomy</h3>
+      <div>${connRows || `<p class="text-[12px] text-[#7c8090]">No external connections configured.</p>`}</div>
+    </div>${sandboxSection}`;
+  bindResolveButtons(panel);
+  panel.querySelector("#permAddRuleForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const scope = panel.querySelector("#permNewScope")?.value || "sandbox";
-    const target = (panel.querySelector("#permNewTarget")?.value || "").trim();
-    const decision = panel.querySelector("#permNewDecision")?.value || "ask";
-    const note = (panel.querySelector("#permNewNote")?.value || "").trim() || null;
+    const target = panel.querySelector("#permNewTarget")?.value.trim() || "";
     if (!target) return;
-    try {
-      const r = await fetch(apiUrl("/api/permissions/approvals"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope, target, decision, note }),
-      });
-      const data = await r.json();
-      if (!r.ok || !data.ok) {
-        setFeedback(data.error || "Could not save rule.", true);
-        return;
-      }
+    const { ok, data } = await apiJson("/api/permissions/approvals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope: panel.querySelector("#permNewScope")?.value || "sandbox",
+        target,
+        decision: panel.querySelector("#permNewDecision")?.value || "ask",
+        note: panel.querySelector("#permNewNote")?.value.trim() || null,
+      }),
+    }).catch(() => ({ ok: false, data: { error: "Network error saving approval." } }));
+    if (ok) {
       state.approvals = data.approvals || [];
       state.feedback = { text: "Approval rule saved.", isError: false };
       renderPermissionsPanel();
-    } catch {
-      setFeedback("Network error saving approval rule.", true);
-    }
+    } else setFeedback(data.error || "Could not save rule.", true);
   });
-
   panel.querySelectorAll("[data-perm-rule-decision]").forEach((sel) => {
     sel.addEventListener("change", async () => {
-      const id = sel.dataset.permRuleDecision;
-      const rule = state.approvals.find((a) => a.id === id);
+      const rule = state.approvals.find((a) => a.id === sel.dataset.permRuleDecision);
       if (!rule) return;
-      try {
-        const r = await fetch(apiUrl("/api/permissions/approvals"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: rule.id,
-            scope: rule.scope,
-            target: rule.target,
-            decision: sel.value,
-            note: rule.note || null,
-          }),
-        });
-        const data = await r.json();
-        if (r.ok && data.ok) {
-          state.approvals = data.approvals || [];
-          setFeedback("Updated approval rule.");
-        } else {
-          setFeedback(data.error || "Update failed.", true);
-        }
-      } catch {
-        setFeedback("Network error updating rule.", true);
-      }
-    });
-  });
-
-  panel.querySelectorAll("[data-perm-rule-revoke]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.permRuleRevoke;
-      try {
-        const r = await fetch(apiUrl(`/api/permissions/approvals/${encodeURIComponent(id)}`), {
-          method: "DELETE",
-        });
-        const data = await r.json();
-        if (r.ok && data.ok) {
-          state.approvals = data.approvals || [];
-          state.feedback = { text: "Approval revoked.", isError: false };
-          renderPermissionsPanel();
-        } else {
-          setFeedback(data.error || "Could not revoke rule.", true);
-        }
-      } catch {
-        setFeedback("Network error revoking rule.", true);
-      }
-    });
-  });
-
-  const saveSystem = async () => {
-    const allow_agent_rebuild = Boolean(panel.querySelector("#permSysRebuild")?.checked);
-    const auto_deploy_ios_on_rebuild = Boolean(panel.querySelector("#permSysIos")?.checked);
-    try {
-      const r = await fetch(apiUrl("/api/permissions/system"), {
+      const { ok, data } = await apiJson("/api/permissions/approvals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_agent_rebuild, auto_deploy_ios_on_rebuild }),
-      });
-      const data = await r.json();
-      if (r.ok && data.ok) {
-        state.system = data.system || state.system;
-        setFeedback("System approvals saved.");
-      } else {
-        setFeedback(data.error || "Could not save system approvals.", true);
-      }
-    } catch {
-      setFeedback("Network error saving system approvals.", true);
-    }
+        body: JSON.stringify({ id: rule.id, scope: rule.scope, target: rule.target, decision: sel.value, note: rule.note || null }),
+      }).catch(() => ({ ok: false, data: { error: "Network error updating rule." } }));
+      if (ok) { state.approvals = data.approvals || []; setFeedback("Updated approval rule."); }
+      else setFeedback(data.error || "Update failed.", true);
+    });
+  });
+  panel.querySelectorAll("[data-perm-rule-revoke]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const { ok, data } = await apiJson(`/api/permissions/approvals/${encodeURIComponent(btn.dataset.permRuleRevoke)}`, { method: "DELETE" })
+        .catch(() => ({ ok: false, data: { error: "Network error revoking rule." } }));
+      if (ok) { state.approvals = data.approvals || []; state.feedback = { text: "Approval revoked.", isError: false }; renderPermissionsPanel(); }
+      else setFeedback(data.error || "Could not revoke rule.", true);
+    });
+  });
+  const saveSys = async () => {
+    const { ok, data } = await apiJson("/api/permissions/system", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        allow_agent_rebuild: Boolean(panel.querySelector("#permSysRebuild")?.checked),
+        auto_deploy_ios_on_rebuild: Boolean(panel.querySelector("#permSysIos")?.checked),
+      }),
+    }).catch(() => ({ ok: false, data: { error: "Network error saving system approvals." } }));
+    if (ok) { state.system = data.system || state.system; setFeedback("System approvals saved."); }
+    else setFeedback(data.error || "Could not save system approvals.", true);
   };
-  panel.querySelector("#permSysRebuild")?.addEventListener("change", saveSystem);
-  panel.querySelector("#permSysIos")?.addEventListener("change", saveSystem);
-
+  panel.querySelector("#permSysRebuild")?.addEventListener("change", saveSys);
+  panel.querySelector("#permSysIos")?.addEventListener("change", saveSys);
   panel.querySelectorAll("[data-perm-conn-id]").forEach((sel) => {
     sel.addEventListener("change", async () => {
-      const cid = sel.dataset.permConnId;
       const perm = sel.value;
-      try {
-        const r = await fetch(apiUrl(`/api/connections/${encodeURIComponent(cid)}/configure`), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: perm !== "off", permission: perm }),
-        });
-        if (r.ok) {
-          const data = await r.json();
-          if (typeof window.applyConnectionsResponse === "function") {
-            window.applyConnectionsResponse(data);
-          }
-          setFeedback("Autonomy permission updated.");
-        } else {
-          setFeedback("Could not update autonomy permission.", true);
-        }
-      } catch {
-        setFeedback("Network error updating autonomy permission.", true);
-      }
+      const { ok, data } = await apiJson(`/api/connections/${encodeURIComponent(sel.dataset.permConnId)}/configure`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: perm !== "off", permission: perm }),
+      }).catch(() => ({ ok: false, data: {} }));
+      if (ok) {
+        if (typeof window.applyConnectionsResponse === "function") window.applyConnectionsResponse(data);
+        setFeedback("Autonomy permission updated.");
+      } else setFeedback("Could not update autonomy permission.", true);
     });
   });
 }
-
+async function pollPendingRequests() {
+  if (document.hidden) return;
+  try {
+    const { ok, data } = await apiJson("/api/permissions/requests");
+    if (!ok) return;
+    const next = Array.isArray(data.pending) ? data.pending : [];
+    const changed = JSON.stringify(next.map((r) => r.id)) !== JSON.stringify(state.pending.map((r) => r.id));
+    state.pending = next;
+    if (changed) {
+      renderLivePrompt();
+      const panel = document.getElementById("permissionsSettingsPanel");
+      if (panel && !panel.classList.contains("hidden")) renderPermissionsPanel();
+    } else updateTabBadge();
+  } catch {}
+}
 async function loadPermissionsSettings() {
   state.feedback = null;
   try {
-    const [permRes, connRes] = await Promise.all([
-      fetch(apiUrl("/api/permissions")),
-      fetch(apiUrl("/api/connections")),
-    ]);
-    if (permRes.ok) {
-      const p = await permRes.json();
-      state.system = p.system || state.system;
-      state.sandboxes = Array.isArray(p.sandboxes) ? p.sandboxes : [];
-      state.approvals = Array.isArray(p.approvals) ? p.approvals : [];
+    const [pRes, cRes] = await Promise.all([apiJson("/api/permissions"), apiJson("/api/connections")]);
+    if (pRes.ok) {
+      state.system = pRes.data.system || state.system;
+      state.sandboxes = Array.isArray(pRes.data.sandboxes) ? pRes.data.sandboxes : [];
+      state.approvals = Array.isArray(pRes.data.approvals) ? pRes.data.approvals : [];
+      state.pending = Array.isArray(pRes.data.pending_requests) ? pRes.data.pending_requests : [];
     }
-    if (connRes.ok) {
-      const c = await connRes.json();
+    if (cRes.ok) {
       state.connections = [
-        ...(Array.isArray(c.agent_connections) ? c.agent_connections : []),
-        ...(Array.isArray(c.host_connections) ? c.host_connections : []),
+        ...(Array.isArray(cRes.data.agent_connections) ? cRes.data.agent_connections : []),
+        ...(Array.isArray(cRes.data.host_connections) ? cRes.data.host_connections : []),
       ];
     }
   } catch {
-    state.feedback = { text: "Unable to load permissions.", isError: true };
+    state.feedback = { text: "Failed to load permissions.", isError: true };
   }
+  renderLivePrompt();
   renderPermissionsPanel();
 }
-
 window.loadPermissionsSettings = loadPermissionsSettings;
+window.refreshPendingPermissionRequests = pollPendingRequests;
+pollPendingRequests();
+setInterval(pollPendingRequests, 4000);
+window.addEventListener("focus", pollPendingRequests);
