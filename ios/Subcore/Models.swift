@@ -503,7 +503,7 @@ struct AgentIdentity: Codable {
     }
 }
 
-struct StudioStepLog: Codable, Identifiable {
+struct StudioStepLog: Codable, Identifiable, Equatable {
     let step: Int
     let phase: String
     let summary: String
@@ -512,7 +512,7 @@ struct StudioStepLog: Codable, Identifiable {
     var id: String { "\(step)-\(timestamp)" }
 }
 
-struct StudioLoopStatus: Codable {
+struct StudioLoopStatus: Codable, Equatable {
     let active: Bool
     let title: String?
     let phase: String?
@@ -1642,10 +1642,32 @@ struct BackchannelParticipant: Codable, Identifiable, Equatable {
     let name: String
     let accent: String?
     let avatarUrl: String?
+    let studio: StudioLoopStatus?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, accent
+        case id, name, accent, studio
         case avatarUrl = "avatar_url"
+    }
+}
+
+struct BackchannelAgentActivity: Codable, Identifiable, Equatable {
+    let agentId: String
+    let name: String
+    let accent: String?
+    let avatarUrl: String?
+    let kind: String
+    let label: String
+    let startedAtMs: Int64?
+    let updatedAtMs: Int64?
+
+    var id: String { agentId }
+
+    enum CodingKeys: String, CodingKey {
+        case name, accent, kind, label
+        case agentId = "agent_id"
+        case avatarUrl = "avatar_url"
+        case startedAtMs = "started_at_ms"
+        case updatedAtMs = "updated_at_ms"
     }
 }
 
@@ -1690,10 +1712,12 @@ struct BackchannelStateResponse: Codable {
     let autoReply: Bool?
     let messages: [BackchannelMessageItem]
     let participants: [BackchannelParticipant]?
+    let activeAgents: [BackchannelAgentActivity]?
 
     enum CodingKeys: String, CodingKey {
         case messages, participants
         case autoReply = "auto_reply"
+        case activeAgents = "active_agents"
     }
 }
 

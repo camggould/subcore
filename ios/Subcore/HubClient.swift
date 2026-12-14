@@ -67,7 +67,9 @@ final class HubClient: ObservableObject {
     }
     @Published var backchannelMessages: [BackchannelMessageItem] = []
     @Published var backchannelParticipants: [BackchannelParticipant] = []
+    @Published var backchannelActiveAgents: [BackchannelAgentActivity] = []
     @Published var backchannelAutoReply: Bool = true
+    private var backchannelRefreshSeq: Int = 0
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
@@ -1108,10 +1110,14 @@ final class HubClient: ObservableObject {
 
     func refreshBackchannel() async {
         guard let url = try? endpoint("/api/backchannel", scopedToAgent: false) else { return }
+        backchannelRefreshSeq += 1
+        let reqSeq = backchannelRefreshSeq
         do {
             let (data, resp) = try await session.data(from: url)
+            guard reqSeq == backchannelRefreshSeq else { return }
             guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
             let decoded = try JSONDecoder().decode(BackchannelStateResponse.self, from: data)
+            guard reqSeq == backchannelRefreshSeq else { return }
             let nextAuto = decoded.autoReply ?? true
             if backchannelAutoReply != nextAuto {
                 backchannelAutoReply = nextAuto
@@ -1121,6 +1127,10 @@ final class HubClient: ObservableObject {
             }
             if let parts = decoded.participants, backchannelParticipants != parts {
                 backchannelParticipants = parts
+            }
+            let nextActive = decoded.activeAgents ?? []
+            if backchannelActiveAgents != nextActive {
+                backchannelActiveAgents = nextActive
             }
         } catch {}
     }
