@@ -361,6 +361,27 @@ pub async fn exec_in_sandbox(
     lang: &str,
     timeout_sec: u64,
 ) -> Result<SandboxRunResult, String> {
+    exec_in_sandbox_with_policy(
+        sandbox_dir,
+        shell_command,
+        label_filename,
+        lang,
+        timeout_sec,
+        crate::core::sandbox_seatbelt::SeatbeltPolicy::default(),
+    )
+    .await
+}
+
+/// Execute a shell command inside the sandbox with an explicit macOS Seatbelt policy.
+/// Non-contribution callers should use `exec_in_sandbox` (which defaults to strict isolation).
+pub async fn exec_in_sandbox_with_policy(
+    sandbox_dir: &Path,
+    shell_command: &str,
+    label_filename: &str,
+    lang: &str,
+    timeout_sec: u64,
+    seatbelt_policy: crate::core::sandbox_seatbelt::SeatbeltPolicy,
+) -> Result<SandboxRunResult, String> {
     ensure_dir(sandbox_dir)?;
     let abs_dir = sandbox_dir
         .canonicalize()
@@ -440,58 +461,27 @@ pub async fn exec_in_sandbox(
             }
         }
         SandboxBackend::MacSeatbelt => {
-            // Resolve host runtime prefixes (e.g. nvm, fnm, volta, GitHub hostedtoolcache) so
-            // read-only runtime execution works without granting access to the user's home dir.
-            let mut extra_bin_dirs: Vec<String> = Vec::new();
-            let mut extra_read_prefixes: Vec<String> = Vec::new();
-            for bin in ["node", "python3"] {
-                if let Ok(found) = which::which(bin) {
-                    let resolved = fs::canonicalize(&found).unwrap_or(found);
-                    if let Some(bin_dir) = resolved.parent() {
-                        let bin_s = bin_dir.to_string_lossy().to_string();
-                        if !extra_bin_dirs.contains(&bin_s) {
-                            extra_bin_dirs.push(bin_s);
-                        }
-                        let prefix = bin_dir.parent().unwrap_or(bin_dir);
-                        let p_s = prefix.to_string_lossy().to_string();
-                        // Never allow reading root or directly granting all of /Users/<name>
-                        let depth = prefix.components().count();
-                        if depth >= 4 && !extra_read_prefixes.contains(&p_s) {
-                            extra_read_prefixes.push(p_s);
-                        }
-                    }
-                }
-            }
-            let extra_read_rules = extra_read_prefixes
-                .iter()
-                .map(|p| format!(" (subpath \"{}\")", p.replace('"', "\\\"")))
-                .collect::<String>();
-            let path_env = if extra_bin_dirs.is_empty() {
-                "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_string()
-            } else {
-                format!(
-                    "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-                    extra_bin_dirs.join(":")
-                )
-            };
-            let profile = format!(
-                "(version 1)\n\
-                 (allow default)\n\
-                 (deny network*)\n\
-                 (deny file-write* (subpath \"/\"))\n\
-                 (allow file-write* (subpath \"{}\") (literal \"/dev/null\"))\n\
-                 (deny file-read-data (subpath \"/Users\"))\n\
-                 (allow file-read-data (subpath \"{}\"){})\n",
-                abs_dir.display(),
-                abs_dir.display(),
-                extra_read_rules
+            let ctx = crate::core::sandbox_seatbelt::collect_host_context(
+                &abs_dir,
+                &seatbelt_policy,
+            );
+            crate::core::sandbox_seatbelt::prepare_seatbelt_dirs(
+                &abs_dir,
+                &seatbelt_policy,
+                &ctx,
+            );
+            let spec = crate::core::sandbox_seatbelt::build_seatbelt_spec(
+                &abs_dir,
+                &seatbelt_policy,
+                &ctx,
             );
             let mut c = Command::new("/usr/bin/sandbox-exec");
-            c.args(["-p", &profile, "/bin/sh", "-lc", shell_command])
+            c.args(["-p", &spec.profile, "/bin/sh", "-lc", shell_command])
                 .current_dir(&abs_dir)
-                .env_clear()
-                .env("PATH", &path_env)
-                .env("PYTHONDONTWRITEBYTECODE", "1");
+                .env_clear();
+            for (k, v) in spec.env_vars {
+                c.env(k, v);
+            }
             c
         }
     };
@@ -725,12 +715,38 @@ pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
             }
         }
         let mut skipped_block = false;
-        for tag in ["<script", "<style", "<svg", "<noscript", "<nav", "<footer"] {
+        for tag in [
+            "<head",
+            "<script",
+            "<style",
+            "<svg",
+            "<noscript",
+            "<template",
+            "<iframe",
+            "<nav",
+            "<footer",
+        ] {
             if lower[i..].starts_with(tag) {
-                let close = format!("</{}>", &tag[1..]);
-                if let Some(end) = lower[i..].find(&close) {
-                    i += end + close.len();
+                let after = lower.as_bytes().get(i + tag.len()).copied();
+                let is_tag_boundary = after.map_or(true, |b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+                if !is_tag_boundary {
+                    continue;
+                }
+                let close_prefix = format!("</{}", &tag[1..]);
+                if let Some(rel_close) = lower[i + tag.len()..].find(&close_prefix) {
+                    let close_start = i + tag.len() + rel_close;
+                    if let Some(gt) = lower[close_start..].find('>') {
+                        i = close_start + gt + 1;
+                    } else {
+                        i = bytes.len();
+                    }
                     cleaned.push(' ');
+                    skipped_block = true;
+                    break;
+                } else {
+                    // Unclosed non-prose block (e.g. truncated <style>/<script> at byte cap):
+                    // drop the remainder instead of leaking raw CSS/JS into prose.
+                    i = bytes.len();
                     skipped_block = true;
                     break;
                 }

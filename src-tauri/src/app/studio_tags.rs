@@ -3,7 +3,8 @@ use tracing::{info, warn};
 
 use crate::config::Settings;
 use crate::core::sandbox::{
-    capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox, run_sandbox_script,
+    capture_webpage_screenshot, exec_bg_in_sandbox, exec_in_sandbox_with_policy,
+    run_sandbox_script,
     write_sandbox_file,
 };
 
@@ -659,6 +660,31 @@ fn resolve_sandbox_write_root_and_rel(
 /// Resolve the best workspace root for `<sandbox_exec>` / `<sandbox_run>` / `<sandbox_bg>` when a
 /// command references a shared sandbox whose canonical `shared_path` lives outside this agent's
 /// private `sandbox_dir` (so `/workspace/<sb.dir>` maps directly to the shared folder!).
+
+fn resolve_seatbelt_policy(
+    sandbox_dir: &std::path::Path,
+    exec_root: &std::path::Path,
+    sandboxes: &[crate::config::SandboxAppConfig],
+    cmd: &str,
+) -> crate::core::sandbox_seatbelt::SeatbeltPolicy {
+    let refs: Vec<crate::core::sandbox_seatbelt::ContributionSandboxRef<'_>> = sandboxes
+        .iter()
+        .filter(|s| s.is_contribution_mode())
+        .map(|s| crate::core::sandbox_seatbelt::ContributionSandboxRef {
+            id: s.id.as_str(),
+            dir: s.dir.as_str(),
+            shared_path: s.shared_path.as_deref(),
+            repos: s
+                .repo
+                .iter()
+                .chain(s.repos.iter())
+                .map(String::as_str)
+                .collect(),
+        })
+        .collect();
+    crate::core::sandbox_seatbelt::resolve_seatbelt_policy(sandbox_dir, exec_root, &refs, cmd)
+}
+
 fn resolve_sandbox_exec_root(
     sandbox_dir: &std::path::Path,
     sandboxes: &[crate::config::SandboxAppConfig],
@@ -916,7 +942,18 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
                 continue;
             }
             let exec_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &shell_cmd);
-            match exec_in_sandbox(&exec_root, &shell_cmd, "exec", "sh", 45).await {
+            let seatbelt_policy =
+                resolve_seatbelt_policy(sandbox_dir, &exec_root, sandboxes, &shell_cmd);
+            match exec_in_sandbox_with_policy(
+                &exec_root,
+                &shell_cmd,
+                "exec",
+                "sh",
+                45,
+                seatbelt_policy,
+            )
+            .await
+            {
                 Ok(run) => {
                     exec_logs.push(format!(
                         "EXEC `{}` (exit {:?}, timed_out={}):\nSTDOUT:\n{}\nSTDERR:\n{}",
