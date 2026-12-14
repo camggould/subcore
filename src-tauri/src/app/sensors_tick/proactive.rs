@@ -36,6 +36,7 @@ impl AppState {
     ) {
         // Decoupled Quiet-Default Inner Impulse Check (~9/10 wake-ups stay silent, 0 cloud tokens!)
         let last_user_chat_at = self.social_rhythm.lock().await.state.last_user_chat_at;
+        let _ = crate::core::curiosity::CuriosityEngine::sweep_stale_experiences(&self.db, &self.settings);
         let unshared_finds = self.db.count_unshared_experiences();
         let should_impulse = {
             let cur = self.curiosity.lock().await;

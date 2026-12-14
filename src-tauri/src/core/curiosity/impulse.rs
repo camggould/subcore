@@ -32,28 +32,298 @@ impl CuriosityEngine {
             }
         }
         let existing = Self::read_inner_notebook(path);
-        let mut entries: Vec<String> = existing
+        let raw_entries: Vec<String> = existing
             .lines()
             .map(|l| l.trim().to_string())
             .filter(|l| l.starts_with("- "))
             .collect();
+        let raw_len = raw_entries.len();
+        let now_local = Local::now();
+        let mut entries = Self::compact_notebook_entries(raw_entries, now_local.naive_local());
+        let compacted = entries.len() < raw_len;
 
-        let stamp = Local::now().format("%Y-%m-%d %H:%M");
+        if Self::is_duplicate_notebook_entry(&entries, &clean, now_local.naive_local()) {
+            if compacted {
+                Self::write_inner_notebook_entries(path, &entries)?;
+            }
+            return Ok(());
+        }
+
+        let stamp = now_local.format("%Y-%m-%d %H:%M");
         entries.push(format!("- [{stamp}] {clean}"));
         if entries.len() > MAX_NOTEBOOK_ENTRIES {
             let excess = entries.len() - MAX_NOTEBOOK_ENTRIES;
             entries.drain(0..excess);
         }
 
+        Self::write_inner_notebook_entries(path, &entries)
+    }
+
+    fn write_inner_notebook_entries(path: &Path, entries: &[String]) -> Result<(), String> {
         let mut content = String::from(
             "# Subcore Inner Notebook\n\
              _Private half-formed takes, rabbit holes, and grudges — distinct from user telemetry. Not everything here gets shared._\n\n",
         );
         for e in entries {
-            content.push_str(&e);
+            content.push_str(e);
             content.push('\n');
         }
         fs::write(path, content).map_err(|e| format!("failed to write inner notebook: {e}"))
+    }
+
+    /// Deduplicate existing persisted notebook bullets in-place (preserving chronological order
+    /// and the earliest unique entry in each duplicate cluster).
+    pub(crate) fn compact_notebook_entries(
+        entries: Vec<String>,
+        fallback_now: chrono::NaiveDateTime,
+    ) -> Vec<String> {
+        let mut kept: Vec<String> = Vec::with_capacity(entries.len());
+        for line in entries {
+            let (ts_opt, body) = Self::parse_notebook_line(&line);
+            let ts = ts_opt.unwrap_or(fallback_now);
+            if Self::is_duplicate_notebook_entry(&kept, body, ts) {
+                continue;
+            }
+            kept.push(line);
+        }
+        kept
+    }
+
+    /// Scrub any remaining duplicate bullets from an on-disk `inner_notebook.md`, returning the
+    /// number of duplicate entries removed.
+    pub fn compact_inner_notebook(path: &Path) -> Result<usize, String> {
+        let existing = Self::read_inner_notebook(path);
+        if existing.trim().is_empty() {
+            return Ok(0);
+        }
+        let raw_entries: Vec<String> = existing
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| l.starts_with("- "))
+            .collect();
+        let before = raw_entries.len();
+        let kept = Self::compact_notebook_entries(raw_entries, Local::now().naive_local());
+        let removed = before.saturating_sub(kept.len());
+        if removed > 0 {
+            Self::write_inner_notebook_entries(path, &kept)?;
+        }
+        Ok(removed)
+    }
+
+    /// Parse a persisted notebook bullet `- [YYYY-MM-DD HH:MM] <body>` into timestamp + body.
+    pub(crate) fn parse_notebook_line(line: &str) -> (Option<chrono::NaiveDateTime>, &str) {
+        let trimmed = line.trim();
+        let after_bullet = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim_start();
+        if let Some(rest) = after_bullet.strip_prefix('[') {
+            if let Some(close) = rest.find(']') {
+                let ts_str = &rest[..close];
+                let body = rest[close + 1..].trim();
+                let parsed = chrono::NaiveDateTime::parse_from_str(ts_str, "%Y-%m-%d %H:%M").ok();
+                if parsed.is_some() {
+                    return (parsed, body);
+                }
+            }
+        }
+        (None, after_bullet)
+    }
+
+    fn normalize_nb_token(tok: &str) -> String {
+        let s = tok.to_ascii_lowercase();
+        if s.len() > 5 && s.ends_with("ing") {
+            s[..s.len() - 3].to_string()
+        } else if s.len() > 4 && s.ends_with("ed") {
+            s[..s.len() - 2].to_string()
+        } else if s.len() > 4 && s.ends_with("es") {
+            s[..s.len() - 2].to_string()
+        } else if s.len() > 3 && s.ends_with('s') && !s.ends_with("ss") {
+            s[..s.len() - 1].to_string()
+        } else {
+            s
+        }
+    }
+
+    fn nb_tokens(text: &str) -> Vec<String> {
+        const STOP: &[&str] = &[
+            "the", "and", "for", "with", "that", "this", "from", "into", "about", "onto",
+            "field", "note", "notes", "on", "of", "in", "to", "a", "an", "is", "are", "was",
+            "were", "be", "been", "it", "its", "by", "as", "at", "or",
+        ];
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(Self::normalize_nb_token)
+            .filter(|t| {
+                let has_digit = t.chars().any(|c| c.is_ascii_digit());
+                (has_digit || t.len() >= 2) && !STOP.contains(&t.as_str())
+            })
+            .collect()
+    }
+
+    fn extract_nb_title(body: &str) -> Option<String> {
+        let mut s = body.trim();
+        // Strip leading mode tag like `[essay_critique] ` or `[sandbox] `
+        if let Some(rest) = s.strip_prefix('[') {
+            if let Some(close) = rest.find(']') {
+                let tag = &rest[..close];
+                if !tag.is_empty() && tag.len() <= 32 && !tag.contains(' ') {
+                    s = rest[close + 1..].trim_start();
+                }
+            }
+        }
+        // Strip leading markdown heading markers
+        s = s.trim_start_matches('#').trim_start();
+        // Split title from reflection/body on em-dash / en-dash / double-hyphen
+        let title_part = if let Some((left, _)) = s.split_once(" — ") {
+            left
+        } else if let Some((left, _)) = s.split_once(" – ") {
+            left
+        } else if let Some((left, _)) = s.split_once(" -- ") {
+            left
+        } else if let Some((left, _)) = s.split_once(" - ") {
+            if left.len() >= 4 && left.len() <= 96 && !left.contains("http") {
+                left
+            } else {
+                return None;
+            }
+        } else if let Some((left, _)) = s.split_once(": ") {
+            if left.len() >= 4 && left.len() <= 96 && !left.contains("http") {
+                left
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        };
+        let mut t = title_part.trim().to_string();
+        // Strip trailing markdown link/path suffix like `(/sandbox/...)` or `(https://...)`
+        if let Some(idx) = t.rfind("(/") {
+            t.truncate(idx);
+        } else if let Some(idx) = t.rfind("(http") {
+            t.truncate(idx);
+        }
+        let lower = t.trim().to_ascii_lowercase();
+        let stripped = lower
+            .strip_prefix("field notes on ")
+            .or_else(|| lower.strip_prefix("notes on "))
+            .or_else(|| lower.strip_prefix("revisit: "))
+            .or_else(|| lower.strip_prefix("revisiting "))
+            .unwrap_or(&lower)
+            .trim()
+            .trim_end_matches("— field notes")
+            .trim_end_matches("- field notes")
+            .trim()
+            .to_string();
+        if stripped.is_empty() {
+            None
+        } else {
+            Some(stripped)
+        }
+    }
+
+    fn jaccard_ratio(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<String>) -> f64 {
+        if a.is_empty() || b.is_empty() {
+            return 0.0;
+        }
+        let inter = a.intersection(b).count() as f64;
+        let union = a.union(b).count() as f64;
+        inter / union
+    }
+
+    /// Returns true if `candidate` duplicates an existing persisted notebook entry within 24 hours.
+    /// Stateless across restarts: reads timestamps directly from persisted `- [YYYY-MM-DD HH:MM]` lines.
+    pub(crate) fn is_duplicate_notebook_entry(
+        existing_entries: &[String],
+        candidate: &str,
+        now: chrono::NaiveDateTime,
+    ) -> bool {
+        const DEDUP_WINDOW_SECS: i64 = 24 * 3600;
+        let cand_norm = candidate.trim().to_ascii_lowercase();
+        if cand_norm.is_empty() {
+            return true;
+        }
+        let cand_title = Self::extract_nb_title(candidate);
+        let cand_title_set: std::collections::HashSet<String> = cand_title
+            .as_deref()
+            .map(|t| Self::nb_tokens(t).into_iter().collect())
+            .unwrap_or_default();
+        let cand_body_tokens = Self::nb_tokens(candidate);
+        let cand_body_set: std::collections::HashSet<String> =
+            cand_body_tokens.iter().cloned().collect();
+        let cand_digits: std::collections::HashSet<&String> = cand_body_tokens
+            .iter()
+            .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+            .collect();
+
+        for line in existing_entries {
+            let (ts_opt, existing_body) = Self::parse_notebook_line(line);
+            let ex_norm = existing_body.trim().to_ascii_lowercase();
+            // Exact normalized duplicate is always redundant inside a bounded notebook
+            if ex_norm == cand_norm {
+                return true;
+            }
+            let within_window = ts_opt
+                .map(|ts| (now - ts).num_seconds().abs() <= DEDUP_WINDOW_SECS)
+                .unwrap_or(true);
+            if !within_window {
+                // Past 24h, still block near-verbatim body duplicates (while allowing fresh revisits)
+                if cand_body_set.len() >= 6 {
+                    let ex_body_tokens = Self::nb_tokens(existing_body);
+                    let ex_body_set: std::collections::HashSet<String> =
+                        ex_body_tokens.iter().cloned().collect();
+                    if ex_body_set.len() >= 6 {
+                        let ex_digits: std::collections::HashSet<&String> = ex_body_tokens
+                            .iter()
+                            .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+                            .collect();
+                        if cand_digits == ex_digits
+                            && Self::jaccard_ratio(&cand_body_set, &ex_body_set) >= 0.85
+                        {
+                            return true;
+                        }
+                    }
+                }
+                continue;
+            }
+            // Title-level dedup (catches repeated `Field Notes on X — ...` even when reflection text varies)
+            if cand_title_set.len() >= 2 {
+                if let Some(ex_title) = Self::extract_nb_title(existing_body) {
+                    let ex_title_set: std::collections::HashSet<String> =
+                        Self::nb_tokens(&ex_title).into_iter().collect();
+                    if ex_title_set.len() >= 2 {
+                        let cand_t_digits: std::collections::HashSet<&String> = cand_title_set
+                            .iter()
+                            .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+                            .collect();
+                        let ex_t_digits: std::collections::HashSet<&String> = ex_title_set
+                            .iter()
+                            .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+                            .collect();
+                        if cand_t_digits == ex_t_digits
+                            && Self::jaccard_ratio(&cand_title_set, &ex_title_set) >= 0.75
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            // Near-duplicate raw body check (preserving numbered series like `take #0` vs `take #1`)
+            if cand_body_set.len() >= 4 {
+                let ex_body_tokens = Self::nb_tokens(existing_body);
+                let ex_body_set: std::collections::HashSet<String> =
+                    ex_body_tokens.iter().cloned().collect();
+                if ex_body_set.len() >= 4 {
+                    let ex_digits: std::collections::HashSet<&String> = ex_body_tokens
+                        .iter()
+                        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+                        .collect();
+                    if cand_digits == ex_digits
+                        && Self::jaccard_ratio(&cand_body_set, &ex_body_set) >= 0.80
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Compute an irregular (non-cron) wait interval in minutes (40..105m), shortened
@@ -238,6 +508,8 @@ impl CuriosityEngine {
         self.state.last_impulse_check_at = Some(now_utc);
         self.state.impulse_checks_total += 1;
 
+        let _ = Self::compact_inner_notebook(&settings.inner_notebook_path);
+        let _ = Self::sweep_stale_experiences(db, settings);
         let notebook = Self::read_inner_notebook(&settings.inner_notebook_path);
         let unshared = db.get_best_unshared_experience(0.55).ok().flatten();
         let candidate_exp_id = unshared.as_ref().and_then(|e| e.id);
