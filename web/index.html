@@ -1403,30 +1403,32 @@
   </div>
 
   <!-- Spacious Settings Workspace (2-Column Breathing Layout) -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6">
-    <div class="w-full max-w-3xl h-[600px] max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl flex overflow-hidden">
-      <div class="w-[205px] shrink-0 bg-[#0c0c10] border-r border-white/[0.06] p-4 flex flex-col justify-between">
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+    <div class="w-full max-w-3xl h-[88vh] sm:h-[600px] max-h-[88vh] sm:max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl flex flex-col sm:flex-row overflow-hidden">
+      <div class="w-full sm:w-[205px] shrink-0 bg-[#0c0c10] border-b sm:border-b-0 sm:border-r border-white/[0.06] p-3 sm:p-4 flex flex-col justify-between">
         <div class="space-y-1">
-          <div class="px-2.5 pb-3 text-[14px] font-semibold text-[#f4f4f6]">Preferences</div>
-          <button type="button" data-settings-tab="setup" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
-          <button type="button" data-settings-tab="permissions" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Permissions</button>
-          <button type="button" data-settings-tab="appearance" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
-          <button type="button" data-settings-tab="checkins" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
-          <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">iPhone &amp; Shortcuts</button>
-          <button type="button" data-settings-tab="learning" class="settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Adaptive Learning</button>
+          <div class="px-2 sm:px-2.5 pb-1.5 sm:pb-3 text-[14px] font-semibold text-[#f4f4f6]">Preferences</div>
+          <div class="flex sm:block gap-1 sm:space-y-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button type="button" data-settings-tab="setup" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
+            <button type="button" data-settings-tab="permissions" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Permissions</button>
+            <button type="button" data-settings-tab="appearance" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
+            <button type="button" data-settings-tab="checkins" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
+            <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">iPhone &amp; Shortcuts</button>
+            <button type="button" data-settings-tab="learning" class="settings-nav-btn shrink-0 whitespace-nowrap sm:w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Adaptive Learning</button>
+          </div>
         </div>
-        <div id="settingsVersionLabel" class="px-2.5 text-[11px] text-[#62626b]">Subcore</div>
+        <div id="settingsVersionLabel" class="hidden sm:block px-2.5 text-[11px] text-[#62626b]">Subcore</div>
       </div>
 
-      <div class="flex-1 min-w-0 flex flex-col">
-        <div class="px-6 py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+      <div class="flex-1 min-w-0 min-h-0 flex flex-col">
+        <div class="px-4 py-3 sm:px-6 sm:py-4 border-b border-white/[0.06] flex items-center justify-between shrink-0">
           <h2 id="settingsSectionTitle" class="text-[15px] font-semibold text-[#f4f4f6]">Appearance</h2>
           <button id="settingsCloseBtn" type="button" aria-label="Close preferences" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center cursor-pointer">
             ✕
           </button>
         </div>
 
-        <div data-settings-panel="permissions" id="permissionsSettingsPanel" class="hidden flex-1 overflow-y-auto p-6 space-y-5"></div>
+        <div data-settings-panel="permissions" id="permissionsSettingsPanel" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 space-y-5"></div>
         <div data-settings-panel="appearance" class="flex-1 overflow-y-auto p-6 space-y-5">
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
             <div class="flex items-center justify-between">

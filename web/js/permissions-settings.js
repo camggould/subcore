@@ -53,13 +53,13 @@ function renderActionButtons(reqId) {
 function renderPendingRow(req) {
   const scope = SCOPE_LABELS[req.scope] || req.scope;
   return `
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#0d0d13] border border-amber-400/20">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200">${esc(scope)}</span>
+    <div class="flex flex-col gap-2.5 px-3.5 py-3 rounded-xl bg-[#0d0d13] border border-amber-400/20">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-[10.5px] uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-200 shrink-0">${esc(scope)}</span>
           <span class="text-[13px] font-medium text-[#f4f4f6] truncate">${esc(req.target)}</span>
         </div>
-        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-0.5 truncate">${esc(req.reason)}</p>` : ""}
+        ${req.reason ? `<p class="text-[11.5px] text-[#9ea3b2] mt-1 leading-snug">${esc(req.reason)}</p>` : ""}
       </div>
       ${renderActionButtons(req.id)}
     </div>`;
@@ -116,7 +116,7 @@ function renderLivePrompt() {
   if (!host) {
     host = document.createElement("div");
     host.id = "livePermissionPrompt";
-    host.className = "fixed bottom-20 right-4 z-40 w-[min(420px,calc(100vw-2rem))] rounded-2xl bg-[#13131b]/95 backdrop-blur-md border border-amber-400/25 shadow-2xl p-3.5 space-y-2.5";
+    host.className = "fixed bottom-[104px] left-4 right-4 sm:left-auto sm:right-4 sm:w-[400px] z-40 rounded-2xl bg-[#13131b]/95 backdrop-blur-md border border-amber-400/25 shadow-2xl p-3.5 space-y-2.5";
     document.body.appendChild(host);
   }
   const req = state.pending[0];
@@ -202,7 +202,7 @@ function renderPermissionsPanel() {
         <select id="permNewScope" class="sm:col-span-3 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-[12px] text-[#e4e4e7]">
           <option value="sandbox">Sandbox</option><option value="tool">Tool</option><option value="network">Network</option><option value="path">Path</option>
         </select>
-        <input id="permNewTarget" type="text" required placeholder="Target (id, tool, host, or path)" class="sm:col-span-5 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-3 py-1.5 text-[12px] text-[#f4f4f6] placeholder-[#626675]" />
+        <input id="permNewTarget" type="text" required placeholder="Target (tool, host, path)" class="sm:col-span-5 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-3 py-1.5 text-[12px] text-[#f4f4f6] placeholder-[#626675]" />
         <select id="permNewDecision" class="sm:col-span-2 bg-[#0d0d13] border border-white/[0.1] rounded-xl px-2 py-1.5 text-[12px] text-[#e4e4e7]">
           <option value="allow">Allow</option><option value="ask" selected>Ask</option><option value="deny">Deny</option>
         </select>
