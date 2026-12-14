@@ -629,6 +629,9 @@ pub struct SubcoreFileConfig {
     /// When true, agents may safely trigger a local rebuild from human-merged `origin/main` via `<rebuild_app />`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_agent_rebuild: Option<bool>,
+    /// User-managed permission approval rules configured in Preferences -> Permissions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_approvals: Vec<crate::core::permissions::PermissionApproval>,
     /// Optional paired physical iOS device UDID for local Xcode/devicectl installs from `main`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ios_device_id: Option<String>,

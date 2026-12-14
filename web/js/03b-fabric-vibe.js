@@ -538,6 +538,7 @@ async function loadCheckins() {
 
 const SETTINGS_TITLES = {
   setup: "Setup & Config",
+  permissions: "Permissions",
   appearance: "Appearance",
   checkins: "Check-ins",
   shortcuts: "iPhone & Shortcuts",
@@ -558,6 +559,7 @@ function setSettingsTab(which) {
       : "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
   });
   if (target === "setup") loadHubConfig();
+  if (target === "permissions" && typeof window.loadPermissionsSettings === "function") window.loadPermissionsSettings();
   if (target === "checkins") loadCheckins();
   if (target === "shortcuts") loadIosIngestSettings();
 }

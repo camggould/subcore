@@ -18,6 +18,7 @@ mod config_api;
 mod hub;
 mod local_build_api;
 mod mind_api;
+mod permissions_api;
 mod sandboxes;
 mod world_api;
 
@@ -26,6 +27,7 @@ pub use hub::AgentHub;
 use backchannel_api::*;
 use chat_api::*;
 use config_api::*;
+use permissions_api::*;
 use hub::*;
 use local_build_api::*;
 use mind_api::*;
@@ -158,6 +160,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/connections", get(api_get_connections).post(api_set_connections))
         .route("/api/connections/{id}/configure", post(api_configure_connection))
         .route("/api/connections/{id}/test", post(api_test_connection))
+        .route("/api/permissions", get(api_get_permissions))
+        .route("/api/permissions/approvals", post(api_upsert_permission_approval))
+        .route("/api/permissions/approvals/{id}", axum::routing::delete(api_delete_permission_approval))
+        .route("/api/permissions/system", post(api_update_system_permissions))
         .route("/api/config/test-cortex", post(api_test_cortex))
         .route("/api/feedback", post(api_feedback))
         .route("/api/vibe/correct", post(api_vibe_correct))

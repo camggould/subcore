@@ -946,6 +946,13 @@ mod tests {
         .await
         .unwrap();
         assert!(!res.timed_out);
+        if res.exit_code == Some(71)
+            && res.stderr.contains("sandbox_apply: Operation not permitted")
+        {
+            // macOS kernel forbids nesting `sandbox-exec` when tests already run inside Seatbelt.
+            let _ = fs::remove_dir_all(dir);
+            return;
+        }
         assert_eq!(res.exit_code, Some(0));
         assert!(
             res.stdout.contains("4 SECRET=none"),

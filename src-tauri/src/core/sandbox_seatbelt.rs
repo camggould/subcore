@@ -33,6 +33,12 @@ pub struct SeatbeltHostContext {
     /// Optional host global git author identity (never exposes host `.gitconfig`).
     pub git_user_name: Option<String>,
     pub git_user_email: Option<String>,
+    /// Hook directories for existing protected contribution repos (`.subcore-hooks`,
+    /// `.git/hooks`, and worktree/common `hooks`) kept write-locked without blocking
+    /// `git clone` into fresh directories.
+    pub protected_hook_dirs: Vec<PathBuf>,
+    /// When true (from an explicit user Network=Deny rule), block outbound network even in contribution mode.
+    pub deny_network_override: bool,
 }
 
 /// Concrete Seatbelt profile string and sanitized environment variables for `/usr/bin/sandbox-exec`.
@@ -197,7 +203,61 @@ pub fn resolve_worktree_git_dirs(abs_dir: &Path, roots: &[PathBuf]) -> Vec<PathB
         }
     }
     collapsed
-}fn resolve_host_gh_token(gh_bin: Option<&str>) -> Option<String> {
+}
+
+fn canonicalize_or_parent(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent_canon) = fs::canonicalize(parent) {
+            return parent_canon.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Collect hook directories for existing protected contribution repos so Seatbelt can
+/// write-lock them without a blanket `.git` deny rule (allowing `git clone` into fresh dirs).
+pub fn resolve_protected_hook_dirs(roots: &[PathBuf], worktree_rw_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_repo_hooks = |repo_dir: &Path| {
+        dirs.push(canonicalize_or_parent(&repo_dir.join(".subcore-hooks")));
+        let dot_git = repo_dir.join(".git");
+        if dot_git.is_dir() {
+            dirs.push(canonicalize_or_parent(&dot_git.join("hooks")));
+        }
+    };
+
+    for root in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        push_repo_hooks(root);
+        // Multi-repo contribution sandboxes: lock hooks for existing child git repos only,
+        // leaving fresh subdirectories free for `git clone`.
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let child = entry.path();
+                if child.is_dir()
+                    && (child.join(".git").exists() || child.join(".subcore-hooks").exists())
+                {
+                    push_repo_hooks(&child);
+                }
+            }
+        }
+    }
+
+    for wt in worktree_rw_dirs {
+        dirs.push(canonicalize_or_parent(&wt.join("hooks")));
+    }
+
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+fn resolve_host_gh_token(gh_bin: Option<&str>) -> Option<String> {
     for key in ["GH_TOKEN", "GITHUB_TOKEN"] {
         if let Ok(val) = std::env::var(key) {
             let trimmed = val.trim();
@@ -313,6 +373,7 @@ pub fn collect_host_context(abs_dir: &Path, policy: &SeatbeltPolicy) -> Seatbelt
         policy.contribution_dirs.clone()
     };
     ctx.worktree_rw_dirs = resolve_worktree_git_dirs(abs_dir, &roots);
+    ctx.protected_hook_dirs = resolve_protected_hook_dirs(&roots, &ctx.worktree_rw_dirs);
 
     // Repo-scoped deploy key (`<data_dir>/sandbox-ssh/id_ed25519`), matching Docker mode.
     if let Some(data_dir) = abs_dir.parent() {
@@ -325,7 +386,37 @@ pub fn collect_host_context(abs_dir: &Path, policy: &SeatbeltPolicy) -> Seatbelt
     ctx.gh_token = resolve_host_gh_token(ctx.gh_bin.as_deref());
     ctx.git_user_name = resolve_host_git_config("user.name");
     ctx.git_user_email = resolve_host_git_config("user.email");
+    if let Some(data_dir) = abs_dir.parent() {
+        let cfg_path = data_dir.join("subcore.config.json");
+        if cfg_path.is_file() {
+            let file_cfg = crate::config::load_file_config(&cfg_path);
+            apply_permission_approvals(&mut ctx, policy, &file_cfg.permission_approvals);
+        }
+    }
     ctx
+}
+
+/// Apply user-managed permission approval rules from `subcore.config.json` to Seatbelt context.
+pub fn apply_permission_approvals(
+    ctx: &mut SeatbeltHostContext,
+    policy: &SeatbeltPolicy,
+    approvals: &[crate::core::permissions::PermissionApproval],
+) {
+    for path in crate::core::permissions::approved_seatbelt_read_paths(approvals) {
+        let s = path.to_string_lossy().to_string();
+        if !ctx.extra_read_prefixes.contains(&s) {
+            ctx.extra_read_prefixes.push(s);
+        }
+    }
+    let dir_names: Vec<String> = policy
+        .contribution_dirs
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .collect();
+    let refs: Vec<&str> = dir_names.iter().map(String::as_str).collect();
+    if crate::core::permissions::is_sandbox_network_denied(approvals, &refs) {
+        ctx.deny_network_override = true;
+    }
 }
 
 /// Build the macOS Seatbelt SBPL profile and clean environment variable set.
@@ -360,7 +451,7 @@ pub fn build_seatbelt_spec(
 
     let mut worktree_rules = String::new();
     let mut deploy_key_read_rule = String::new();
-    let network_rule = if policy.contribution_mode {
+    let network_rule = if policy.contribution_mode && !ctx.deny_network_override {
         for wt in &ctx.worktree_rw_dirs {
             worktree_rules.push_str(&format!(
                 " (subpath \"{}\")",
@@ -382,12 +473,25 @@ pub fn build_seatbelt_spec(
         "(deny network*)"
     };
 
+    let mut protected_hook_deny_rule = String::new();
+    if !ctx.protected_hook_dirs.is_empty() {
+        protected_hook_deny_rule.push_str("(deny file-write*");
+        for hook_dir in &ctx.protected_hook_dirs {
+            protected_hook_deny_rule.push_str(&format!(
+                " (subpath \"{}\")",
+                escape_sbpl(&hook_dir.to_string_lossy())
+            ));
+        }
+        protected_hook_deny_rule.push_str(")\n");
+    }
+
     let profile = format!(
         "(version 1)\n\
          (allow default)\n\
          {network_rule}\n\
          (deny file-write* (subpath \"/\"))\n\
          (allow file-write* (subpath \"{abs_s}\") (literal \"/dev/null\"){worktree_rules})\n\
+         {protected_hook_deny_rule}\
          (deny file-read-data (subpath \"/Users\"))\n\
          (allow file-read-data (subpath \"{abs_s}\"){extra_read_rules}{worktree_rules}{deploy_key_read_rule})\n"
     );
@@ -564,6 +668,7 @@ mod tests {
             gh_bin: Some("/opt/homebrew/bin/gh".to_string()),
             git_user_name: Some("Tester".to_string()),
             git_user_email: Some("test@example.com".to_string()),
+            ..Default::default()
         };
 
         let spec = build_seatbelt_spec(&root, &SeatbeltPolicy::default(), &ctx);
@@ -738,5 +843,98 @@ mod tests {
         let p = resolve_seatbelt_policy(sandbox_dir, sandbox_dir, &contrib, "gh pr list --state open");
         assert!(p.contribution_mode);
         assert_eq!(p.contribution_dirs, vec![sandbox_dir.join("subcore-contrib")]);
+    }
+
+    #[test]
+    fn protected_hooks_are_locked_without_blocking_fresh_git_clones() {
+        let tmp = std::env::temp_dir().join(format!("subcore-sb-hooks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let contrib_root = tmp.join("multi-contrib");
+        let existing_repo = contrib_root.join("existing-repo");
+        let existing_git_hooks = existing_repo.join(".git").join("hooks");
+        let existing_subcore_hooks = existing_repo.join(".subcore-hooks");
+        let worktree_common = tmp.join("external-common-git");
+        fs::create_dir_all(&existing_git_hooks).unwrap();
+        fs::create_dir_all(&existing_subcore_hooks).unwrap();
+        fs::create_dir_all(worktree_common.join("hooks")).unwrap();
+
+        let hook_dirs = resolve_protected_hook_dirs(
+            std::slice::from_ref(&contrib_root),
+            std::slice::from_ref(&worktree_common),
+        );
+        let canon_existing_git_hooks = fs::canonicalize(&existing_git_hooks).unwrap();
+        let canon_existing_subcore_hooks = fs::canonicalize(&existing_subcore_hooks).unwrap();
+        let canon_worktree_hooks = fs::canonicalize(worktree_common.join("hooks")).unwrap();
+
+        assert!(hook_dirs.contains(&canon_existing_git_hooks));
+        assert!(hook_dirs.contains(&canon_existing_subcore_hooks));
+        assert!(hook_dirs.contains(&canon_worktree_hooks));
+
+        let ctx = SeatbeltHostContext {
+            worktree_rw_dirs: vec![worktree_common.clone()],
+            protected_hook_dirs: hook_dirs,
+            ..Default::default()
+        };
+        let policy = SeatbeltPolicy {
+            contribution_mode: true,
+            contribution_dirs: vec![contrib_root.clone()],
+        };
+        let spec = build_seatbelt_spec(&tmp, &policy, &ctx);
+
+        // Must emit protected hook deny rule AFTER allow file-write* (last-match-wins in SBPL)
+        let allow_idx = spec.profile.find("(allow file-write*").unwrap();
+        let hook_deny_needle = format!("(subpath \"{}\")", canon_existing_subcore_hooks.display());
+        let deny_idx = spec.profile.find(&hook_deny_needle).unwrap();
+        assert!(deny_idx > allow_idx, "hook deny must come after allow file-write*");
+        assert!(spec.profile.contains(&format!("(subpath \"{}\")", canon_existing_git_hooks.display())));
+        assert!(spec.profile.contains(&format!("(subpath \"{}\")", canon_worktree_hooks.display())));
+
+        // Must NOT contain a blanket .git regex deny rule that would break `git clone` into fresh dirs
+        assert!(!spec.profile.contains("/\\.git"));
+        assert!(!spec.profile.contains("fresh-clone"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn apply_permission_approvals_honors_network_deny_and_safe_paths() {
+        use crate::core::permissions::{PermissionApproval, PermissionDecision, PermissionScope};
+
+        let tmp = std::env::temp_dir().join(format!("subcore-sb-approvals-{}", std::process::id()));
+        let extra_dir = tmp.join("approved-sdk");
+        fs::create_dir_all(&extra_dir).unwrap();
+
+        let policy = SeatbeltPolicy {
+            contribution_mode: true,
+            contribution_dirs: vec![tmp.join("demo-contrib")],
+        };
+        let mut ctx = SeatbeltHostContext::default();
+        let approvals = vec![
+            PermissionApproval {
+                id: "path-sdk".to_string(),
+                scope: PermissionScope::Path,
+                target: extra_dir.to_string_lossy().to_string(),
+                decision: PermissionDecision::Allow,
+                ..Default::default()
+            },
+            PermissionApproval {
+                id: "net-deny".to_string(),
+                scope: PermissionScope::Network,
+                target: "demo-contrib".to_string(),
+                decision: PermissionDecision::Deny,
+                ..Default::default()
+            },
+        ];
+
+        apply_permission_approvals(&mut ctx, &policy, &approvals);
+        let spec = build_seatbelt_spec(&tmp, &policy, &ctx);
+
+        assert!(ctx.deny_network_override);
+        assert!(spec.profile.contains("(deny network*)"));
+        assert!(!spec.profile.contains("(allow network-outbound)"));
+        let canon_extra = fs::canonicalize(&extra_dir).unwrap();
+        assert!(spec.profile.contains(&format!("(subpath \"{}\")", canon_extra.display())));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
