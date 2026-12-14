@@ -13,6 +13,7 @@ use crate::core::sandbox::ensure_dir;
 use crate::AppState;
 
 mod backchannel_api;
+mod backchannel_tasks_api;
 mod chat_api;
 mod config_api;
 mod hub;
@@ -24,6 +25,7 @@ mod world_api;
 pub use hub::AgentHub;
 
 use backchannel_api::*;
+use backchannel_tasks_api::*;
 use chat_api::*;
 use config_api::*;
 use hub::*;
@@ -217,6 +219,18 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/backchannel/clear", post(api_backchannel_clear))
         .route("/api/backchannel/studio/{id}/stop", post(api_backchannel_studio_stop))
         .route("/api/backchannel/studio/{id}/steer", post(api_backchannel_studio_steer))
+        .route(
+            "/api/backchannel/tasks",
+            get(api_backchannel_tasks_list).post(api_backchannel_tasks_create),
+        )
+        .route(
+            "/api/backchannel/tasks/clear-done",
+            post(api_backchannel_tasks_clear_done),
+        )
+        .route(
+            "/api/backchannel/tasks/{id}",
+            post(api_backchannel_tasks_update).delete(api_backchannel_tasks_delete),
+        )
         .route("/api/app/local-build", get(api_hub_local_build_status))
         .route("/api/app/local-build/rebuild", post(api_hub_local_build_rebuild))
         .route("/api/app/local-build/ios", get(api_hub_ios_deploy_status))

@@ -9,6 +9,7 @@ let bcWorkspacesCache = [];
 let bcWorkspacePopoverOpen = false;
 let bcActiveAgentsMap = new Map();
 const bcStudioModulePromise = import("./backchannel-studio.js");
+const bcTasksModulePromise = import("./backchannel-tasks.js");
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -552,6 +553,8 @@ async function loadBackchannel(scrollIfNew = false) {
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
     bcWorkspacesCache = Array.isArray(data.workspaces) ? data.workspaces : [];
+    const tasksList = Array.isArray(data.tasks) ? data.tasks : [];
+    bcTasksModulePromise.then((m) => m.syncBackchannelTasks(tasksList, bcParticipantsCache, () => loadBackchannel(false))).catch(() => {});
     syncBcActiveAgents(data.active_agents);
     const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
     const newestUnreadCandidateId = bcMessagesCache.reduce(
