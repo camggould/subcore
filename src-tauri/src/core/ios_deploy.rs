@@ -492,17 +492,37 @@ async fn run_cmd_tail(
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let tail = stderr
+        let err_lines: Vec<&str> = stderr
             .lines()
             .chain(stdout.lines())
-            .rev()
-            .filter(|l| !l.trim().is_empty())
-            .take(5)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" | ");
+            .filter(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("error:") || low.contains("error ") || low.contains("failed")
+            })
+            .collect();
+        let tail = if !err_lines.is_empty() {
+            err_lines
+                .into_iter()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        } else {
+            stderr
+                .lines()
+                .chain(stdout.lines())
+                .rev()
+                .filter(|l| !l.trim().is_empty())
+                .take(5)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
         return Err(format!("{label} failed: {tail}"));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -559,8 +579,9 @@ pub async fn run_ios_build_and_install(
     let derived_s = derived.to_string_lossy().to_string();
     let proj_s = repo.join("ios/Subcore.xcodeproj").to_string_lossy().to_string();
     let xcconfig_s = repo.join("ios/Signing.xcconfig").to_string_lossy().to_string();
-    let dest_arg = format!("id={}", validated.device_id);
 
+    // Always build against generic/platform=iOS so xcodebuild succeeds even while the paired
+    // iPhone's wireless CoreDevice tunnel is asleep; devicectl wakes the device during install.
     let mut xb_args = vec![
         "-project",
         &proj_s,
@@ -569,7 +590,7 @@ pub async fn run_ios_build_and_install(
         "-configuration",
         "Release",
         "-destination",
-        &dest_arg,
+        "generic/platform=iOS",
         "-derivedDataPath",
         &derived_s,
         "-allowProvisioningUpdates",
@@ -636,14 +657,17 @@ pub async fn run_ios_build_and_install(
             Ok(ios_sha)
         }
         Err(err) => {
-            let friendly = if err.to_ascii_lowercase().contains("locked")
-                || err.to_ascii_lowercase().contains("passcode")
-                || err.to_ascii_lowercase().contains("unavailable")
-                || err.to_ascii_lowercase().contains("timed out")
-                || err.to_ascii_lowercase().contains("could not connect")
+            let low = err.to_ascii_lowercase();
+            let friendly = if low.contains("locked")
+                || low.contains("passcode")
+                || low.contains("unavailable")
+                || low.contains("timed out")
+                || low.contains("could not connect")
+                || low.contains("4016")
+                || low.contains("assertion requirements")
             {
                 format!(
-                    "Built iOS {ios_sha}, but iPhone is locked or unreachable — unlock on Wi-Fi and click Deploy iOS."
+                    "Built iOS {ios_sha}, but iPhone is locked or unreachable — unlock on Wi-Fi (or connect USB) and click Deploy iOS."
                 )
             } else {
                 err
