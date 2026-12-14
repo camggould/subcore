@@ -275,6 +275,7 @@ impl AppState {
 
         // Pick a fresh seed: preferred experience -> candid eyes snapshot -> best unshared experience -> recent gallery visual -> active fabric strand
         let owned_exp = if preferred_exp.is_none() && eyes_seed.is_none() {
+            let _ = crate::core::curiosity::CuriosityEngine::sweep_stale_experiences(&self.db, &self.settings);
             self.db.get_best_unshared_experience(0.45).ok().flatten()
         } else {
             None

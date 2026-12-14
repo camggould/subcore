@@ -11,6 +11,8 @@ impl CuriosityEngine {
             .get_oldest_revisitable_experience()?
             .ok_or_else(|| "No previous experience available to revisit yet".to_string())?;
         let now_utc = Utc::now();
+        let _ = Self::compact_inner_notebook(&settings.inner_notebook_path);
+        let _ = Self::sweep_stale_experiences(db, settings);
 
         let reflection = if !settings.mock_hardware {
             let prompt = format!(
@@ -69,8 +71,10 @@ impl CuriosityEngine {
             shareability: 0.76,
             shared_at: None,
         };
-        let id = db.insert_agent_experience(&exp)?;
-        exp.id = Some(id);
+        if !db.has_experience_title_or_url(&exp.title, exp.url.as_deref()) {
+            let id = db.insert_agent_experience(&exp)?;
+            exp.id = Some(id);
+        }
         let _ = Self::append_inner_thought(
             &settings.inner_notebook_path,
             &format!("[revisit] {} — {}", older.title, reflection),

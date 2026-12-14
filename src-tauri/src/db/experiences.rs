@@ -319,6 +319,42 @@ impl EpisodicDb {
         Ok(())
     }
 
+    pub fn list_unshared_experiences(&self, limit: usize) -> Result<Vec<AgentExperience>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, created_at, topic_slug, source, mode, title, url, image_url, excerpt, reflection, shareability, shared_at
+                 FROM agent_experiences
+                 WHERE shared_at IS NULL
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], Self::row_to_experience)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_agent_experiences(&self, ids: &[i64]) -> Result<usize, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut deleted = 0usize;
+        for &id in ids {
+            let n = conn
+                .execute("DELETE FROM agent_experiences WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+            deleted += n;
+        }
+        Ok(deleted)
+    }
+
     pub fn list_playlist_tracks(&self, limit: usize) -> Result<Vec<AgentPlaylistTrack>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn

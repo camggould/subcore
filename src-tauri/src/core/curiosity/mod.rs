@@ -2,6 +2,7 @@ mod content_gate;
 mod fetchers;
 mod forage;
 mod impulse;
+mod pocket_sweep;
 
 use std::fs;
 use std::path::Path;
@@ -585,8 +586,14 @@ mod tests {
     #[tokio::test]
     async fn forage_once_stores_experience_and_matches_organically_in_chat() {
         let (db, path) = temp_db("forage");
+        let nb_path = std::env::temp_dir().join(format!(
+            "subcore_test_forage_nb_{}_{}.md",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
         let mut settings = Settings::load();
         settings.mock_hardware = true;
+        settings.inner_notebook_path = nb_path.clone();
 
         let mut engine = CuriosityEngine::new(None);
         let exp = engine
@@ -610,6 +617,7 @@ mod tests {
         assert_eq!(db.count_unshared_experiences(), 0);
 
         let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(nb_path);
     }
 
     #[test]
@@ -694,5 +702,50 @@ mod tests {
             .iter()
             .any(|i| i.category == "music" && i.topic.contains("Boards of Canada")));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn inner_notebook_dedups_repeated_field_notes_and_hyphen_variants() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_nb_field_notes_dedup_{}.md",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Field Notes on bioluminescent deep sea — First take on cold marine light.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Field Notes on bioluminescent deep sea — Second different wording about abyssal glow.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Field Notes on bioluminescent deep sea - Single hyphen separator variant.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[visual_art] Vladimir Lebedev — Clean modernist stencil rhythm.",
+        )
+        .unwrap();
+        assert_eq!(CuriosityEngine::count_notebook_entries(&path), 2);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn compact_inner_notebook_scrubs_preexisting_duplicates() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_nb_compact_test_{}.md",
+            std::process::id()
+        ));
+        let seed = "# Subcore Inner Notebook\n_Private takes_\n\n- [2026-12-14 05:51] [essay_critique] Field Notes on bioluminescent deep sea — First reflection.\n- [2026-12-14 06:06] [essay_critique] Field Notes on bioluminescent deep sea — Second reflection.\n- [2026-12-14 06:10] [visual_art] Charles Sheeler — Precisionist steel geometry.\n";
+        std::fs::write(&path, seed).unwrap();
+        assert_eq!(CuriosityEngine::compact_inner_notebook(&path).unwrap(), 1);
+        assert_eq!(CuriosityEngine::count_notebook_entries(&path), 2);
+        assert_eq!(CuriosityEngine::compact_inner_notebook(&path).unwrap(), 0);
+        let _ = std::fs::remove_file(&path);
     }
 }

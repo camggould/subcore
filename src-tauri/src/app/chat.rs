@@ -429,6 +429,7 @@ impl AppState {
             .unwrap_or_default();
         let recent_assistant_msgs = self.db.get_recent_assistant_messages(15);
         let overused_tics = Broca::detect_overused_tics(&recent_assistant_msgs);
+        let _ = crate::core::curiosity::CuriosityEngine::sweep_stale_experiences(&self.db, &self.settings);
         let relevant_experience = self
             .db
             .find_relevant_unshared_experience(user_text)

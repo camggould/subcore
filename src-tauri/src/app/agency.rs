@@ -486,6 +486,7 @@ impl AppState {
                     }
                     "reach_out" => {
                         // Only reach out if Basal Ganglia approves AND we have a genuinely exciting unshared find
+                        let _ = crate::core::curiosity::CuriosityEngine::sweep_stale_experiences(&self.db, &self.settings);
                         let unshared = self.db.get_best_unshared_experience(0.68).ok().flatten();
                         if let Some(exp) = unshared {
                             let bg_go = {
