@@ -6,14 +6,12 @@ use std::time::Instant;
 use chrono::{Local, Utc};
 use tracing::{info, warn};
 
-use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::energy::EnergyMeter;
 use crate::core::insula::Insula;
 use crate::core::monologue::InternalMonologue;
 use crate::core::sandbox::exec_in_sandbox;
 use crate::core::self_model::HarnessSelfModel;
-use crate::core::style_learner::StyleLearner;
 use crate::cortex::agy::{
     cleanup_agy_conversation,
     generate_with_agy_session,
@@ -259,6 +257,7 @@ impl AppState {
             let mut wrote_any_files = false;
             let mut last_touched_dir: Option<String> = None;
             let mut pending_screenshots: Vec<std::path::PathBuf> = Vec::new();
+            let mut session_screenshots: Vec<std::path::PathBuf> = Vec::new();
             let mut last_studio_brain_cue = String::new();
 
             for step in 1..=max_steps {
@@ -810,6 +809,10 @@ impl AppState {
                 }
                 if !sb_res.captured_screenshots.is_empty() {
                     pending_screenshots.extend(sb_res.captured_screenshots.clone());
+                    super::studio_handoff::record_session_screenshots(
+                        &mut session_screenshots,
+                        &sb_res.captured_screenshots,
+                    );
                 }
 
                 // Update live Studio UI card state cleanly
@@ -1112,11 +1115,12 @@ impl AppState {
                 cleanup_agy_conversation(&settings, cid);
             }
 
-            let (finished_title, finished_steps, primary_artifact) = {
+            let (finished_title, finished_steps, primary_artifact, finished_artifacts) = {
                 let mut st = studio_status.lock().await;
                 let t = st.title.clone().unwrap_or_else(|| "Creative Studio".to_string());
                 let s = st.step;
                 let art = st.artifacts.last().cloned();
+                let all_arts = st.artifacts.clone();
                 st.active = false;
                 st.progress = Some(if halted_by_user || checkpointed_cleanly {
                     st.progress.unwrap_or(0.5)
@@ -1134,7 +1138,7 @@ impl AppState {
                     .to_string(),
                 );
                 st.last_note = st.phase.clone();
-                (t, s, art)
+                (t, s, art, all_arts)
             };
 
             // If fatigue or max_steps ended a run before `<studio_finish>`, record a stall-aware
@@ -1258,7 +1262,7 @@ impl AppState {
                     speaker_label: None,
                     music_cue: None,
                     location_vibe: Some("studio".to_string()),
-                    insula: Some(studio_insula_snap),
+                    insula: Some(studio_insula_snap.clone()),
                     valence: studio_outcome_reward,
                     arousal: if fatigue_aborted { 0.30 } else { 0.65 },
                 };
@@ -1297,92 +1301,43 @@ impl AppState {
                 }
             }
 
-            let studio_card_kind = if halted_by_user { "studio_halt" } else { "studio_complete" };
-            let studio_sub = final_summary
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    if halted_by_user {
-                        format!("Halted at step {finished_steps}")
-                    } else if checkpointed_cleanly {
-                        format!("Checkpointed at step {finished_steps} — ready to resume")
-                    } else if completed_cleanly {
-                        format!("Completed in {finished_steps} steps")
-                    } else {
-                        format!("Paused after {finished_steps} steps")
-                    }
-                });
-            let studio_card = format_action_card(
-                studio_card_kind,
-                &finished_title,
-                Some(&studio_sub),
-                primary_artifact.as_deref(),
+            let studio_sub = super::studio_handoff::resolve_studio_subtitle(
+                final_summary,
+                halted_by_user,
+                checkpointed_cleanly,
+                completed_cleanly,
+                finished_steps,
             );
 
-            let cleaned_final_msg = final_message
-                .map(|m| sanitize_studio_chat_message(&m))
-                .filter(|m| !m.is_empty());
-
-            // If this Studio run was triggered from the shared Backchannel room, post the concise
-            // completion summary back to Backchannel instead of dumping it into 1-on-1 DM chat!
-            if let Some(bc_origin) = origin_backchannel {
-                let bc_body = cleaned_final_msg
-                    .clone()
-                    .unwrap_or_else(|| format!("{} — {}", finished_title, studio_sub));
-                let _ = crate::core::backchannel::append_backchannel_message(
-                    &bc_origin.root_data_dir,
-                    &bc_origin.agent_id,
-                    &bc_origin.agent_name,
-                    &bc_origin.agent_accent,
-                    bc_origin.avatar_url.clone(),
-                    &bc_body,
-                    None,
-                );
-            } else if let Some(msg) = cleaned_final_msg {
-                let mut bubbles = {
-                    let parsed = StyleLearner::split_chat_bubbles(&msg);
-                    if parsed.is_empty() { vec![msg.clone()] } else { parsed }
-                };
-                if let Some(last) = bubbles.last_mut() {
-                    last.push_str("\n\n");
-                    last.push_str(&studio_card);
-                } else {
-                    bubbles.push(studio_card.clone());
-                }
-                for b in &bubbles {
-                    let _ = db.insert_chat_message("assistant", b, Some("Creative Studio"), true);
-                }
-                if crate::actuators::has_iphone_push_channel(&settings, &db) {
-                    let agent_name = load_agent_identity(&db).name;
-                    let preview_raw = msg.clone();
-                    let preview: String = if preview_raw.chars().count() > 220 {
-                        format!("{}…", preview_raw.chars().take(219).collect::<String>())
-                    } else {
-                        preview_raw
-                    };
-                    let _ = MotorCortex::execute(
-                        ActuatorRequest::PushNotify {
-                            title: format!("{agent_name} · Studio"),
-                            body: preview,
-                            priority: 3,
-                            tags: vec!["art".to_string()],
-                            reason: "creative studio completed".to_string(),
-                        },
-                        &settings,
-                        &db,
-                    )
-                    .await;
-                }
-            } else {
-                let _ = db.insert_chat_message("assistant", &studio_card, Some("Creative Studio"), true);
-            }
-            let _ = brain_tx.send(BrainActivationEvent {
-                timestamp: Utc::now(),
-                organ: "chat_sync".to_string(),
-                intensity: 0.95,
-                valence: 0.0,
-                label: if halted_by_user { "studio_halt" } else { "studio_complete" }.to_string(),
-                detail: finished_title,
-            });
+            // Run the Studio wrap-up through a mindful voice/context handoff pass (supporting
+            // inline screenshot/image attachments and falling back cleanly to the sanitized raw
+            // summary on error) before delivering into Backchannel or 1-on-1 DM chat.
+            super::studio_handoff::deliver_studio_handoff(
+                super::studio_handoff::StudioHandoffInput {
+                    finished_title,
+                    goal,
+                    finished_steps,
+                    halted_by_user,
+                    checkpointed_cleanly,
+                    completed_cleanly,
+                    fatigue_aborted,
+                    wrote_any_files,
+                    studio_sub,
+                    raw_final_message: final_message,
+                    primary_artifact,
+                    artifacts: finished_artifacts,
+                    captured_screenshots: session_screenshots,
+                    recent_step_lines: step_ledger,
+                    last_touched_dir,
+                    insula_snapshot: studio_insula_snap,
+                    origin_backchannel,
+                },
+                &settings,
+                &db,
+                &fabric_arc,
+                &brain_tx,
+            )
+            .await;
         });
 
         true
