@@ -1,4 +1,3 @@
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use axum::extract::{Path as AxumPath, State};
@@ -195,7 +194,7 @@ pub(super) async fn api_inbox(State(hub): State<Arc<AgentHub>>) -> Json<serde_js
         let chip = participant_chip(&prof, &ident);
         let insula = st.insula.lock().await.snapshot(now);
         let studio_active = st.studio_status.lock().await.active;
-        let chat_in_flight = st.chat_in_flight.load(Ordering::SeqCst);
+        let chat_in_flight = st.is_chat_in_flight();
         let last = st.db.get_recent_messages(1).ok().and_then(|mut v| v.pop());
         let unseen_stories = st.db.stories_snapshot(now).unseen_count;
 

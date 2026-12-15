@@ -1,4 +1,3 @@
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,7 +26,7 @@ use crate::schemas::{
 };
 
 use crate::{
-    AppState, BASAL_GANGLIA_KV_KEY, VIBE_LEARNER_KV_KEY,
+    AppState, AtomicFlagGuard, BASAL_GANGLIA_KV_KEY, VIBE_LEARNER_KV_KEY,
     STYLE_LEARNER_KV_KEY, CURIOSITY_STATE_KV_KEY,
     INSULA_STATE_KV_KEY, DMN_STATE_KV_KEY,
 };
@@ -116,7 +115,7 @@ impl AppState {
             associative,
             monologue,
             stories: self.db.stories_snapshot(Utc::now()),
-            chat_in_flight: self.chat_in_flight.load(Ordering::SeqCst),
+            chat_in_flight: self.is_chat_in_flight(),
         })
     }
 
@@ -128,13 +127,9 @@ impl AppState {
         topic: Option<&str>,
         mode: Option<&str>,
     ) -> Result<AgentExperience, String> {
-        if self
-            .foraging_in_progress
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        let Some(_forage_guard) = AtomicFlagGuard::try_acquire(&self.foraging_in_progress) else {
             return Err("A curiosity dive is already running".to_string());
-        }
+        };
         // Clone tiny CuriosityState so we NEVER hold `self.curiosity` mutex across network/LLM `.await`
         // (holding it previously froze `/api/snapshot` & `/api/curiosity` for up to 5 minutes!).
         let mut cur_work = {
@@ -151,7 +146,6 @@ impl AppState {
                 let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
             }
         }
-        self.foraging_in_progress.store(false, Ordering::SeqCst);
         if result.is_ok() {
             let mut ins = self.insula.lock().await;
             ins.on_curiosity_dive(2, Utc::now());
@@ -188,13 +182,9 @@ impl AppState {
             if self.settings.effective().mock_hardware {
                 continue;
             }
-            if self
-                .agency_loop_active
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
+            let Some(_agency_guard) = AtomicFlagGuard::try_acquire(&self.agency_loop_active) else {
                 continue;
-            }
+            };
 
             let mut seen_bsky_uris = std::collections::HashSet::<String>::new();
             let mut hot_cursor: Option<String> = None;
@@ -208,9 +198,11 @@ impl AppState {
                 if self.is_shutting_down() {
                     break;
                 }
-                // Never starve live user chat turns
-                if self.chat_in_flight.load(Ordering::SeqCst) {
-                    tokio::time::sleep(Duration::from_secs(3)).await;
+                // Never starve live user chat turns; wake immediately once chat goes idle or shutdown fires.
+                if self.is_chat_in_flight() {
+                    if !self.wait_for_chat_idle_step(Duration::from_secs(3)).await {
+                        break;
+                    }
                     continue;
                 }
 
@@ -603,10 +595,11 @@ impl AppState {
                 } else {
                     24
                 };
-                tokio::time::sleep(Duration::from_secs(pace_sec)).await;
+                tokio::select! {
+                    _ = self.shutdown_notify.notified() => break,
+                    _ = tokio::time::sleep(Duration::from_secs(pace_sec)) => {}
+                }
             }
-
-            self.agency_loop_active.store(false, Ordering::SeqCst);
         }
     }
 
@@ -640,7 +633,8 @@ impl AppState {
     ) -> HarnessSelfModel {
         let identity = load_agent_identity(&self.db);
         let eff = self.settings.effective();
-        // Keep Bluesky mentions & timeline fresh in real time whenever the agent thinks or chats!
+        // Refresh Bluesky mentions & timeline opportunistically without EVER blocking a live turn
+        // behind a background Bluesky poll or slow network call.
         if eff.bluesky_configured()
             && eff.bsky_enabled
             && eff.connections.bluesky.can_read()
@@ -652,8 +646,13 @@ impl AppState {
                 .map(|t| (Utc::now() - t).num_seconds() >= 60)
                 .unwrap_or(true);
             if stale || st_bsky.recent_notifications.is_empty() {
-                let mut client = self.bluesky.lock().await;
-                let _ = client.refresh_inbox_cache(&eff, &self.db).await;
+                if let Ok(mut client) = self.bluesky.try_lock() {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(1200),
+                        client.refresh_inbox_cache(&eff, &self.db),
+                    )
+                    .await;
+                }
             }
         }
         let studio = self.studio_status.lock().await.clone();

@@ -1,7 +1,9 @@
 use chrono::Utc;
 
 use crate::actuators::music::load_now_playing;
+use crate::app::sensors_tick::AtomicFlagGuard;
 use crate::app::tags::load_agent_identity;
+use crate::core::monologue::InternalMonologue;
 use crate::schemas::MonologueEntry;
 use crate::{AppState, INSULA_STATE_KV_KEY, MONOLOGUE_STATE_KV_KEY};
 
@@ -16,6 +18,9 @@ impl AppState {
         &self,
         manual: bool,
     ) -> Result<MonologueEntry, String> {
+        let Some(_mono_guard) = AtomicFlagGuard::try_acquire(&self.bg_jobs.monologue) else {
+            return Err("Internal monologue is already running".to_string());
+        };
         let now_utc = Utc::now();
         let identity = load_agent_identity(&self.db);
         let insula_snap = self.insula.lock().await.snapshot(now_utc);
@@ -92,31 +97,38 @@ impl AppState {
             .map(|i| i.topic)
             .collect();
 
-        let entry = {
+        // Clone tiny MonologueState before awaiting the LLM so `self.monologue` is NEVER held
+        // across `.await` (holding it previously blocked `build_self_model()` in live user chat
+        // turns and `/api/snapshot` polls for the duration of the monologue call).
+        let mut mono_work = {
+            let mono = self.monologue.lock().await;
+            InternalMonologue::new(Some(mono.state.clone()))
+        };
+        let new_caps = mono_work.detect_new_capabilities(&current_caps);
+        let entry = mono_work
+            .think_once(
+                &self.settings,
+                &self.db,
+                &identity.name,
+                &insula_snap,
+                &dmn_snap,
+                &wm_snap,
+                &new_caps,
+                np_text.as_deref(),
+                &live_strands,
+                &recent_chat,
+                &active_focus,
+                manual,
+                now_utc,
+            )
+            .await?;
+        {
             let mut mono = self.monologue.lock().await;
-            let new_caps = mono.detect_new_capabilities(&current_caps);
-            let res = mono
-                .think_once(
-                    &self.settings,
-                    &self.db,
-                    &identity.name,
-                    &insula_snap,
-                    &dmn_snap,
-                    &wm_snap,
-                    &new_caps,
-                    np_text.as_deref(),
-                    &live_strands,
-                    &recent_chat,
-                    &active_focus,
-                    manual,
-                    now_utc,
-                )
-                .await;
+            mono.state = mono_work.state;
             if let Ok(json) = serde_json::to_string(&mono.state) {
                 let _ = self.db.set_kv(MONOLOGUE_STATE_KV_KEY, &json);
             }
-            res
-        }?;
+        }
 
         {
             let mut ins = self.insula.lock().await;

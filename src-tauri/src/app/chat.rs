@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -324,31 +324,10 @@ impl AppState {
                 )
             })
         });
-        self.chat_in_flight.store(true, Ordering::SeqCst);
+        let _chat_guard = self.enter_chat_turn();
         let _ = self
             .emit_activation("chat_sync", 0.9, 0.0, "user_message", "synced")
             .await;
-        struct ChatInFlightGuard {
-            flag: Arc<AtomicBool>,
-            tx: tokio::sync::broadcast::Sender<BrainActivationEvent>,
-        }
-        impl Drop for ChatInFlightGuard {
-            fn drop(&mut self) {
-                self.flag.store(false, Ordering::SeqCst);
-                let _ = self.tx.send(BrainActivationEvent {
-                    timestamp: Utc::now(),
-                    organ: "chat_sync".to_string(),
-                    intensity: 0.9,
-                    valence: 0.0,
-                    label: "turn_complete".to_string(),
-                    detail: "synced".to_string(),
-                });
-            }
-        }
-        let _chat_guard = ChatInFlightGuard {
-            flag: self.chat_in_flight.clone(),
-            tx: self.brain_tx.clone(),
-        };
 
         // Zero-token selective retrieval (<=2 Topic Dossiers + <=3 FTS5 hits)
         let mem_start = Instant::now();
@@ -1362,7 +1341,7 @@ impl AppState {
                 let settings_fu = self.settings.clone();
                 let insula_fu = Arc::clone(&self.insula);
                 let gen_fu = Arc::clone(&self.followup_generation);
-                let chat_busy_fu = Arc::clone(&self.chat_in_flight);
+                let chat_busy_fu = Arc::clone(&self.chat_in_flight_count);
                 let brain_tx_fu = self.brain_tx.clone();
                 let mode_fu = policy.mode.clone();
                 let user_msg_fu = user_text.to_string();
@@ -1400,13 +1379,13 @@ impl AppState {
                             tokio::time::sleep(Duration::from_millis(400)).await;
                             waited += 400;
                             if gen_fu.load(Ordering::SeqCst) != my_followup_gen
-                                || chat_busy_fu.load(Ordering::SeqCst)
+                                || chat_busy_fu.load(Ordering::SeqCst) > 0
                             {
                                 return;
                             }
                         }
                         if gen_fu.load(Ordering::SeqCst) != my_followup_gen
-                            || chat_busy_fu.load(Ordering::SeqCst)
+                            || chat_busy_fu.load(Ordering::SeqCst) > 0
                         {
                             return;
                         }
@@ -1438,7 +1417,7 @@ impl AppState {
 
                         // Re-check cancellation right before committing the follow-up!
                         if gen_fu.load(Ordering::SeqCst) != my_followup_gen
-                            || chat_busy_fu.load(Ordering::SeqCst)
+                            || chat_busy_fu.load(Ordering::SeqCst) > 0
                         {
                             return;
                         }

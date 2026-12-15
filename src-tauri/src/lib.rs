@@ -9,14 +9,13 @@ pub mod sensors;
 pub mod server;
 
 use std::collections::VecDeque;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use serde::Serialize;
 use tokio::sync::{broadcast, Mutex};
-use tracing::warn;
 
 use crate::actuators::bluesky::BlueskyClient;
 use crate::config::Settings;
@@ -49,6 +48,7 @@ use crate::sensors::vision::AmbientVision;
 
 
 pub use app::commands::{read_workspace_file_inner, WorkspaceFileContent};
+pub use app::sensors_tick::{AtomicFlagGuard, BackgroundJobCoordinator, ChatInFlightGuard};
 pub use app::tags::{load_agent_identity, save_agent_identity, vision_latest_frame_path};
 
 pub(crate) const LEARNED_STATE_KV_KEY: &str = "learned_pattern_state_v1";
@@ -94,7 +94,7 @@ pub struct AppState {
     pub brain_tx: broadcast::Sender<BrainActivationEvent>,
     pub recent_activations: Mutex<VecDeque<BrainActivationEvent>>,
     pub last_decay_pass_at: Mutex<Option<chrono::DateTime<Utc>>>,
-    pub foraging_in_progress: AtomicBool,
+    pub foraging_in_progress: Arc<AtomicBool>,
     pub plasticity_gate: PlasticityGate,
     pub current_state: Mutex<StateVector>,
     pub current_policy: Mutex<ModulationPolicy>,
@@ -118,8 +118,10 @@ pub struct AppState {
     pub soundscape: Mutex<AmbientSoundscape>,
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
-    pub bluesky_signal_in_flight: AtomicBool,
-    pub chat_in_flight: Arc<AtomicBool>,
+    pub bluesky_signal_in_flight: Arc<AtomicBool>,
+    pub chat_in_flight_count: Arc<AtomicUsize>,
+    pub chat_idle_notify: Arc<tokio::sync::Notify>,
+    pub bg_jobs: BackgroundJobCoordinator,
     pub agency_wake: Arc<tokio::sync::Notify>,
     pub agency_loop_active: Arc<AtomicBool>,
     pub followup_generation: Arc<std::sync::atomic::AtomicU64>,
@@ -259,7 +261,7 @@ impl AppState {
             brain_tx,
             recent_activations: Mutex::new(VecDeque::with_capacity(64)),
             last_decay_pass_at: Mutex::new(None),
-            foraging_in_progress: AtomicBool::new(false),
+            foraging_in_progress: Arc::new(AtomicBool::new(false)),
             plasticity_gate: PlasticityGate::new(),
             current_state: Mutex::new(initial_state),
             current_policy: Mutex::new(initial_policy),
@@ -283,8 +285,10 @@ impl AppState {
             soundscape: Mutex::new(soundscape),
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
-            bluesky_signal_in_flight: AtomicBool::new(false),
-            chat_in_flight: Arc::new(AtomicBool::new(false)),
+            bluesky_signal_in_flight: Arc::new(AtomicBool::new(false)),
+            chat_in_flight_count: Arc::new(AtomicUsize::new(0)),
+            chat_idle_notify: Arc::new(tokio::sync::Notify::new()),
+            bg_jobs: BackgroundJobCoordinator::default(),
             agency_wake: Arc::new(tokio::sync::Notify::new()),
             agency_loop_active: Arc::new(AtomicBool::new(false)),
             followup_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -294,7 +298,19 @@ impl AppState {
     }
 
     pub fn is_shutting_down(&self) -> bool {
-        self.shutdown.load(std::sync::atomic::Ordering::SeqCst)
+        self.shutdown.load(Ordering::SeqCst)
+    }
+
+    pub fn is_chat_in_flight(&self) -> bool {
+        self.chat_in_flight_count.load(Ordering::SeqCst) > 0
+    }
+
+    pub fn enter_chat_turn(&self) -> ChatInFlightGuard {
+        ChatInFlightGuard::acquire(
+            Arc::clone(&self.chat_in_flight_count),
+            Arc::clone(&self.chat_idle_notify),
+            self.brain_tx.clone(),
+        )
     }
 
     /// Cooperatively stop all background loops, active Studio runs, and pending followups
@@ -374,16 +390,11 @@ pub fn spawn_agent_background_loops(
         }
         let is_primary = host_state.is_none() && bg_state.settings.is_primary_agent;
         // Immediate Mac + baseline tick
-        bg_state.run_sensor_tick(false).await;
+        bg_state.run_background_sensor_tick(false).await;
 
         // Initial COROS sync (primary host only, when physiology connection enabled)
         if is_primary && bg_state.settings.effective().connections.physiology.can_read() {
-            let coros_init_state = Arc::clone(&bg_state);
-            tokio::spawn(async move {
-                if !coros_init_state.is_shutting_down() {
-                    coros_init_state.run_sensor_tick(true).await;
-                }
-            });
+            bg_state.spawn_coros_poll();
         }
 
         let coros_every_secs = bg_state.settings.coros_poll_interval_min * 60;
@@ -420,7 +431,7 @@ pub fn spawn_agent_background_loops(
             if should_poll_coros {
                 elapsed_since_coros = 0;
             }
-            bg_state.run_sensor_tick(should_poll_coros).await;
+            bg_state.run_background_sensor_tick(should_poll_coros).await;
 
             // Run optional lightweight headless ticks for any user-registered sandboxes
             // that configured `tick_cmd` (skips if UI recently wrote `state.json`).
@@ -465,52 +476,7 @@ pub fn spawn_agent_background_loops(
                     })
                     .to_string();
 
-                    for sb in ticked_sandboxes {
-                        let Some(tick_cmd) = sb.tick_cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
-                            continue;
-                        };
-                        let sb_dir = sb.resolve_dir(&bg_state.settings.sandbox_dir);
-                        if !sb_dir.is_dir() {
-                            continue;
-                        }
-                        let state_file = sb_dir.join("state.json");
-                        let ui_active = state_file
-                            .metadata()
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| t.elapsed().ok())
-                            .is_some_and(|age| age.as_secs() < 45);
-                        if ui_active {
-                            continue;
-                        }
-                        let mut cmd = tokio::process::Command::new("sh");
-                        cmd.arg("-lc")
-                            .arg(format!("{tick_cmd} \"$SUBCORE_SENSORS_JSON\" 4"))
-                            .env("SUBCORE_SENSORS_JSON", &sig_json)
-                            .current_dir(&sb_dir)
-                            .kill_on_drop(true);
-                        match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
-                            Ok(Ok(out)) if out.status.success() => {
-                                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                                    if let Some(tel) = v.get("telemetry") {
-                                        if let Ok(s) = serde_json::to_string(tel) {
-                                            let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
-                                            let _ = bg_state.db.set_kv(&kv_key, &s);
-                                        }
-                                    }
-                                }
-                            }
-                            Ok(Ok(out)) => {
-                                warn!(
-                                    "Sandbox '{}' headless tick failed: {}",
-                                    sb.id,
-                                    String::from_utf8_lossy(&out.stderr).trim()
-                                );
-                            }
-                            Ok(Err(e)) => warn!("Sandbox '{}' headless tick spawn failed: {e}", sb.id),
-                            Err(_) => warn!("Sandbox '{}' headless tick timed out", sb.id),
-                        }
-                    }
+                    bg_state.spawn_headless_sandbox_ticks(ticked_sandboxes, sig_json);
                 }
             }
         }

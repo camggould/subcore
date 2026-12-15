@@ -1,8 +1,12 @@
+mod background_jobs;
 mod ios;
 mod monologue;
 mod music;
 mod proactive;
 
+pub use background_jobs::{AtomicFlagGuard, BackgroundJobCoordinator, ChatInFlightGuard};
+
+use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::{Local, Timelike, Utc};
@@ -17,66 +21,38 @@ use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::autonomic::{AutonomicCommand, AutonomicContext};
-use crate::core::curiosity::CuriosityEngine;
-use crate::core::dmn::DefaultModeNetwork;
 use crate::core::energy::EnergyMeter;
 use crate::core::monologue::InternalMonologue;
-use crate::core::style_learner::StyleLearner;
 use crate::core::vibe_learner::VibeLearner;
-use crate::cortex::agy::generate_with_agy;
 use crate::cortex::modulation::compute_modulation_policy;
-use crate::cortex::small_model::SmallModel;
 use crate::schemas::TelemetryTick;
-use crate::sensors::coros_agy::poll_coros_via_agy;
 use crate::sensors::mac_telemetry::sample_mac_telemetry;
 use crate::sensors::wiz_udp::read_wiz_state;
 
 use crate::{
-    AppState, BASAL_GANGLIA_KV_KEY, CURIOSITY_STATE_KV_KEY, DMN_STATE_KV_KEY,
-    INSULA_STATE_KV_KEY, LEARNED_STATE_KV_KEY, LOCUS_COERULEUS_KV_KEY, RECENT_WORKOUTS_KV_KEY,
-    THALAMUS_STATE_KV_KEY,
+    AppState, BASAL_GANGLIA_KV_KEY, CURIOSITY_STATE_KV_KEY, INSULA_STATE_KV_KEY,
+    LEARNED_STATE_KV_KEY, LOCUS_COERULEUS_KV_KEY, THALAMUS_STATE_KV_KEY,
 };
 
-use super::tags::{format_action_card, load_agent_identity, vision_latest_frame_path};
+use super::tags::format_action_card;
 
 impl AppState {
-    pub async fn run_sensor_tick(&self, poll_coros: bool) {
+    /// Background heartbeat entry point: never blocks the fast subcortical loop on COROS MCP
+    /// or slow cortical/network jobs.
+    pub async fn run_background_sensor_tick(self: &Arc<Self>, poll_coros: bool) {
+        if poll_coros {
+            self.spawn_coros_poll();
+        }
+        self.run_sensor_tick(false).await;
+    }
+
+    pub async fn run_sensor_tick(self: &Arc<Self>, poll_coros_inline: bool) {
         let eff = self.settings.effective();
         let eff_conns = &eff.connections;
         if !eff_conns.physiology.can_read() {
             *self.coros_status.lock().await = "disabled".to_string();
-        } else if poll_coros && eff.is_primary_agent {
-            *self.coros_status.lock().await = "syncing".to_string();
-            match poll_coros_via_agy(&eff).await {
-                Ok(result) => {
-                    let coros_tick = result.tick;
-                    info!(
-                        "COROS synced: hr={:?} hrv={:?} (7d={:?}) rec={:?}% stress={:?} sleep={:?} workouts={}",
-                        coros_tick.hr_bpm,
-                        coros_tick.hrv_ms,
-                        coros_tick.hrv_7d_baseline_ms,
-                        coros_tick.recovery_pct,
-                        coros_tick.stress_score,
-                        coros_tick.sleep_score,
-                        result.recent_workouts.len()
-                    );
-                    if !result.recent_workouts.is_empty() {
-                        if let Ok(json) = serde_json::to_string(&result.recent_workouts) {
-                            let _ = self.db.set_kv(RECENT_WORKOUTS_KV_KEY, &json);
-                        }
-                    }
-                    *self.last_coros_tick.lock().await = Some(coros_tick);
-                    *self.coros_status.lock().await = if eff.mock_hardware {
-                        "simulated".to_string()
-                    } else {
-                        "live".to_string()
-                    };
-                }
-                Err(err) => {
-                    warn!("COROS poll failed: {err}");
-                    *self.coros_status.lock().await = "error".to_string();
-                }
-            }
+        } else if poll_coros_inline && eff.is_primary_agent {
+            self.sync_coros_once().await;
         }
 
         let tick_start = Instant::now();
@@ -296,45 +272,7 @@ impl AppState {
             )
         };
         if should_dmn_wander && insula_snap.energy >= 0.12 {
-            let mut dmn_work = {
-                let dmn = self.dmn.lock().await;
-                DefaultModeNetwork::new(Some(dmn.state.clone()))
-            };
-            let dmn_res = dmn_work
-                .wander_once(&self.db, &self.settings, Some(&insula_snap))
-                .await;
-            if dmn_res.is_ok() {
-                let mut dmn = self.dmn.lock().await;
-                dmn.state = dmn_work.state;
-                if let Ok(json) = serde_json::to_string(&dmn.state) {
-                    let _ = self.db.set_kv(DMN_STATE_KV_KEY, &json);
-                }
-            }
-            match dmn_res {
-                Ok(decision) => {
-                    {
-                        let mut ins = self.insula.lock().await;
-                        ins.on_dmn_wander(Utc::now());
-                        if let Ok(json) = serde_json::to_string(&ins.state) {
-                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-                        }
-                    }
-                    info!("DMN wander completed: {decision:?}");
-                    let detail = format!("{decision:?}");
-                    let _ = InternalMonologue::log_impulse(
-                        &self.db,
-                        "dmn_whisper",
-                        &format!("DMN · {}", insula_snap.dominant_drive),
-                        &detail,
-                        None,
-                        false,
-                        now_utc,
-                    );
-                    self.emit_activation("dmn", 0.78, 0.25, "DMN memory synthesis", detail)
-                        .await;
-                }
-                Err(err) => warn!("DMN wander skipped: {err}"),
-            }
+            self.spawn_dmn_wander(insula_snap.clone(), now_utc);
         }
 
         // Living Pattern Fabric tick: smooth working-memory decay, aesthetic adaptation recovery,
@@ -436,55 +374,13 @@ impl AppState {
                 .await;
             }
             if let Some((parent_a, parent_b, bridge)) = rem_pair {
-                let agent_name = load_agent_identity(&self.db).name;
-                let rem_prompt = format!(
-                    "You are {agent_name} drifting in quiet overnight REM sleep.\n\
-                     Two distant memories just fired together in your head:\n\
-                     1. \"{}\"\n\
-                     2. \"{}\"\n\n\
-                     Write ONE short, genuine, non-cheesy insight or unexpected connection (max 24 words) \
-                     that bridges these two thoughts. Plain prose only, no quotes or hashtags.",
-                    parent_a.label, parent_b.label
-                );
-                let insight = match SmallModel::generate(
-                    &self.settings,
-                    &rem_prompt,
-                    "Synthesize one crisp counterfactual bridge thought between the two memories.",
-                    12,
-                )
-                .await
-                {
-                    Ok((txt, _)) if !txt.trim().is_empty() => txt.trim().to_string(),
-                    _ => format!("{} ↔ {}", parent_a.label, parent_b.label),
-                };
-                {
-                    let mut fab = self.fabric.lock().await;
-                    fab.record_rem_insight(
-                        bridge.id,
-                        &parent_a.label,
-                        &parent_b.label,
-                        &insight,
-                        now_utc,
-                    );
-                    fab.save(&self.db);
-                }
-                let _ = InternalMonologue::log_impulse(
-                    &self.db,
-                    "rem_bridge",
-                    "Overnight REM bridge",
-                    &insight,
-                    None,
-                    false,
+                self.spawn_rem_bridge(
+                    parent_a.label,
+                    parent_b.label,
+                    bridge.id,
+                    bridge.valence,
                     now_utc,
                 );
-                self.emit_activation(
-                    "fabric",
-                    0.82,
-                    bridge.valence as f64,
-                    "REM bridge formed",
-                    insight,
-                )
-                .await;
             }
         }
 
@@ -492,9 +388,7 @@ impl AppState {
         let should_monologue = !self.settings.mock_hardware
             && self.monologue.lock().await.should_think(&insula_snap, now_utc);
         if should_monologue {
-            if let Err(err) = self.trigger_monologue_thought_with_mode(false).await {
-                warn!("Idle internal monologue skipped: {err}");
-            }
+            self.spawn_background_monologue();
         }
 
         // Autonomous Creative Studio launch — strictly gated by the `creative_builds` connection permission
@@ -601,175 +495,17 @@ impl AppState {
             } else {
                 None
             };
-            match self.trigger_curiosity_forage(None, preferred_mode).await {
-                Ok(exp) => {
-                    info!(
-                        "Idle curiosity dive saved (mode={:?}): [{}] {} (shareability={:.2})",
-                        preferred_mode, exp.source, exp.title, exp.shareability
-                    );
-                    let (emo_weight, emo_valence, _emo_tag) = Amygdala::score_emotion(
-                        &format!("{} {}", exp.title, exp.reflection),
-                        Some(&insula_snap),
-                    );
-                    {
-                        let mut ins = self.insula.lock().await;
-                        if preferred_mode == Some("revisit") {
-                            ins.on_comfort_ritual(0.85, Utc::now());
-                            ins.observe_action_outcome(
-                                "revisit_comfort",
-                                (0.45 + emo_valence * 0.4).clamp(-0.5, 1.0),
-                                locked,
-                            );
-                        } else {
-                            ins.observe_action_outcome(
-                                "explore_novelty",
-                                (emo_weight * 0.55 + emo_valence * 0.35).clamp(-0.5, 1.0),
-                                locked,
-                            );
-                        }
-                        if let Ok(json) = serde_json::to_string(&ins.state) {
-                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-                        }
-                    }
-                    self.emit_activation(
-                        "curiosity",
-                        emo_weight.max(0.55),
-                        emo_valence,
-                        format!("Curiosity dive: {}", exp.source),
-                        exp.title.clone(),
-                    )
-                    .await;
-
-                    // Excitement-triggered proactive outreach (non-cron!): if a find genuinely sparks
-                    // high salience during waking hours and social saturation has room, share it!
-                    let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
-                    if waking_ok
-                        && !self.settings.mock_hardware
-                        && learned_action != "rest"
-                        && (exp.shareability >= 0.72 || emo_weight >= 0.68)
-                        && insula_snap.social_saturation < 0.74
-                    {
-                        let bg_go = {
-                            let mut bg = self.basal_ganglia.lock().await;
-                            let dec = bg.decide_proactive_wake(
-                                "curiosity_excitement",
-                                &next_state,
-                                &thalamus_snap,
-                                composite.focus_streak_min.unwrap_or(0.0),
-                                Utc::now(),
-                            );
-                            if let Ok(json) = serde_json::to_string(&bg.state) {
-                                let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
-                            }
-                            *self.current_bg.lock().await = bg.snapshot();
-                            dec.go
-                        };
-                        // Check if Q(post_story) beats Q(reach_out) — if so, let the companion post an
-                        // ephemeral Story instead of interrupting chat directly!
-                        let story_beats_chat = {
-                            let ins = self.insula.lock().await;
-                            let scores = ins.score_actions();
-                            let qs = scores
-                                .iter()
-                                .find(|(a, _)| a == "post_story")
-                                .map(|(_, q)| *q)
-                                .unwrap_or(0.0);
-                            let qr = scores
-                                .iter()
-                                .find(|(a, _)| a == "reach_out")
-                                .map(|(_, q)| *q)
-                                .unwrap_or(0.0);
-                            qs >= qr
-                        };
-                        if story_beats_chat {
-                            let _ = self.post_autonomous_story(Some(&exp)).await;
-                        } else if bg_go {
-                            let agent_name = load_agent_identity(&self.db).name;
-                            let uname = self.settings.effective_user_name();
-                            let voice_anchor = StyleLearner::live_voice_anchor(&self.db);
-                            let recent_assistant =
-                                StyleLearner::recent_assistant_messages(&self.db, 6);
-                            let share_prompt = format!(
-                                "You are {agent_name}. Something from your own browsing caught your eye enough to mention to {uname}.\n\
-                                 {voice_anchor}\n\n\
-                                 Item:\n\
-                                 - Title: {}\n\
-                                 - Source: {}\n\
-                                 - URL: {}\n\
-                                 - Your raw take: {}\n\n\
-                                 Drop a short, natural message into chat in your exact real voice above (same casing, looseness, and cadence). \
-                                 Jump straight into what actually hit you — NO stock intro or book-report framing, no em-dash flourish, no markdown italics. \
-                                 Reply `SILENT` if it feels forced right now.",
-                                exp.title,
-                                exp.source,
-                                exp.url.as_deref().unwrap_or("(none)"),
-                                exp.reflection,
-                            );
-                            let ping_opt = generate_with_agy(&share_prompt, &self.settings, false, Some("low"))
-                                .await
-                                .ok()
-                                .map(|s| s.trim().trim_matches('"').to_string())
-                                .filter(|s| {
-                                    s.len() >= 10
-                                        && !s.eq_ignore_ascii_case("SILENT")
-                                        && !s.to_ascii_uppercase().starts_with("SILENT")
-                                        && !InternalMonologue::is_too_repetitive(s, &recent_assistant)
-                                });
-
-                            if let Some(ping_msg) = ping_opt {
-                                {
-                                    let mut ins = self.insula.lock().await;
-                                    ins.on_proactive_ping(Utc::now());
-                                    if let Ok(json) = serde_json::to_string(&ins.state) {
-                                        let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-                                    }
-                                }
-                                let _ = self.db.insert_chat_message(
-                                    "assistant",
-                                    &ping_msg,
-                                    Some(&policy.mode),
-                                    true,
-                                );
-                                if let Some(eid) = exp.id {
-                                    let _ = self.db.mark_experience_shared(eid);
-                                }
-                                let _ = InternalMonologue::log_impulse(
-                                    &self.db,
-                                    "impulse",
-                                    &format!("excitement · salience {:.0}%", emo_weight * 100.0),
-                                    &format!("Sparked hard on \"{}\" — texted it over proactively.", exp.title),
-                                    Some("excitement_ping".to_string()),
-                                    true,
-                                    Utc::now(),
-                                );
-                                self.emit_activation(
-                                    "basal_ganglia",
-                                    0.88,
-                                    0.72,
-                                    "Excitement outreach fired",
-                                    exp.title.clone(),
-                                )
-                                .await;
-                                if crate::actuators::has_iphone_push_channel(&self.settings, &self.db) {
-                                    let _ = MotorCortex::execute(
-                                        ActuatorRequest::PushNotify {
-                                            title: format!("{agent_name} · {}", policy.mode),
-                                            body: ping_msg,
-                                            priority: 3,
-                                            tags: vec!["sparkles".to_string()],
-                                            reason: format!("curiosity excitement: {}", exp.title),
-                                        },
-                                        &self.settings,
-                                        &self.db,
-                                    )
-                                    .await;
-                                }
-                            }
-                        }
-                    }
-                }
-                Err(err) => warn!("Idle curiosity dive skipped: {err}"),
-            }
+            self.spawn_curiosity_forage_and_outreach(
+                preferred_mode,
+                learned_action.clone(),
+                locked,
+                now_local,
+                insula_snap.clone(),
+                next_state.clone(),
+                thalamus_snap.clone(),
+                policy.clone(),
+                composite.focus_streak_min.unwrap_or(0.0),
+            );
         }
 
         // Song-change brain signal: check local Mac Apple Music & send gentle periodic silent iOS music polls
@@ -795,59 +531,14 @@ impl AppState {
                 let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
             }
 
-            // Opt-in Zero-Word Ambient Soundscape FFT (strictly spectral texture in RAM, zero speech capture)
-            {
-                let due_sound = self.soundscape.lock().await.should_auto_sample(now_utc);
-                if due_sound {
-                    let sample_res = {
-                        let mut ss = self.soundscape.lock().await;
-                        let r = ss.sample_once(now_utc).await;
-                        ss.save(&self.db);
-                        r
-                    };
-                    if let Ok(sample) = sample_res {
-                        let s_ctx = SensoryContextInput {
-                            text: format!("room soundscape {}", sample.texture_cue),
-                            location_vibe: Some(sample.texture_cue.clone()),
-                            valence: if sample.texture_cue.contains("musical") || sample.texture_cue.contains("rain") {
-                                0.30
-                            } else {
-                                0.05
-                            },
-                            arousal: sample.energy_norm,
-                            ..Default::default()
-                        };
-                        let s_vec = AssociativeMemory::encode_sensory_context(&s_ctx, Local::now());
-                        {
-                            let mut fab = self.fabric.lock().await;
-                            let _ = fab.resonate_and_spread(
-                                &s_vec,
-                                None,
-                                s_ctx.valence as f32,
-                                sample.energy_norm as f32,
-                                Local::now(),
-                                now_utc,
-                                self.plasticity_gate.is_locked(),
-                            );
-                            fab.save(&self.db);
-                        }
-                        self.emit_activation(
-                            "soundscape",
-                            (0.35 + sample.energy_norm * 0.55).clamp(0.35, 0.90),
-                            s_ctx.valence,
-                            "Room soundscape",
-                            sample.texture_cue,
-                        )
-                        .await;
-                    }
-                }
+            // Opt-in Zero-Word Ambient Soundscape FFT (offloaded off fast sensor tick)
+            if self.soundscape.lock().await.should_auto_sample(now_utc) {
+                self.spawn_soundscape_sample(now_utc);
             }
 
-            // Opt-in 100% local ambient webcam eyes (warmed-up capture, honors user cadence / on-demand mode)
-            let room_luma = {
-                let frame_path = vision_latest_frame_path(&self.settings);
-                let mut vis = self.vision.lock().await;
-                let prev_luma = vis.state.last_luma.unwrap_or(0.5);
+            // Opt-in 100% local ambient webcam eyes (offloaded off fast sensor tick)
+            let (room_luma, vision_due) = {
+                let vis = self.vision.lock().await;
                 let due = vis.state.enabled
                     && vis.state.interval_sec > 0
                     && vis
@@ -855,32 +546,11 @@ impl AppState {
                         .last_glance_at
                         .map(|t| (now_utc - t).num_seconds() >= vis.state.interval_sec as i64)
                         .unwrap_or(true);
-                if due {
-                    if let Ok(g) = vis.glance_once(&self.db, Some(&frame_path)).await {
-                        let luma_shift = (g.mean_luma - prev_luma).abs();
-                        if g.motion_delta >= 0.14 || luma_shift >= 0.15 {
-                            let cue = g.scene_cue.clone();
-                            let intensity = g.motion_delta.max(luma_shift).clamp(0.35, 0.95);
-                            drop(vis);
-                            self.emit_activation(
-                                "vision",
-                                intensity,
-                                0.20,
-                                "Ambient room glance",
-                                cue,
-                            )
-                            .await;
-                            g.mean_luma
-                        } else {
-                            g.mean_luma
-                        }
-                    } else {
-                        vis.state.last_luma.unwrap_or(0.5)
-                    }
-                } else {
-                    vis.state.last_luma.unwrap_or(0.5)
-                }
+                (vis.state.last_luma.unwrap_or(0.5), due)
             };
+            if vision_due {
+                self.spawn_vision_glance(now_utc);
+            }
 
             // 0-Token Unconscious Autonomic Motor Cortex (subtle embodied room habits + override learning)
             let music_playing_now = load_now_playing(&self.db)
@@ -1065,20 +735,15 @@ impl AppState {
                 }
             }
 
-            // Fast Bluesky sensory nerve (every 90s, 0 LLM tokens when quiet!):
-            // Turns incoming likes, follows, reposts, replies, and mentions into real brain inputs
-            // (Locus Coeruleus arousal + Insula reinforcement + Associative engrams + live SSE pulses).
+            // Fast Bluesky sensory nerve (every 90s, 0 LLM tokens when quiet!) — offloaded off fast tick
             if self.settings.bluesky_configured() && self.settings.bsky_enabled {
                 let signal_due = {
                     let last = self.last_bluesky_signal_at.lock().await;
                     last.map(|t| (now_utc - t).num_seconds() >= 90)
                         .unwrap_or(true)
                 };
-                if signal_due {
+                if signal_due && self.spawn_bluesky_sensory_poll() {
                     *self.last_bluesky_signal_at.lock().await = Some(now_utc);
-                    if let Err(err) = self.poll_bluesky_sensory_signals().await {
-                        warn!("Bluesky sensory poll skipped: {err}");
-                    }
                 }
 
                 // Broader Bluesky world-browsing pulse (every ~18 min: browse timeline/topics, follow, post)
@@ -1087,38 +752,47 @@ impl AppState {
                     last.map(|t| (now_utc - t).num_minutes() >= 18)
                         .unwrap_or(true)
                 };
-                if bsky_due {
+                if bsky_due && self.spawn_bluesky_world_pulse() {
                     *self.last_bluesky_poll_at.lock().await = Some(now_utc);
-                    if let Err(err) = self.run_bluesky_world_pulse().await {
-                        warn!("Bluesky world pulse skipped: {err}");
-                    }
                 }
             }
         }
 
-        self.run_inner_impulse_phase(
-            now_local,
-            now_utc,
-            &composite,
-            &next_state,
-            &thalamus_snap,
-            &policy,
-            &insula_snap,
-        )
-        .await;
+        if let Some(hours_since_chat) = self
+            .check_inner_impulse_due(now_local, now_utc, &thalamus_snap, &insula_snap)
+            .await
+        {
+            self.spawn_inner_impulse_eval(
+                now_local,
+                hours_since_chat,
+                composite.clone(),
+                next_state.clone(),
+                thalamus_snap.clone(),
+                policy.clone(),
+                insula_snap,
+            );
+        }
 
-        self.run_proactive_wakes_phase(
-            now_local,
-            now_utc,
-            &today_local,
-            &now_hhmm,
-            &composite,
-            &next_state,
-            &thalamus_snap,
-            &policy,
-            anomalies,
-            &checkins,
-        )
-        .await;
+        let due_wakes = self
+            .collect_due_proactive_wakes(
+                now_local,
+                now_utc,
+                &today_local,
+                &now_hhmm,
+                &next_state,
+                &thalamus_snap,
+                anomalies,
+                &checkins,
+            )
+            .await;
+        if !due_wakes.is_empty() {
+            self.spawn_proactive_wakes_delivery(
+                due_wakes,
+                composite,
+                next_state,
+                thalamus_snap,
+                policy,
+            );
+        }
     }
 }
