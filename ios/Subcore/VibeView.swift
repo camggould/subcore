@@ -543,29 +543,12 @@ struct VibeView: View {
         }
     }
 
-    private func emotionTint(for label: String?) -> Color {
-        switch (label ?? "steady").lowercased() {
-        case "furious": return Color(hex: 0xEF4444)
-        case "frustrated": return Color(hex: 0xF97316)
-        case "anxious": return Color(hex: 0xFB7185)
-        case "melancholy": return Color(hex: 0x818CF8)
-        case "annoyed": return Color(hex: 0xF59E0B)
-        case "electric": return Color(hex: 0x38BDF8)
-        case "proud": return Color(hex: 0x22D3EE)
-        case "tender": return Color(hex: 0xF472B6)
-        case "wistful": return Color(hex: 0xA78BFA)
-        case "warm": return Color(hex: 0xFBBF24)
-        case "hushed": return Color(hex: 0x6366F1)
-        default: return Color(hex: 0x34D399)
-        }
-    }
-
     private var innerLifeHubTile: some View {
         let thoughts = hub.snapshot?.monologue?.recentEntries.count ?? 0
         let obsessions = (hub.snapshot?.dmn?.activeThreads.count ?? 0)
         let endo = insula?.endocrine
         let dominant = topDriveSummary
-        let tint = endo != nil ? emotionTint(for: endo?.emotionLabel) : Color(hex: 0xA78BFA)
+        let tint = endo != nil ? SubcoreTheme.emotionColor(for: endo?.emotionLabel) : Color(hex: 0xA78BFA)
 
         return hubTileShell(
             title: "Inner Life",
@@ -1166,6 +1149,7 @@ struct ScreenTimeDetailView: View {
 
 struct InnerLifeDetailView: View {
     @EnvironmentObject var hub: HubClient
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let agentName: String
 
     @State private var pagedThoughts: [MonologueEntry] = []
@@ -1254,21 +1238,20 @@ struct InnerLifeDetailView: View {
         }
     }
 
-    private func endocrineEmotionColor(_ label: String) -> Color {
-        switch label.lowercased() {
-        case "furious": return Color(hex: 0xEF4444)
-        case "frustrated": return Color(hex: 0xF97316)
-        case "anxious": return Color(hex: 0xFB7185)
-        case "melancholy": return Color(hex: 0x818CF8)
-        case "annoyed": return Color(hex: 0xF59E0B)
-        case "electric": return Color(hex: 0x38BDF8)
-        case "proud": return Color(hex: 0x22D3EE)
-        case "tender": return Color(hex: 0xF472B6)
-        case "wistful": return Color(hex: 0xA78BFA)
-        case "warm": return Color(hex: 0xFBBF24)
-        case "hushed": return Color(hex: 0x6366F1)
-        default: return Color(hex: 0x34D399)
+    private static func topVisibleEdges(_ edges: [FabricEdgeView], limit: Int = 90) -> [FabricEdgeView] {
+        var deg: [Int: Int] = [:]
+        var out: [FabricEdgeView] = []
+        out.reserveCapacity(min(edges.count, limit))
+        for e in edges.sorted(by: { $0.weight > $1.weight }) {
+            let da = deg[e.source, default: 0]
+            let db = deg[e.target, default: 0]
+            guard da < 2 || db < 2 else { continue }
+            deg[e.source] = da + 1
+            deg[e.target] = db + 1
+            out.append(e)
+            if out.count >= limit { break }
         }
+        return out
     }
 
     private static func autoZoomedFabricCoords(_ cells: [FabricCellView]) -> [Int: CGPoint] {
@@ -1335,147 +1318,137 @@ struct InnerLifeDetailView: View {
             }
 
             if let fab, !fab.cells.isEmpty {
-                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-                    let t = timeline.date.timeIntervalSinceReferenceDate
-                    GeometryReader { geo in
-                        let w = max(geo.size.width, 120)
-                        let h = max(geo.size.height, 140)
-                        ZStack {
-                            Canvas { ctx, size in
-                                let endo = fab.endocrine
-                                let bonding = endo?.bonding ?? 0.45
-                                let drive = endo?.drive ?? 0.35
-                                let strain = endo?.strain ?? 0.05
-                                let quiet = endo?.quiet ?? 0.15
+                // Precompute normalized coordinates & degree-capped edges once per snapshot (not 24x/sec).
+                let normPos = Self.autoZoomedFabricCoords(fab.cells)
+                let visibleEdges = Self.topVisibleEdges(fab.edges)
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 120)
+                    let h = max(geo.size.height, 140)
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
+                        let t = timeline.date.timeIntervalSinceReferenceDate
+                        Canvas { ctx, size in
+                            let endo = fab.endocrine
+                            let bonding = endo?.bonding ?? 0.45
+                            let drive = endo?.drive ?? 0.35
+                            let strain = endo?.strain ?? 0.05
+                            let quiet = endo?.quiet ?? 0.15
 
-                                let g1 = Gradient(colors: [Color(hex: 0xF59E0B).opacity(0.08 + bonding * 0.16), .clear])
-                                ctx.fill(
-                                    Path(ellipseIn: CGRect(x: size.width * 0.05, y: size.height * 0.08, width: size.width * 0.65, height: size.height * 0.78)),
-                                    with: .radialGradient(g1, center: CGPoint(x: size.width * 0.32, y: size.height * 0.45), startRadius: 4, endRadius: size.width * 0.42)
-                                )
-                                let g2 = Gradient(colors: [Color(hex: 0x38BDF8).opacity(0.06 + drive * 0.16), .clear])
-                                ctx.fill(
-                                    Path(ellipseIn: CGRect(x: size.width * 0.30, y: size.height * 0.12, width: size.width * 0.65, height: size.height * 0.78)),
-                                    with: .radialGradient(g2, center: CGPoint(x: size.width * 0.68, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.42)
-                                )
-                                if strain > 0.20 {
-                                    let g3 = Gradient(colors: [Color(hex: 0xFB7185).opacity(strain * 0.22), .clear])
-                                    ctx.fill(
-                                        Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
-                                        with: .radialGradient(g3, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
-                                    )
-                                } else if quiet > 0.25 {
-                                    let g4 = Gradient(colors: [Color(hex: 0x6366F1).opacity(quiet * 0.20), .clear])
-                                    ctx.fill(
-                                        Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
-                                        with: .radialGradient(g4, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
-                                    )
-                                }
-
-                                var posMap: [Int: CGPoint] = [:]
-                                let padX: CGFloat = 16
-                                let padY: CGFloat = 14
-                                let uw = max(60, size.width - padX * 2)
-                                let uh = max(60, size.height - padY * 2)
-                                let normPos = Self.autoZoomedFabricCoords(fab.cells)
-                                for c in fab.cells {
-                                    let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
-                                    let dx = sin(t * 0.55 + Double(c.id) * 1.7) * (1.4 + c.activation * 2.0)
-                                    let dy = cos(t * 0.45 + Double(c.id) * 2.1) * (1.2 + c.activation * 1.8)
-                                    posMap[c.id] = CGPoint(
-                                        x: min(max(padX - 4, padX + base.x * uw + dx), size.width - padX + 4),
-                                        y: min(max(padY - 4, padY + base.y * uh + dy), size.height - padY + 4)
-                                    )
-                                }
-
-                                // Thin edges to top 2 strongest links per node (max 90) so the field stays crisp
-                                var deg: [Int: Int] = [:]
-                                var drawnEdges = 0
-                                for e in fab.edges.sorted(by: { $0.weight > $1.weight }) {
-                                    let da = deg[e.source, default: 0]
-                                    let db = deg[e.target, default: 0]
-                                    guard da < 2 || db < 2 else { continue }
-                                    guard let pa = posMap[e.source], let pb = posMap[e.target] else { continue }
-                                    deg[e.source] = da + 1
-                                    deg[e.target] = db + 1
-                                    var path = Path()
-                                    path.move(to: pa)
-                                    path.addLine(to: pb)
-                                    ctx.stroke(path, with: .color(Color(hex: 0x94A3D6).opacity(0.06 + e.weight * 0.20)), lineWidth: 0.6 + e.weight * 0.8)
-                                    drawnEdges += 1
-                                    if drawnEdges >= 90 { break }
-                                }
-
-                                for c in fab.cells {
-                                    guard let pt = posMap[c.id] else { continue }
-                                    let color = Self.fabricCellColor(c)
-                                    let dim = max(0.32, 1.0 - c.adaptation * 0.6)
-                                    let r = 2.4 + c.vitality * 2.0 + c.myelination * 2.0 + c.activation * 2.2
-                                    if c.activation > 0.15 || c.myelination > 0.45 {
-                                        let ar = r * 3.0
-                                        let ag = Gradient(colors: [color.opacity((0.12 + c.activation * 0.32) * dim), .clear])
-                                        ctx.fill(
-                                            Path(ellipseIn: CGRect(x: pt.x - ar, y: pt.y - ar, width: ar * 2, height: ar * 2)),
-                                            with: .radialGradient(ag, center: pt, startRadius: 1, endRadius: ar)
-                                        )
-                                    }
-                                    if c.motor?.armed == true || (c.tension ?? 0) >= 0.35 {
-                                        let ringCol = (c.tension ?? 0) >= 0.35 ? Color(hex: 0xF59E0B) : color
-                                        ctx.stroke(
-                                            Path(ellipseIn: CGRect(x: pt.x - r - 3, y: pt.y - r - 3, width: (r + 3) * 2, height: (r + 3) * 2)),
-                                            with: .color(ringCol.opacity(0.75)),
-                                            lineWidth: 1.15
-                                        )
-                                    }
-                                    ctx.fill(
-                                        Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
-                                        with: .color(color.opacity(min(1.0, (0.45 + c.vitality * 0.45 + c.activation * 0.4) * dim)))
-                                    )
-                                }
-
-                                if let ancId = fab.dayHorizon?.anchorCellId, let ancPt = posMap[ancId] {
-                                    let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                                    let ctrl = CGPoint(
-                                        x: (center.x + ancPt.x) * 0.5 + (ancPt.y - center.y) * 0.20,
-                                        y: (center.y + ancPt.y) * 0.5 - (ancPt.x - center.x) * 0.20
-                                    )
-                                    var arc = Path()
-                                    arc.move(to: center)
-                                    arc.addQuadCurve(to: ancPt, control: ctrl)
-                                    ctx.stroke(
-                                        arc,
-                                        with: .color(Color(hex: 0xFBBF24).opacity(0.55)),
-                                        style: StrokeStyle(lineWidth: 1.3, dash: [4, 4])
-                                    )
-                                }
-                            }
-                            .contentShape(Rectangle())
-                            .gesture(
-                                SpatialTapGesture().onEnded { value in
-                                    let padX: CGFloat = 16
-                                    let padY: CGFloat = 14
-                                    let uw = max(60, w - padX * 2)
-                                    let uh = max(60, h - padY * 2)
-                                    let normPos = Self.autoZoomedFabricCoords(fab.cells)
-                                    var best: FabricCellView?
-                                    var bestD2: CGFloat = 28 * 28
-                                    for c in fab.cells {
-                                        let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
-                                        let px = padX + base.x * uw
-                                        let py = padY + base.y * uh
-                                        let d2 = pow(px - value.location.x, 2) + pow(py - value.location.y, 2)
-                                        if d2 < bestD2 {
-                                            bestD2 = d2
-                                            best = c
-                                        }
-                                    }
-                                    if let best { inspectedCell = best }
-                                }
+                            let g1 = Gradient(colors: [Color(hex: 0xF59E0B).opacity(0.08 + bonding * 0.16), .clear])
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: size.width * 0.05, y: size.height * 0.08, width: size.width * 0.65, height: size.height * 0.78)),
+                                with: .radialGradient(g1, center: CGPoint(x: size.width * 0.32, y: size.height * 0.45), startRadius: 4, endRadius: size.width * 0.42)
                             )
+                            let g2 = Gradient(colors: [Color(hex: 0x38BDF8).opacity(0.06 + drive * 0.16), .clear])
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: size.width * 0.30, y: size.height * 0.12, width: size.width * 0.65, height: size.height * 0.78)),
+                                with: .radialGradient(g2, center: CGPoint(x: size.width * 0.68, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.42)
+                            )
+                            if strain > 0.20 {
+                                let g3 = Gradient(colors: [Color(hex: 0xFB7185).opacity(strain * 0.22), .clear])
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
+                                    with: .radialGradient(g3, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
+                                )
+                            } else if quiet > 0.25 {
+                                let g4 = Gradient(colors: [Color(hex: 0x6366F1).opacity(quiet * 0.20), .clear])
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: size.width * 0.18, y: size.height * 0.18, width: size.width * 0.64, height: size.height * 0.64)),
+                                    with: .radialGradient(g4, center: CGPoint(x: size.width * 0.5, y: size.height * 0.52), startRadius: 4, endRadius: size.width * 0.36)
+                                )
+                            }
+
+                            var posMap: [Int: CGPoint] = [:]
+                            posMap.reserveCapacity(fab.cells.count)
+                            let padX: CGFloat = 16
+                            let padY: CGFloat = 14
+                            let uw = max(60, size.width - padX * 2)
+                            let uh = max(60, size.height - padY * 2)
+                            for c in fab.cells {
+                                let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
+                                let dx = sin(t * 0.55 + Double(c.id) * 1.7) * (1.4 + c.activation * 2.0)
+                                let dy = cos(t * 0.45 + Double(c.id) * 2.1) * (1.2 + c.activation * 1.8)
+                                posMap[c.id] = CGPoint(
+                                    x: min(max(padX - 4, padX + base.x * uw + dx), size.width - padX + 4),
+                                    y: min(max(padY - 4, padY + base.y * uh + dy), size.height - padY + 4)
+                                )
+                            }
+
+                            for e in visibleEdges {
+                                guard let pa = posMap[e.source], let pb = posMap[e.target] else { continue }
+                                var path = Path()
+                                path.move(to: pa)
+                                path.addLine(to: pb)
+                                ctx.stroke(path, with: .color(Color(hex: 0x94A3D6).opacity(0.06 + e.weight * 0.20)), lineWidth: 0.6 + e.weight * 0.8)
+                            }
+
+                            for c in fab.cells {
+                                guard let pt = posMap[c.id] else { continue }
+                                let color = Self.fabricCellColor(c)
+                                let dim = max(0.32, 1.0 - c.adaptation * 0.6)
+                                let r = 2.4 + c.vitality * 2.0 + c.myelination * 2.0 + c.activation * 2.2
+                                if c.activation > 0.15 || c.myelination > 0.45 {
+                                    let ar = r * 3.0
+                                    let ag = Gradient(colors: [color.opacity((0.12 + c.activation * 0.32) * dim), .clear])
+                                    ctx.fill(
+                                        Path(ellipseIn: CGRect(x: pt.x - ar, y: pt.y - ar, width: ar * 2, height: ar * 2)),
+                                        with: .radialGradient(ag, center: pt, startRadius: 1, endRadius: ar)
+                                    )
+                                }
+                                if c.motor?.armed == true || (c.tension ?? 0) >= 0.35 {
+                                    let ringCol = (c.tension ?? 0) >= 0.35 ? Color(hex: 0xF59E0B) : color
+                                    ctx.stroke(
+                                        Path(ellipseIn: CGRect(x: pt.x - r - 3, y: pt.y - r - 3, width: (r + 3) * 2, height: (r + 3) * 2)),
+                                        with: .color(ringCol.opacity(0.75)),
+                                        lineWidth: 1.15
+                                    )
+                                }
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
+                                    with: .color(color.opacity(min(1.0, (0.45 + c.vitality * 0.45 + c.activation * 0.4) * dim)))
+                                )
+                            }
+
+                            if let ancId = fab.dayHorizon?.anchorCellId, let ancPt = posMap[ancId] {
+                                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                                let ctrl = CGPoint(
+                                    x: (center.x + ancPt.x) * 0.5 + (ancPt.y - center.y) * 0.20,
+                                    y: (center.y + ancPt.y) * 0.5 - (ancPt.x - center.x) * 0.20
+                                )
+                                var arc = Path()
+                                arc.move(to: center)
+                                arc.addQuadCurve(to: ancPt, control: ctrl)
+                                ctx.stroke(
+                                    arc,
+                                    with: .color(Color(hex: 0xFBBF24).opacity(0.55)),
+                                    style: StrokeStyle(lineWidth: 1.3, dash: [4, 4])
+                                )
+                            }
                         }
                     }
-                    .frame(height: 190)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        SpatialTapGesture().onEnded { value in
+                            let padX: CGFloat = 16
+                            let padY: CGFloat = 14
+                            let uw = max(60, w - padX * 2)
+                            let uh = max(60, h - padY * 2)
+                            var best: FabricCellView?
+                            var bestD2: CGFloat = 28 * 28
+                            for c in fab.cells {
+                                let base = normPos[c.id] ?? CGPoint(x: c.x, y: c.y)
+                                let px = padX + base.x * uw
+                                let py = padY + base.y * uh
+                                let d2 = pow(px - value.location.x, 2) + pow(py - value.location.y, 2)
+                                if d2 < bestD2 {
+                                    bestD2 = d2
+                                    best = c
+                                }
+                            }
+                            if let best { inspectedCell = best }
+                        }
+                    )
                 }
+                .frame(height: 190)
 
                 if let horizon = fab.dayHorizon, !horizon.beats.isEmpty {
                     Divider().overlay(Color.white.opacity(0.08))
@@ -1566,7 +1539,7 @@ struct InnerLifeDetailView: View {
         let debtPct = Int(((ins?.curiosityDebt ?? 0.42) * 100).rounded())
         let satPct = Int(((ins?.socialSaturation ?? 0.30) * 100).rounded())
         let staminaVal = ins?.stamina ?? 1.0
-        let emoColor = endocrineEmotionColor(endo?.emotionLabel ?? "steady")
+        let emoColor = SubcoreTheme.emotionColor(for: endo?.emotionLabel)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -2027,6 +2000,7 @@ struct InnerLifeDetailView: View {
 }
 
 private struct EndocrineWaveCanvas: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let drive: Double
     let strain: Double
     let bonding: Double
@@ -2036,7 +2010,7 @@ private struct EndocrineWaveCanvas: View {
     let accent: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let w = size.width

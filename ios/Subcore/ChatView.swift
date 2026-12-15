@@ -46,6 +46,7 @@ private struct MediaTarget: Identifiable {
 struct ChatView: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     var agentId: String? = nil
     let onOpenSettings: () -> Void
     var onOpenVibe: () -> Void = {}
@@ -70,11 +71,6 @@ struct ChatView: View {
 
     private var activeMode: String {
         hub.snapshot?.policy.mode ?? "Clear"
-    }
-
-    private var hrLabel: String? {
-        guard let hr = hub.snapshot?.latestTick?.hrBpm else { return nil }
-        return "\(Int(hr.rounded())) bpm"
     }
 
     var body: some View {
@@ -137,89 +133,18 @@ struct ChatView: View {
                 guard let item else { return }
                 Task {
                     do {
-                        if let raw = try await item.loadTransferable(type: Data.self) {
-                            let processed: (Data, UIImage)? = await Task.detached(priority: .userInitiated) {
-                                guard let uiImg = UIImage(data: raw) else { return nil }
-                                let resized = Self.downscaleImage(uiImg, maxDim: 1400)
-                                guard let jpeg = resized.jpegData(compressionQuality: 0.78) else { return nil }
-                                return (jpeg, resized)
-                            }.value
-                            if let (jpeg, preview) = processed {
-                                await MainActor.run {
-                                    pendingImageData = jpeg
-                                    pendingImage = preview
-                                }
-                            } else {
-                                await MainActor.run {
-                                    hub.lastError = "Could not encode selected photo as JPEG."
-                                }
-                            }
+                        if let (jpeg, preview) = try await SubcorePhotoAttachmentLoader.loadAndDownscale(item) {
+                            pendingImageData = jpeg
+                            pendingImage = preview
                         } else {
-                            await MainActor.run {
-                                hub.lastError = "Could not load selected photo."
-                            }
+                            hub.lastError = "Could not load selected photo."
                         }
                     } catch {
-                        await MainActor.run {
-                            hub.lastError = "Photo load failed: \(error.localizedDescription)"
-                        }
+                        hub.lastError = "Photo load failed: \(error.localizedDescription)"
                     }
-                    await MainActor.run {
-                        selectedPhotoItem = nil
-                    }
+                    selectedPhotoItem = nil
                 }
             }
-    }
-
-    private nonisolated static func downscaleImage(_ image: UIImage, maxDim: CGFloat) -> UIImage {
-        let size = image.size
-        let longest = max(size.width, size.height)
-        let scale = longest > maxDim ? (maxDim / longest) : 1.0
-        let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
-        let fmt = UIGraphicsImageRendererFormat()
-        fmt.scale = 1.0
-        fmt.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-    }
-
-    private func pendingImagePreviewBar(_ image: UIImage) -> some View {
-        HStack(spacing: 10) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Photo attached")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SubcoreTheme.fg)
-                Text("\(agentName) will view this image")
-                    .font(.caption2)
-                    .foregroundStyle(SubcoreTheme.secondary)
-            }
-            Spacer()
-            Button {
-                pendingImageData = nil
-                pendingImage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(SubcoreTheme.elevated, in: Circle())
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, isStudioActive ? 8 : 0)
     }
 
     private var agentName: String {
@@ -303,7 +228,17 @@ struct ChatView: View {
                 .padding(.bottom, 6)
             }
             if let uiImg = pendingImage {
-                pendingImagePreviewBar(uiImg)
+                SubcorePendingImagePreviewBar(
+                    image: uiImg,
+                    subtitle: "\(agentName) will view this image",
+                    onRemove: {
+                        pendingImageData = nil
+                        pendingImage = nil
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, isStudioActive ? 8 : 0)
             }
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
@@ -311,6 +246,7 @@ struct ChatView: View {
                         FlowStudioCard(
                             studio: studio,
                             avatarURL: agentAvatarURL,
+                            cardId: agentId ?? hub.activeAgentId,
                             onPause: {
                                 Task { await hub.stopStudioLoop() }
                             }
@@ -635,7 +571,7 @@ struct ChatView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             if showDivider, let msgDate {
-                                imessageTimeDivider(for: msgDate)
+                                SubcoreTimeDividerView(date: msgDate, topPadding: 10, bottomPadding: 4)
                             }
                             messageRow(
                                 msg,
@@ -677,8 +613,7 @@ struct ChatView: View {
                     if isChatTyping {
                         ImessageTypingIndicator(
                             avatarURL: agentAvatarURL,
-                            fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
-                            bubbleTint: SubcoreTheme.incomingBubble
+                            fallbackTint: SubcoreTheme.vibeColor(for: activeMode)
                         )
                         .id("sending-indicator")
                     }
@@ -770,23 +705,6 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func imessageTimeDivider(for date: Date) -> some View {
-        let parts = ChatTimeFormatter.dividerParts(for: date)
-        HStack(spacing: 4) {
-            Spacer()
-            Text(parts.lead)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(SubcoreTheme.faint)
-            Text(parts.tail)
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(SubcoreTheme.faint)
-            Spacer()
-        }
-        .padding(.top, 10)
-        .padding(.bottom, 4)
-    }
-
-    @ViewBuilder
     private func messageRow(_ msg: ChatMessage, date: Date?, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         let clockLabel = date.map { ChatTimeFormatter.shortClock(for: $0) }
         let revealProgress = min(1.0, Double(timestampReveal / 48.0))
@@ -855,6 +773,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private func peerDmCardView(_ meta: PeerDmMetadata, bodyText: String) -> some View {
+        let isLight = colorScheme == .light
         let accent = Color(hexString: meta.peerAccent ?? "#38bdf8")
         let peerName = meta.peerName ?? meta.peerId ?? "Peer"
         let isIncoming = (meta.direction ?? "in") != "out"
@@ -884,7 +803,7 @@ struct ChatView: View {
                             .foregroundStyle(SubcoreTheme.fg)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .background(SubcoreTheme.chipFill, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -898,7 +817,7 @@ struct ChatView: View {
             }
                 .font(.system(size: 14.5 * hub.chatTextScale))
                 .foregroundStyle(SubcoreTheme.fg)
-                .tint(Color(hex: 0x7DD3FC))
+                .tint(isLight ? SubcoreTheme.accent : Color(hex: 0x7DD3FC))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 32)
                 .environment(\.openURL, OpenURLAction { url in
@@ -910,17 +829,24 @@ struct ChatView: View {
                 })
         }
         .padding(13)
-        .background(
-            LinearGradient(
-                colors: [accent.opacity(0.14), Color(hex: 0x14141C)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
+        .background {
+            if isLight {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SubcoreTheme.card)
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.14), Color(hex: 0x14141C)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(accent.opacity(0.32), lineWidth: 1)
+                .stroke(accent.opacity(isLight ? 0.30 : 0.32), lineWidth: 1)
         )
     }
 
@@ -1387,19 +1313,14 @@ struct ChatView: View {
     }
 
     private func handleSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        switch action {
-        case .sandbox(let title, let path):
-            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
-                activeSandbox = SandboxTarget(title: title, url: url)
-            }
-        case .media(let title, let path):
-            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
-                activeMedia = MediaTarget(url: url, svgMarkup: nil, filename: title)
-            }
-        case .file(let path):
-            activeFile = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
-        }
+        subcoreDispatchSandboxLink(
+            action,
+            ownerAgentId: ownerAgentId,
+            hub: hub,
+            sandbox: &activeSandbox,
+            media: &activeMedia,
+            file: &activeFile
+        )
     }
 
     private var composerBar: some View {
@@ -1550,34 +1471,19 @@ private struct PeekingAgentAvatarView: View {
 private enum ChatRegex {
     static let storyReplyStructured = try? NSRegularExpression(pattern: #"\[\[story_reply:(\{[^\n]*?\})\]\]"#, options: [])
     static let storyReplyLegacy = try? NSRegularExpression(pattern: #"^\(replying to your story:\s*"([\s\S]*?)"\)\s*"#, options: [.caseInsensitive])
-    static let inlineImageMarker = try? NSRegularExpression(pattern: #"\[\[image:(/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+)\]\]"#, options: [])
+    static let inlineImageMarker = try? NSRegularExpression(pattern: #"\[\[image:(/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+)\]\]"#, options: [.caseInsensitive])
     static let markdownLinkedImage = try? NSRegularExpression(pattern: #"\[!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)\]\([^)]+\)"#, options: [.caseInsensitive])
     static let markdownStandaloneImage = try? NSRegularExpression(pattern: #"!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)"#, options: [.caseInsensitive])
     static let inlineSvgBlock = try? NSRegularExpression(pattern: #"(?:```(?:svg|xml|html)?\s*)?(<svg\b[\s\S]*?</svg>)(?:\s*```)?"#, options: [.caseInsensitive])
     static let bskyPost = try? NSRegularExpression(pattern: #"\[\[bsky_post:(\{[^\n]*?\})\]\]"#, options: [])
-    static let sandboxPath = try? NSRegularExpression(pattern: "/sandbox/[A-Za-z0-9._\\-/]+\\.(?:html|svg)", options: .caseInsensitive)
     static let fencedActionCard = try? NSRegularExpression(pattern: #"```[ \t]*action_card[ \t]*\r?\n([\s\S]*?)```"#, options: [.caseInsensitive])
     static let collapseBlankLines = try? NSRegularExpression(pattern: #"\n{3,}"#, options: [])
     static let trailingIncompleteActionCard = try? NSRegularExpression(pattern: #"\[\[action_card:[\s\S]*$"#, options: [.caseInsensitive])
     static let anyDoubleBracketMarker = try? NSRegularExpression(pattern: #"\[\[[^\]]+\]\]"#, options: [])
     static let salvagedActionCardTitle = try? NSRegularExpression(pattern: #""title"\s*:\s*("((?:\\.|[^"\\])+)")"#, options: [])
-    static let bcImageMarker = try? NSRegularExpression(pattern: #"\[\[image:(/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+)\]\]"#, options: [.caseInsensitive])
-    static let bcMarkdownImage = try? NSRegularExpression(pattern: #"!\[[^\]]*\]\((/(?:gallery|sandbox)/[A-Za-z0-9._\-/]+\.(?:png|jpe?g|webp|gif|svg))\)"#, options: [.caseInsensitive])
 }
 
 private enum ChatTimeFormatter {
-    private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoPlain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mm a"
@@ -1596,23 +1502,8 @@ private enum ChatTimeFormatter {
         return f
     }()
 
-    private static let parsedDateCache: NSCache<NSString, NSDate> = {
-        let c = NSCache<NSString, NSDate>()
-        c.countLimit = 400
-        return c
-    }()
-
     static func parse(_ raw: String) -> Date? {
-        guard !raw.isEmpty else { return nil }
-        let key = raw as NSString
-        if let cached = parsedDateCache.object(forKey: key) {
-            return cached as Date
-        }
-        guard let parsed = isoFractional.date(from: raw) ?? isoPlain.date(from: raw) else {
-            return nil
-        }
-        parsedDateCache.setObject(parsed as NSDate, forKey: key)
-        return parsed
+        RelativeTimeFormatter.parseISO(raw)
     }
 
     static func shouldShowDivider(previous: Date?, current: Date?) -> Bool {
@@ -2197,14 +2088,21 @@ private struct ChatMediaThumbnailView: View {
 }
 
 private struct AnimatedGIFThumbView: View {
+    private static let cache: NSCache<NSURL, UIImage> = {
+        let c = NSCache<NSURL, UIImage>()
+        c.countLimit = 24
+        return c
+    }()
+
     let url: URL
     let maxDim: CGFloat
     @State private var animatedImage: UIImage?
     @State private var failed = false
 
     var body: some View {
+        let resolvedImage = Self.cache.object(forKey: url as NSURL) ?? animatedImage
         Group {
-            if let img = animatedImage {
+            if let img = resolvedImage {
                 let sz = img.size
                 let scale = min(maxDim / max(sz.width, 1), maxDim / max(sz.height, 1), 1.0)
                 let w = max(90, sz.width * scale)
@@ -2230,21 +2128,26 @@ private struct AnimatedGIFThumbView: View {
             }
         }
         .task(id: url) {
-            if animatedImage != nil { return }
+            let key = url as NSURL
+            if Self.cache.object(forKey: key) != nil || animatedImage != nil { return }
             do {
                 let (data, _) = try await URLSession.shared.data(from: url)
-                if let img = Self.decodeAnimatedGIF(data) {
-                    await MainActor.run { animatedImage = img }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    Self.decodeAnimatedGIF(data)
+                }.value
+                if let img = decoded {
+                    Self.cache.setObject(img, forKey: key)
+                    animatedImage = img
                 } else {
-                    await MainActor.run { failed = true }
+                    failed = true
                 }
             } catch {
-                await MainActor.run { failed = true }
+                failed = true
             }
         }
     }
 
-    private static func decodeAnimatedGIF(_ data: Data) -> UIImage? {
+    private nonisolated static func decodeAnimatedGIF(_ data: Data) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else {
             return UIImage(data: data)
         }
@@ -2689,15 +2592,118 @@ private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
     }
 }
 
+private enum SubcorePhotoAttachmentLoader {
+    static func loadAndDownscale(_ item: PhotosPickerItem, maxDim: CGFloat = 1400) async throws -> (Data, UIImage)? {
+        guard let raw = try await item.loadTransferable(type: Data.self) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            guard let uiImg = UIImage(data: raw) else { return nil }
+            let size = uiImg.size
+            let longest = max(size.width, size.height)
+            let scale = longest > maxDim ? (maxDim / longest) : 1.0
+            let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 1.0
+            fmt.opaque = false
+            let resized = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
+                uiImg.draw(in: CGRect(origin: .zero, size: target))
+            }
+            guard let jpeg = resized.jpegData(compressionQuality: 0.78) else { return nil }
+            return (jpeg, resized)
+        }.value
+    }
+}
+
+private struct SubcorePendingImagePreviewBar: View {
+    let image: UIImage
+    let subtitle: String
+    var thumbSize: CGFloat = 44
+    var cornerRadius: CGFloat = 14
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: thumbSize, height: thumbSize)
+                .clipShape(RoundedRectangle(cornerRadius: max(8, cornerRadius - 4), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: max(8, cornerRadius - 4), style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Photo attached")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SubcoreTheme.fg)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(SubcoreTheme.secondary)
+            }
+            Spacer()
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(SubcoreTheme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(SubcoreTheme.elevated, in: Circle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+}
+
+private struct SubcoreTimeDividerView: View {
+    let date: Date
+    var topPadding: CGFloat = 10
+    var bottomPadding: CGFloat = 4
+
+    var body: some View {
+        let parts = ChatTimeFormatter.dividerParts(for: date)
+        HStack(spacing: 4) {
+            Text(parts.lead)
+                .fontWeight(.semibold)
+            Text(parts.tail)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(SubcoreTheme.faint)
+        .frame(maxWidth: .infinity)
+        .padding(.top, topPadding)
+        .padding(.bottom, bottomPadding)
+    }
+}
+
+@MainActor
+private func subcoreDispatchSandboxLink(
+    _ action: SandboxLinkAction,
+    ownerAgentId: String?,
+    hub: HubClient,
+    sandbox: inout SandboxTarget?,
+    media: inout MediaTarget?,
+    file: inout WorkspaceFileTarget?
+) {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    switch action {
+    case .sandbox(let title, let path):
+        if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+            sandbox = SandboxTarget(title: title, url: url)
+        }
+    case .media(let title, let path):
+        if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+            media = MediaTarget(url: url, svgMarkup: nil, filename: title)
+        }
+    case .file(let path):
+        file = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
+    }
+}
+
 private struct BackchannelActiveWorkItem: Identifiable, Equatable {
     let id: String
     let name: String
     let accentHex: String
     let avatarPath: String?
-    let isStudio: Bool
     let summary: String
     let stepBadge: String?
-    let participant: BackchannelParticipant?
+    let participant: BackchannelParticipant
 
     static func studioSummary(
         title: String?,
@@ -2734,13 +2740,8 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
         activeAgents: [BackchannelAgentActivity]
     ) -> [BackchannelActiveWorkItem] {
         let liveById = Dictionary(activeAgents.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
-        let participantsById = Dictionary(participants.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        var items: [BackchannelActiveWorkItem] = []
-
-        for p in participants {
-            guard let st = p.studio, st.active else { continue }
-            seen.insert(p.id)
+        return participants.compactMap { p in
+            guard let st = p.studio, st.active else { return nil }
             let summary = studioSummary(
                 title: st.title,
                 phase: st.phase,
@@ -2749,22 +2750,16 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
                 liveLabel: liveById[p.id]?.label
             )
             let badge = st.maxSteps > 0 ? "\(st.step)/\(st.maxSteps)" : nil
-            items.append(
-                BackchannelActiveWorkItem(
-                    id: p.id,
-                    name: p.name,
-                    accentHex: p.accent ?? "#38bdf8",
-                    avatarPath: p.avatarUrl,
-                    isStudio: true,
-                    summary: summary,
-                    stepBadge: badge,
-                    participant: p
-                )
+            return BackchannelActiveWorkItem(
+                id: p.id,
+                name: p.name,
+                accentHex: p.accent ?? "#38bdf8",
+                avatarPath: p.avatarUrl,
+                summary: summary,
+                stepBadge: badge,
+                participant: p
             )
         }
-
-        _ = participantsById
-        return items
     }
 }
 
@@ -2875,24 +2870,18 @@ struct BackchannelRoomView: View {
                                     .padding(.vertical, 40)
                             } else {
                                 let msgs = hub.backchannelMessages
+                                let participantsById = Dictionary(
+                                    hub.backchannelParticipants.map { ($0.id, $0) },
+                                    uniquingKeysWith: { first, _ in first }
+                                )
                                 ForEach(Array(msgs.enumerated()), id: \.element.id) { idx, msg in
                                     let msgDate = ChatTimeFormatter.parse(msg.timestamp)
                                     let prevDate = idx > 0 ? ChatTimeFormatter.parse(msgs[idx - 1].timestamp) : nil
                                     VStack(alignment: .leading, spacing: 6) {
                                         if let msgDate, ChatTimeFormatter.shouldShowDivider(previous: prevDate, current: msgDate) {
-                                            let parts = ChatTimeFormatter.dividerParts(for: msgDate)
-                                            HStack(spacing: 4) {
-                                                Text(parts.lead)
-                                                    .fontWeight(.semibold)
-                                                Text(parts.tail)
-                                            }
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(SubcoreTheme.faint)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.top, idx == 0 ? 4 : 10)
-                                            .padding(.bottom, 2)
+                                            SubcoreTimeDividerView(date: msgDate, topPadding: idx == 0 ? 4 : 10, bottomPadding: 2)
                                         }
-                                        backchannelRow(msg, date: msgDate)
+                                        backchannelRow(msg, date: msgDate, liveParticipant: participantsById[msg.senderId])
                                     }
                                     .id(msg.id)
                                 }
@@ -2985,38 +2974,15 @@ struct BackchannelRoomView: View {
                     )
                 }
                 if let uiImg = pendingImage {
-                    HStack(spacing: 10) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 40, height: 40)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Photo attached")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(SubcoreTheme.fg)
-                            Text("Shared with everyone in room")
-                                .font(.caption2)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                        }
-                        Spacer()
-                        Button {
+                    SubcorePendingImagePreviewBar(
+                        image: uiImg,
+                        subtitle: "Shared with everyone in room",
+                        thumbSize: 40,
+                        cornerRadius: 12,
+                        onRemove: {
                             pendingImageData = nil
                             pendingImage = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(SubcoreTheme.secondary)
-                                .frame(width: 24, height: 24)
-                                .background(SubcoreTheme.elevated, in: Circle())
                         }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(SubcoreTheme.hairline, lineWidth: 1)
                     )
                 }
                 if !hub.backchannelParticipants.isEmpty {
@@ -3120,29 +3086,11 @@ struct BackchannelRoomView: View {
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
             Task {
-                if let raw = try? await item.loadTransferable(type: Data.self) {
-                    let processed: (Data, UIImage)? = await Task.detached(priority: .userInitiated) {
-                        guard let uiImg = UIImage(data: raw) else { return nil }
-                        let size = uiImg.size
-                        let longest = max(size.width, size.height)
-                        let scale = longest > 1400 ? (1400 / longest) : 1.0
-                        let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
-                        let fmt = UIGraphicsImageRendererFormat()
-                        fmt.scale = 1.0
-                        let resized = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
-                            uiImg.draw(in: CGRect(origin: .zero, size: target))
-                        }
-                        guard let jpeg = resized.jpegData(compressionQuality: 0.78) else { return nil }
-                        return (jpeg, resized)
-                    }.value
-                    if let (jpeg, preview) = processed {
-                        await MainActor.run {
-                            pendingImageData = jpeg
-                            pendingImage = preview
-                        }
-                    }
+                if let (jpeg, preview) = try? await SubcorePhotoAttachmentLoader.loadAndDownscale(item) {
+                    pendingImageData = jpeg
+                    pendingImage = preview
                 }
-                await MainActor.run { selectedPhotoItem = nil }
+                selectedPhotoItem = nil
             }
         }
         .toolbar {
@@ -3346,17 +3294,24 @@ struct BackchannelRoomView: View {
         .accessibilityLabel("\(namesText), \(statusText)")
     }
 
+    private var participantPaletteMap: [String: [Double]] {
+        FlowStudioCard.distinctPaletteMap(
+            for: hub.backchannelParticipants.map { ($0.id, $0.accent) }
+        )
+    }
+
     private func backchannelActiveWorkHeader(_ items: [BackchannelActiveWorkItem]) -> some View {
-        VStack(spacing: 0) {
+        let palettes = participantPaletteMap
+        return VStack(spacing: 0) {
             if items.count == 1, let item = items.first {
-                activeWorkCard(item, fullWidth: true)
+                activeWorkCard(item, fullWidth: true, palettes: palettes)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 10) {
                         ForEach(items) { item in
-                            activeWorkCard(item, fullWidth: false)
+                            activeWorkCard(item, fullWidth: false, palettes: palettes)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -3371,24 +3326,27 @@ struct BackchannelRoomView: View {
         .background(SubcoreTheme.canvas)
     }
 
-    private func activeWorkCard(_ item: BackchannelActiveWorkItem, fullWidth: Bool) -> some View {
+    private func activeWorkCard(
+        _ item: BackchannelActiveWorkItem,
+        fullWidth: Bool,
+        palettes: [String: [Double]]
+    ) -> some View {
         let accent = Color(hexString: item.accentHex)
         let avatarURL = item.avatarPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: item.id) }
+        let stops = palettes[item.id] ?? FlowStudioCard.paletteStops(for: item.id, accentHex: item.accentHex)
         return BackchannelFlowStudioCard(
+            cardId: item.id,
             name: item.name,
             summary: item.summary,
             stepBadge: item.stepBadge,
             avatarURL: avatarURL,
             fallbackTint: accent,
+            hueStops: stops,
             fullWidth: fullWidth,
-            showsChevron: item.isStudio,
+            showsChevron: true,
             onTap: {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                if item.isStudio, let participant = item.participant {
-                    inspectedStudioParticipant = participant
-                } else {
-                    insertMention(for: item.name)
-                }
+                inspectedStudioParticipant = item.participant
             }
         )
     }
@@ -3418,7 +3376,7 @@ struct BackchannelRoomView: View {
                         let work = activeById[p.id]
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            if work?.isStudio == true {
+                            if work != nil {
                                 pendingStudioParticipant = p
                             } else {
                                 insertMention(for: p.name)
@@ -3451,7 +3409,7 @@ struct BackchannelRoomView: View {
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(SubcoreTheme.secondary)
                                 }
-                                if work?.isStudio == true {
+                                if work != nil {
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(SubcoreTheme.faint)
@@ -3523,13 +3481,17 @@ struct BackchannelRoomView: View {
                 }
                 return "Finished"
             }()
+            let sheetStops = participantPaletteMap[participant.id]
+                ?? FlowStudioCard.paletteStops(for: participant.id, accentHex: participant.accent)
             BackchannelFlowStudioSheetHeader(
+                cardId: participant.id,
                 title: titleText,
                 agentName: participant.name,
                 statusBadge: statusBadge,
                 bodyStatus: bodyStatus,
                 avatarURL: avURL,
                 fallbackTint: accent,
+                hueStops: sheetStops,
                 isActive: st?.active == true
             )
             if let steps = st?.recentSteps, !steps.isEmpty {
@@ -3573,23 +3535,18 @@ struct BackchannelRoomView: View {
     }
 
     private func handleBackchannelSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        switch action {
-        case .sandbox(let title, let path):
-            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
-                activeSandbox = SandboxTarget(title: title, url: url)
-            }
-        case .media(let title, let path):
-            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
-                activeMedia = MediaTarget(url: url, svgMarkup: nil, filename: title)
-            }
-        case .file(let path):
-            activeFile = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
-        }
+        subcoreDispatchSandboxLink(
+            action,
+            ownerAgentId: ownerAgentId,
+            hub: hub,
+            sandbox: &activeSandbox,
+            media: &activeMedia,
+            file: &activeFile
+        )
     }
 
     @ViewBuilder
-    private func backchannelRow(_ msg: BackchannelMessageItem, date: Date?) -> some View {
+    private func backchannelRow(_ msg: BackchannelMessageItem, date: Date?, liveParticipant: BackchannelParticipant?) -> some View {
         let clockStr = date.map { ChatTimeFormatter.shortClock(for: $0) } ?? ""
         let parsed = subcoreExtractImagePaths(from: msg.content)
         let isUser = msg.senderId == "user"
@@ -3633,8 +3590,7 @@ struct BackchannelRoomView: View {
                 }
             } else {
                 let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
-                let livePart = hub.backchannelParticipants.first(where: { $0.id == msg.senderId })
-                let avPath = livePart?.avatarUrl ?? msg.senderAvatarUrl
+                let avPath = liveParticipant?.avatarUrl ?? msg.senderAvatarUrl
                 let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
                 let parsedActions = subcoreExtractActionCards(from: parsed.cleaned)
                 let cleanedText = parsedActions.cleaned
@@ -3973,9 +3929,8 @@ private func subcorePlainSnippet(_ raw: String, maxLen: Int = 110) -> String {
         s = regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
     }
     let clean = s
-        .replacingOccurrences(of: "\n", with: " ")
-        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .split(whereSeparator: \.isWhitespace)
+        .joined(separator: " ")
     let resolved: String
     if !clean.isEmpty {
         resolved = clean
@@ -4010,7 +3965,7 @@ private func subcoreExtractImagePaths(from raw: String) -> (cleaned: String, pat
     }
     var text = raw
     var paths: [String] = []
-    let regexes = [ChatRegex.bcImageMarker, ChatRegex.bcMarkdownImage]
+    let regexes = [ChatRegex.inlineImageMarker, ChatRegex.markdownStandaloneImage]
     for regex in regexes {
         guard let regex else { continue }
         let ns = text as NSString

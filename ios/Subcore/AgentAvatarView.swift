@@ -6,11 +6,20 @@ import WebKit
 /// (like `/gallery/avatar-*.svg`) render at crisp Retina quality and animate at 120fps.
 @MainActor
 final class AvatarImageLoader: ObservableObject {
-    private static var cache: [URL: UIImage] = [:]
+    private static let cache: NSCache<NSURL, UIImage> = {
+        let c = NSCache<NSURL, UIImage>()
+        c.countLimit = 120
+        return c
+    }()
     private static var inFlight: [URL: Task<UIImage?, Never>] = [:]
 
     @Published var image: UIImage?
     private var loadedURL: URL?
+
+    static func cachedImage(for url: URL?) -> UIImage? {
+        guard let url else { return nil }
+        return cache.object(forKey: url as NSURL)
+    }
 
     func load(url: URL?) {
         guard let url else {
@@ -23,8 +32,10 @@ final class AvatarImageLoader: ObservableObject {
         }
         loadedURL = url
 
-        if let cached = Self.cache[url] {
-            self.image = cached
+        if let cached = Self.cache.object(forKey: url as NSURL) {
+            if self.image !== cached {
+                self.image = cached
+            }
             return
         }
 
@@ -37,7 +48,8 @@ final class AvatarImageLoader: ObservableObject {
     }
 
     private static func fetchAndRender(url: URL) async -> UIImage? {
-        if let cached = cache[url] { return cached }
+        let key = url as NSURL
+        if let cached = cache.object(forKey: key) { return cached }
         if let existing = inFlight[url] { return await existing.value }
 
         let task = Task<UIImage?, Never> {
@@ -47,8 +59,8 @@ final class AvatarImageLoader: ObservableObject {
                     return nil
                 }
 
-                // Try native raster decode first (PNG/JPEG/WebP/GIF)
-                if let raster = UIImage(data: data) {
+                // Decode raster images off MainActor to keep scrolling hitch-free
+                if let raster = await Task.detached(priority: .userInitiated, operation: { UIImage(data: data) }).value {
                     return raster
                 }
 
@@ -68,7 +80,7 @@ final class AvatarImageLoader: ObservableObject {
         let img = await task.value
         inFlight[url] = nil
         if let img {
-            cache[url] = img
+            cache.setObject(img, forKey: key)
         }
         return img
     }
@@ -144,8 +156,9 @@ struct AgentAvatarView: View {
     @StateObject private var loader = AvatarImageLoader()
 
     var body: some View {
+        let resolvedImage = AvatarImageLoader.cachedImage(for: url) ?? loader.image
         Group {
-            if let uiImage = loader.image {
+            if let uiImage = resolvedImage {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
@@ -161,9 +174,15 @@ struct AgentAvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
-        .onAppear { loader.load(url: url) }
+        .onAppear {
+            if AvatarImageLoader.cachedImage(for: url) == nil {
+                loader.load(url: url)
+            }
+        }
         .onChange(of: url) { _, newURL in
-            loader.load(url: newURL)
+            if AvatarImageLoader.cachedImage(for: newURL) == nil {
+                loader.load(url: newURL)
+            }
         }
     }
 }
@@ -210,7 +229,6 @@ struct SubcorePulsingDots: View {
 struct ImessageTypingIndicator: View {
     let avatarURL: URL?
     let fallbackTint: Color
-    let bubbleTint: Color
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
