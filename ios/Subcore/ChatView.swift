@@ -33,7 +33,7 @@ private struct StoryReplyCardPayload: Decodable {
     }
 }
 
-private struct MediaTarget: Identifiable {
+struct MediaTarget: Identifiable {
     let id = UUID()
     let url: URL?
     let svgMarkup: String?
@@ -1483,7 +1483,7 @@ private enum ChatRegex {
     static let salvagedActionCardTitle = try? NSRegularExpression(pattern: #""title"\s*:\s*("((?:\\.|[^"\\])+)")"#, options: [])
 }
 
-private enum ChatTimeFormatter {
+enum ChatTimeFormatter {
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mm a"
@@ -2262,7 +2262,7 @@ private struct SVGPreviewWebView: UIViewRepresentable {
     final class Coordinator { var lastKey: String = "" }
 }
 
-private struct MediaLightboxView: View {
+struct MediaLightboxView: View {
     let media: MediaTarget
     @Environment(\.dismiss) private var dismiss
 
@@ -2505,7 +2505,7 @@ private enum SubcoreMarkdownCache {
     }
 }
 
-private struct SubcoreMessageTextBubble: View {
+struct SubcoreMessageTextBubble: View {
     let text: String
     let isUser: Bool
     let userColor: Color
@@ -2660,7 +2660,7 @@ private struct SubcorePendingImagePreviewBar: View {
     }
 }
 
-private struct SubcoreTimeDividerView: View {
+struct SubcoreTimeDividerView: View {
     let date: Date
     var topPadding: CGFloat = 10
     var bottomPadding: CGFloat = 4
@@ -2681,7 +2681,7 @@ private struct SubcoreTimeDividerView: View {
 }
 
 @MainActor
-private func subcoreDispatchSandboxLink(
+func subcoreDispatchSandboxLink(
     _ action: SandboxLinkAction,
     ownerAgentId: String?,
     hub: HubClient,
@@ -2701,6 +2701,57 @@ private func subcoreDispatchSandboxLink(
         }
     case .file(let path):
         file = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
+    }
+}
+
+struct SubcoreThreadHeaderTitle: View {
+    let title: String
+    let subtitle: String?
+    var isSubtitleActive: Bool = false
+    var showChevron: Bool = false
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(SubcoreTheme.fg)
+                .lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                HStack(spacing: 3) {
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isSubtitleActive ? Color(hex: 0x34D399) : SubcoreTheme.secondary)
+                        .lineLimit(1)
+                    if showChevron {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(SubcoreTheme.faint)
+                    }
+                }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct SubcoreScrollToBottomButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(SubcoreTheme.fg)
+                .frame(width: 34, height: 34)
+                .background(SubcoreTheme.elevated.opacity(0.95), in: Circle())
+                .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
+                .shadow(color: SubcoreTheme.floatingShadow, radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 14)
+        .padding(.bottom, 10)
+        .accessibilityLabel("Jump to latest messages")
+        .transition(.opacity.combined(with: .scale(scale: 0.85)))
     }
 }
 
@@ -2954,24 +3005,11 @@ struct BackchannelRoomView: View {
                     }
 
                     if !isNearBottom && !hub.backchannelMessages.isEmpty {
-                        Button {
+                        SubcoreScrollToBottomButton {
                             withAnimation(.easeOut(duration: 0.22)) {
                                 proxy.scrollTo("bc-bottom-anchor", anchor: .bottom)
                             }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SubcoreTheme.fg)
-                                .frame(width: 34, height: 34)
-                                .background(SubcoreTheme.elevated.opacity(0.95), in: Circle())
-                                .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
-                                .shadow(color: SubcoreTheme.floatingShadow, radius: 6, y: 2)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 10)
-                        .accessibilityLabel("Jump to latest messages")
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
                 }
             }
@@ -3117,26 +3155,12 @@ struct BackchannelRoomView: View {
                         showRosterSheet = true
                     }
                 } label: {
-                    VStack(spacing: 1) {
-                        Text(hub.roomName(for: roomId))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(SubcoreTheme.fg)
-                            .lineLimit(1)
-                        if let subtitle = headerSubtitle {
-                            HStack(spacing: 3) {
-                                Text(subtitle.text)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(subtitle.isActive ? Color(hex: 0x34D399) : SubcoreTheme.secondary)
-                                    .lineLimit(1)
-                                if !hub.backchannelParticipants.isEmpty {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(SubcoreTheme.faint)
-                                }
-                            }
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+                    SubcoreThreadHeaderTitle(
+                        title: hub.roomName(for: roomId),
+                        subtitle: headerSubtitle?.text,
+                        isSubtitleActive: headerSubtitle?.isActive == true,
+                        showChevron: !hub.backchannelParticipants.isEmpty
+                    )
                 }
                 .buttonStyle(.plain)
                 .disabled(hub.backchannelParticipants.isEmpty)
