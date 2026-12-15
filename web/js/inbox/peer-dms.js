@@ -147,7 +147,7 @@ export function mountPeerDmStage(actions) {
       return loadThread(threadId, { forceScroll: switched });
     },
     syncFromInbox(state) {
-      if (state.connectionsOpen || state.activeThread.kind !== "peer_dm") return;
+      if (state.activeThread.kind !== "peer_dm") return;
       const id = state.activeThread.id;
       const summary = getPeerDmSummary(id);
       if (!summary) return;

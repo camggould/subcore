@@ -1,4 +1,4 @@
-// Renders the iMessage-style Inbox Rail (unified DMs + Rooms, search, compose menu, theme toggle).
+// Renders the iMessage-style Inbox Rail (unified DMs + Rooms, search, compose menu).
 import { apiUrl, isThreadUnread } from "./api.js";
 import { buildPeerDmPreview } from "./peer-dms-meta.js";
 import { getPeerDmThreads, getUnifiedThreads, hasUnreadPeerDms, setRailTab, setSearchQuery } from "./store.js";
@@ -40,9 +40,9 @@ export function renderRoomCollage(members = [], size = 40) {
 }
 
 function buildRowHtml(item, state) {
-  const isActive = !state.connectionsOpen && state.activeThread.kind === item.kind && state.activeThread.id === item.id;
+  const isActive = state.activeThread.kind === item.kind && state.activeThread.id === item.id;
   const unread = isThreadUnread(
-    item.kind, item.id, item.data.last_message_id, state.readMap, state.connectionsOpen ? null : state.activeThread
+    item.kind, item.id, item.data.last_message_id, state.readMap, state.activeThread
   );
   const time = formatShortTime(item.data.last_at);
   let avatarHtml = "";
@@ -88,7 +88,6 @@ export function mountInboxRail(actions) {
   const searchEl = document.getElementById("inboxSearchInput");
   const composeBtn = document.getElementById("btnInboxCompose");
   const composeMenu = document.getElementById("inboxComposePopover");
-  const themeBtn = document.getElementById("btnThemeToggle");
   const tabBtns = Array.from(document.querySelectorAll("[data-rail-tab]"));
   const peersUnreadDot = document.getElementById("inboxPeersUnreadDot");
 
@@ -110,7 +109,6 @@ export function mountInboxRail(actions) {
   });
   document.getElementById("btnComposeNewRoom")?.addEventListener("click", () => { closeCompose(); actions.openNewRoom(); });
   document.getElementById("btnComposeNewAgent")?.addEventListener("click", () => { closeCompose(); actions.openNewAgent(); });
-  themeBtn?.addEventListener("click", () => actions.toggleTheme());
 
   document.addEventListener("click", (e) => {
     if (composeMenu && !composeMenu.classList.contains("hidden") && !composeMenu.contains(e.target) && !composeBtn?.contains(e.target)) {
@@ -131,11 +129,6 @@ export function mountInboxRail(actions) {
 
   let lastSig = "";
   return function renderRail(state) {
-    if (themeBtn) {
-      const label = state.theme === "light" ? "Switch to Dark theme" : "Switch to Light theme";
-      themeBtn.title = label;
-      themeBtn.setAttribute("aria-label", label);
-    }
     const isPeersTab = state.railTab === "peers";
     tabBtns.forEach((btn) => {
       const active = btn.dataset.railTab === state.railTab;

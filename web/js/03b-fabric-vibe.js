@@ -448,8 +448,6 @@ document.getElementById("brainConstellationCanvas")?.addEventListener("click", (
   if (best) window.openFabricCellModal(best.id);
 });
 
-const settingsModal = document.getElementById("settingsModal");
-const settingsCloseBtn = document.getElementById("settingsCloseBtn");
 const checkinsList = document.getElementById("checkinsList");
 const checkinCountBadge = document.getElementById("checkinCountBadge");
 const addCheckinForm = document.getElementById("addCheckinForm");
@@ -526,41 +524,6 @@ async function loadCheckins() {
     }
   } catch (_) {}
 }
-
-const SETTINGS_TITLES = {
-  setup: "Setup & Config",
-  permissions: "Permissions",
-  appearance: "Appearance",
-  checkins: "Check-ins",
-  shortcuts: "iPhone & Shortcuts",
-  learning: "Adaptive Learning",
-};
-
-function setSettingsTab(which) {
-  const target = SETTINGS_TITLES[which] ? which : "appearance";
-  const titleEl = document.getElementById("settingsSectionTitle");
-  if (titleEl) titleEl.textContent = SETTINGS_TITLES[target];
-  document.querySelectorAll("[data-settings-panel]").forEach((p) => {
-    p.classList.toggle("hidden", p.dataset.settingsPanel !== target);
-  });
-  document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
-    const active = btn.dataset.settingsTab === target;
-    btn.className = active
-      ? "settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap bg-[#1a1a24] text-[#f4f4f6] cursor-pointer"
-      : "settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
-  });
-  if (target === "setup") loadHubConfig();
-  if (target === "permissions") {
-    import("./permissions/index.js").then((m) => m.loadPermissionsSettings());
-  }
-  if (target === "checkins") loadCheckins();
-  if (target === "shortcuts") {
-    import("./shortcuts/index.js").then((m) => m.loadIosIngestSettings());
-  }
-}
-document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
-  btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
-});
 
 // Dedicated Smart Home Settings Modal (custom light names + autonomic habits)
 const smartHomeModal = document.getElementById("smartHomeModal");
@@ -934,8 +897,3 @@ window.restartTotemHub = async function(btn) {
   await loadHubTotemDevices();
   await loadTotemStatus();
 };
-
-settingsCloseBtn?.addEventListener("click", () => settingsModal.classList.add("hidden"));
-settingsModal?.addEventListener("click", (e) => {
-  if (e.target === settingsModal) settingsModal.classList.add("hidden");
-});

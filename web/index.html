@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="./connections.css" />
   <link rel="stylesheet" href="./shortcuts.css" />
   <link rel="stylesheet" href="./permissions.css" />
+  <link rel="stylesheet" href="./settings.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
@@ -90,10 +91,6 @@
       <div class="inbox-rail-head" data-tauri-drag-region>
         <span class="inbox-rail-title">Messages</span>
         <div class="relative flex items-center gap-1.5">
-          <button id="btnThemeToggle" type="button" title="Switch theme" aria-label="Switch theme" class="inbox-icon-btn">
-            <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          </button>
           <button id="btnInboxCompose" type="button" title="New room or agent" aria-label="New conversation" aria-expanded="false" class="inbox-icon-btn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
@@ -119,16 +116,12 @@
       <div id="inboxThreadList" role="list"></div>
 
       <div class="inbox-rail-footer">
-        <button id="railConnectionsBtn" type="button" title="Connections &amp; Plugins" class="inbox-footer-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
-          <span>Connect</span>
+        <button id="railSettingsBtn" type="button" title="Settings (⌘,)" aria-expanded="false" class="inbox-footer-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Settings</span>
         </button>
-        <button id="railUpdateBtn" type="button" title="Download Subcore update" class="hidden inbox-footer-btn text-emerald-400">
+        <button id="railUpdateBtn" type="button" title="Download Subcore update" class="hidden inbox-footer-btn inbox-footer-btn-pill text-emerald-400">
           <span>Update</span>
-        </button>
-        <button id="railSettingsBtn" type="button" title="Preferences" class="inbox-footer-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></svg>
-          <span>Prefs</span>
         </button>
       </div>
     </aside>
@@ -1086,20 +1079,6 @@
         </section>
         </div><!-- /#agentStageContainer -->
 
-        <!-- GLOBAL CONNECTIONS DIRECTORY (Grouped Settings & Autonomy Controls) -->
-        <section id="connectionsStageView" class="hidden">
-          <div class="conn-header" data-tauri-drag-region>
-            <div class="conn-header-main">
-              <h2 class="conn-title">Connections</h2>
-              <span id="connectionsSummary" class="conn-summary"></span>
-            </div>
-            <button id="btnConnectionsBackAgent" type="button" title="Back" aria-label="Back" class="conn-back-btn">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-            </button>
-          </div>
-          <div id="connectionsGroups" class="conn-groups"></div>
-        </section>
-
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
         <section id="backchannelStageView" class="hidden relative h-full w-full min-w-0 overflow-x-hidden flex flex-col">
           <div class="bc-top-chrome">
@@ -1541,175 +1520,41 @@
     </div>
   </div>
 
-  <!-- Spacious Settings Workspace (2-Column Breathing Layout) -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
-    <div class="w-full max-w-[840px] h-[640px] max-h-[88vh] rounded-2xl bg-[#111116] border border-white/[0.09] shadow-2xl flex flex-col md:flex-row overflow-hidden">
-      <div class="w-full md:w-[192px] shrink-0 bg-[#0c0c10] border-b md:border-b-0 md:border-r border-white/[0.06] px-3 py-3 md:p-4 flex flex-col justify-between gap-2">
-        <div class="space-y-2 md:space-y-1">
-          <div class="px-2 md:px-2.5 md:pb-2 text-[14px] font-semibold text-[#f4f4f6]">Preferences</div>
-          <div class="flex flex-wrap md:flex-col gap-1">
-            <button type="button" data-settings-tab="setup" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
-            <button type="button" data-settings-tab="permissions" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Permissions</button>
-            <button type="button" data-settings-tab="appearance" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
-            <button type="button" data-settings-tab="checkins" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
-            <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">iPhone &amp; Shortcuts</button>
-            <button type="button" data-settings-tab="learning" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Adaptive Learning</button>
-          </div>
-        </div>
-        <div id="settingsVersionLabel" class="max-md:hidden px-2.5 text-[11px] text-[#62626b] truncate">Subcore</div>
+  <!-- Full-Screen Settings View (Preferences · Appearance · Connections) -->
+  <section id="settingsView" role="dialog" aria-modal="true" aria-label="Settings" aria-hidden="true" class="hidden">
+    <header class="settings-topbar" data-tauri-drag-region>
+      <div class="settings-topbar-left" data-tauri-drag-region>
+        <button id="settingsCloseBtn" type="button" title="Back to chat (Esc)" aria-label="Back to chat" class="inbox-icon-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        </button>
+        <h1 class="settings-topbar-title">Settings</h1>
       </div>
 
-      <div class="flex-1 min-w-0 min-h-0 flex flex-col">
-        <div class="px-5 sm:px-6 py-4 border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
-          <h2 id="settingsSectionTitle" class="text-[15px] font-semibold text-[#f4f4f6] truncate">Appearance</h2>
-          <button id="settingsCloseBtn" type="button" aria-label="Close preferences" class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#8a8a94] hover:text-[#f0f0f2] flex items-center justify-center shrink-0 cursor-pointer">
-            ✕
-          </button>
-        </div>
+      <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" aria-selected="true" data-settings-tab="preferences" class="settings-tab-btn is-active">Preferences</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="appearance" class="settings-tab-btn">Appearance</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="connections" class="settings-tab-btn">Connections</button>
+      </nav>
 
-        <div data-settings-panel="permissions" id="permissionsSettingsPanel" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6"></div>
+      <div class="settings-topbar-right" data-tauri-drag-region>
+        <span id="settingsVersionLabel" class="settings-version">Subcore</span>
+      </div>
+    </header>
 
-        <div data-settings-panel="appearance" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-5">
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex flex-wrap items-center justify-between gap-4">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Theme</div>
-              <div class="text-[12px] text-[#8a8a94]">Switch between Light and Dark surfaces.</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button type="button" data-set-theme="dark" class="theme-choice-btn">Dark</button>
-              <button type="button" data-set-theme="light" class="theme-choice-btn">Light</button>
-            </div>
+    <div class="settings-body">
+      <div class="settings-container">
+
+        <!-- TAB 1: PREFERENCES (Setup · Permissions · Check-ins · iPhone · Learning) -->
+        <div data-settings-panel="preferences" role="tabpanel" class="space-y-5">
+          <div class="settings-subnav" role="tablist" aria-label="Preference categories">
+            <button type="button" role="tab" aria-selected="true" data-settings-section="setup" class="settings-subnav-btn is-active">Setup</button>
+            <button type="button" role="tab" aria-selected="false" data-settings-section="permissions" class="settings-subnav-btn">Permissions</button>
+            <button type="button" role="tab" aria-selected="false" data-settings-section="checkins" class="settings-subnav-btn">Check-ins</button>
+            <button type="button" role="tab" aria-selected="false" data-settings-section="shortcuts" class="settings-subnav-btn">iPhone</button>
+            <button type="button" role="tab" aria-selected="false" data-settings-section="learning" class="settings-subnav-btn">Learning</button>
           </div>
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
-            <div class="flex items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Your Bubble Color</div>
-                <div class="text-[12px] text-[#8a8a94]">Your messages take this primary accent; your companion replies in sleek dark grey.</div>
-              </div>
-              <input id="bubbleColorPicker" type="color" value="#0A84FF" class="w-8 h-7 rounded bg-transparent border-0 shrink-0 cursor-pointer" title="Pick custom bubble color" />
-            </div>
-            <div id="bubbleColorSwatches" class="flex flex-wrap items-center gap-2.5"></div>
-            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
-              <div class="flex justify-end">
-                <div class="user-bubble text-[13px]">hey — how does this look?</div>
-              </div>
-              <div class="flex justify-start">
-                <div class="agent-bubble text-[13px]">clean. way easier on the eyes.</div>
-              </div>
-            </div>
-          </div>
-        </div>
 
-        <div data-settings-panel="checkins" class="hidden flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div id="checkinsList" class="flex-1 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-2.5"></div>
-          <details class="border-t border-white/[0.06] bg-[#0c0c10] shrink-0">
-            <summary class="px-5 sm:px-6 py-3 text-[12.5px] font-medium text-[#9ebcff] hover:text-white cursor-pointer flex items-center justify-between">
-              <span>+ New daily check-in</span>
-              <span class="text-[11px] text-[#62626b]">Expand</span>
-            </summary>
-            <form id="addCheckinForm" class="px-5 sm:px-6 pb-4 space-y-2.5">
-              <div class="flex flex-wrap sm:flex-nowrap gap-2">
-                <input id="newCheckinLabel" type="text" placeholder="Label (e.g. Evening wind-down)" class="flex-1 min-w-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
-                <input id="newCheckinTime" type="time" value="20:30" class="w-28 shrink-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] focus:outline-none focus:border-[#3b76ff]" required />
-              </div>
-              <div class="flex flex-wrap sm:flex-nowrap gap-2">
-                <input id="newCheckinPrompt" type="text" placeholder="What should your companion check in about?" class="flex-1 min-w-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
-                <button type="submit" class="px-4 py-1.5 rounded-lg bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">Add</button>
-              </div>
-            </form>
-          </details>
-        </div>
-
-        <div data-settings-panel="shortcuts" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6">
-          <div class="ios-panel-stack">
-            <section class="ios-card" aria-label="iPhone pairing and shared token">
-              <div class="ios-status-head">
-                <div class="ios-status-lead">
-                  <span id="iosStatusIcon" class="ios-device-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                  </span>
-                  <div class="ios-status-text">
-                    <div id="iosStatusTitle" class="ios-status-title">iPhone</div>
-                    <div id="iosStatusDetail" class="ios-status-sub">Connect in the Subcore iOS app (Settings → Mac Hub)</div>
-                  </div>
-                </div>
-                <span id="iosTokenSourceBadge" class="ios-state-pill">Open Tailnet</span>
-              </div>
-
-              <div class="ios-token-section">
-                <div class="ios-field-head">
-                  <label for="iosIngestTokenInput" class="ios-field-label">Shared token</label>
-                  <button id="btnClearIosToken" type="button" class="ios-link-btn hidden">Clear</button>
-                </div>
-                <div class="ios-token-row">
-                  <div class="ios-input-shell">
-                    <input id="iosIngestTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Optional — leave blank for open Tailnet" class="ios-token-input" />
-                    <div class="ios-inline-actions">
-                      <button id="btnToggleIosToken" type="button" class="ios-icon-btn" title="Show token" aria-label="Show token" aria-pressed="false"></button>
-                      <button id="btnCopyIosToken" type="button" class="ios-icon-btn" title="Copy token" aria-label="Copy token"></button>
-                    </div>
-                  </div>
-                  <div class="ios-token-actions">
-                    <button id="btnGenIosToken" type="button" class="ui-btn shrink-0">Generate</button>
-                    <button id="btnSaveIosToken" type="button" class="ui-btn ui-btn-accent shrink-0">Save</button>
-                  </div>
-                </div>
-                <div id="iosTokenStatusMsg" class="ios-feedback hidden" role="status" aria-live="polite"></div>
-              </div>
-            </section>
-
-            <details class="ios-card ios-disclosure">
-              <summary class="ios-disclosure-summary">
-                <div class="ios-status-text">
-                  <div class="ios-status-title">Apple Shortcuts</div>
-                  <div class="ios-status-sub">Optional background triggers from iOS</div>
-                </div>
-                <svg class="ios-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
-              </summary>
-              <div class="ios-disclosure-body">
-                <div class="ios-ref-rows">
-                  <div class="ios-ref-row">
-                    <div class="ios-ref-main">
-                      <span class="ios-ref-key">POST</span>
-                      <code id="shortcutsEndpointValue" class="ios-ref-val">https://your-mac.ts.net/api/ingest/ios</code>
-                    </div>
-                    <button id="btnCopyShortcutsEndpoint" type="button" class="ui-btn ios-ref-copy">Copy</button>
-                  </div>
-                  <div class="ios-ref-row">
-                    <div class="ios-ref-main">
-                      <span class="ios-ref-key">Header</span>
-                      <code class="ios-ref-val">X-Subcore-Token</code>
-                    </div>
-                    <button id="btnCopyShortcutsHeader" type="button" class="ui-btn ios-ref-copy">Copy</button>
-                  </div>
-                </div>
-
-                <p class="ios-step-hint">In <strong>Shortcuts → Automation → +</strong>, add <strong>Get Contents of URL</strong> with Method <strong>POST</strong> and a JSON body:</p>
-
-                <div class="ios-preset-bar">
-                  <div class="ios-seg" role="group" aria-label="Shortcut payload preset">
-                    <button type="button" data-shortcut-preset="arrived_home" aria-pressed="true" class="ios-seg-btn is-active">Arrive Home</button>
-                    <button type="button" data-shortcut-preset="left_home" aria-pressed="false" class="ios-seg-btn">Leave Home</button>
-                    <button type="button" data-shortcut-preset="focus_work" aria-pressed="false" class="ios-seg-btn">Focus</button>
-                    <button type="button" data-shortcut-preset="bedtime" aria-pressed="false" class="ios-seg-btn">Wind Down</button>
-                  </div>
-                </div>
-
-                <div class="ios-code-wrap">
-                  <pre id="shortcutsJsonSample" class="ios-code-block">{
-  "event_type": "arrived_home",
-  "location_context": "home",
-  "focus_mode": "none",
-  "is_charging": false
-}</pre>
-                  <button id="btnCopyShortcutsJson" type="button" class="ui-btn ios-code-copy">Copy</button>
-                </div>
-              </div>
-            </details>
-          </div>
-        </div>
-
-        <div data-settings-panel="setup" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-5">
+        <div data-pref-panel="setup" class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="min-w-0 basis-full sm:basis-0 sm:flex-1">
               <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Subcore Configuration</div>
@@ -1920,37 +1765,217 @@
             </details>
           </div>
 
-          <div class="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13px] font-semibold text-[#f0f0f2]">External Connections &amp; Sandboxes</div>
-              <div class="text-[11.5px] text-[#8a8a94] mt-0.5">Configure Bluesky, smart lights, music, and room senses in the Connections directory.</div>
-            </div>
-            <button id="btnSettingsOpenConnections" type="button" class="ui-btn shrink-0">Open Connections</button>
-          </div>
-
           <div class="pt-4 border-t border-white/[0.07] space-y-2.5">
             <div class="text-[12.5px] font-semibold text-[#d4d8e4]">Detected Local Capabilities</div>
             <div id="cfgDiagnosticsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px]"></div>
           </div>
         </div>
 
-        <div data-settings-panel="learning" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-4">
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Adaptive Learning</div>
-              <div id="plasticitySub" class="text-[12px] text-[#8a8a94]">0h modeled</div>
-              <p class="text-[11.5px] text-[#6e6e7a] pt-1 leading-relaxed max-w-md">
-                When enabled, your companion's circadian baselines, vibe boundaries, and habit curves continue adapting from lived experience. Freeze during travel or unusual weeks to protect your baseline.
-              </p>
-            </div>
-            <button id="plasticityToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
-              <span></span>
-            </button>
+          <div data-pref-panel="permissions" id="permissionsSettingsPanel" class="hidden"></div>
+
+        <div data-pref-panel="checkins" class="hidden space-y-4">
+          <div id="checkinsList" class="space-y-2.5"></div>
+          <details class="rounded-2xl border border-white/[0.07] bg-[#121218] overflow-hidden">
+            <summary class="px-5 py-3.5 text-[12.5px] font-medium text-[#9ebcff] hover:text-white cursor-pointer flex items-center justify-between">
+              <span>+ New daily check-in</span>
+              <span class="text-[11px] text-[#62626b]">Expand</span>
+            </summary>
+            <form id="addCheckinForm" class="px-5 pb-4 space-y-2.5">
+              <div class="flex flex-wrap sm:flex-nowrap gap-2">
+                <input id="newCheckinLabel" type="text" placeholder="Label (e.g. Evening wind-down)" class="flex-1 min-w-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+                <input id="newCheckinTime" type="time" value="20:30" class="w-28 shrink-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[#f0f0f2] focus:outline-none focus:border-[#3b76ff]" required />
+              </div>
+              <div class="flex flex-wrap sm:flex-nowrap gap-2">
+                <input id="newCheckinPrompt" type="text" placeholder="What should your companion check in about?" class="flex-1 min-w-0 bg-[#15151b] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[12.5px] text-[#f0f0f2] placeholder:text-[#52525b] focus:outline-none focus:border-[#3b76ff]" required />
+                <button type="submit" class="px-4 py-1.5 rounded-lg bg-[#3b76ff] hover:bg-[#4d83ff] text-white text-[12px] font-medium cursor-pointer shrink-0">Add</button>
+              </div>
+            </form>
+          </details>
+        </div>
+
+        <div data-pref-panel="shortcuts" class="hidden">
+          <div class="ios-panel-stack">
+            <section class="ios-card" aria-label="iPhone pairing and shared token">
+              <div class="ios-status-head">
+                <div class="ios-status-lead">
+                  <span id="iosStatusIcon" class="ios-device-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                  </span>
+                  <div class="ios-status-text">
+                    <div id="iosStatusTitle" class="ios-status-title">iPhone</div>
+                    <div id="iosStatusDetail" class="ios-status-sub">Connect in the Subcore iOS app (Settings → Mac Hub)</div>
+                  </div>
+                </div>
+                <span id="iosTokenSourceBadge" class="ios-state-pill">Open Tailnet</span>
+              </div>
+
+              <div class="ios-token-section">
+                <div class="ios-field-head">
+                  <label for="iosIngestTokenInput" class="ios-field-label">Shared token</label>
+                  <button id="btnClearIosToken" type="button" class="ios-link-btn hidden">Clear</button>
+                </div>
+                <div class="ios-token-row">
+                  <div class="ios-input-shell">
+                    <input id="iosIngestTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Optional — leave blank for open Tailnet" class="ios-token-input" />
+                    <div class="ios-inline-actions">
+                      <button id="btnToggleIosToken" type="button" class="ios-icon-btn" title="Show token" aria-label="Show token" aria-pressed="false"></button>
+                      <button id="btnCopyIosToken" type="button" class="ios-icon-btn" title="Copy token" aria-label="Copy token"></button>
+                    </div>
+                  </div>
+                  <div class="ios-token-actions">
+                    <button id="btnGenIosToken" type="button" class="ui-btn shrink-0">Generate</button>
+                    <button id="btnSaveIosToken" type="button" class="ui-btn ui-btn-accent shrink-0">Save</button>
+                  </div>
+                </div>
+                <div id="iosTokenStatusMsg" class="ios-feedback hidden" role="status" aria-live="polite"></div>
+              </div>
+            </section>
+
+            <details class="ios-card ios-disclosure">
+              <summary class="ios-disclosure-summary">
+                <div class="ios-status-text">
+                  <div class="ios-status-title">Apple Shortcuts</div>
+                  <div class="ios-status-sub">Optional background triggers from iOS</div>
+                </div>
+                <svg class="ios-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
+              </summary>
+              <div class="ios-disclosure-body">
+                <div class="ios-ref-rows">
+                  <div class="ios-ref-row">
+                    <div class="ios-ref-main">
+                      <span class="ios-ref-key">POST</span>
+                      <code id="shortcutsEndpointValue" class="ios-ref-val">https://your-mac.ts.net/api/ingest/ios</code>
+                    </div>
+                    <button id="btnCopyShortcutsEndpoint" type="button" class="ui-btn ios-ref-copy">Copy</button>
+                  </div>
+                  <div class="ios-ref-row">
+                    <div class="ios-ref-main">
+                      <span class="ios-ref-key">Header</span>
+                      <code class="ios-ref-val">X-Subcore-Token</code>
+                    </div>
+                    <button id="btnCopyShortcutsHeader" type="button" class="ui-btn ios-ref-copy">Copy</button>
+                  </div>
+                </div>
+
+                <p class="ios-step-hint">In <strong>Shortcuts → Automation → +</strong>, add <strong>Get Contents of URL</strong> with Method <strong>POST</strong> and a JSON body:</p>
+
+                <div class="ios-preset-bar">
+                  <div class="ios-seg" role="group" aria-label="Shortcut payload preset">
+                    <button type="button" data-shortcut-preset="arrived_home" aria-pressed="true" class="ios-seg-btn is-active">Arrive Home</button>
+                    <button type="button" data-shortcut-preset="left_home" aria-pressed="false" class="ios-seg-btn">Leave Home</button>
+                    <button type="button" data-shortcut-preset="focus_work" aria-pressed="false" class="ios-seg-btn">Focus</button>
+                    <button type="button" data-shortcut-preset="bedtime" aria-pressed="false" class="ios-seg-btn">Wind Down</button>
+                  </div>
+                </div>
+
+                <div class="ios-code-wrap">
+                  <pre id="shortcutsJsonSample" class="ios-code-block">{
+  "event_type": "arrived_home",
+  "location_context": "home",
+  "focus_mode": "none",
+  "is_charging": false
+}</pre>
+                  <button id="btnCopyShortcutsJson" type="button" class="ui-btn ios-code-copy">Copy</button>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
+
+          <div data-pref-panel="learning" class="hidden">
+            <div class="settings-card flex items-center justify-between gap-4">
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Adaptive Learning</div>
+                <div id="plasticitySub" class="text-[12px] text-[#8a8a94]">0h modeled</div>
+                <p class="text-[11.5px] text-[#6e6e7a] pt-1 leading-relaxed max-w-md">
+                  When enabled, your companion's circadian baselines, vibe boundaries, and habit curves continue adapting from lived experience. Freeze during travel or unusual weeks to protect your baseline.
+                </p>
+              </div>
+              <button id="plasticityToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="true" aria-label="Adaptive learning">
+                <span></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: APPEARANCE (Theme & Chat Bubble Color) -->
+        <div data-settings-panel="appearance" role="tabpanel" class="hidden space-y-5">
+          <div class="settings-card space-y-4">
+            <div>
+              <div class="text-[14px] font-semibold text-[#f0f0f2]">Theme</div>
+              <div class="text-[12px] text-[#8a8a94] mt-0.5">Choose how Subcore looks across chats and settings.</div>
+            </div>
+            <div class="theme-choice-grid" role="group" aria-label="Color theme">
+              <button type="button" data-set-theme="dark" aria-pressed="true" class="theme-card-btn">
+                <div class="theme-preview theme-preview-dark" aria-hidden="true">
+                  <div class="theme-preview-bar"></div>
+                  <div class="theme-preview-bubbles">
+                    <span class="theme-preview-bubble-l"></span>
+                    <span class="theme-preview-bubble-r"></span>
+                  </div>
+                </div>
+                <div class="theme-card-meta">
+                  <span class="theme-card-label">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                    <span>Dark</span>
+                  </span>
+                  <span class="theme-card-check" aria-hidden="true">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </span>
+                </div>
+              </button>
+              <button type="button" data-set-theme="light" aria-pressed="false" class="theme-card-btn">
+                <div class="theme-preview theme-preview-light" aria-hidden="true">
+                  <div class="theme-preview-bar"></div>
+                  <div class="theme-preview-bubbles">
+                    <span class="theme-preview-bubble-l"></span>
+                    <span class="theme-preview-bubble-r"></span>
+                  </div>
+                </div>
+                <div class="theme-card-meta">
+                  <span class="theme-card-label">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                    <span>Light</span>
+                  </span>
+                  <span class="theme-card-check" aria-hidden="true">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-card space-y-4">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="text-[14px] font-semibold text-[#f0f0f2]">Your Bubble Color</div>
+                <div class="text-[12px] text-[#8a8a94] mt-0.5">Accent color for your outgoing messages.</div>
+              </div>
+              <input id="bubbleColorPicker" type="color" value="#0A84FF" class="w-8 h-7 rounded bg-transparent border-0 shrink-0 cursor-pointer" title="Pick custom bubble color" />
+            </div>
+            <div id="bubbleColorSwatches" class="flex flex-wrap items-center gap-2.5"></div>
+            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
+              <div class="flex justify-end">
+                <div class="user-bubble text-[13px]">hey — how does this look?</div>
+              </div>
+              <div class="flex justify-start">
+                <div class="agent-bubble text-[13px]">clean. way easier on the eyes.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: CONNECTIONS (Grouped Plugins & Autonomy Controls) -->
+        <div data-settings-panel="connections" role="tabpanel" class="hidden space-y-4">
+          <div class="settings-conn-meta">
+            <span id="connectionsSummary" class="conn-summary"></span>
+          </div>
+          <div id="connectionsGroups" class="conn-groups"></div>
+        </div>
+
       </div>
     </div>
-  </div>
+  </section>
 
   <!-- Dedicated Room Senses Settings Modal (Vision & Soundscape controls kept off the Vibe dashboard) -->
   <div id="sensesSettingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2522,6 +2547,7 @@
   <script type="module" src="./js/inbox/index.js"></script>
   <script type="module" src="./js/ios-deploy.js"></script>
   <script type="module" src="./js/permissions/index.js"></script>
+  <script type="module" src="./js/settings/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
   <script type="module" src="./js/composer-stt.js"></script>
 </body>
