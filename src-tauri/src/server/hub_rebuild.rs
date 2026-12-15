@@ -79,6 +79,7 @@ fn requeue_unresumed_studio(
         peer_name: resume_origin.peer_name().map(str::to_string),
         source: crate::core::commitment::CommitmentSource::StudioDelegate,
         linked_task_id: None,
+        prompt_context: None,
     });
 }
 
@@ -380,6 +381,7 @@ impl AgentHub {
                             Vec::new(),
                             resume_origin.clone(),
                             None,
+                            None,
                         )
                         .await
                     {
@@ -669,6 +671,7 @@ mod tests {
                 peer_name: None,
                 source: CommitmentSource::StudioDelegate,
                 linked_task_id: None,
+                prompt_context: None,
             })
             .expect("commitment enqueued");
 
@@ -706,6 +709,7 @@ mod tests {
                 peer_name: None,
                 source: CommitmentSource::StudioDelegate,
                 linked_task_id: None,
+                prompt_context: None,
             })
             .unwrap();
         let active_other_id = st
@@ -719,6 +723,7 @@ mod tests {
                 peer_name: None,
                 source: CommitmentSource::StudioDelegate,
                 linked_task_id: None,
+                prompt_context: None,
             })
             .unwrap();
         let mut q = load_commitments(&st.db);

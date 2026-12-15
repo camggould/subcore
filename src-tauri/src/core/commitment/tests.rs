@@ -18,6 +18,7 @@ fn req(
         peer_name: (channel == CommitmentChannel::PeerDm).then(|| "Beta".into()),
         source,
         linked_task_id,
+        prompt_context: None,
     }
 }
 
@@ -200,6 +201,7 @@ fn preserves_custom_room_id_and_peer_dm_target_through_queue_serialization() {
             peer_name: None,
             source: CommitmentSource::StudioDelegate,
             linked_task_id: None,
+            prompt_context: Some("Request (Alex): Audit custom room handoff".into()),
         },
         now,
     )
@@ -216,6 +218,7 @@ fn preserves_custom_room_id_and_peer_dm_target_through_queue_serialization() {
             peer_name: Some("Beta".into()),
             source: CommitmentSource::SubcortexClassified,
             linked_task_id: None,
+            prompt_context: Some("Request (Beta): Check audio routing flag\nYour commitment: Checking now.".into()),
         },
         now,
     )
@@ -229,6 +232,10 @@ fn preserves_custom_room_id_and_peer_dm_target_through_queue_serialization() {
     assert_eq!(first.channel, CommitmentChannel::Backchannel);
     assert_eq!(first.room_id.as_deref(), Some("audio-lab"));
     assert_eq!(first.peer_id, None);
+    assert_eq!(
+        first.prompt_context.as_deref(),
+        Some("Request (Alex): Audit custom room handoff")
+    );
     mark_commitment_dispatched(&mut restored, id_room, None, now);
 
     let second = select_next_dispatchable(&restored, &[], "alpha", now).expect("second item");
@@ -236,6 +243,11 @@ fn preserves_custom_room_id_and_peer_dm_target_through_queue_serialization() {
     assert_eq!(second.channel, CommitmentChannel::PeerDm);
     assert_eq!(second.peer_id.as_deref(), Some("beta"));
     assert_eq!(second.peer_name.as_deref(), Some("Beta"));
+    assert!(second
+        .prompt_context
+        .as_deref()
+        .unwrap_or("")
+        .contains("Your commitment: Checking now."));
 
     // Custom room Backchannel task preserves its room_id when picked up directly.
     let mut custom_task = sample_task(21, "Room scoped task", TaskStatus::Active, TaskPriority::High, Some("alpha"), None, None);

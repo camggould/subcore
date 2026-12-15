@@ -12,6 +12,7 @@ use crate::core::insula::Insula;
 use crate::core::monologue::InternalMonologue;
 use crate::core::sandbox::exec_in_sandbox;
 use crate::core::self_model::HarnessSelfModel;
+use crate::core::studio_context::StudioPromptContextTracker;
 use crate::core::studio_origin::StudioOrigin;
 use crate::cortex::agy::{
     cleanup_agy_conversation,
@@ -178,6 +179,7 @@ impl AppState {
             initial_artifacts,
             StudioOrigin::Dm,
             None,
+            None,
         )
         .await
     }
@@ -193,6 +195,7 @@ impl AppState {
         initial_artifacts: Vec<String>,
         origin: StudioOrigin,
         explicit_task_id: Option<u64>,
+        initial_prompt_context: Option<String>,
     ) -> bool {
         {
             let mut st = self.studio_status.lock().await;
@@ -305,30 +308,13 @@ impl AppState {
             let mut studio_conv_id: Option<String> = None;
             let mut recent_cmd_sigs: VecDeque<String> = VecDeque::with_capacity(8);
             let mut repeated_cmd_spin = false;
-            let initial_chat_msgs = db.get_recent_messages(6).unwrap_or_default();
-            let mut last_seen_chat_id: i64 = initial_chat_msgs
-                .last()
-                .and_then(|m| m.id)
-                .unwrap_or(0);
-            let initial_chat_block = if initial_chat_msgs.is_empty() {
-                String::new()
-            } else {
-                let uname = settings.effective_user_name();
-                let formatted = initial_chat_msgs
-                    .iter()
-                    .map(|m| {
-                        let speaker = if m.role == "user" { uname.as_str() } else { "You" };
-                        let snippet: String = m.content.trim().chars().take(280).collect();
-                        format!("- {speaker}: {snippet}")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                format!(
-                    "\n=== RECENT CONVERSATION WITH {} (SHARED CONTEXT) ===\n{}\n",
-                    uname.to_ascii_uppercase(),
-                    formatted
-                )
-            };
+            let mut context_tracker = StudioPromptContextTracker::new(
+                &settings,
+                &db,
+                origin.clone(),
+                linked_task_id,
+                initial_prompt_context,
+            );
             if !initial_exec_log.trim().is_empty() {
                 history_log.push(format!("=== STEP 0 (INITIAL TURN) OUTPUT ===\n{initial_exec_log}"));
             }
@@ -383,30 +369,10 @@ impl AppState {
                     String::new()
                 };
 
-                // Pull any live chat messages exchanged while this studio session was running
-                // so the agent's hands immediately stay synced with his live conversation!
-                let live_chat_delta_block = match db.get_chat_messages_after(last_seen_chat_id, 8) {
-                    Ok(new_msgs) if !new_msgs.is_empty() => {
-                        if let Some(max_id) = new_msgs.iter().filter_map(|m| m.id).max() {
-                            last_seen_chat_id = max_id;
-                        }
-                        let uname = settings.effective_user_name();
-                        let lines = new_msgs
-                            .iter()
-                            .map(|m| {
-                                let speaker = if m.role == "user" { uname.as_str() } else { "You" };
-                                let snippet: String = m.content.trim().chars().take(320).collect();
-                                format!("- {speaker}: {snippet}")
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        format!(
-                            "\n=== LIVE CONVERSATION WITH {} (JUST HAPPENED WHILE YOU WERE WORKING) ===\n{lines}\n",
-                            uname.to_ascii_uppercase()
-                        )
-                    }
-                    _ => String::new(),
-                };
+                // Pull any live messages posted in the originating channel (Backchannel room or
+                // Peer DM) or 1-on-1 DM while this studio session was running so the agent stays
+                // synced with live conversation updates.
+                let live_chat_delta_block = context_tracker.poll_live_deltas(&db);
 
                 {
                     let mut st = studio_status.lock().await;
@@ -652,6 +618,8 @@ impl AppState {
 
                 let studio_user = settings.effective_user_name();
                 let origin_label = origin.describe_for_prompt(&studio_user);
+                let full_spec_block = context_tracker.render_full_spec_block(&goal);
+                let initial_channel_block = context_tracker.initial_channel_block();
                 let full_step_prompt = format!(
                     "{studio_self_block}\n\n\
                      {atelier_block}{fabric_mind_block}\n\n\
@@ -659,7 +627,7 @@ impl AppState {
                      ORIGINATING CHANNEL: {origin_label} (`<studio_finish>` delivers back here)\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {initial_chat_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
+                     {full_spec_block}{initial_channel_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
@@ -695,8 +663,10 @@ impl AppState {
                     .cloned()
                     .unwrap_or_else(|| "(no previous output)".to_string());
                 let live_body_line = Insula::format_compact_line(&insula_snap);
+                let pinned_delta_spec = context_tracker.render_pinned_delta_spec(&goal);
                 let delta_step_prompt = format!(
                     "STEP: {step}/{max_steps}\n\
+                     {pinned_delta_spec}\n\
                      CURRENT PHASE: {next_note}\n\
                      BODY STATE: {live_body_line}\n\
                      {live_chat_delta_block}{fresh_steer_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{brain_feedback_block}\n\
