@@ -1,0 +1,187 @@
+// Entrypoint for the Inbox-first Web UI: coordinates ES modules with Subcore's live views.
+import { mountInboxChrome } from "./chrome.js";
+import { mountInboxRail } from "./rail.js";
+import {
+  applyTheme, inboxState, markActiveThreadRead, notify,
+  persistThread, refreshInbox, setDmStoryState, setMobilePane, subscribe,
+} from "./store.js";
+
+function syncWorkspaceLayout(state) {
+  const shell = document.getElementById("inboxShell");
+  const ws = document.getElementById("hubWorkspace");
+  const dmStage = document.getElementById("leftSidebar");
+  const agentBox = document.getElementById("agentStageContainer");
+  const connBox = document.getElementById("connectionsStageView");
+  const bcBox = document.getElementById("backchannelStageView");
+  const backdrop = document.getElementById("contactCardBackdrop");
+  const dmHeader = document.getElementById("headerAgentIdentity");
+  const roomHeader = document.getElementById("headerBackchannelContext");
+  const mobileBack = document.getElementById("inboxMobileBackBtn");
+
+  const isConn = state.connectionsOpen;
+  const isRoom = !isConn && state.activeThread.kind === "room";
+  const isDm = !isConn && state.activeThread.kind === "dm";
+  const ccOpen = !isConn && state.contactCard.open;
+
+  shell?.setAttribute("data-mobile-pane", state.mobilePane);
+  document.body.setAttribute("data-mobile-pane", state.mobilePane);
+  mobileBack?.classList.toggle("hidden", state.mobilePane === "inbox");
+  dmHeader?.classList.toggle("hidden", isRoom);
+  if (roomHeader) {
+    roomHeader.classList.toggle("hidden", !isRoom);
+    roomHeader.classList.toggle("flex", isRoom);
+  }
+  dmStage?.classList.toggle("hidden", !isDm);
+
+  const showWs = isConn || isRoom || ccOpen;
+  ws?.classList.toggle("hidden", !showWs);
+  ws?.classList.toggle("is-backchannel-mode", isRoom && !ccOpen);
+  ws?.classList.toggle("is-contact-card-drawer", ccOpen);
+  backdrop?.classList.toggle("hidden", !ccOpen);
+
+  agentBox?.classList.toggle("hidden", !ccOpen);
+  connBox?.classList.toggle("hidden", !isConn);
+  bcBox?.classList.toggle("hidden", !(isRoom && !ccOpen));
+  document.getElementById("railConnectionsBtn")?.classList.toggle("is-active", isConn);
+}
+
+async function ensureActiveAgent(agentId) {
+  if (agentId && typeof globalThis.switchActiveAgent === "function") {
+    await globalThis.switchActiveAgent(agentId);
+  }
+}
+
+async function selectDm(agentId, { focusComposer = false } = {}) {
+  if (!agentId) return;
+  inboxState.connectionsOpen = false;
+  inboxState.contactCard.open = false;
+  inboxState.activeThread = { kind: "dm", id: agentId };
+  persistThread(inboxState.activeThread);
+  markActiveThreadRead();
+  setMobilePane("thread");
+  if (typeof globalThis.setGlobalStage === "function") globalThis.setGlobalStage("agent");
+  await ensureActiveAgent(agentId);
+  notify();
+  if (focusComposer) setTimeout(() => document.getElementById("textInput")?.focus(), 40);
+}
+
+async function selectRoom(roomId) {
+  const id = roomId || "general";
+  inboxState.connectionsOpen = false;
+  inboxState.contactCard.open = false;
+  inboxState.activeThread = { kind: "room", id };
+  persistThread(inboxState.activeThread);
+  markActiveThreadRead();
+  setMobilePane("thread");
+  if (typeof globalThis.setActiveRoomId === "function") globalThis.setActiveRoomId(id);
+  if (typeof globalThis.setGlobalStage === "function") globalThis.setGlobalStage("backchannel");
+  notify();
+  if (typeof globalThis.loadBackchannel === "function") await globalThis.loadBackchannel(true);
+}
+
+async function openContactCardFor(agentId) {
+  const target = agentId || (inboxState.activeThread.kind === "dm" ? inboxState.activeThread.id : null);
+  if (!target) return;
+  inboxState.connectionsOpen = false;
+  inboxState.contactCard = { open: true, agentId: target };
+  await ensureActiveAgent(target);
+  notify();
+  setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+}
+
+function closeContactCard() {
+  if (!inboxState.contactCard.open) return;
+  inboxState.contactCard.open = false;
+  notify();
+}
+
+async function startFaceTime(agentId) {
+  await selectDm(agentId);
+  const chip = document.getElementById("ttsChip");
+  if (chip && chip.getAttribute("aria-pressed") !== "true") chip.click();
+}
+
+async function openStoryFor(agentId) {
+  if (!agentId) return;
+  await selectDm(agentId);
+  await globalThis.openStoryViewer?.({ refresh: true });
+}
+
+function bootInbox() {
+  applyTheme(inboxState.theme, false);
+
+  let chromeApi = null;
+  const actions = {
+    selectDm,
+    selectRoom,
+    openContactCardFor,
+    closeContactCard,
+    toggleContactCard: () => (inboxState.contactCard.open ? closeContactCard() : openContactCardFor(inboxState.activeThread.id)),
+    startFaceTime,
+    openStoryFor,
+    showMobileInbox: () => setMobilePane("inbox"),
+    openNewRoom: () => chromeApi?.openRoomModal("create"),
+    openNewAgent: () => {
+      document.getElementById("createAgentError")?.classList.add("hidden");
+      document.getElementById("createAgentForm")?.reset();
+      document.getElementById("createAgentModal")?.classList.remove("hidden");
+      setTimeout(() => document.getElementById("newAgentName")?.focus(), 40);
+    },
+    toggleTheme: () => applyTheme(inboxState.theme === "light" ? "dark" : "light"),
+  };
+
+  const renderRail = mountInboxRail(actions);
+  chromeApi = mountInboxChrome(actions);
+  subscribe((state) => {
+    syncWorkspaceLayout(state);
+    renderRail(state);
+    chromeApi.renderChrome(state);
+  });
+
+  document.getElementById("railConnectionsBtn")?.addEventListener("click", () => {
+    inboxState.connectionsOpen = !inboxState.connectionsOpen;
+    inboxState.contactCard.open = false;
+    setMobilePane("thread");
+    if (inboxState.connectionsOpen && typeof globalThis.setGlobalStage === "function") globalThis.setGlobalStage("connections");
+    notify();
+  });
+  document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => {
+    inboxState.connectionsOpen = false;
+    notify();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      if (inboxState.activeThread.kind === "room") chromeApi.openRoomModal("info");
+      else actions.toggleContactCard();
+    }
+  });
+
+  document.addEventListener("subcore:inbox-refresh", () => refreshInbox());
+  document.addEventListener("subcore:stories-updated", (e) => { if (e.detail?.agentId) setDmStoryState(e.detail.agentId, e.detail.unseenCount); });
+  document.addEventListener("subcore:open-connections", () => {
+    inboxState.connectionsOpen = true;
+    inboxState.contactCard.open = false;
+    setMobilePane("thread");
+    notify();
+  });
+  document.addEventListener("subcore:toggle-contact-card", () => actions.toggleContactCard());
+  document.addEventListener("subcore:agent-created", (e) => {
+    const id = e.detail?.agentId;
+    refreshInbox().then(() => { if (id) selectDm(id); });
+  });
+
+  if (inboxState.activeThread.kind === "room") {
+    selectRoom(inboxState.activeThread.id);
+  } else {
+    if (window.innerWidth < 768) inboxState.mobilePane = "inbox";
+    syncWorkspaceLayout(inboxState);
+    ensureActiveAgent(inboxState.activeThread.id);
+  }
+  refreshInbox();
+  setInterval(refreshInbox, 2500);
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootInbox, { once: true });
+else bootInbox();

@@ -371,6 +371,7 @@ const storyState = {
   progress: 0,
   timer: null,
   paused: false,
+  viewSeq: 0,
 };
 
 function updateStoryRing(storiesSnap) {
@@ -381,8 +382,10 @@ function updateStoryRing(storiesSnap) {
   for (const triggerId of ["storyAvatarTrigger", "chatStoryAvatarTrigger"]) {
     const trigger = document.getElementById(triggerId);
     if (!trigger) continue;
+    trigger.dataset.storyCount = String(list.length);
+    trigger.dataset.storyAgent = storiesSnap && typeof activeAgentId === "string" ? activeAgentId : "";
     trigger.classList.remove("story-ring-unseen", "story-ring-seen", "cursor-pointer", "cursor-default");
-    if (list.length > 0) {
+    if (list.length > 0 || unseen > 0) {
       trigger.classList.add(unseen > 0 ? "story-ring-unseen" : "story-ring-seen", "cursor-pointer");
       trigger.title = unseen > 0 ? `${unseen} new in ${currentAgentName}'s Story` : `View ${currentAgentName}'s Story`;
     } else {
@@ -390,18 +393,22 @@ function updateStoryRing(storiesSnap) {
       trigger.title = currentAgentName;
     }
   }
-  const pill = document.getElementById("storyUnseenPill");
-  if (pill) {
-    if (unseen > 0) {
-      pill.textContent = unseen === 1 ? "New story" : `${unseen} new stories`;
-      pill.classList.remove("hidden");
-    } else {
-      pill.classList.add("hidden");
-    }
+  if (storiesSnap && typeof activeAgentId === "string" && activeAgentId) {
+    document.dispatchEvent(new CustomEvent("subcore:stories-updated", { detail: { agentId: activeAgentId, unseenCount: unseen } }));
   }
 }
 
-function openStoryViewer() {
+async function openStoryViewer(opts = {}) {
+  if (!storyState.stories.length || opts?.refresh) {
+    const reqAgentId = typeof activeAgentId === "string" ? activeAgentId : null;
+    try {
+      const r = await fetch(resolveHubAssetUrl("/api/stories"));
+      if (!r.ok) return;
+      const snap = await r.json();
+      if (reqAgentId && activeAgentId !== reqAgentId) return;
+      updateStoryRing(snap);
+    } catch { return; }
+  }
   if (!storyState.stories.length) return;
   const firstUnseen = storyState.stories.findIndex((s) => !s.viewed_at);
   storyState.index = firstUnseen >= 0 ? firstUnseen : 0;
@@ -584,16 +591,28 @@ function renderCurrentStory() {
   // Mark viewed on first open -> immediate RL reward to Insula & PatternFabric!
   if (!s.viewed_at) {
     s.viewed_at = new Date().toISOString();
+    const viewAgentId = typeof activeAgentId === "string" ? activeAgentId : null;
+    const seq = ++storyState.viewSeq;
+    updateStoryRing({ active_stories: storyState.stories, unseen_count: storyState.stories.filter((x) => !x.viewed_at).length });
     fetch(resolveHubAssetUrl(`/api/stories/${s.id}/view`), { method: "POST" })
       .then((r) => r.ok ? r.json() : null)
-      .then((snap) => { if (snap) updateStoryRing(snap); })
+      .then((snap) => {
+        if (snap && (!viewAgentId || activeAgentId === viewAgentId) && seq === storyState.viewSeq) updateStoryRing(snap);
+        else if (snap && viewAgentId) document.dispatchEvent(new CustomEvent("subcore:stories-updated", { detail: { agentId: viewAgentId, unseenCount: Number(snap.unseen_count || 0) } }));
+        document.dispatchEvent(new Event("subcore:inbox-refresh"));
+      })
       .catch(() => {});
   }
 }
 
-document.getElementById("storyAvatarTrigger")?.addEventListener("click", openStoryViewer);
-document.getElementById("chatStoryAvatarTrigger")?.addEventListener("click", openStoryViewer);
-document.getElementById("storyUnseenPill")?.addEventListener("click", openStoryViewer);
+document.getElementById("storyAvatarTrigger")?.addEventListener("click", (e) => {
+  const b = e.currentTarget;
+  if (b.classList.contains("story-ring-unseen") || b.classList.contains("story-ring-seen")) {
+    e.stopPropagation();
+    openStoryViewer({ refresh: b.classList.contains("story-ring-unseen") && storyState.unseenCount === 0 });
+  }
+});
+document.getElementById("chatStoryAvatarTrigger")?.addEventListener("click", () => openStoryViewer());
 document.getElementById("btnStoryClose")?.addEventListener("click", closeStoryViewer);
 document.getElementById("storyPrevZone")?.addEventListener("click", () => stepStory(-1));
 document.getElementById("storyNextZone")?.addEventListener("click", () => stepStory(1));
