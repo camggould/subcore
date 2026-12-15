@@ -538,10 +538,13 @@ pub fn run() {
 
     let hub_http = Arc::clone(&hub);
     let hub_bg = Arc::clone(&hub);
+    let hub_setup = Arc::clone(&hub);
+    let hub_exit = Arc::clone(&hub);
     tauri::Builder::default()
         .manage(app_state)
         .manage(hub)
-        .setup(move |_app| {
+        .setup(move |app| {
+            hub_setup.stt.attach_app_handle(app.handle().clone());
             tauri::async_runtime::spawn(async move {
                 server::start_companion_hub_server(hub_http).await;
             });
@@ -553,11 +556,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app::commands::open_workspace_file,
             app::commands::open_external_url,
+            app::commands::stt_status,
+            app::commands::stt_start,
+            app::commands::stt_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Subcore desktop app")
-        .run(|_app_handle, event| {
+        .run(move |_app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                hub_exit.stt.shutdown();
                 tauri::async_runtime::block_on(async {
                     actuators::totem::stop_managed_totemd().await;
                     core::screenshot::shutdown_screenshot_browser().await;

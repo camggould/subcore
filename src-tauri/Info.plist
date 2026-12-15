@@ -5,7 +5,9 @@
   <key>NSCameraUsageDescription</key>
   <string>Subcore uses your camera locally for optional ambient room glances.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Subcore uses your microphone for local voice calls and optional ambient soundscape.</string>
+  <string>Subcore uses your microphone for local voice calls, on-device dictation, and optional ambient soundscape.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Subcore uses on-device speech recognition to transcribe dictation directly into the composer without sending audio off your Mac.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Subcore uses Apple Events to detect active app focus and control optional Apple Music playback.</string>
 </dict>

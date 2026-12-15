@@ -29,6 +29,7 @@ mod peer_dms_api;
 mod permissions_api;
 mod rooms_api;
 mod sandboxes;
+mod stt_api;
 mod voice_api;
 mod world_api;
 
@@ -48,6 +49,7 @@ use peer_dms_api::*;
 use permissions_api::*;
 use rooms_api::*;
 use sandboxes::*;
+use stt_api::*;
 use voice_api::*;
 use world_api::*;
 
@@ -279,6 +281,10 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/permissions/requests/{id}/resolve", post(api_hub_resolve_permission_request))
         .route("/api/permissions/approvals", post(api_hub_upsert_permission_approval))
         .route("/api/permissions/approvals/{id}", delete(api_hub_delete_permission_approval))
+        .route("/api/stt/status", get(api_stt_status))
+        .route("/api/stt/start", post(api_stt_start))
+        .route("/api/stt/stop", post(api_stt_stop))
+        .route("/api/stt/stream", get(api_stt_stream))
         .fallback(dispatch_to_agent)
         .layer(middleware::from_fn(tauri_cors_middleware))
         .with_state(hub)

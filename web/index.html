@@ -1238,6 +1238,12 @@
                   </svg>
                 </button>
                 <div id="bcMentionBar" class="bc-mention-bar flex items-center gap-1.5 flex-nowrap overflow-x-auto min-w-0 flex-1"></div>
+                <button id="bcMicBtn" class="dh-prompt-tool dh-prompt-mic shrink-0" type="button" aria-label="Dictate message" aria-pressed="false" title="Dictate (on-device)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path fill="currentColor" d="M8 1.5A2.5 2.5 0 0 0 5.5 4v3.5a2.5 2.5 0 0 0 5 0V4A2.5 2.5 0 0 0 8 1.5Zm-4.25 6a.75.75 0 0 0-1.5 0 5.75 5.75 0 0 0 5 5.7v1.3h-1.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-1.5v-1.3a5.75 5.75 0 0 0 5-5.7.75.75 0 0 0-1.5 0 4.25 4.25 0 0 1-8.5 0Z" />
+                  </svg>
+                  <i aria-hidden="true"></i>
+                </button>
                 <button id="btnBcSend" class="dh-prompt-send shrink-0" type="submit" aria-label="Send" disabled>
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path fill="currentColor" d="M8 2a1 1 0 0 1 .7.3l4 4a1 1 0 1 1-1.4 1.4L9 5.4V13a1 1 0 1 1-2 0V5.4L4.7 7.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 8 2Z" />
@@ -1245,6 +1251,7 @@
                   <i aria-hidden="true"></i>
                 </button>
               </div>
+              <div id="bcSttError" class="dh-prompt-stt-hint hidden" role="status" aria-live="polite"></div>
             </form>
           </div>
         </section>
@@ -1400,6 +1407,13 @@
 
               <span class="flex-1"></span>
 
+              <button id="chatMicBtn" class="dh-prompt-tool dh-prompt-mic" type="button" aria-label="Dictate message" aria-pressed="false" title="Dictate (on-device)">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path fill="currentColor" d="M8 1.5A2.5 2.5 0 0 0 5.5 4v3.5a2.5 2.5 0 0 0 5 0V4A2.5 2.5 0 0 0 8 1.5Zm-4.25 6a.75.75 0 0 0-1.5 0 5.75 5.75 0 0 0 5 5.7v1.3h-1.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-1.5v-1.3a5.75 5.75 0 0 0 5-5.7.75.75 0 0 0-1.5 0 4.25 4.25 0 0 1-8.5 0Z" />
+                </svg>
+                <i aria-hidden="true"></i>
+              </button>
+
               <button id="sendBtn" class="dh-prompt-send" type="submit" aria-label="Send" disabled>
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path fill="currentColor" d="M8 2a1 1 0 0 1 .7.3l4 4a1 1 0 1 1-1.4 1.4L9 5.4V13a1 1 0 1 1-2 0V5.4L4.7 7.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 8 2Z" />
@@ -1407,6 +1421,7 @@
                 <i aria-hidden="true"></i>
               </button>
             </div>
+            <div id="chatSttError" class="dh-prompt-stt-hint hidden" role="status" aria-live="polite"></div>
           </form>
         </div>
       </div>
@@ -2484,5 +2499,6 @@
   <script type="module" src="./js/ios-deploy.js"></script>
   <script type="module" src="./js/permissions/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
+  <script type="module" src="./js/composer-stt.js"></script>
 </body>
 </html>
