@@ -27,6 +27,11 @@ export async function apiFetch(path, { agentId = null, json = undefined, headers
 }
 
 export const fetchInbox = () => apiFetch("/api/inbox");
+export const fetchPeerDms = () => apiFetch("/api/peer-dms");
+export const fetchPeerDmThread = (threadId) =>
+  apiFetch(`/api/peer-dms/${encodeURIComponent(threadId)}`);
+export const clearPeerDmThread = (threadId) =>
+  apiFetch(`/api/peer-dms/${encodeURIComponent(threadId)}/clear`, { method: "POST" });
 export const createRoom = (name, memberIds = []) =>
   apiFetch("/api/rooms", { method: "POST", json: { name, member_ids: memberIds } });
 export const updateRoom = (roomId, patch) =>

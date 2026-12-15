@@ -1,8 +1,9 @@
 // Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
 import { createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
 import { ensureVoiceCatalog, populateVoiceSelect, previewVoiceById, syncAgentVoiceSelection } from "../voice-stream.js";
+import { formatPeerPairTitle } from "./peer-dms-meta.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
-import { applyTheme, getDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
+import { applyTheme, getDmSummary, getPeerDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
 
 export function mountInboxChrome(actions) {
   const ftBtn = document.getElementById("btnHeaderFaceTime");
@@ -287,6 +288,7 @@ export function mountInboxChrome(actions) {
 
   function renderChrome(state) {
     const isRoom = state.activeThread.kind === "room";
+    const isPeerDm = state.activeThread.kind === "peer_dm";
     const isConn = state.connectionsOpen;
     document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("is-active", b.dataset.setTheme === state.theme));
 
@@ -302,10 +304,20 @@ export function mountInboxChrome(actions) {
         const avHtml = renderRoomCollage(room?.members || [], 28);
         if (roomAvEl.dataset.sig !== avHtml) { roomAvEl.dataset.sig = avHtml; roomAvEl.innerHTML = avHtml; }
       }
+    } else if (isPeerDm) {
+      const thread = getPeerDmSummary(state.activeThread.id);
+      const title = formatPeerPairTitle(thread?.participants, state.activeThread.id);
+      const titleEl = document.getElementById("headerPeerDmTitle");
+      const avEl = document.getElementById("headerPeerDmAvatar");
+      if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+      if (avEl) {
+        const avHtml = renderRoomCollage(thread?.participants || [], 28);
+        if (avEl.dataset.sig !== avHtml) { avEl.dataset.sig = avHtml; avEl.innerHTML = avHtml; }
+      }
     }
 
-    ftBtn?.classList.toggle("hidden", isConn);
-    infoBtn?.classList.toggle("hidden", isConn);
+    ftBtn?.classList.toggle("hidden", isConn || isPeerDm);
+    infoBtn?.classList.toggle("hidden", isConn || isPeerDm);
     infoBtn?.classList.toggle("is-active", state.contactCard.open && !isConn);
     if (infoBtn) infoBtn.title = isRoom ? "Room Info" : (state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)");
 

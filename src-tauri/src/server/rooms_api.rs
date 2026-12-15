@@ -147,7 +147,7 @@ fn sort_room_summaries(rooms: &mut [RoomThreadSummary]) {
     });
 }
 
-fn ordered_agent_entries(hub: &AgentHub) -> Vec<(AgentProfile, Arc<AppState>)> {
+pub(super) fn ordered_agent_entries(hub: &AgentHub) -> Vec<(AgentProfile, Arc<AppState>)> {
     let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
     hub.entries
         .read()
@@ -155,7 +155,7 @@ fn ordered_agent_entries(hub: &AgentHub) -> Vec<(AgentProfile, Arc<AppState>)> {
         .unwrap_or_default()
 }
 
-fn participant_chip(prof: &AgentProfile, ident: &crate::AgentIdentity) -> ParticipantChip {
+pub(super) fn participant_chip(prof: &AgentProfile, ident: &crate::AgentIdentity) -> ParticipantChip {
     let name = if ident.name.trim().is_empty() { prof.name.clone() } else { ident.name.clone() };
     ParticipantChip { id: prof.id.clone(), name, accent: prof.accent.clone(), avatar_url: ident.avatar_url.clone() }
 }
@@ -221,7 +221,13 @@ pub(super) async fn api_inbox(State(hub): State<Arc<AgentHub>>) -> Json<serde_js
     }
     sort_dm_summaries(&mut dms);
     let rooms = build_room_summaries(&hub, &chips);
-    Json(serde_json::json!({ "dms": dms, "rooms": rooms, "server_ts": now.to_rfc3339() }))
+    let peer_dms = super::peer_dms_api::build_peer_dm_summaries(&hub, &chips);
+    Json(serde_json::json!({
+        "dms": dms,
+        "rooms": rooms,
+        "peer_dms": peer_dms,
+        "server_ts": now.to_rfc3339(),
+    }))
 }
 
 pub(super) async fn api_rooms_list(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {

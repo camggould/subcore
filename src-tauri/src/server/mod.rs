@@ -25,6 +25,7 @@ mod hub_rebuild;
 mod hub_room_relay;
 mod local_build_api;
 mod mind_api;
+mod peer_dms_api;
 mod rooms_api;
 mod sandboxes;
 mod voice_api;
@@ -42,6 +43,7 @@ use connections_api::*;
 use hub::*;
 use local_build_api::*;
 use mind_api::*;
+use peer_dms_api::*;
 use rooms_api::*;
 use sandboxes::*;
 use voice_api::*;
@@ -231,6 +233,9 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
             patch(api_agents_update).delete(api_agents_delete),
         )
         .route("/api/inbox", get(api_inbox))
+        .route("/api/peer-dms", get(api_peer_dms_list))
+        .route("/api/peer-dms/{id}", get(api_peer_dms_get))
+        .route("/api/peer-dms/{id}/clear", post(api_peer_dms_clear))
         .route("/api/rooms", get(api_rooms_list).post(api_rooms_create))
         .route(
             "/api/rooms/{id}",

@@ -46,10 +46,13 @@
 :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.3); }
 
 /* Core Layout Stages, Contact Card Drawer & Navigation */
-:root[data-theme="light"] :is(#hubWorkspace, #agentStageContainer > .sticky, #backchannelStageView) {
+:root[data-theme="light"] :is(#hubWorkspace, #agentStageContainer > .sticky, #backchannelStageView, #peerDmStageView) {
   background: var(--sc-bg) !important;
   border-color: var(--sc-border) !important;
 }
+:root[data-theme="light"] .inbox-rail-tabs { background: #e8ebf2; }
+:root[data-theme="light"] .inbox-rail-tab.is-active { background: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+:root[data-theme="light"] #headerPeerDmTitle { color: var(--sc-fg) !important; }
 :root[data-theme="light"] #contactCardBackdrop { background: rgba(15, 23, 42, 0.24); }
 :root[data-theme="light"] #hubWorkspace.is-contact-card-drawer { box-shadow: -12px 0 36px rgba(15, 23, 42, 0.12); }
 :root[data-theme="light"] #hubNav { background: #eef0f5 !important; border-color: var(--sc-border) !important; }
