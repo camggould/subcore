@@ -172,6 +172,12 @@ pub struct BackchannelTask {
     pub assignee_name: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acceptance_criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_refs: Vec<String>,
     #[serde(default)]
     pub room_id: Option<String>,
     #[serde(default)]
@@ -254,6 +260,8 @@ pub struct CreateTaskInput {
     pub assignee_id: Option<String>,
     pub assignee_name: Option<String>,
     pub note: Option<String>,
+    pub spec: Option<String>,
+    pub acceptance_criteria: Option<Vec<String>>,
     pub pr_url: Option<String>,
     pub room_id: Option<String>,
     pub created_by: String,
@@ -268,6 +276,8 @@ pub struct UpdateTaskInput {
     pub assignee_id: Option<Option<String>>,
     pub assignee_name: Option<Option<String>>,
     pub note: Option<Option<String>>,
+    pub spec: Option<Option<String>>,
+    pub acceptance_criteria: Option<Vec<String>>,
     pub pr_url: Option<Option<String>>,
     pub actor: TaskActor,
 }

@@ -1118,6 +1118,14 @@ impl AppState {
             room_id,
             &self.settings.agent_id,
         );
+        let archived_digest = crate::core::rooms::load_room_log(&root_data_dir, room_id).archived_digest;
+        let room_digest_section = crate::core::short_term_memory::format_room_digest_block(
+            recent_messages,
+            &archived_digest,
+            12,
+        )
+        .map(|b| format!("{b}\n\n"))
+        .unwrap_or_default();
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\
@@ -1143,7 +1151,7 @@ impl AppState {
              - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). Only use this when explicitly asked or truly private — do NOT mirror Backchannel sandbox work into 1-on-1 DM.\n\
              - To send a private direct message to another agent's dedicated chat, include `<dm to=\"AgentName\">message</dm>`.\n\n\
              {tasks_block}\n\n\
-             RECENT MESSAGES:\n{transcript}\n\n\
+             {room_digest_section}RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output your room reply (no name prefix, no surrounding quotes) plus any tool/reaction/meme/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
             target_words = style_policy.target_words.clamp(12, 48),
@@ -1362,7 +1370,7 @@ impl AppState {
         );
 
         let shared_sandbox_block = self.build_shared_sandboxes_live_context();
-        let prior_turns: Vec<String> = {
+        let (prior_turns, peer_digest_block): (Vec<String>, String) = {
             let trimmed_incoming = dm.content.trim();
             let slice = match recent_history.last() {
                 Some(last) if last.from_id == dm.from_id && last.content.trim() == trimmed_incoming => {
@@ -1370,7 +1378,10 @@ impl AppState {
                 }
                 _ => recent_history,
             };
-            slice
+            let digest = crate::core::short_term_memory::format_peer_dm_digest_block(slice, 8)
+                .map(|b| format!("\n\n{b}"))
+                .unwrap_or_default();
+            let turns = slice
                 .iter()
                 .rev()
                 .take(8)
@@ -1379,12 +1390,13 @@ impl AppState {
                     let body: String = m.content.replace('\n', " ").chars().take(260).collect();
                     format!("- {}: {}", m.from_name, body)
                 })
-                .collect()
+                .collect();
+            (turns, digest)
         };
         let thread_history_block = if !prior_turns.is_empty() {
-            format!("\n\n=== RECENT PEER DM THREAD ===\n{}", prior_turns.join("\n"))
+            format!("{peer_digest_block}\n\n=== RECENT PEER DM THREAD ===\n{}", prior_turns.join("\n"))
         } else {
-            String::new()
+            peer_digest_block
         };
         let hop_note = if dm.hop >= 6 {
             "This is a longer ongoing peer DM. Keep going naturally if there is still real work, banter, or a question to answer; once the exchange feels genuinely wrapped up, reply with literally the single word QUIET."

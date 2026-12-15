@@ -274,7 +274,14 @@ impl AppState {
         }
 
         let recent_events = self.db.get_recent_events(5).unwrap_or_default();
-        let recent_messages = self.db.get_recent_messages(6).unwrap_or_default();
+        let all_recent_messages = self.db.get_recent_messages(32).unwrap_or_default();
+        let recent_tail_start = all_recent_messages.len().saturating_sub(8);
+        let recent_messages = all_recent_messages[recent_tail_start..].to_vec();
+        let dm_digest_block = crate::core::short_term_memory::format_dm_digest_block(
+            &all_recent_messages,
+            &self.settings.effective_user_name(),
+            8,
+        );
         let voice_anchors = self
             .db
             .get_decayed_voice_anchors(3, style_policy.turn_register == "deep_work")
@@ -596,6 +603,10 @@ impl AppState {
             eff_settings.mock_hardware,
             Some(&turn_self_block),
         );
+        if let Some(ref digest) = dm_digest_block {
+            prompt.push_str("\n\n");
+            prompt.push_str(digest);
+        }
         if let Some(ref rc) = reply_context_cue {
             prompt.push_str(rc);
         }
@@ -613,6 +624,13 @@ impl AppState {
             prompt.push_str("\n(You can hold a cue-triggered future intention with `<intend cue=\"short cue\">what to do</intend>`, hold a multi-day unresolved obsession that shouldn't close in one sitting with `<open_tension>what won't resolve overnight</open_tension>`, or dig older chat logs as a last-ditch recall with `<search_chat query=\"keywords\" />`.)");
         }
         let bc_root = crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        if let Some(pinned_tasks) = crate::core::backchannel_tasks::format_pinned_agent_tasks_block(
+            &bc_root,
+            &self.settings.agent_id,
+        ) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&pinned_tasks);
+        }
         if let Some(bc_block) = crate::core::backchannel::format_backchannel_prompt_block(
             &bc_root,
             &self.settings.agent_id,
