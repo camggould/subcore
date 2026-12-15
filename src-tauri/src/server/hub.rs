@@ -28,6 +28,7 @@ pub struct AgentHub {
     pub(super) entries: RwLock<HashMap<String, AgentRuntimeEntry>>,
     pub(super) order: RwLock<Vec<String>>,
     pub(super) active_id: RwLock<String>,
+    pub stt: Arc<crate::sensors::speech_stt::SttController>,
 }
 
 impl AgentHub {
@@ -97,6 +98,7 @@ impl AgentHub {
             entries: RwLock::new(entries),
             order: RwLock::new(order),
             active_id: RwLock::new(active_id),
+            stt: Arc::new(crate::sensors::speech_stt::SttController::new()),
         };
         let _ = hub.persist_registry();
         hub

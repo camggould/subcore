@@ -93,6 +93,50 @@
   color: color-mix(in srgb, var(--hue) 82%, var(--ink));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--hue) 28%, transparent), 0 1px 2px 0 color-mix(in srgb, var(--hue) 18%, transparent);
 }
+.dh-prompt-mic {
+  position: relative;
+  display: inline-grid !important;
+}
+.dh-prompt-mic :is(svg, i) {
+  grid-area: 1 / 1;
+  transition: opacity 180ms var(--ease), scale 180ms var(--ease);
+}
+.dh-prompt-mic i {
+  width: 0.62em;
+  height: 0.62em;
+  border-radius: 0.16em;
+  background: currentColor;
+  opacity: 0;
+  scale: 0.55;
+}
+.dh-prompt-mic[aria-pressed="true"] {
+  background: color-mix(in srgb, #f43f5e 16%, var(--top));
+  color: #fb7185;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #f43f5e 42%, transparent), 0 0 0 3px color-mix(in srgb, #f43f5e 14%, transparent);
+  animation: dh-mic-pulse 1.5s ease-in-out infinite;
+}
+.dh-prompt-mic[aria-pressed="true"] svg {
+  opacity: 0;
+  scale: 0.55;
+}
+.dh-prompt-mic[aria-pressed="true"] i {
+  opacity: 1;
+  scale: 1;
+}
+.dh-prompt-stt-hint {
+  padding: 0 0.45em;
+  font-size: 0.78em;
+  line-height: 1.35;
+  color: color-mix(in srgb, #e11d48 75%, var(--ink));
+}
+@keyframes dh-mic-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, #f43f5e 42%, transparent), 0 0 0 2px color-mix(in srgb, #f43f5e 12%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, #f43f5e 60%, transparent), 0 0 0 5px color-mix(in srgb, #f43f5e 18%, transparent);
+  }
+}
 .dh-prompt .dh-prompt-send {
   position: relative;
   background: var(--ink);
@@ -165,10 +209,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dh-prompt.is-busy .dh-prompt-send::after {
+  .dh-prompt.is-busy .dh-prompt-send::after,
+  .dh-prompt-mic[aria-pressed="true"] {
     animation: none;
   }
-  .dh-prompt-send :is(svg, i) {
+  .dh-prompt-send :is(svg, i),
+  .dh-prompt-mic :is(svg, i) {
     transition: none;
   }
 }

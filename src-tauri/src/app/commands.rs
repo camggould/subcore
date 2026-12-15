@@ -382,6 +382,32 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     open_external_url_in_os(&url).await
 }
 
+#[tauri::command]
+pub fn stt_status(
+    locale: Option<String>,
+    hub: State<'_, Arc<crate::server::AgentHub>>,
+) -> crate::sensors::speech_stt::SttAvailability {
+    hub.stt.availability(locale.as_deref())
+}
+
+#[tauri::command]
+pub fn stt_start(
+    locale: Option<String>,
+    hub: State<'_, Arc<crate::server::AgentHub>>,
+) -> Result<crate::sensors::speech_stt::SttStartResult, String> {
+    hub.stt.start(locale.as_deref())
+}
+
+#[tauri::command]
+pub fn stt_stop(
+    session_id: Option<u64>,
+    immediate: Option<bool>,
+    hub: State<'_, Arc<crate::server::AgentHub>>,
+) -> Result<(), String> {
+    hub.stt.stop(session_id, immediate.unwrap_or(false));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
