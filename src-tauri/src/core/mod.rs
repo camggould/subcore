@@ -3,6 +3,7 @@ pub mod associative;
 pub mod atelier;
 pub mod autonomic;
 pub mod backchannel;
+pub mod backchannel_debounce;
 pub mod backchannel_tasks;
 pub mod basal_ganglia;
 pub mod broca;

@@ -1139,8 +1139,16 @@ impl AppState {
                 )
             }
             crate::core::backchannel::BackchannelAddressMode::OpenRoom => {
-                "The latest message was open to the room (no single agent named). Use real social judgment: reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat (1-2 short sentences) ONLY if this genuinely touches your active work, taste, or point of view. Do not perform politeness, do not validate with openers like 'fair' or 'good point', and do not use em-dash pivots. If someone else is better suited or nothing needs saying, reply with literally the single word QUIET."
-                    .to_string()
+                if let Some(peer_name) =
+                    crate::core::backchannel_debounce::latest_peer_reply_sender(recent_messages)
+                {
+                    format!(
+                        "A peer ({peer_name}) already replied to the open-room message above. Default to literally the single word QUIET so the room does not get duplicate or overlapping replies. ONLY chime in (1-2 short sentences in your exact 1-on-1 voice) if you have a genuinely distinct angle, missing detail, or separate follow-up they did not cover. No polite filler, no validation openers, no em-dash pivots."
+                    )
+                } else {
+                    "The latest message was open to the room (no single agent named). Use real social judgment: reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat (1-2 short sentences) ONLY if this genuinely touches your active work, taste, or point of view. Do not perform politeness, do not validate with openers like 'fair' or 'good point', and do not use em-dash pivots. If someone else is better suited or nothing needs saying, reply with literally the single word QUIET."
+                        .to_string()
+                }
             }
         };
 

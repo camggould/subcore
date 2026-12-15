@@ -459,14 +459,27 @@ impl AgentHub {
                 // Coalesce burst arrivals within the same room while preserving human priority
                 // and deferring events for other rooms.
                 while let Ok(newer) = queue_rx.try_recv() {
-                    if newer.room_id != trigger_ev.room_id {
-                        deferred.push_back(newer);
-                        continue;
-                    }
-                    if trigger_ev.message.sender_id == "user" && newer.message.sender_id != "user" {
-                        continue;
-                    }
-                    trigger_ev = newer;
+                    crate::core::backchannel_debounce::coalesce_queued_room_event(
+                        &mut trigger_ev,
+                        newer,
+                        &mut deferred,
+                    );
+                }
+
+                let pause_ms = if trigger_ev.message.sender_id == "user" {
+                    crate::core::backchannel_debounce::RELAY_USER_DEBOUNCE_MS
+                } else {
+                    crate::core::backchannel_debounce::RELAY_PEER_DEBOUNCE_MS
+                };
+                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+
+                // Trailing debounce drain: coalesce any burst messages that landed during the pause.
+                while let Ok(newer) = queue_rx.try_recv() {
+                    crate::core::backchannel_debounce::coalesce_queued_room_event(
+                        &mut trigger_ev,
+                        newer,
+                        &mut deferred,
+                    );
                 }
 
                 let Some(room) =
@@ -497,8 +510,6 @@ impl AgentHub {
                     }
                 }
 
-                let pause_ms = if trigger_ev.message.sender_id == "user" { 650 } else { 1400 };
-                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
                 hub.handle_room_trigger(&room, &trigger_ev.message).await;
             }
         });
@@ -556,6 +567,14 @@ impl AgentHub {
             .filter(|(p, _, _)| addressed_ids.contains(&p.id))
             .map(|(_, _, n)| n.clone())
             .collect();
+
+        if crate::core::backchannel_debounce::should_skip_unaddressed_user_reply_cascade(
+            &bc_now.messages,
+            trigger,
+            &addressed_ids,
+        ) {
+            return;
+        }
 
         // Build bounded consultation queue with explicit judgment role per agent so large rooms
         // never turn into noisy pile-ons and uninvolved agents cost 0 tokens.
@@ -662,13 +681,50 @@ impl AgentHub {
             })
             .unwrap_or_default();
 
+        use crate::core::backchannel_debounce::{
+            evaluate_generated_reply, evaluate_open_room_debounce, next_dispatch_wave_len,
+            staggered_reply_delay_ms, DebounceDecision, ReplyAcceptDecision,
+        };
         let mut responded = 0usize;
+        let mut slot_index = 0usize;
         let mut remaining: std::collections::VecDeque<_> = plan.into();
         while responded < max_responders && !remaining.is_empty() {
-            let batch_slots = (max_responders - responded).min(remaining.len());
-            let bc_messages = crate::core::rooms::load_room_log(&self.root_data_dir, &room.id).messages;
-            let mut join_set = tokio::task::JoinSet::new();
+            let queued_modes: Vec<_> = remaining.iter().map(|(_, _, mode, _)| *mode).collect();
+            let batch_slots = next_dispatch_wave_len(&queued_modes, max_responders - responded);
+            if batch_slots == 0 {
+                break;
+            }
+            let is_staggered =
+                queued_modes[0] != crate::core::backchannel::BackchannelAddressMode::Addressed;
+            let mut bc_messages =
+                crate::core::rooms::load_room_log(&self.root_data_dir, &room.id).messages;
+            if is_staggered {
+                let DebounceDecision::Proceed { prior_peer_replies } =
+                    evaluate_open_room_debounce(&bc_messages, trigger, max_responders)
+                else {
+                    break;
+                };
+                let delay_ms = staggered_reply_delay_ms(
+                    queued_modes[0],
+                    slot_index,
+                    prior_peer_replies,
+                    trigger.id,
+                    remaining[0].0.id.as_str(),
+                );
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    bc_messages =
+                        crate::core::rooms::load_room_log(&self.root_data_dir, &room.id).messages;
+                    if matches!(
+                        evaluate_open_room_debounce(&bc_messages, trigger, max_responders),
+                        DebounceDecision::SkipStaleOrSatisfied
+                    ) {
+                        break;
+                    }
+                }
+            }
 
+            let mut join_set = tokio::task::JoinSet::new();
             for _ in 0..batch_slots {
                 let Some((prof, st, mode, others)) = remaining.pop_front() else {
                     break;
@@ -691,31 +747,54 @@ impl AgentHub {
                     let res = st
                         .compose_room_reply(&room_id_owned, &peers_str, &msgs_snapshot, mode, &others)
                         .await;
-                    (prof, ident, res)
+                    (prof, ident, mode, res)
                 });
             }
+            slot_index += batch_slots;
 
             while let Some(joined) = join_set.join_next().await {
                 match joined {
-                    Ok((prof, ident, Ok(Some(reply_text)))) => {
-                        if responded < max_responders
-                            && crate::core::rooms::append_room_message(
-                                &self.root_data_dir,
-                                &room.id,
-                                &prof.id,
-                                &ident.name,
-                                &prof.accent,
-                                ident.avatar_url.clone(),
-                                &reply_text,
-                                Some(trigger.id),
-                            )
-                            .is_ok()
+                    Ok((prof, ident, mode, Ok(Some(reply_text)))) => {
+                        if responded >= max_responders {
+                            continue;
+                        }
+                        let latest =
+                            crate::core::rooms::load_room_log(&self.root_data_dir, &room.id).messages;
+                        match evaluate_generated_reply(
+                            mode,
+                            &latest,
+                            trigger,
+                            &prof.id,
+                            &reply_text,
+                            max_responders,
+                        ) {
+                            ReplyAcceptDecision::Accept => {}
+                            ReplyAcceptDecision::SkipRedundant => {
+                                info!(
+                                    "Skipped redundant Backchannel reply from '{}' on trigger #{}",
+                                    prof.id, trigger.id
+                                );
+                                continue;
+                            }
+                            ReplyAcceptDecision::SkipStaleOrCapped => continue,
+                        }
+                        if crate::core::rooms::append_room_message(
+                            &self.root_data_dir,
+                            &room.id,
+                            &prof.id,
+                            &ident.name,
+                            &prof.accent,
+                            ident.avatar_url.clone(),
+                            &reply_text,
+                            Some(trigger.id),
+                        )
+                        .is_ok()
                         {
                             responded += 1;
                         }
                     }
-                    Ok((_prof, _ident, Ok(None))) => {}
-                    Ok((prof, _ident, Err(err))) => {
+                    Ok((_prof, _ident, _mode, Ok(None))) => {}
+                    Ok((prof, _ident, _mode, Err(err))) => {
                         warn!("Backchannel reply failed for '{}': {err}", prof.id);
                     }
                     Err(err) => warn!("Backchannel reply task panicked: {err}"),
