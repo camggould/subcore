@@ -1084,7 +1084,7 @@ impl AppState {
         };
 
         let tag_out = self
-            .execute_shared_reply_tags(&raw_reply, user_text, true, active_studio.active)
+            .execute_shared_reply_tags(&raw_reply, user_text, true, active_studio.active, None)
             .await;
         // Apply any <react emoji="..." /> tags emitted by the agent directly onto the user's message
         if !tag_out.reactions.is_empty() {
@@ -1099,6 +1099,10 @@ impl AppState {
             }
         }
         let turn_evidence = tag_out.execution_evidence(active_studio.active, cortex_ran_tools);
+        let claimed_task = tag_out
+            .claimed_task_id
+            .zip(tag_out.claimed_task_title.clone());
+        let had_studio_finish = tag_out.parsed_studio.finish.is_some();
         let parsed_studio = tag_out.parsed_studio;
         let sandbox_res = tag_out.sandbox_res;
         let reply_after_media = tag_out.cleaned_reply;
@@ -1155,139 +1159,32 @@ impl AppState {
             reply_text.push_str(&cam_card);
         }
 
-        // Post-Reply Universal Plasticity Binding (0 cloud tokens, non-blocking):
-        // Turns genuine verbal agreements into real armed habit/intention cells in PatternFabric,
-        // reinforces myelination when a lived conviction was defended ("use it or lose it"),
-        // or softens weights if persuasion genuinely changed its mind!
-        if !reply_text.trim().is_empty() && !self.plasticity_gate.is_locked() {
-            let settings_bind = self.settings.clone();
-            let fabric_bind = self.fabric.clone();
-            let insula_bind = self.insula.clone();
-            let agency_wake_bind = self.agency_wake.clone();
-            let u_txt = user_text.chars().take(260).collect::<String>();
-            let a_txt = reply_text.chars().take(320).collect::<String>();
-            let appraisal_bind = fabric_appraisal.clone();
-            let user_name_bind = self.settings.effective_user_name();
-            tokio::spawn(async move {
-                let Ok(db_bind) = EpisodicDb::open(&settings_bind.db_path) else {
-                    return;
-                };
-                let bind_prompt = format!(
-                    "Classify the real outcome of this exchange in ONE strict line:\n\
-                     {user_name_bind}: \"{u_txt}\"\n\
-                     Companion: \"{a_txt}\"\n\
-                     Pre-reply gut stance was: {}\n\n\
-                     Reply with EXACTLY ONE of:\n\
-                     - `ADOPTED | <short 3-10 word habit, topic, or task committed to> | <browse_feed|explore_novelty|revisit_comfort|build_studio|monologue>` (ONLY if the companion genuinely committed to trying a new habit, project, or recurring direction)\n\
-                     - `HELD_BOUNDARY` (if the companion pushed back, disagreed, hesitated, or refused)\n\
-                     - `SOFTENED` (if the companion had gut resistance but genuinely changed its mind)\n\
-                     - `NONE` (ordinary chat with no new habit commitment or principle clash)",
-                    appraisal_bind.stance
-                );
-                let raw = match SmallModel::generate(
-                    &settings_bind,
-                    &bind_prompt,
-                    "Output exactly one classification line (ADOPTED, HELD_BOUNDARY, SOFTENED, or NONE).",
-                    10,
-                )
-                .await
-                {
-                    Ok((s, _)) => s,
-                    Err(_) => return,
-                };
-                let line = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-                let upper = line.to_ascii_uppercase();
-                let now_u = Utc::now();
-                let now_l = Local::now();
-
-                let outcome_opt = if let Some(rest) = line
-                    .strip_prefix("ADOPTED")
-                    .or_else(|| line.strip_prefix("adopted"))
-                {
-                    let rest = rest.trim_start_matches(|c| c == '|' || c == ':' || c == ' ');
-                    let mut parts = rest.split('|').map(str::trim);
-                    let summary = parts.next().unwrap_or("").to_string();
-                    let dom = parts
-                        .next()
-                        .map(|d| d.to_ascii_lowercase())
-                        .filter(|d| {
-                            matches!(
-                                d.as_str(),
-                                "browse_feed"
-                                    | "explore_novelty"
-                                    | "revisit_comfort"
-                                    | "build_studio"
-                                    | "monologue"
-                            )
-                        });
-                    if summary.len() >= 4 {
-                        Some(crate::core::fabric::TurnPlasticityOutcome::Adopted {
-                            summary,
-                            cue_text: u_txt.clone(),
-                            domain: dom,
-                        })
-                    } else {
-                        None
-                    }
-                } else if upper.starts_with("HELD_BOUNDARY") && !appraisal_bind.anchor_cell_ids.is_empty() {
-                    Some(crate::core::fabric::TurnPlasticityOutcome::HeldBoundary {
-                        anchor_ids: appraisal_bind.anchor_cell_ids.clone(),
-                    })
-                } else if upper.starts_with("SOFTENED") && !appraisal_bind.anchor_cell_ids.is_empty() {
-                    Some(crate::core::fabric::TurnPlasticityOutcome::Softened {
-                        anchor_ids: appraisal_bind.anchor_cell_ids.clone(),
-                        new_valence: 0.20,
-                    })
-                } else {
-                    None
-                };
-
-                if let Some(outcome) = outcome_opt {
-                    let adopted_pull = match &outcome {
-                        crate::core::fabric::TurnPlasticityOutcome::Adopted {
-                            summary,
-                            domain,
-                            ..
-                        } => Some((
-                            domain.clone().unwrap_or_else(|| "explore_novelty".to_string()),
-                            summary.clone(),
-                        )),
-                        _ => None,
-                    };
-                    let note = {
-                        let mut fab = fabric_bind.lock().await;
-                        let n = fab.bind_turn_outcome(outcome, now_l, now_u, false);
-                        fab.save(&db_bind);
-                        n
-                    };
-                    if let Some(msg) = note {
-                        info!("Post-reply brain plasticity: {msg}");
-                    }
-                    if let Some((act, topic)) = adopted_pull {
-                        let mut ins = insula_bind.lock().await;
-                        ins.nudge_cortical_pull(&act, 0.45, Some(topic));
-                        if let Ok(json) = serde_json::to_string(&ins.state) {
-                            let _ = db_bind.set_kv(INSULA_STATE_KV_KEY, &json);
-                        }
-                        drop(ins);
-                        agency_wake_bind.notify_one();
-                    }
-                }
-            });
-        }
-
         let studio_spawned = self
             .apply_studio_tags_lifecycle(
                 parsed_studio,
                 active_studio.active,
                 user_text,
-                &pre_broca_reply,
-                turn_evidence,
                 sandbox_res.execution_log,
                 sandbox_res.playable_urls,
+                crate::core::commitment::CommitmentChannel::Dm,
+                None,
+                claimed_task,
                 None,
             )
             .await;
+
+        // Unified 0-cloud-token local subcortex classifier (commitments + brain plasticity)
+        self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
+            channel: crate::core::commitment::CommitmentChannel::Dm,
+            room_id: None,
+            trigger_speaker: self.settings.effective_user_name(),
+            trigger_text: user_text.to_string(),
+            reply_text: pre_broca_reply,
+            pre_reply_stance: fabric_appraisal.stance.clone(),
+            anchor_cell_ids: fabric_appraisal.anchor_cell_ids.clone(),
+            evidence: turn_evidence,
+            already_committed_or_spawned: studio_spawned || had_studio_finish,
+        });
 
         // Extract any <post_story> tags and promote raw inline <svg> into real gallery media
         let after_stories = self.extract_and_apply_story_tags(&reply_text).await;

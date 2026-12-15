@@ -8,6 +8,7 @@ pub mod backchannel_tasks;
 pub mod basal_ganglia;
 pub mod broca;
 pub mod chronos;
+pub mod commitment;
 pub mod consolidator;
 pub mod contrib_worktree;
 pub mod contribution_guard;

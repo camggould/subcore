@@ -283,6 +283,7 @@ impl AppState {
         let studio_notes = Arc::clone(&self.studio_notes);
         let insula_arc = Arc::clone(&self.insula);
         let fabric_arc = Arc::clone(&self.fabric);
+        let agency_wake = Arc::clone(&self.agency_wake);
         let brain_tx = self.brain_tx.clone();
 
         let mut halted_by_user = false;
@@ -1477,6 +1478,15 @@ impl AppState {
                     step_ledger: &step_ledger,
                 },
             );
+            super::commitment_loop::reconcile_commitment_after_studio(
+                &db,
+                &finished_title,
+                linked_task_id,
+                completed_cleanly,
+                checkpointed_cleanly,
+                halted_by_user,
+                final_summary.as_deref(),
+            );
 
             let studio_sub = super::studio_handoff::resolve_studio_subtitle(
                 final_summary,
@@ -1515,6 +1525,13 @@ impl AppState {
                 &brain_tx,
             )
             .await;
+
+            super::commitment_loop::wake_agency_if_work_pending(
+                &db,
+                &bc_root_for_tasks,
+                &settings.agent_id,
+                &agency_wake,
+            );
         });
 
         true

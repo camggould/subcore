@@ -173,13 +173,26 @@ impl AppState {
     /// - **Pivots across domains** (e.g. Bluesky spark -> Curiosity rabbit hole -> Studio), or
     /// - **Naturally trails off into `rest`** once fulfilled, satiated, bored, or tired.
     pub async fn run_agency_feedback_daemon(self: Arc<Self>) {
+        let mut task_wake_rx = crate::core::backchannel_tasks::task_wake_bus().subscribe();
+        let mut initial_boot_check = self.has_dispatchable_commitment();
         loop {
             if self.is_shutting_down() {
                 break;
             }
-            tokio::select! {
-                _ = self.shutdown_notify.notified() => break,
-                _ = self.agency_wake.notified() => {}
+            if initial_boot_check {
+                initial_boot_check = false;
+            } else {
+                tokio::select! {
+                    _ = self.shutdown_notify.notified() => break,
+                    _ = self.agency_wake.notified() => {}
+                    res = task_wake_rx.recv() => {
+                        match res {
+                            Ok(target_id) if target_id.eq_ignore_ascii_case(&self.settings.agent_id) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            _ => continue,
+                        }
+                    }
+                }
             }
             if self.is_shutting_down() {
                 break;
@@ -211,6 +224,14 @@ impl AppState {
                 if self.chat_in_flight.load(Ordering::SeqCst) {
                     tokio::time::sleep(Duration::from_secs(3)).await;
                     continue;
+                }
+
+                // Deterministic & subcortex-classified commitments always take priority over
+                // autonomous rest/forage scoring so claimed tasks and queued delegates never stall.
+                if !self.studio_status.lock().await.active
+                    && self.try_dispatch_next_commitment().await
+                {
+                    break;
                 }
 
                 let (best_action, best_q, energy, has_pull, pull_topic) = {
