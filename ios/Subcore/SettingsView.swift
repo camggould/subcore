@@ -87,8 +87,8 @@ struct SettingsView: View {
                         settingsRow(
                             icon: "bolt.horizontal.circle.fill",
                             tint: Color(hex: 0x38BDF8),
-                            title: "iPhone Shortcuts",
-                            value: "Setup guide"
+                            title: "iPhone & Shortcuts",
+                            value: ""
                         )
                     }
 
@@ -170,7 +170,7 @@ private struct HubConnectionSettingsView: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
 
-                SecureField("IOS_INGEST_TOKEN (optional)", text: $hub.iosIngestToken)
+                SecureField("Shared token (optional)", text: $hub.iosIngestToken)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
@@ -578,53 +578,130 @@ private struct ScheduledCheckinsSettingsView: View {
     }
 }
 
-// MARK: - Sub-screen: iPhone Shortcuts Guide
+// MARK: - Sub-screen: iPhone & Shortcuts
 
 private struct ShortcutsGuideSettingsView: View {
     @EnvironmentObject var hub: HubClient
-    @State private var copiedBanner = false
     @State private var firingEvent: String?
+    @State private var sentEvent: String?
+    @State private var showShortcutsSetup = false
+    @State private var selectedPresetId = "arrived_home"
+    @State private var copiedTarget: String?
 
-    private let sampleJSON = """
-    {
-      "event_type": "arrived_home",
-      "location_context": "home",
-      "focus_mode": "none",
-      "is_charging": false
+    private struct SignalPreset: Identifiable {
+        let id: String
+        let title: String
+        let shortTitle: String
+        let icon: String
+        let tint: Color
+        let payload: IosSignalPayload
+        let sampleJSON: String
     }
-    """
 
-    private let quickSignals: [(id: String, title: String, icon: String, tint: Color, payload: IosSignalPayload)] = [
-        ("arrived_home", "Arrived Home", "house.fill", Color(hex: 0x34D399), IosSignalPayload(eventType: "arrived_home", locationContext: "home", focusMode: "none", isCharging: nil)),
-        ("left_home", "Left Home", "figure.walk", Color(hex: 0x38BDF8), IosSignalPayload(eventType: "left_home", locationContext: "away", focusMode: "none", isCharging: nil)),
-        ("focus_work", "Focus On", "moon.stars.fill", Color(hex: 0xA78BFA), IosSignalPayload(eventType: "focus_changed", locationContext: nil, focusMode: "work", isCharging: nil)),
-        ("bedtime", "Wind Down", "bed.double.fill", Color(hex: 0xF59E0B), IosSignalPayload(eventType: "bedtime", locationContext: "home", focusMode: "sleep", isCharging: true)),
+    private let presets: [SignalPreset] = [
+        SignalPreset(
+            id: "arrived_home",
+            title: "Arrived Home",
+            shortTitle: "Home",
+            icon: "house.fill",
+            tint: Color(hex: 0x34D399),
+            payload: IosSignalPayload(eventType: "arrived_home", locationContext: "home", focusMode: "none", isCharging: nil),
+            sampleJSON: """
+            {
+              "event_type": "arrived_home",
+              "location_context": "home",
+              "focus_mode": "none",
+              "is_charging": false
+            }
+            """
+        ),
+        SignalPreset(
+            id: "left_home",
+            title: "Left Home",
+            shortTitle: "Leave",
+            icon: "figure.walk",
+            tint: Color(hex: 0x38BDF8),
+            payload: IosSignalPayload(eventType: "left_home", locationContext: "away", focusMode: "none", isCharging: nil),
+            sampleJSON: """
+            {
+              "event_type": "left_home",
+              "location_context": "away",
+              "focus_mode": "none",
+              "is_charging": false
+            }
+            """
+        ),
+        SignalPreset(
+            id: "focus_work",
+            title: "Focus On",
+            shortTitle: "Focus",
+            icon: "moon.stars.fill",
+            tint: Color(hex: 0xA78BFA),
+            payload: IosSignalPayload(eventType: "focus_changed", locationContext: nil, focusMode: "work", isCharging: nil),
+            sampleJSON: """
+            {
+              "event_type": "focus_changed",
+              "focus_mode": "work"
+            }
+            """
+        ),
+        SignalPreset(
+            id: "bedtime",
+            title: "Wind Down",
+            shortTitle: "Night",
+            icon: "bed.double.fill",
+            tint: Color(hex: 0xF59E0B),
+            payload: IosSignalPayload(eventType: "bedtime", locationContext: "home", focusMode: "sleep", isCharging: true),
+            sampleJSON: """
+            {
+              "event_type": "bedtime",
+              "location_context": "home",
+              "focus_mode": "sleep",
+              "is_charging": true
+            }
+            """
+        ),
     ]
+
+    private var activePreset: SignalPreset {
+        presets.first(where: { $0.id == selectedPresetId }) ?? presets[0]
+    }
+
+    private var ingestEndpoint: String {
+        (hub.normalizedBaseURL?.absoluteString ?? "https://your-mac.ts.net") + "/api/ingest/ios"
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("One-Tap Phone Signals")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                    Text("Send live context directly to your Mac Hub right now — no Shortcuts setup needed.")
-                        .font(.footnote)
+                    Text("Quick Signals")
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SubcoreTheme.secondary)
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(quickSignals, id: \.id) { item in
+                        ForEach(presets) { item in
                             Button {
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 firingEvent = item.id
                                 Task {
+                                    hub.lastError = nil
                                     await hub.sendIosSignal(item.payload)
                                     firingEvent = nil
+                                    if hub.lastError == nil {
+                                        sentEvent = item.id
+                                        try? await Task.sleep(for: .seconds(1.6))
+                                        if sentEvent == item.id { sentEvent = nil }
+                                    }
                                 }
                             } label: {
                                 HStack(spacing: 8) {
                                     if firingEvent == item.id {
                                         ProgressView().controlSize(.mini).tint(item.tint)
+                                    } else if sentEvent == item.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Color(hex: 0x34D399))
                                     } else {
                                         Image(systemName: item.icon)
                                             .font(.system(size: 13, weight: .semibold))
@@ -647,41 +724,62 @@ private struct ShortcutsGuideSettingsView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Apple Shortcuts Automation")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SubcoreTheme.fg)
-                        Spacer()
-                        Button {
-                            let endpoint = (hub.normalizedBaseURL?.absoluteString ?? "https://your-mac.ts.net") + "/api/ingest/ios"
-                            let tokenLine = hub.iosIngestToken.isEmpty ? "(optional)" : hub.iosIngestToken
-                            UIPasteboard.general.string = "URL: \(endpoint)\nHeader X-Subcore-Token: \(tokenLine)\n\n\(sampleJSON)"
-                            copiedBanner = true
-                            Task {
-                                try? await Task.sleep(for: .seconds(1.8))
-                                copiedBanner = false
+                DisclosureGroup(isExpanded: $showShortcutsSetup) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(spacing: 0) {
+                            refCopyRow(label: "POST", value: ingestEndpoint, copyId: "url", copyValue: ingestEndpoint)
+                            Divider().overlay(SubcoreTheme.hairline)
+                            refCopyRow(label: "Header", value: "X-Subcore-Token", copyId: "header", copyValue: "X-Subcore-Token")
+                        }
+                        .background(SubcoreTheme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                        Text("In Shortcuts → Automation → +, add Get Contents of URL (POST) with the shared token from Mac Preferences → iPhone & Shortcuts.")
+                            .font(.footnote)
+                            .foregroundStyle(SubcoreTheme.secondary)
+
+                        Picker("Preset", selection: $selectedPresetId) {
+                            ForEach(presets) { preset in
+                                Text(preset.shortTitle).tag(preset.id)
                             }
-                        } label: {
-                            Label(copiedBanner ? "Copied" : "Copy Config", systemImage: copiedBanner ? "checkmark" : "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(copiedBanner ? Color(hex: 0x34D399) : Color(hex: 0x8AB4FF))
+                        }
+                        .pickerStyle(.segmented)
+
+                        ZStack(alignment: .topTrailing) {
+                            Text(activePreset.sampleJSON)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(SubcoreTheme.fg)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .padding(.trailing, 54)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(SubcoreTheme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+
+                            Button {
+                                copyToPasteboard(activePreset.sampleJSON, id: "json")
+                            } label: {
+                                Text(copiedTarget == "json" ? "Copied" : "Copy")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(copiedTarget == "json" ? Color(hex: 0x10B981) : SubcoreTheme.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                            }
+                            .padding(6)
                         }
                     }
-
-                    stepRow("1", "Set a shared token in Mac Preferences → Connections & Shortcuts, and enter the same token in Settings → Mac Hub.")
-                    stepRow("2", "In Apple Shortcuts → Automation → +, pick a trigger (Arrive Home, Focus Turns On, Charger Connected).")
-                    stepRow("3", "Add Get Contents of URL targeting your Hub URL + /api/ingest/ios (Method POST, Header X-Subcore-Token) with JSON:")
-
-                    Text(sampleJSON)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(Color(hex: 0xBAE6FD))
-                        .textSelection(.enabled)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(hex: 0x0B0C12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                    .padding(.top, 12)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Apple Shortcuts")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                        Text("Optional background triggers")
+                            .font(.caption)
+                            .foregroundStyle(SubcoreTheme.secondary)
+                    }
                 }
+                .tint(SubcoreTheme.secondary)
                 .padding(14)
                 .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
@@ -689,20 +787,40 @@ private struct ShortcutsGuideSettingsView: View {
             .padding(16)
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
-        .navigationTitle("iPhone Shortcuts")
+        .navigationTitle("iPhone & Shortcuts")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func stepRow(_ num: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text(num)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(Color(hex: 0x7DD3FC))
-                .frame(width: 20, height: 20)
-                .background(Color(hex: 0x0085FF).opacity(0.20), in: Circle())
-            Text(text)
-                .font(.footnote)
+    private func refCopyRow(label: String, value: String, copyId: String, copyValue: String) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(SubcoreTheme.secondary)
+                .frame(width: 44, alignment: .leading)
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(SubcoreTheme.fg)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                copyToPasteboard(copyValue, id: copyId)
+            } label: {
+                Text(copiedTarget == copyId ? "Copied" : "Copy")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(copiedTarget == copyId ? Color(hex: 0x10B981) : SubcoreTheme.accent)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private func copyToPasteboard(_ text: String, id: String) {
+        UIPasteboard.general.string = text
+        copiedTarget = id
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedTarget == id { copiedTarget = nil }
         }
     }
 }

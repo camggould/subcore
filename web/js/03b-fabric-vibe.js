@@ -561,78 +561,12 @@ function setSettingsTab(which) {
   });
   if (target === "setup") loadHubConfig();
   if (target === "checkins") loadCheckins();
-  if (target === "shortcuts") loadIosIngestSettings();
+  if (target === "shortcuts") {
+    import("./shortcuts/index.js").then((m) => m.loadIosIngestSettings());
+  }
 }
 document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
-});
-
-async function loadIosIngestSettings() {
-  const inp = document.getElementById("iosIngestTokenInput");
-  const badge = document.getElementById("iosTokenSourceBadge");
-  try {
-    const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"));
-    if (!r.ok) return;
-    const data = await r.json();
-    if (inp) inp.value = data.token || "";
-    if (badge) {
-      badge.textContent = data.source === "app"
-        ? "Saved in Mac app"
-        : data.source === "env"
-          ? "Loaded from .env"
-          : "Not required (open Tailnet)";
-    }
-  } catch (_) {}
-}
-
-function flashIosTokenStatus(msg) {
-  const el = document.getElementById("iosTokenStatusMsg");
-  if (!el) return;
-  el.textContent = msg;
-  el.classList.remove("hidden");
-  setTimeout(() => el.classList.add("hidden"), 2600);
-}
-
-document.getElementById("btnGenIosToken")?.addEventListener("click", async () => {
-  try {
-    const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ generate: true }),
-    });
-    if (!r.ok) return;
-    const data = await r.json();
-    const inp = document.getElementById("iosIngestTokenInput");
-    if (inp) inp.value = data.token || "";
-    await loadIosIngestSettings();
-    try { await navigator.clipboard?.writeText(data.token || ""); } catch (_) {}
-    flashIosTokenStatus("Generated, saved, and copied to clipboard.");
-  } catch (_) {}
-});
-
-document.getElementById("btnSaveIosToken")?.addEventListener("click", async () => {
-  const inp = document.getElementById("iosIngestTokenInput");
-  const token = inp ? inp.value.trim() : "";
-  try {
-    const r = await fetch(resolveHubAssetUrl("/api/settings/ios-ingest"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
-    if (!r.ok) return;
-    await loadIosIngestSettings();
-    flashIosTokenStatus(token ? "Token saved — active immediately." : "Token cleared.");
-  } catch (_) {}
-});
-
-document.getElementById("btnCopyShortcutsJson")?.addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  const sample = document.getElementById("shortcutsJsonSample")?.textContent || "";
-  try {
-    await navigator.clipboard?.writeText(sample);
-    btn.textContent = "Copied";
-    setTimeout(() => { btn.textContent = "Copy"; }, 1400);
-  } catch (_) {}
 });
 
 // Dedicated Smart Home Settings Modal (custom light names + autonomic habits)
