@@ -36,12 +36,42 @@ function assigneeOptions() {
   }, []);
 }
 
+function formatPrLabel(url) {
+  const clean = String(url || "").trim().replace(/\/+$/, "");
+  const m = clean.match(/\/(?:pull|merge_requests)\/(\d+)$/i);
+  return m ? `PR #${m[1]}` : "PR";
+}
+
+function renderExecutionBadges(t) {
+  const parts = [];
+  if (t.studio_live || t.execution_state === "running") {
+    const title = t.execution?.studio_title ? ` title="${esc(t.execution.studio_title)}"` : "";
+    parts.push(`<span${title} class="px-1.5 py-0.5 rounded-md bg-sky-400/15 text-sky-300 border border-sky-400/25 text-[10px] font-medium">Studio</span>`);
+  } else if (t.is_stale_claim || t.execution_state === "stale_claim") {
+    const mins = Number.isFinite(t.stale_minutes) ? `${t.stale_minutes}m` : "15m+";
+    parts.push(`<span title="Claimed without an active Studio run or linked PR" class="px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 border border-amber-400/30 text-[10px] font-medium">Stale · ${esc(mins)}</span>`);
+  } else if (t.execution_state === "checkpointed") {
+    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[#9ea3b2] border border-white/[0.08] text-[10px] font-medium">Paused</span>`);
+  } else if (t.execution_state === "halted") {
+    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-rose-400/12 text-rose-300 border border-rose-400/25 text-[10px] font-medium">Halted</span>`);
+  } else if (t.status === "active" && t.execution_state === "unstarted") {
+    parts.push(`<span class="text-[10px] text-[#7a7f90]">Unstarted</span>`);
+  }
+  if (t.pr_url && /^https?:\/\//i.test(t.pr_url)) {
+    parts.push(`<a href="${esc(t.pr_url)}" target="_blank" rel="noopener noreferrer" class="px-1.5 py-0.5 rounded-md bg-emerald-400/12 text-emerald-300 hover:text-emerald-200 border border-emerald-400/25 text-[10px] font-medium">${esc(formatPrLabel(t.pr_url))}</a>`);
+  }
+  return parts.join("");
+}
+
 function renderTasksPill() {
   const pill = $("btnBcTasksPill");
   const text = $("bcTasksPillText");
   if (!pill || !text) return;
-  const n = openTasks().length;
-  text.textContent = n > 0 ? `Tasks · ${n}` : "Tasks";
+  const open = openTasks();
+  const n = open.length;
+  const stale = open.filter((t) => t.is_stale_claim).length;
+  text.textContent = n > 0 ? (stale > 0 ? `Tasks · ${n} (${stale} stale)` : `Tasks · ${n}`) : "Tasks";
+  pill.classList.toggle("text-amber-300", stale > 0);
   pill.setAttribute("aria-expanded", modalOpen ? "true" : "false");
 }
 
@@ -106,11 +136,15 @@ function renderTasksModal() {
     const optHtml = `<option value="">Unassigned</option>` +
       opts.map((o) => `<option value="${esc(o.id)}"${o.id === aid ? " selected" : ""}>${esc(o.name)}</option>`).join("") +
       (aid && !opts.some((o) => o.id === aid) ? `<option value="${esc(aid)}" selected>${esc(t.assignee_name || aid)}</option>` : "");
+    const badges = renderExecutionBadges(t);
+    const metaLine = (badges || t.note)
+      ? `<div class="flex items-center gap-1.5 flex-wrap mt-0.5">${badges}${t.note ? `<span class="text-[11px] text-[#7c8092] truncate">${esc(t.note)}</span>` : ""}</div>`
+      : "";
     return `<div class="group flex items-start gap-2.5 px-2 py-2 rounded-xl hover:bg-white/[0.04]" data-task-id="${t.id}">
       <button type="button" data-action="cycle" title="${esc(meta.title)}" class="mt-0.5 shrink-0 cursor-pointer ${meta.cls}">${meta.svg}</button>
       <div class="flex-1 min-w-0">
         <div class="text-[12.5px] leading-snug break-words ${isDone ? "line-through text-[#717585]" : "text-[#eef0f6]"}">${esc(t.title)}</div>
-        ${t.note ? `<div class="text-[11px] text-[#7c8092] truncate mt-0.5">${esc(t.note)}</div>` : ""}
+        ${metaLine}
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button type="button" data-action="priority" title="${isHigh ? "High priority — click for normal" : "Set high priority"}" class="px-1.5 h-6 rounded-lg text-[10.5px] font-medium cursor-pointer ${isHigh ? "bg-amber-400/15 text-amber-300 border border-amber-400/30" : "text-[#6c7082] hover:text-[#cfd3df] opacity-0 group-hover:opacity-100 focus:opacity-100"}">${isHigh ? "High" : "!"}</button>
@@ -198,7 +232,15 @@ function wireEvents() {
     const id = Number(btn.closest("[data-task-id]")?.dataset.taskId);
     const task = cachedTasks.find((t) => t.id === id);
     if (!task) return;
-    if (action === "cycle") await jsonPost(`/api/backchannel/tasks/${id}`, { status: nextStatus(task.status) }, "Could not update task.");
+    if (action === "cycle") {
+      const targetStatus = nextStatus(task.status);
+      if (targetStatus === "active" && !task.assignee_id) {
+        showFeedback("Assign an owner before starting this task.", true);
+        btn.closest("[data-task-id]")?.querySelector('select[data-action="assignee"]')?.focus();
+        return;
+      }
+      await jsonPost(`/api/backchannel/tasks/${id}`, { status: targetStatus }, "Could not update task.");
+    }
     else if (action === "priority") await jsonPost(`/api/backchannel/tasks/${id}`, { priority: task.priority === "high" ? "normal" : "high" }, "Could not update priority.");
     else if (action === "delete") await mutateRequest(`/api/backchannel/tasks/${id}`, { method: "DELETE" }, "Could not delete task.");
   });

@@ -532,6 +532,7 @@ mod tests {
             agent_name: "Helper".to_string(),
             agent_accent: "#38bdf8".to_string(),
             avatar_url: None,
+            task_id: None,
         });
 
         let mut seen_prompt = String::new();

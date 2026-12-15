@@ -4,7 +4,7 @@ pub fn tasks_path(root_data_dir: &Path) -> PathBuf {
     root_data_dir.join("backchannel_tasks.json")
 }
 
-fn load_store_unlocked(root_data_dir: &Path) -> BackchannelTaskStore {
+pub(super) fn load_store_unlocked(root_data_dir: &Path) -> BackchannelTaskStore {
     let path = tasks_path(root_data_dir);
     fs::read_to_string(&path)
         .ok()
@@ -12,7 +12,10 @@ fn load_store_unlocked(root_data_dir: &Path) -> BackchannelTaskStore {
         .unwrap_or_default()
 }
 
-fn save_store_unlocked(root_data_dir: &Path, store: &BackchannelTaskStore) -> Result<(), String> {
+pub(super) fn save_store_unlocked(
+    root_data_dir: &Path,
+    store: &BackchannelTaskStore,
+) -> Result<(), String> {
     fs::create_dir_all(root_data_dir)
         .map_err(|e| format!("failed to create backchannel tasks dir: {e}"))?;
     let path = tasks_path(root_data_dir);
@@ -100,26 +103,46 @@ pub fn create_task(
         return Err(format!("Task #{} already tracks this item.", existing.id));
     }
 
-    let id = store.next_id.max(1);
-    store.next_id = id + 1;
-    let now = Utc::now().to_rfc3339();
+    let status = input.status.unwrap_or(TaskStatus::Triage);
     let assignee_id = clean_opt(input.assignee_id, 64);
     let assignee_name = if assignee_id.is_some() {
         clean_opt(input.assignee_name, 64).or_else(|| assignee_id.clone())
     } else {
         None
     };
+    let note = clean_opt(input.note, MAX_NOTE_CHARS);
+    let pr_url = match clean_opt(input.pr_url, MAX_PR_URL_CHARS) {
+        Some(raw) => Some(
+            normalize_pr_url(&raw)
+                .ok_or_else(|| format!("Invalid PR URL '{raw}'. Expected an http(s) pull request or commit URL."))?,
+        ),
+        None => note.as_deref().and_then(extract_first_pr_url),
+    };
+    if status == TaskStatus::Active && assignee_id.is_none() {
+        return Err("Active tasks require an assignee.".to_string());
+    }
+    if status == TaskStatus::Done && matches!(input.actor, TaskActor::Agent(_)) && pr_url.is_none() {
+        return Err("Cannot create a task directly as done without a PR link.".to_string());
+    }
+
+    let id = store.next_id.max(1);
+    store.next_id = id + 1;
+    let now = Utc::now().to_rfc3339();
     let room_id = clean_opt(input.room_id, 64)
         .unwrap_or_else(|| crate::core::rooms::DEFAULT_ROOM_ID.to_string());
     let task = BackchannelTask {
         id,
         title,
-        status: input.status.unwrap_or(TaskStatus::Triage),
+        status,
         priority: input.priority.unwrap_or(TaskPriority::Normal),
         assignee_id,
         assignee_name,
-        note: clean_opt(input.note, MAX_NOTE_CHARS),
+        note,
         room_id: Some(room_id),
+        claimed_at: (status == TaskStatus::Active).then(|| now.clone()),
+        completed_at: (status == TaskStatus::Done).then(|| now.clone()),
+        pr_url,
+        execution: None,
         created_by: clean_opt(Some(input.created_by), 64).unwrap_or_else(|| "User".to_string()),
         created_at: now.clone(),
         updated_at: now,
@@ -135,45 +158,133 @@ pub fn update_task(
     task_id: u64,
     input: UpdateTaskInput,
 ) -> Result<BackchannelTask, String> {
+    let live = snapshot_live_studio_agents();
+    update_task_with_live(root_data_dir, task_id, input, &live, Utc::now())
+}
+
+pub fn update_task_with_live(
+    root_data_dir: &Path,
+    task_id: u64,
+    input: UpdateTaskInput,
+    live_studio_agents: &HashSet<String>,
+    now: DateTime<Utc>,
+) -> Result<BackchannelTask, String> {
     let _guard = task_io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store_unlocked(root_data_dir);
     let Some(task) = store.tasks.iter_mut().find(|t| t.id == task_id) else {
         return Err(format!("Task #{task_id} not found."));
     };
 
-    if let Some(raw_title) = input.title {
+    let next_title = if let Some(raw_title) = input.title {
         let clean: String = raw_title.trim().chars().take(MAX_TITLE_CHARS).collect();
         if clean.is_empty() {
             return Err("Task title cannot be empty.".to_string());
         }
-        task.title = clean;
-    }
-    if let Some(status) = input.status {
-        task.status = status;
-    }
-    if let Some(priority) = input.priority {
-        task.priority = priority;
-    }
-    if let Some(assignee_id_opt) = input.assignee_id {
+        Some(clean)
+    } else {
+        None
+    };
+
+    let (next_assignee_id, next_assignee_name) = if let Some(assignee_id_opt) = input.assignee_id {
         let cleaned_id = clean_opt(assignee_id_opt, 64);
-        task.assignee_id = cleaned_id.clone();
-        task.assignee_name = if cleaned_id.is_some() {
+        let cleaned_name = if cleaned_id.is_some() {
             input
                 .assignee_name
                 .and_then(|n| clean_opt(n, 64))
-                .or(cleaned_id)
+                .or_else(|| cleaned_id.clone())
         } else {
             None
         };
+        (cleaned_id, cleaned_name)
     } else if let Some(assignee_name_opt) = input.assignee_name {
-        if task.assignee_id.is_some() {
-            task.assignee_name = clean_opt(assignee_name_opt, 64);
+        let name = if task.assignee_id.is_some() {
+            clean_opt(assignee_name_opt, 64)
+        } else {
+            None
+        };
+        (task.assignee_id.clone(), name)
+    } else {
+        (task.assignee_id.clone(), task.assignee_name.clone())
+    };
+
+    let next_note = match input.note {
+        Some(note_opt) => clean_opt(note_opt, MAX_NOTE_CHARS),
+        None => task.note.clone(),
+    };
+    let next_pr_url = match input.pr_url {
+        Some(Some(raw)) if !raw.trim().is_empty() => Some(
+            normalize_pr_url(&raw)
+                .ok_or_else(|| format!("Invalid PR URL '{raw}'. Expected an http(s) pull request or commit URL."))?,
+        ),
+        Some(_) => None,
+        None => task
+            .pr_url
+            .clone()
+            .or_else(|| next_note.as_deref().and_then(extract_first_pr_url)),
+    };
+
+    let next_status = match input.status {
+        Some(s) => s,
+        None if task.status == TaskStatus::Active && next_assignee_id.is_none() => TaskStatus::Triage,
+        None => task.status,
+    };
+
+    validate_transition(
+        task,
+        next_status,
+        next_assignee_id.as_deref(),
+        next_note.as_deref(),
+        next_pr_url.as_deref(),
+        &input.actor,
+        live_studio_agents,
+        now,
+    )?;
+
+    let prev_status = task.status;
+    let owner_changed = task.assignee_id != next_assignee_id;
+    let now_iso = now.to_rfc3339();
+
+    if let Some(clean_title) = next_title {
+        task.title = clean_title;
+    }
+    task.status = next_status;
+    if let Some(priority) = input.priority {
+        task.priority = priority;
+    }
+    task.assignee_id = next_assignee_id;
+    task.assignee_name = next_assignee_name;
+    task.note = next_note;
+    task.pr_url = next_pr_url;
+
+    match next_status {
+        TaskStatus::Triage => {
+            task.claimed_at = None;
+            task.completed_at = None;
+            task.execution = None;
+        }
+        TaskStatus::Active => {
+            if prev_status != TaskStatus::Active || owner_changed || task.claimed_at.is_none() {
+                task.claimed_at = Some(now_iso.clone());
+            }
+            if owner_changed {
+                task.execution = None;
+            }
+            task.completed_at = None;
+        }
+        TaskStatus::Done => {
+            if prev_status != TaskStatus::Done || task.completed_at.is_none() {
+                task.completed_at = Some(now_iso.clone());
+            }
+            if let Some(ref mut exec) = task.execution {
+                if exec.state == "running" {
+                    exec.state = "completed".to_string();
+                    exec.ended_at = Some(now_iso.clone());
+                }
+            }
         }
     }
-    if let Some(note_opt) = input.note {
-        task.note = clean_opt(note_opt, MAX_NOTE_CHARS);
-    }
-    task.updated_at = Utc::now().to_rfc3339();
+
+    task.updated_at = now_iso;
     let updated = task.clone();
     save_store_unlocked(root_data_dir, &store)?;
     Ok(updated)

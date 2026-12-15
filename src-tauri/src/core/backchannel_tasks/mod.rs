@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::config::load_agent_registry;
@@ -10,6 +11,8 @@ use crate::config::load_agent_registry;
 const MAX_BACKCHANNEL_TASKS: usize = 100;
 const MAX_TITLE_CHARS: usize = 160;
 const MAX_NOTE_CHARS: usize = 240;
+const MAX_PR_URL_CHARS: usize = 240;
+pub const STALE_CLAIM_THRESHOLD_MINS: i64 = 15;
 
 static TASK_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -101,6 +104,31 @@ impl TaskPriority {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskActor {
+    Human,
+    Agent(String),
+    System,
+}
+
+impl Default for TaskActor {
+    fn default() -> Self {
+        Self::Human
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskExecutionLink {
+    pub agent_id: String,
+    #[serde(default)]
+    pub studio_title: Option<String>,
+    pub started_at: String,
+    #[serde(default)]
+    pub ended_at: Option<String>,
+    /// "running" | "completed" | "checkpointed" | "halted" | "failed"
+    pub state: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BackchannelTask {
     pub id: u64,
@@ -117,9 +145,27 @@ pub struct BackchannelTask {
     pub note: Option<String>,
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub claimed_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
+    #[serde(default)]
+    pub execution: Option<TaskExecutionLink>,
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BackchannelTaskView {
+    #[serde(flatten)]
+    pub task: BackchannelTask,
+    pub execution_state: String,
+    pub is_stale_claim: bool,
+    pub stale_minutes: Option<i64>,
+    pub studio_live: bool,
 }
 
 impl BackchannelTask {
@@ -156,8 +202,10 @@ pub struct CreateTaskInput {
     pub assignee_id: Option<String>,
     pub assignee_name: Option<String>,
     pub note: Option<String>,
+    pub pr_url: Option<String>,
     pub room_id: Option<String>,
     pub created_by: String,
+    pub actor: TaskActor,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,10 +216,14 @@ pub struct UpdateTaskInput {
     pub assignee_id: Option<Option<String>>,
     pub assignee_name: Option<Option<String>>,
     pub note: Option<Option<String>>,
+    pub pr_url: Option<Option<String>>,
+    pub actor: TaskActor,
 }
 
+mod lifecycle;
 mod store;
 mod tags;
+pub use lifecycle::*;
 pub use store::*;
 pub use tags::*;
 
