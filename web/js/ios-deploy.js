@@ -175,6 +175,10 @@ function wireIosDeployControls() {
   document.getElementById("btnSaveFullConfig")?.addEventListener("click", () => {
     setTimeout(() => refreshIosDeployStatus(), 400);
   });
+  window.addEventListener("subcore:ios-deploy-started", () => {
+    ensureIosPolling();
+    refreshIosDeployStatus();
+  });
 
   refreshIosDeployStatus();
 }

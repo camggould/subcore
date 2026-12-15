@@ -7,6 +7,48 @@ export const RICH_CARD_KINDS = new Set([
 ]);
 
 const SANDBOX_DRAWER_EXT_RE = /\.(?:html|svg|png|jpe?g|webp|gif)$/i;
+const COOLDOWN_ACTIVE_RE = /cooldown active/i;
+const ACTION_RELOAD_SVG = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
+
+const CARD_ACTION_SPECS = {
+  force_rebuild: {
+    defaultLabel: "Rebuild anyway",
+    busyLabel: "Starting…",
+    doneLabel: "Rebuilding…",
+    runningLabel: "Rebuild Running",
+    endpoint: "/api/app/local-build/rebuild",
+    buildBody: (act) => ({
+      force: true,
+      bypass_cooldown: true,
+      reason: act.reason || "Force rebuild (bypass cooldown)",
+    }),
+    onStarted: () => {
+      if (typeof globalThis.ensureLocalBuildPolling === "function") {
+        globalThis.ensureLocalBuildPolling();
+      }
+      if (typeof globalThis.checkLocalBuildStatus === "function") {
+        globalThis.checkLocalBuildStatus(false);
+      }
+    },
+  },
+  force_ios_deploy: {
+    defaultLabel: "Deploy anyway",
+    busyLabel: "Starting…",
+    doneLabel: "Deploying iOS…",
+    runningLabel: "Deploy Running",
+    endpoint: "/api/app/local-build/deploy-ios",
+    buildBody: (act) => ({
+      force: true,
+      bypass_cooldown: true,
+      reason: act.reason || "Force iOS deploy (bypass cooldown)",
+    }),
+    onStarted: () => {
+      if (typeof globalThis.window?.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        globalThis.window.dispatchEvent(new CustomEvent("subcore:ios-deploy-started"));
+      }
+    },
+  },
+};
 const LEGACY_OTA_READY_RE =
   /^iOS build `?([0-9a-f]{6,40})`? ready over (?:Tailscale )?OTA\s*[—–-]\s*install here:\s*(https?:\/\/\S+?)[.,;!?]?$/i;
 const LEGACY_IOS_LAN_RE =
@@ -91,6 +133,43 @@ export function normalizeActionDetails(rawDetails) {
   return out;
 }
 
+export function normalizeCardActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of rawActions) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    if (!id || !Object.prototype.hasOwnProperty.call(CARD_ACTION_SPECS, id) || seen.has(id)) continue;
+    seen.add(id);
+    const spec = CARD_ACTION_SPECS[id];
+    const label = typeof item.label === "string" && item.label.trim() ? item.label.trim().slice(0, 48) : spec.defaultLabel;
+    const reason = typeof item.reason === "string" && item.reason.trim() ? item.reason.trim().slice(0, 160) : null;
+    out.push({
+      id,
+      label,
+      primary: Boolean(item.primary),
+      ...(reason ? { reason } : {}),
+    });
+    if (out.length >= 2) break;
+  }
+  return out;
+}
+
+export function resolveCardActions(action) {
+  const explicit = normalizeCardActions(action?.actions);
+  if (explicit.length > 0) return explicit;
+  if (action?.kind !== "device_deploy_error") return [];
+  const combined = [action.subtitle, ...normalizeActionDetails(action.details)].filter(Boolean).join("\n");
+  if (!COOLDOWN_ACTIVE_RE.test(combined)) return [];
+  const isIos = /\biOS\b/i.test(String(action.title || "")) || /iOS deploy cooldown active/i.test(combined);
+  return [
+    isIos
+      ? { id: "force_ios_deploy", label: "Deploy anyway", primary: true }
+      : { id: "force_rebuild", label: "Rebuild anyway", primary: true },
+  ];
+}
+
 export function extractLegacyDeployCards(text) {
   const src = String(text || "");
   if (!/(?:iOS build|iOS app updated|merged `main`)/i.test(src)) return { cleaned: src, actions: [] };
@@ -138,6 +217,7 @@ export function isRichCardAction(action) {
   if (!action || typeof action !== "object") return false;
   if (RICH_CARD_KINDS.has(action.kind || "")) return true;
   return (Array.isArray(action.links) && action.links.length > 0) ||
+    (Array.isArray(action.actions) && action.actions.length > 0) ||
     (Array.isArray(action.details) && action.details.length > 0) ||
     (typeof action.details === "string" && action.details.trim().length > 0);
 }
@@ -155,7 +235,10 @@ export function createRichActionCard(action, style, opts = {}) {
     : typeof globalThis.resolveHubAssetUrl === "function" ? (u) => globalThis.resolveHubAssetUrl(u, ownerAgentId) : null;
   const openDrawerFn = typeof opts.openSandboxDrawer === "function" ? opts.openSandboxDrawer
     : typeof globalThis.openSandboxDrawer === "function" ? globalThis.openSandboxDrawer : null;
+  const fetchFn = typeof opts.fetch === "function" ? opts.fetch
+    : typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null;
   const links = normalizeActionLinks(action.links, action.url, resolveUrlFn);
+  const cardActions = resolveCardActions(action);
   const details = normalizeActionDetails(action.details);
 
   const card = el("div", "rich-chat-card");
@@ -195,7 +278,29 @@ export function createRichActionCard(action, style, opts = {}) {
   }
   card.appendChild(header);
 
-  if (links.length > 0) {
+  let actionStatusEl = null;
+  const setActionStatus = (msg, isError = false) => {
+    if (!msg) {
+      if (actionStatusEl) {
+        actionStatusEl.hidden = true;
+        actionStatusEl.textContent = "";
+      }
+      return;
+    }
+    if (!actionStatusEl) {
+      actionStatusEl = el("div", "rich-chat-card-action-status");
+      if (detailsPanel && typeof card.insertBefore === "function") {
+        card.insertBefore(actionStatusEl, detailsPanel);
+      } else {
+        card.appendChild(actionStatusEl);
+      }
+    }
+    actionStatusEl.classList.toggle("is-error", isError);
+    actionStatusEl.hidden = false;
+    actionStatusEl.textContent = msg;
+  };
+
+  if (links.length > 0 || cardActions.length > 0) {
     const linksRow = el("div", "rich-chat-card-links");
     for (const link of links) {
       const a = el("a", `rich-chat-card-link${link.primary ? " is-primary" : ""}`);
@@ -213,6 +318,62 @@ export function createRichActionCard(action, style, opts = {}) {
       a.appendChild(el("span", "rich-chat-card-link-label", link.label));
       a.appendChild(el("span", "rich-chat-card-link-ext", "↗"));
       linksRow.appendChild(a);
+    }
+    for (const act of cardActions) {
+      const spec = CARD_ACTION_SPECS[act.id];
+      if (!spec) continue;
+      const btn = el("button", `rich-chat-card-action${act.primary ? " is-primary" : ""}`);
+      btn.type = "button";
+      btn.dataset.cardAction = act.id;
+      const actIcon = el("span", "rich-chat-card-action-icon");
+      actIcon.innerHTML = ACTION_RELOAD_SVG;
+      const actLabel = el("span", "rich-chat-card-link-label", act.label);
+      btn.appendChild(actIcon);
+      btn.appendChild(actLabel);
+      let inFlight = false;
+      btn.addEventListener("click", async () => {
+        if (inFlight || btn.disabled) return;
+        if (!fetchFn) {
+          setActionStatus("Unavailable in this view.", true);
+          return;
+        }
+        inFlight = true;
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+        actLabel.textContent = spec.busyLabel;
+        setActionStatus("");
+        try {
+          const url = resolveUrlFn ? resolveUrlFn(spec.endpoint) : spec.endpoint;
+          const res = await fetchFn(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(spec.buildBody(act)),
+          });
+          if (!res.ok) {
+            const errText = (await res.text()).trim();
+            throw new Error(errText || `HTTP ${res.status}`);
+          }
+          let data = null;
+          try { data = await res.json(); } catch (_) {}
+          btn.classList.toggle("is-done", true);
+          actLabel.textContent = data?.already_running ? spec.runningLabel : spec.doneLabel;
+          if (typeof opts.onCardActionStarted === "function") {
+            opts.onCardActionStarted(act.id, data);
+          } else {
+            spec.onStarted(data);
+          }
+        } catch (err) {
+          btn.disabled = false;
+          actLabel.textContent = act.label;
+          const rawMsg = String(err?.message || err || "Action failed").replace(/\s+/g, " ").trim();
+          setActionStatus(rawMsg.length > 140 ? `${rawMsg.slice(0, 139)}…` : rawMsg, true);
+        } finally {
+          inFlight = false;
+          if (typeof btn.removeAttribute === "function") btn.removeAttribute("aria-busy");
+          else btn.setAttribute("aria-busy", "false");
+        }
+      });
+      linksRow.appendChild(btn);
     }
     card.appendChild(linksRow);
   }

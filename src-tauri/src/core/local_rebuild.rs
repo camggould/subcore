@@ -266,10 +266,12 @@ pub fn take_restart_handoff(root_data_dir: &Path) -> Option<RestartHandoff> {
 }
 
 pub(crate) fn run_git_sync(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(repo_dir)
-        .env("PATH", expanded_dev_path())
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(args).current_dir(repo_dir).env("PATH", expanded_dev_path());
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] {
+        cmd.env_remove(var);
+    }
+    let out = cmd
         .output()
         .map_err(|e| format!("git {} failed to launch: {e}", args.join(" ")))?;
     if !out.status.success() {
@@ -453,13 +455,13 @@ pub fn validate_rebuild_request(
                     .to_string(),
             );
         }
-        if status.cooldown_remaining_secs > 0 {
+        if !req.force && status.cooldown_remaining_secs > 0 {
             return Err(format!(
                 "Rebuild cooldown active ({}s remaining) to prevent restart loops.",
                 status.cooldown_remaining_secs
             ));
         }
-        if status.behind_count == 0 {
+        if !req.force && status.behind_count == 0 {
             return Err(format!(
                 "Running build ({}) is already up to date with origin/main — nothing new to rebuild.",
                 status.running_sha
@@ -921,6 +923,89 @@ mod tests {
         );
         assert!(take_restart_handoff(&dir).is_none(), "handoff must be single-use");
         assert!(agent_cooldown_remaining_secs(&dir) > 0, "cooldown must activate");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_cooldown_blocks_agent_rebuild_but_human_force_bypasses_cooldown() {
+        let dir = std::env::temp_dir().join(format!(
+            "subcore-cooldown-bypass-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let bare = dir.join("origin.git");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join("src-tauri")).unwrap();
+        std::fs::write(repo.join("src-tauri/Cargo.toml"), "[package]\nname=\"t\"\n").unwrap();
+        assert!(run_git_sync(&dir, &["init", "--bare", bare.to_str().unwrap()]).is_ok());
+        assert!(run_git_sync(&repo, &["init", "-b", "main"]).is_ok());
+        assert!(run_git_sync(&repo, &["config", "user.email", "test@example.com"]).is_ok());
+        assert!(run_git_sync(&repo, &["config", "user.name", "Test"]).is_ok());
+        assert!(run_git_sync(&repo, &["add", "."]).is_ok());
+        assert!(run_git_sync(&repo, &["commit", "-m", "init"]).is_ok());
+        assert!(run_git_sync(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]).is_ok());
+        assert!(run_git_sync(&repo, &["push", "-u", "origin", "main"]).is_ok());
+
+        let cfg_path = dir.join("subcore.config.json");
+        let cfg = serde_json::json!({
+            "local_repo_path": repo.to_string_lossy(),
+            "allow_agent_rebuild": true,
+        });
+        std::fs::write(&cfg_path, cfg.to_string()).unwrap();
+        record_rebuild_completed_timestamp(&dir);
+        assert!(agent_cooldown_remaining_secs(&dir) > 0);
+
+        let agent_err = validate_rebuild_request(
+            &cfg_path,
+            &RebuildRequest {
+                triggered_by: "Agent".into(),
+                triggered_by_agent_id: Some("primary".into()),
+                channel: "backchannel".into(),
+                reason: "Merged PR".into(),
+                force: false,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            agent_err.contains("Rebuild cooldown active"),
+            "expected cooldown rejection for agent, got: {agent_err}"
+        );
+
+        let forced_err = validate_rebuild_request(
+            &cfg_path,
+            &RebuildRequest {
+                triggered_by: "Agent".into(),
+                triggered_by_agent_id: Some("primary".into()),
+                channel: "backchannel".into(),
+                reason: "Forced rebuild (cooldown bypassed)".into(),
+                force: true,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            !forced_err.contains("cooldown") && forced_err.contains("Subcore.app"),
+            "force=true must bypass cooldown check, got: {forced_err}"
+        );
+
+        let human_err = validate_rebuild_request(
+            &cfg_path,
+            &RebuildRequest {
+                triggered_by: "human".into(),
+                triggered_by_agent_id: None,
+                channel: "ui".into(),
+                reason: "Human force-rebuild (cooldown bypassed)".into(),
+                force: true,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            !human_err.contains("cooldown"),
+            "human force-rebuild must bypass cooldown, got: {human_err}"
+        );
+        assert!(
+            human_err.contains("Subcore.app"),
+            "expected unit test to proceed past cooldown to .app bundle check, got: {human_err}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -199,7 +199,34 @@ pub(super) struct LocalRebuildPayload {
     #[serde(default)]
     force: bool,
     #[serde(default)]
+    bypass_cooldown: bool,
+    #[serde(default)]
     reason: Option<String>,
+}
+
+fn build_human_rebuild_request(
+    payload: LocalRebuildPayload,
+) -> crate::core::local_rebuild::RebuildRequest {
+    let reason = payload
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if payload.bypass_cooldown {
+                "Human force-rebuild (cooldown bypassed)".to_string()
+            } else {
+                "Human-triggered local rebuild from main".to_string()
+            }
+        });
+    crate::core::local_rebuild::RebuildRequest {
+        triggered_by: "human".to_string(),
+        triggered_by_agent_id: None,
+        channel: "ui".to_string(),
+        reason,
+        force: payload.force || payload.bypass_cooldown,
+    }
 }
 
 pub(super) async fn api_hub_local_build_rebuild(
@@ -207,15 +234,7 @@ pub(super) async fn api_hub_local_build_rebuild(
     body: Option<Json<LocalRebuildPayload>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let payload = body.map(|Json(p)| p).unwrap_or_default();
-    let req = crate::core::local_rebuild::RebuildRequest {
-        triggered_by: "human".to_string(),
-        triggered_by_agent_id: None,
-        channel: "ui".to_string(),
-        reason: payload
-            .reason
-            .unwrap_or_else(|| "Human-triggered local rebuild from main".to_string()),
-        force: payload.force,
-    };
+    let req = build_human_rebuild_request(payload);
     let res = hub
         .start_local_rebuild(req)
         .await
@@ -263,13 +282,24 @@ pub(super) async fn api_hub_ios_deploy(
     body: Option<Json<LocalRebuildPayload>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let payload = body.map(|Json(p)| p).unwrap_or_default();
+    let reason = payload
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if payload.bypass_cooldown {
+                "Human force iOS deploy (cooldown bypassed)".to_string()
+            } else {
+                "Human-triggered iOS deploy from main".to_string()
+            }
+        });
     let req = crate::core::ios_deploy::IosDeployRequest {
         triggered_by: "human".to_string(),
         triggered_by_agent_id: None,
         channel: "ui".to_string(),
-        reason: payload
-            .reason
-            .unwrap_or_else(|| "Human-triggered iOS deploy from main".to_string()),
+        reason,
         force: true,
     };
     let res = hub
@@ -367,5 +397,63 @@ mod tests {
         let kv = parse_card(&kickoff);
         assert_eq!(kv["kind"], "device_deploy");
         assert_eq!(kv["title"], "Deploying iOS App");
+    }
+
+    #[test]
+    fn cooldown_skipped_cards_emit_force_action_and_non_cooldown_cards_do_not() {
+        let skipped = crate::app::tags::format_deploy_kickoff_card(
+            false,
+            &Err("Rebuild cooldown active (142s remaining) to prevent restart loops.".into()),
+            "Apply merged PR #74",
+        );
+        let sv = parse_card(&skipped);
+        assert_eq!(sv["kind"], "device_deploy_error");
+        assert_eq!(sv["title"], "Rebuild Skipped");
+        assert_eq!(sv["actions"][0]["id"], "force_rebuild");
+        assert_eq!(sv["actions"][0]["label"], "Rebuild anyway");
+        assert_eq!(sv["actions"][0]["primary"], true);
+        assert_eq!(sv["actions"][0]["reason"], "Apply merged PR #74");
+
+        let ios_skipped = crate::app::tags::format_deploy_kickoff_card(
+            true,
+            &Err("iOS deploy cooldown active (88s remaining).".into()),
+            "",
+        );
+        let iv = parse_card(&ios_skipped);
+        assert_eq!(iv["title"], "iOS Deploy Skipped");
+        assert_eq!(iv["actions"][0]["id"], "force_ios_deploy");
+        assert_eq!(iv["actions"][0]["label"], "Deploy anyway");
+        assert_eq!(iv["actions"][0]["primary"], true);
+
+        let dirty = crate::app::tags::format_deploy_kickoff_card(
+            false,
+            &Err("Local repo has uncommitted tracked changes — commit or stash them before rebuilding.".into()),
+            "Apply merged PR #74",
+        );
+        let dv = parse_card(&dirty);
+        assert_eq!(dv["title"], "Rebuild Skipped");
+        assert!(dv.get("actions").is_none());
+    }
+
+    #[test]
+    fn human_bypass_cooldown_payload_builds_forced_human_request() {
+        let req = build_human_rebuild_request(LocalRebuildPayload {
+            force: false,
+            bypass_cooldown: true,
+            reason: None,
+        });
+        assert_eq!(req.triggered_by, "human");
+        assert!(req.triggered_by_agent_id.is_none());
+        assert_eq!(req.channel, "ui");
+        assert!(req.force);
+        assert!(req.reason.contains("cooldown bypassed"));
+
+        let custom = build_human_rebuild_request(LocalRebuildPayload {
+            force: false,
+            bypass_cooldown: false,
+            reason: Some("  Rebuild after merge  ".into()),
+        });
+        assert!(!custom.force);
+        assert_eq!(custom.reason, "Rebuild after merge");
     }
 }
