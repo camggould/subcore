@@ -212,27 +212,15 @@ struct InboxView: View {
     private func peerDmRow(_ thread: PeerDmThreadSummary) -> some View {
         let unread = hub.isThreadUnread(kind: "peer_dm", id: thread.threadId, lastMessageId: thread.lastMessageId)
         let preview = thread.preview
-        HStack(spacing: 12) {
-            Circle().fill(unread ? SubcoreTheme.unreadDot : Color.clear).frame(width: 8, height: 8)
+        threadRow(
+            unread: unread,
+            title: thread.displayTitle,
+            timestamp: InboxTimeFormatter.shortString(from: thread.lastAt),
+            preview: preview.text,
+            isLivePreview: preview.isLive
+        ) {
             pairAvatar(thread.participants)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(thread.displayTitle)
-                        .font(.system(size: 16, weight: unread ? .bold : .semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(InboxTimeFormatter.shortString(from: thread.lastAt))
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.faint)
-                }
-                Text(preview.text)
-                    .font(.subheadline.weight(preview.isLive ? .medium : .regular))
-                    .foregroundStyle(preview.isLive ? SubcoreTheme.unreadDot : (unread ? SubcoreTheme.fg.opacity(0.88) : SubcoreTheme.secondary))
-                    .lineLimit(2)
-            }
         }
-        .padding(.vertical, 4).contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -255,19 +243,46 @@ struct InboxView: View {
     @ViewBuilder
     private func inboxRow(_ thread: InboxThread) -> some View {
         let unread = hub.isThreadUnread(kind: thread.kind, id: thread.targetId, lastMessageId: thread.lastMessageId)
+        threadRow(
+            unread: unread,
+            title: thread.name,
+            timestamp: InboxTimeFormatter.shortString(from: thread.sortAt),
+            preview: previewText(for: thread)
+        ) {
+            avatar(for: thread)
+        }
+    }
+
+    private func threadRow<Avatar: View>(
+        unread: Bool,
+        title: String,
+        timestamp: String,
+        preview: String,
+        isLivePreview: Bool = false,
+        @ViewBuilder avatar: () -> Avatar
+    ) -> some View {
         HStack(spacing: 12) {
             Circle().fill(unread ? SubcoreTheme.unreadDot : Color.clear).frame(width: 8, height: 8)
-            avatar(for: thread)
+            avatar()
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(thread.name).font(.system(size: 16, weight: unread ? .bold : .semibold)).foregroundStyle(SubcoreTheme.fg).lineLimit(1)
+                    Text(title)
+                        .font(.system(size: 16, weight: unread ? .bold : .semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(InboxTimeFormatter.shortString(from: thread.sortAt)).font(.caption).foregroundStyle(SubcoreTheme.faint)
+                    Text(timestamp)
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.faint)
                 }
-                Text(previewText(for: thread)).font(.subheadline).foregroundStyle(unread ? SubcoreTheme.fg.opacity(0.88) : SubcoreTheme.secondary).lineLimit(2)
+                Text(preview)
+                    .font(.subheadline.weight(isLivePreview ? .medium : .regular))
+                    .foregroundStyle(isLivePreview ? Color(hex: 0x34D399) : (unread ? SubcoreTheme.fg.opacity(0.88) : SubcoreTheme.secondary))
+                    .lineLimit(2)
             }
         }
-        .padding(.vertical, 4).contentShape(Rectangle())
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
