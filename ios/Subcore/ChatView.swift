@@ -1606,6 +1606,7 @@ final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlay
         audioPlayer?.stop()
         audioPlayer = nil
         tearDownCapture()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         phase = .idle
         audioLevel = 0.06
     }
@@ -1617,6 +1618,7 @@ final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlay
             audioEngine.stop()
         }
         audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.reset()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
@@ -1645,8 +1647,11 @@ final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlay
         tearDownCapture()
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP])
+            try session.setActive(true)
+            if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+                try? session.overrideOutputAudioPort(.speaker)
+            }
 
             pcmLock.lock()
             pcmSamples.removeAll(keepingCapacity: true)
@@ -1773,11 +1778,14 @@ final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlay
                     speakerBadge = "\(spk.label) (\(tag))"
                 }
                 if let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
-                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.defaultToSpeaker])
-                    try? AVAudioSession.sharedInstance().setActive(true)
+                    let session = AVAudioSession.sharedInstance()
+                    try? session.setCategory(.playback, mode: .default, options: [])
+                    try? session.setActive(true)
                     let player = try AVAudioPlayer(data: audioData)
+                    player.volume = 1.0
                     player.delegate = self
                     player.isMeteringEnabled = true
+                    player.prepareToPlay()
                     self.audioPlayer = player
                     self.phase = .speaking
                     player.play()
