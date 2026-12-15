@@ -233,14 +233,48 @@
   box-shadow: 0 0 0 1.5px var(--sc-bg);
 }
 :root[data-theme="light"] #bcLiveActivityStack :is(.bc-typing-row, .bc-typing-label) { color: var(--sc-muted); }
-:root[data-theme="light"] .bc-studio-avatar-pill {
-  background: color-mix(in srgb, var(--bc-accent, #0284c7) 10%, #ffffff);
-  border-color: color-mix(in srgb, var(--bc-accent, #0284c7) 34%, rgba(15, 23, 42, 0.12));
+:root[data-theme="light"] .bc-studio-strip {
+  border-bottom-color: var(--sc-border);
 }
-:root[data-theme="light"] .bc-studio-avatar-pill:hover {
-  background: color-mix(in srgb, var(--bc-accent, #0284c7) 16%, #ffffff);
-  border-color: color-mix(in srgb, var(--bc-accent, #0284c7) 52%, rgba(15, 23, 42, 0.16));
+:root[data-theme="light"] .bc-studio-card {
+  background: radial-gradient(
+    115% 155% at 50% 95%,
+    hsla(var(--flow-h), 46%, 90%, 0.72) 0%,
+    #f6f8fc 62%,
+    #ffffff 100%
+  );
+  border-color: hsla(var(--flow-h), 72%, 52%, 0.36);
+  box-shadow: 0 2px 8px hsla(var(--flow-h), 72%, 52%, 0.12);
 }
+:root[data-theme="light"] .bc-studio-card:hover {
+  border-color: hsla(var(--flow-h), 78%, 48%, 0.56);
+  box-shadow: 0 3px 12px hsla(var(--flow-h), 74%, 50%, 0.18);
+}
+:root[data-theme="light"] .bc-studio-card-bg {
+  filter: blur(0.85px);
+  opacity: 0.94;
+}
+:root[data-theme="light"] .bc-studio-card-veil {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.28) 54%,
+    rgba(255, 255, 255, 0.32) 100%
+  );
+}
+:root[data-theme="light"] .bc-studio-card-orb-slot {
+  background: radial-gradient(circle at 30% 24%, #ffffff, hsla(var(--flow-h), 24%, 94%, 0.98) 65%, hsla(var(--flow-h), 38%, 88%, 0.95) 100%);
+  border-color: hsla(var(--flow-h), 72%, 54%, 0.44);
+  box-shadow: 0 0 8px hsla(var(--flow-h), 74%, 56%, 0.2);
+}
+:root[data-theme="light"] .bc-studio-card-badge {
+  box-shadow: 0 0 0 1.5px #ffffff;
+  background: #ffffff;
+}
+:root[data-theme="light"] .bc-studio-card-title { color: #111318; }
+:root[data-theme="light"] .bc-studio-card-agent { color: #5c6375; }
+:root[data-theme="light"] .bc-studio-card-chevron { color: #52596b; }
+:root[data-theme="light"] .bc-studio-card:hover .bc-studio-card-chevron { color: #111318; }
 :root[data-theme="light"] .bc-studio-ring-inner { background: var(--sc-bg); }
 :root[data-theme="light"] .bc-roster-overflow-btn {
   background: #f2f4f8;
