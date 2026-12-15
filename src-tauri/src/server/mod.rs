@@ -18,6 +18,9 @@ mod backchannel_tasks_api;
 mod chat_api;
 mod config_api;
 mod hub;
+mod hub_peer_dm;
+mod hub_rebuild;
+mod hub_room_relay;
 mod local_build_api;
 mod mind_api;
 mod rooms_api;
@@ -218,7 +221,6 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         )
         .route("/api/sandboxes/{id}/share", post(api_hub_sandbox_share))
         .route("/api/agents", get(api_agents_list).post(api_agents_create))
-        .route("/api/agents/dm", post(api_agents_dm))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
         .route(
             "/api/agents/{id}",
@@ -293,9 +295,4 @@ pub async fn start_companion_hub_server(hub: Arc<AgentHub>) {
             warn!("Could not bind companion HTTP server on port {port}: {err}");
         }
     }
-}
-
-pub async fn start_companion_server(app_state: Arc<AppState>) {
-    let hub = Arc::new(AgentHub::boot(app_state));
-    start_companion_hub_server(hub).await;
 }
