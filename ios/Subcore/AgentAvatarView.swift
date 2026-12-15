@@ -4,8 +4,9 @@ import WebKit
 
 /// In-memory cache + SVG/raster image loader so custom SVGs created by the agent
 /// (like `/gallery/avatar-*.svg`) render at crisp Retina quality and animate at 120fps.
+/// Implemented as a stateless namespace so avatar cells avoid per-row `ObservableObject` allocations.
 @MainActor
-final class AvatarImageLoader: ObservableObject {
+enum AvatarImageLoader {
     private static let cache: NSCache<NSURL, UIImage> = {
         let c = NSCache<NSURL, UIImage>()
         c.countLimit = 120
@@ -13,41 +14,13 @@ final class AvatarImageLoader: ObservableObject {
     }()
     private static var inFlight: [URL: Task<UIImage?, Never>] = [:]
 
-    @Published var image: UIImage?
-    private var loadedURL: URL?
-
     static func cachedImage(for url: URL?) -> UIImage? {
         guard let url else { return nil }
         return cache.object(forKey: url as NSURL)
     }
 
-    func load(url: URL?) {
-        guard let url else {
-            self.image = nil
-            self.loadedURL = nil
-            return
-        }
-        if loadedURL == url, image != nil {
-            return
-        }
-        loadedURL = url
-
-        if let cached = Self.cache.object(forKey: url as NSURL) {
-            if self.image !== cached {
-                self.image = cached
-            }
-            return
-        }
-
-        Task {
-            let rendered = await Self.fetchAndRender(url: url)
-            if self.loadedURL == url {
-                self.image = rendered
-            }
-        }
-    }
-
-    private static func fetchAndRender(url: URL) async -> UIImage? {
+    static func load(url: URL?) async -> UIImage? {
+        guard let url else { return nil }
         let key = url as NSURL
         if let cached = cache.object(forKey: key) { return cached }
         if let existing = inFlight[url] { return await existing.value }
@@ -101,6 +74,13 @@ private final class SVGSnapshotRenderer: NSObject, WKNavigationDelegate {
         return await renderer.run(svg: svg)
     }
 
+    private func finish(with image: UIImage?) {
+        continuation?.resume(returning: image)
+        continuation = nil
+        webView?.navigationDelegate = nil
+        webView = nil
+    }
+
     private func run(svg: String) async -> UIImage? {
         await withCheckedContinuation { cont in
             self.continuation = cont
@@ -134,17 +114,20 @@ private final class SVGSnapshotRenderer: NSObject, WKNavigationDelegate {
         snapConfig.rect = CGRect(origin: .zero, size: size)
         snapConfig.snapshotWidth = NSNumber(value: Double(size.width))
         webView.takeSnapshot(with: snapConfig) { [weak self] img, _ in
-            guard let self else { return }
-            self.continuation?.resume(returning: img)
-            self.continuation = nil
-            self.webView = nil
+            self?.finish(with: img)
         }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume(returning: nil)
-        continuation = nil
-        self.webView = nil
+        finish(with: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        finish(with: nil)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(with: nil)
     }
 }
 
@@ -153,10 +136,12 @@ struct AgentAvatarView: View {
     let fallbackTint: Color
     var size: CGFloat = 28
 
-    @StateObject private var loader = AvatarImageLoader()
+    @State private var loadedImage: UIImage?
+    @State private var loadedURL: URL?
 
     var body: some View {
-        let resolvedImage = AvatarImageLoader.cachedImage(for: url) ?? loader.image
+        let cached = AvatarImageLoader.cachedImage(for: url)
+        let resolvedImage = cached ?? (loadedURL == url ? loadedImage : nil)
         Group {
             if let uiImage = resolvedImage {
                 Image(uiImage: uiImage)
@@ -174,15 +159,21 @@ struct AgentAvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
-        .onAppear {
-            if AvatarImageLoader.cachedImage(for: url) == nil {
-                loader.load(url: url)
+        .task(id: url) {
+            guard let url else {
+                loadedImage = nil
+                loadedURL = nil
+                return
             }
-        }
-        .onChange(of: url) { _, newURL in
-            if AvatarImageLoader.cachedImage(for: newURL) == nil {
-                loader.load(url: newURL)
+            if let hit = AvatarImageLoader.cachedImage(for: url) {
+                loadedImage = hit
+                loadedURL = url
+                return
             }
+            let rendered = await AvatarImageLoader.load(url: url)
+            guard !Task.isCancelled else { return }
+            loadedImage = rendered
+            loadedURL = url
         }
     }
 }

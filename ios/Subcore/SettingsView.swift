@@ -127,7 +127,7 @@ struct SettingsView: View {
                 }
 
             Section {
-                LabeledContent("Version", value: "0.2.0 (3)")
+                LabeledContent("Version", value: appVersionLabel)
                 LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.subcore.companion")
             }
         }
@@ -159,6 +159,12 @@ struct SettingsView: View {
                 .font(.subheadline)
                 .foregroundStyle(SubcoreTheme.secondary)
         }
+    }
+
+    private var appVersionLabel: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(short) (\(build))"
     }
 
     private var pushShortStatus: String {
@@ -626,7 +632,6 @@ private struct MusicAuxSettingsView: View {
 // MARK: - Sub-screen: Notifications
 
 private struct NotificationsSettingsView: View {
-    @EnvironmentObject var hub: HubClient
     @ObservedObject private var pushManager = PushNotificationManager.shared
 
     var body: some View {
@@ -777,7 +782,7 @@ private struct ShortcutsGuideSettingsView: View {
         let sampleJSON: String
     }
 
-    private let presets: [SignalPreset] = [
+    private static let presets: [SignalPreset] = [
         SignalPreset(
             id: "arrived_home",
             title: "Arrived Home",
@@ -843,7 +848,7 @@ private struct ShortcutsGuideSettingsView: View {
     ]
 
     private var activePreset: SignalPreset {
-        presets.first(where: { $0.id == selectedPresetId }) ?? presets[0]
+        Self.presets.first(where: { $0.id == selectedPresetId }) ?? Self.presets[0]
     }
 
     private var ingestEndpoint: String {
@@ -859,7 +864,7 @@ private struct ShortcutsGuideSettingsView: View {
                         .foregroundStyle(SubcoreTheme.secondary)
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(presets) { item in
+                        ForEach(Self.presets) { item in
                             Button {
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 firingEvent = item.id
@@ -918,7 +923,7 @@ private struct ShortcutsGuideSettingsView: View {
                             .foregroundStyle(SubcoreTheme.secondary)
 
                         Picker("Preset", selection: $selectedPresetId) {
-                            ForEach(presets) { preset in
+                            ForEach(Self.presets) { preset in
                                 Text(preset.shortTitle).tag(preset.id)
                             }
                         }

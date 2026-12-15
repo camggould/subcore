@@ -4,7 +4,6 @@ import SwiftUI
 
 struct BlueskyDetailView: View {
     @EnvironmentObject var hub: HubClient
-    let agentName: String
     @State private var visibleCount = 6
 
     var body: some View {
@@ -63,9 +62,7 @@ struct BlueskyDetailView: View {
                         }
                     }
                 }
-                .padding(16)
-                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                .subcoreCard()
 
                 // Recent Posts & Replies
                 VStack(alignment: .leading, spacing: 10) {
@@ -122,10 +119,8 @@ struct BlueskyDetailView: View {
                                     }
                                 }
                             }
-                            .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            .subcoreCard(cornerRadius: 16, padding: 14)
                         }
 
                         if visibleCount < recent.count {
@@ -219,9 +214,7 @@ struct MusicDetailView: View {
                         .background(Color(hex: 0xFA2D48), in: Capsule())
                     }
                 }
-                .padding(16)
-                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                .subcoreCard()
 
                 // Curated Playlist
                 VStack(alignment: .leading, spacing: 10) {
@@ -375,7 +368,6 @@ struct MusicDetailView: View {
 
 struct ExploreDetailView: View {
     @EnvironmentObject var hub: HubClient
-    let agentName: String
     @State private var activeSandbox: SandboxTarget?
     @State private var selectedCategory: String = "all"
     @State private var pagedExperiences: [AgentExperience] = []
@@ -384,7 +376,7 @@ struct ExploreDetailView: View {
 
     private var curiosity: CuriositySnapshot? { hub.snapshot?.curiosity }
 
-    private let categoryOptions: [(id: String, label: String)] = [
+    private static let categoryOptions: [(id: String, label: String)] = [
         ("all", "All"),
         ("news", "Discoveries"),
         ("building", "Building"),
@@ -398,7 +390,7 @@ struct ExploreDetailView: View {
             VStack(spacing: 16) {
                 // Segmented Catalogue Filter
                 Picker("Category", selection: $selectedCategory) {
-                    ForEach(categoryOptions, id: \.id) { opt in
+                    ForEach(Self.categoryOptions, id: \.id) { opt in
                         Text(opt.label).tag(opt.id)
                     }
                 }
@@ -492,10 +484,8 @@ struct ExploreDetailView: View {
                                     .padding(.top, 2)
                                 }
                             }
-                            .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                            .subcoreCard(cornerRadius: 16, padding: 14)
                         }
 
                         if hasMoreExperiences {
@@ -706,9 +696,7 @@ struct HomeAndVibeDetailView: View {
                     .foregroundStyle(SubcoreTheme.secondary)
             }
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .subcoreCard()
     }
 
     private var ambientVisionCard: some View {
@@ -779,9 +767,7 @@ struct HomeAndVibeDetailView: View {
                 }
             }
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .subcoreCard()
     }
 
     private var heroVibeCard: some View {
@@ -864,15 +850,12 @@ struct HomeAndVibeDetailView: View {
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(isTop ? SubcoreTheme.fg : SubcoreTheme.faint)
                                 }
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.06))
-                                        Capsule()
-                                            .fill(isTop ? color : Color.white.opacity(0.22))
-                                            .frame(width: max(4, geo.size.width * CGFloat(vibe.pct) / 100.0))
-                                    }
-                                }
-                                .frame(height: 4)
+                                SubcoreMeterBar(
+                                    fraction: Double(vibe.pct) / 100.0,
+                                    color: isTop ? color : Color.white.opacity(0.22),
+                                    trackOpacity: 0.06,
+                                    height: 4
+                                )
                             }
                         }
                     }
@@ -880,9 +863,7 @@ struct HomeAndVibeDetailView: View {
                 }
             }
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .subcoreCard()
     }
 
     private func vibeSymbolName(for mode: String) -> String {
@@ -956,9 +937,7 @@ struct HomeAndVibeDetailView: View {
                 .redacted(reason: .placeholder)
             }
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .subcoreCard()
     }
 
     @ViewBuilder
@@ -1014,9 +993,7 @@ struct HomeAndVibeDetailView: View {
                     .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
-            .padding(16)
-            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+            .subcoreCard()
         }
     }
 
@@ -1201,7 +1178,7 @@ private struct TotemLightControlSheet: View {
     @State private var brightness: Double
     @State private var customColor: Color = Color(hex: 0xFFA64D)
 
-    private let colorPresets: [(name: String, hex: String)] = [
+    private static let colorPresets: [(name: String, hex: String)] = [
         ("Amber", "#FFA64D"),
         ("Sunset", "#FF7640"),
         ("Coral", "#FF605C"),
@@ -1211,7 +1188,7 @@ private struct TotemLightControlSheet: View {
         ("Cyan", "#22D3EE"),
         ("Mint", "#34D399"),
     ]
-    private let tempPresets: [(label: String, kelvin: String)] = [
+    private static let tempPresets: [(label: String, kelvin: String)] = [
         ("Candle", "2200"),
         ("Warm", "2700"),
         ("Neutral", "3800"),
@@ -1292,7 +1269,7 @@ private struct TotemLightControlSheet: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(SubcoreTheme.secondary)
                     HStack(spacing: 8) {
-                        ForEach(tempPresets, id: \.kelvin) { preset in
+                        ForEach(Self.tempPresets, id: \.kelvin) { preset in
                             Button {
                                 isOn = true
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1349,7 +1326,7 @@ private struct TotemLightControlSheet: View {
                     }
 
                     HStack(spacing: 10) {
-                        ForEach(colorPresets, id: \.hex) { sw in
+                        ForEach(Self.colorPresets, id: \.hex) { sw in
                             Button {
                                 isOn = true
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1395,6 +1372,7 @@ private struct TotemLightControlSheet: View {
 
 private struct VibeWaveformView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let mode: String
 
     private var params: (hue: Double, freq: Double, amp: Double) {
@@ -1408,7 +1386,7 @@ private struct VibeWaveformView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || scenePhase != .active)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let p = params
             let hue = ((p.hue + sin(t * 0.35) * 14).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360.0

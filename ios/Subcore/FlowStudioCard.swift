@@ -66,6 +66,7 @@ struct FlowStudioPalette {
 struct FlowStudioCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let studio: StudioLoopStatus
     let avatarURL: URL?
     var cardId: String? = nil
@@ -211,10 +212,6 @@ struct FlowStudioCard: View {
         return out < 0 ? out + 360 : out
     }
 
-    static func sampleUnisonHue(at t: Double) -> Double {
-        sampleHue(at: t, stops: unisonHueStops)
-    }
-
     static func hslColor(_ hueDeg: Double, s: Double, b: Double, a: Double = 1.0) -> Color {
         Color(hue: hueDeg / 360.0, saturation: s, brightness: b, opacity: a)
     }
@@ -228,9 +225,8 @@ struct FlowStudioCard: View {
         lastNote: String?
     ) -> String {
         let normalize: (String?) -> String = { raw in
-            (raw ?? "")
-                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let raw, !raw.isEmpty else { return "" }
+            return raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         let cleanTitle = normalize(title)
         if !cleanTitle.isEmpty && cleanTitle.lowercased() != "creative studio" {
@@ -257,6 +253,7 @@ struct FlowStudioCard: View {
 
     var body: some View {
         let isLight = colorScheme == .light
+        let isAnimating = !reduceMotion && scenePhase == .active
         let titleText = Self.resolvedTaskTitle(
             title: studio.title,
             goal: studio.goal,
@@ -284,7 +281,7 @@ struct FlowStudioCard: View {
                     avatarSize: expanded ? 15 : nil,
                     fallbackTint: palette.accentFallback,
                     isLight: isLight,
-                    isAnimating: !reduceMotion,
+                    isAnimating: isAnimating,
                     hueStops: hueStops,
                     phaseOffset: phaseOffset
                 )
@@ -383,7 +380,7 @@ struct FlowStudioCard: View {
             FlowStudioWaveBackground(
                 isLight: isLight,
                 compact: !expanded,
-                isAnimating: !reduceMotion,
+                isAnimating: isAnimating,
                 hueStops: hueStops,
                 phaseOffset: phaseOffset
             )
@@ -393,7 +390,7 @@ struct FlowStudioCard: View {
             FlowStudioBorderOverlay(
                 shape: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18, style: .continuous),
                 isLight: isLight,
-                isAnimating: !reduceMotion,
+                isAnimating: isAnimating,
                 hueStops: hueStops,
                 phaseOffset: phaseOffset
             )
@@ -409,6 +406,7 @@ struct FlowStudioCard: View {
 struct BackchannelFlowStudioCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var cardId: String = ""
     let taskTitle: String
     let agentName: String
@@ -422,7 +420,7 @@ struct BackchannelFlowStudioCard: View {
 
     var body: some View {
         let isLight = colorScheme == .light
-        let isAnimating = !reduceMotion
+        let isAnimating = !reduceMotion && scenePhase == .active
         let seed = cardId.isEmpty ? agentName : cardId
         let phaseOffset = FlowStudioCard.phaseOffset(for: seed)
         let resolvedStops = hueStops ?? FlowStudioCard.paletteStops(for: seed)
@@ -504,6 +502,7 @@ struct BackchannelFlowStudioCard: View {
 struct BackchannelFlowStudioSheetHeader: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var cardId: String = ""
     let title: String
     let agentName: String
@@ -516,7 +515,7 @@ struct BackchannelFlowStudioSheetHeader: View {
 
     var body: some View {
         let isLight = colorScheme == .light
-        let isAnimating = isActive && !reduceMotion
+        let isAnimating = isActive && !reduceMotion && scenePhase == .active
         let seed = cardId.isEmpty ? agentName : cardId
         let phaseOffset = FlowStudioCard.phaseOffset(for: seed)
         let resolvedStops = hueStops ?? FlowStudioCard.paletteStops(for: seed)
@@ -833,7 +832,9 @@ private struct UnisonWaveCanvas: View {
                 )
             )
 
-            // Dotted harmonic particle mesh
+            // Dotted harmonic particle mesh (batched into 3 opacity tiers per row: 21 fills instead of 252)
+            let hueNorm = hue / 360.0
+            let saturation = isLight ? 0.72 : 0.90
             for r in 0..<rows {
                 let rn = Double(r) / Double(max(1, rows - 1))
                 let depthPhase = rn * 2.2
@@ -841,7 +842,8 @@ private struct UnisonWaveCanvas: View {
                 let brightness = isLight
                     ? (0.68 + 0.12 * (1.0 - centerWeight))
                     : (0.62 + 0.34 * centerWeight)
-                let saturation = isLight ? 0.72 : 0.90
+                let rowWeight = isLight ? (0.40 + 0.60 * centerWeight) : (0.35 + 0.65 * centerWeight)
+                var tierPaths = (Path(), Path(), Path())
 
                 for c in 0..<cols {
                     let xn = Double(c) / Double(cols - 1)
@@ -852,16 +854,24 @@ private struct UnisonWaveCanvas: View {
                     let spread = (rn - 0.5) * ampBase * 1.18 * sin(xn * 4.2 + t * 0.72)
                     let y = cy + (wave1 * 0.74 + wave2 * 0.36) * ampBase * env + spread * env
 
-                    let alpha = isLight
-                        ? (0.08 + 0.32 * env) * (0.40 + 0.60 * centerWeight)
-                        : (0.10 + 0.56 * env) * (0.35 + 0.65 * centerWeight)
                     let rad = 0.85 + 1.05 * env
                     let dotRect = CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)
-                    ctx.fill(
-                        Path(ellipseIn: dotRect),
-                        with: .color(Color(hue: hue / 360.0, saturation: saturation, brightness: brightness, opacity: alpha))
-                    )
+                    if env < 0.33 {
+                        tierPaths.0.addEllipse(in: dotRect)
+                    } else if env < 0.70 {
+                        tierPaths.1.addEllipse(in: dotRect)
+                    } else {
+                        tierPaths.2.addEllipse(in: dotRect)
+                    }
                 }
+
+                let tierEnvs: (Double, Double, Double) = (0.18, 0.52, 0.90)
+                let baseAlpha: (Double) -> Double = { e in
+                    (isLight ? (0.08 + 0.32 * e) : (0.10 + 0.56 * e)) * rowWeight
+                }
+                ctx.fill(tierPaths.0, with: .color(Color(hue: hueNorm, saturation: saturation, brightness: brightness, opacity: baseAlpha(tierEnvs.0))))
+                ctx.fill(tierPaths.1, with: .color(Color(hue: hueNorm, saturation: saturation, brightness: brightness, opacity: baseAlpha(tierEnvs.1))))
+                ctx.fill(tierPaths.2, with: .color(Color(hue: hueNorm, saturation: saturation, brightness: brightness, opacity: baseAlpha(tierEnvs.2))))
             }
 
             // Two monochromatic silk crests

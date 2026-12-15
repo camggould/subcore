@@ -2,6 +2,8 @@ import SwiftUI
 
 struct VibeView: View {
     @EnvironmentObject var hub: HubClient
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var music = MusicController.shared
     @State private var showStoryViewer = false
     @State private var isVibeVisible = true
@@ -36,14 +38,14 @@ struct VibeView: View {
 
                     LazyVGrid(columns: gridColumns, spacing: 12) {
                         NavigationLink {
-                            ScreenTimeDetailView(agentName: agentName)
+                            ScreenTimeDetailView()
                         } label: {
                             screenTimeHubTile
                         }
                         .buttonStyle(.plain)
 
                         NavigationLink {
-                            InnerLifeDetailView(agentName: agentName)
+                            InnerLifeDetailView()
                         } label: {
                             innerLifeHubTile
                         }
@@ -51,7 +53,7 @@ struct VibeView: View {
 
                         if hub.isConnectionEnabled("bluesky") {
                             NavigationLink {
-                                BlueskyDetailView(agentName: agentName)
+                                BlueskyDetailView()
                             } label: {
                                 blueskyHubTile
                             }
@@ -69,7 +71,7 @@ struct VibeView: View {
 
                         if hub.isConnectionEnabled("web_discovery") || hub.isConnectionEnabled("creative_builds") {
                             NavigationLink {
-                                ExploreDetailView(agentName: agentName)
+                                ExploreDetailView()
                             } label: {
                                 exploreHubTile
                             }
@@ -191,11 +193,13 @@ struct VibeView: View {
         let vibeTint = SubcoreTheme.vibeColor(for: policy?.mode ?? "Clear")
         let accent = hub.agentBubbleColor
         let activePulse = (hub.snapshot?.chatInFlight == true) || (hub.snapshot?.studio?.active == true)
+        let paused = !isVibeVisible || reduceMotion || scenePhase != .active
+        let frameInterval = activePulse ? (1.0 / 30.0) : (1.0 / 15.0)
         return Button {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onOpenChat()
         } label: {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isVibeVisible)) { timeline in
+            TimelineView(.animation(minimumInterval: frameInterval, paused: paused)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let spinDeg = (t * (activePulse ? 68 : 22)).truncatingRemainder(dividingBy: 360)
                 let breathe = 0.5 + 0.5 * sin(t * (activePulse ? 4.2 : 1.8))
@@ -520,21 +524,15 @@ struct VibeView: View {
                 .font(.title3.weight(.bold).monospacedDigit())
                 .foregroundStyle(SubcoreTheme.fg)
 
-            GeometryReader { geo in
-                HStack(spacing: 1.5) {
-                    if cats.isEmpty {
-                        Capsule().fill(Color.white.opacity(0.08))
-                    } else {
-                        ForEach(cats.filter { $0.sharePct > 1.0 }) { cat in
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(Color(hexString: cat.color))
-                                .frame(width: max(3, geo.size.width * CGFloat(cat.sharePct / 100.0) - 1.5))
-                        }
-                    }
-                }
-            }
-            .frame(height: 6)
-            .clipShape(Capsule())
+            SubcoreStackedCategoryBar(
+                segments: cats.filter { $0.sharePct > 1.0 }.map {
+                    .init(id: $0.id, sharePct: $0.sharePct, color: Color(hexString: $0.color))
+                },
+                height: 6,
+                spacing: 1.5,
+                cornerRadius: 2.5,
+                minSegmentWidth: 3
+            )
 
             Text(topCat)
                 .font(.caption)
@@ -765,7 +763,6 @@ func formatScreenMinutes(_ minutes: Double) -> String {
 
 struct ScreenTimeDetailView: View {
     @EnvironmentObject var hub: HubClient
-    let agentName: String
 
     @State private var selectedRange: ScreenTimeRange = .today
     @State private var selectedBucketIndex: Int? = nil
@@ -884,21 +881,15 @@ struct ScreenTimeDetailView: View {
                     }
 
                     // Stacked multi-color category overview bar
-                    GeometryReader { geo in
-                        HStack(spacing: 2) {
-                            if categories.isEmpty {
-                                Capsule().fill(Color.white.opacity(0.08))
-                            } else {
-                                ForEach(categories.filter { $0.sharePct > 0.5 }) { cat in
-                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                        .fill(Color(hexString: cat.color))
-                                        .frame(width: max(4, geo.size.width * CGFloat(cat.sharePct / 100.0) - 2))
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 10)
-                    .clipShape(Capsule())
+                    SubcoreStackedCategoryBar(
+                        segments: categories.filter { $0.sharePct > 0.5 }.map {
+                            .init(id: $0.id, sharePct: $0.sharePct, color: Color(hexString: $0.color))
+                        },
+                        height: 10,
+                        spacing: 2,
+                        cornerRadius: 3,
+                        minSegmentWidth: 4
+                    )
 
                     // Selected bucket callout (when user taps a bar)
                     if let sel = selectedBucket {
@@ -1027,22 +1018,18 @@ struct ScreenTimeDetailView: View {
                                             .foregroundStyle(SubcoreTheme.faint)
                                     }
                                 }
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.06))
-                                        Capsule()
-                                            .fill(Color(hexString: cat.color))
-                                            .frame(width: max(6, geo.size.width * CGFloat(cat.sharePct / 100.0)))
-                                    }
-                                }
-                                .frame(height: 5)
+                                SubcoreMeterBar(
+                                    fraction: cat.sharePct / 100.0,
+                                    color: Color(hexString: cat.color),
+                                    trackOpacity: 0.06,
+                                    height: 5,
+                                    minFillWidth: 6
+                                )
                             }
                         }
                     }
                 }
-                .padding(16)
-                .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
+                .subcoreCard()
 
                 // Recent Activity Feed
                 if !recent.isEmpty {
@@ -1150,7 +1137,7 @@ struct ScreenTimeDetailView: View {
 struct InnerLifeDetailView: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let agentName: String
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var pagedThoughts: [MonologueEntry] = []
     @State private var thoughtsHasMore = false
@@ -1160,13 +1147,34 @@ struct InnerLifeDetailView: View {
     @State private var actionsHasMore = false
     @State private var actionsLoaded = false
     @State private var inspectedCell: FabricCellView?
+    @State private var cachedFabricSignature: String = ""
+    @State private var cachedNormPos: [Int: CGPoint] = [:]
+    @State private var cachedVisibleEdges: [FabricEdgeView] = []
 
     private var insula: InsulaSnapshot? { hub.snapshot?.insula }
     private var dmn: DmnSnapshot? { hub.snapshot?.dmn }
     private var memoryVitality: MemoryVitalitySnapshot? { hub.snapshot?.memoryVitality }
-    private var workingMemory: WorkingMemorySnapshot? { hub.snapshot?.workingMemory }
-    private var associative: AssociativeSnapshot? { hub.snapshot?.associative }
     private var monologue: MonologueSnapshot? { hub.snapshot?.monologue }
+
+    private func fabricSignature(for fab: FabricSnapshot?) -> String {
+        guard let fab else { return "" }
+        let firstId = fab.cells.first?.id ?? 0
+        let lastId = fab.cells.last?.id ?? 0
+        return "\(fab.cellCount):\(fab.cells.count):\(fab.edges.count):\(firstId):\(lastId):\(fab.feltLine)"
+    }
+
+    private func updateFabricLayoutCacheIfNeeded() {
+        let sig = fabricSignature(for: hub.fabric)
+        guard sig != cachedFabricSignature else { return }
+        cachedFabricSignature = sig
+        if let fab = hub.fabric, !fab.cells.isEmpty {
+            cachedNormPos = Self.autoZoomedFabricCoords(fab.cells)
+            cachedVisibleEdges = Self.topVisibleEdges(fab.edges)
+        } else {
+            cachedNormPos = [:]
+            cachedVisibleEdges = []
+        }
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -1193,12 +1201,17 @@ struct InnerLifeDetailView: View {
         }
         .task {
             await hub.fetchFabric()
+            updateFabricLayoutCacheIfNeeded()
             if !thoughtsLoaded { await loadThoughts(reset: true) }
             if !actionsLoaded { await loadActions(reset: true) }
+        }
+        .onChange(of: fabricSignature(for: hub.fabric)) { _, _ in
+            updateFabricLayoutCacheIfNeeded()
         }
         .refreshable {
             await hub.refreshSnapshot()
             await hub.fetchFabric()
+            updateFabricLayoutCacheIfNeeded()
             await loadThoughts(reset: true)
             await loadActions(reset: true)
         }
@@ -1318,13 +1331,13 @@ struct InnerLifeDetailView: View {
             }
 
             if let fab, !fab.cells.isEmpty {
-                // Precompute normalized coordinates & degree-capped edges once per snapshot (not 24x/sec).
-                let normPos = Self.autoZoomedFabricCoords(fab.cells)
-                let visibleEdges = Self.topVisibleEdges(fab.edges)
+                // Reuse cached normalized coordinates & degree-capped edges across 2s snapshot polls.
+                let normPos = cachedNormPos.isEmpty ? Self.autoZoomedFabricCoords(fab.cells) : cachedNormPos
+                let visibleEdges = cachedVisibleEdges.isEmpty && !fab.edges.isEmpty ? Self.topVisibleEdges(fab.edges) : cachedVisibleEdges
                 GeometryReader { geo in
                     let w = max(geo.size.width, 120)
                     let h = max(geo.size.height, 140)
-                    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion || scenePhase != .active)) { timeline in
                         let t = timeline.date.timeIntervalSinceReferenceDate
                         Canvas { ctx, size in
                             let endo = fab.endocrine
@@ -1961,16 +1974,13 @@ struct InnerLifeDetailView: View {
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(SubcoreTheme.fg)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(4, geo.size.width * CGFloat(pct) / 100.0))
-                        .shadow(color: color.opacity(0.55), radius: 3)
-                }
-            }
-            .frame(height: 3.5)
+            SubcoreMeterBar(
+                fraction: Double(pct) / 100.0,
+                color: color,
+                trackOpacity: 0.08,
+                height: 3.5,
+                glowRadius: 3
+            )
         }
         .frame(maxWidth: .infinity)
     }
@@ -1986,21 +1996,19 @@ struct InnerLifeDetailView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(SubcoreTheme.secondary)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.06))
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(4, geo.size.width * CGFloat(pct) / 100.0))
-                }
-            }
-            .frame(height: 5)
+            SubcoreMeterBar(
+                fraction: Double(pct) / 100.0,
+                color: color,
+                trackOpacity: 0.06,
+                height: 5
+            )
         }
     }
 }
 
 private struct EndocrineWaveCanvas: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let drive: Double
     let strain: Double
     let bonding: Double
@@ -2010,7 +2018,7 @@ private struct EndocrineWaveCanvas: View {
     let accent: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || scenePhase != .active)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let w = size.width
@@ -2139,13 +2147,13 @@ private struct FabricCellInspectorSheet: View {
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(SubcoreTheme.fg)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
-                    Capsule().fill(color).frame(width: max(6, geo.size.width * clamped))
-                }
-            }
-            .frame(height: 5)
+            SubcoreMeterBar(
+                fraction: clamped,
+                color: color,
+                trackOpacity: 0.08,
+                height: 5,
+                minFillWidth: 6
+            )
         }
     }
 }
@@ -2164,6 +2172,7 @@ private struct FloatingOrbPressStyle: ButtonStyle {
 struct StoryViewerSheet: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let agentName: String
     let agentAvatarURL: URL?
     let onOpenChatAfterReply: () -> Void
@@ -2180,8 +2189,8 @@ struct StoryViewerSheet: View {
     @State private var burstActive: Bool = false
     @FocusState private var replyFocused: Bool
 
-    private let frameDurationSec: Double = 6.8
-    private let quickReactions = ["🔥", "❤️", "👀", "✨", "💀"]
+    private static let frameDurationSec: Double = 6.8
+    private static let quickReactions = ["🔥", "❤️", "👀", "✨", "💀"]
 
     private var stories: [AgentStory] {
         hub.snapshot?.stories?.activeStories ?? []
@@ -2190,16 +2199,6 @@ struct StoryViewerSheet: View {
     private var currentStory: AgentStory? {
         guard !stories.isEmpty else { return nil }
         return stories[min(max(0, currentIndex), stories.count - 1)]
-    }
-
-    private func moodAccent(for story: AgentStory) -> Color {
-        switch story.moodColor?.uppercased() {
-        case "#38BDF8": return Color(hex: 0x38BDF8)
-        case "#F59E0B": return Color(hex: 0xF59E0B)
-        case "#FB7185": return Color(hex: 0xFB7185)
-        case "#A78BFA": return Color(hex: 0xA78BFA)
-        default: return Color(hex: 0x818CF8)
-        }
     }
 
     private func kindLabel(for story: AgentStory) -> String {
@@ -2246,7 +2245,7 @@ struct StoryViewerSheet: View {
             Color(hex: 0x07080D).ignoresSafeArea()
 
             if let story = currentStory {
-                let accent = moodAccent(for: story)
+                let accent = SubcoreTheme.storyMoodColor(for: story.moodColor)
 
                 // Atmospheric background wash
                 ZStack {
@@ -2380,7 +2379,7 @@ struct StoryViewerSheet: View {
                             }
 
                             HStack(spacing: 10) {
-                                ForEach(quickReactions, id: \.self) { emoji in
+                                ForEach(Self.quickReactions, id: \.self) { emoji in
                                     let activeEmoji = localReactions[story.id] ?? story.reaction
                                     let selected = activeEmoji == emoji
                                     Button {
@@ -2506,8 +2505,8 @@ struct StoryViewerSheet: View {
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
-                if !isPaused && !replyFocused && !sendingReply && !stories.isEmpty {
-                    progress += 0.05 / frameDurationSec
+                if scenePhase == .active && !isPaused && !replyFocused && !sendingReply && !stories.isEmpty {
+                    progress += 0.05 / Self.frameDurationSec
                     if progress >= 1.0 {
                         stepForward()
                     }

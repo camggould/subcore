@@ -708,8 +708,9 @@ struct ChatView: View {
     private func messageRow(_ msg: ChatMessage, date: Date?, showSenderLabel: Bool, showAvatar: Bool) -> some View {
         let clockLabel = date.map { ChatTimeFormatter.shortClock(for: $0) }
         let revealProgress = min(1.0, Double(timestampReveal / 48.0))
+        let parsed = ChatMessageParseCache.parseDM(content: msg.content, isUser: msg.role == "user")
 
-        messageRowBody(msg, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
+        messageRowBody(msg, parsed: parsed, showSenderLabel: showSenderLabel, showAvatar: showAvatar)
             .offset(x: -timestampReveal)
             .overlay(alignment: .trailing) {
                 if let clockLabel, timestampReveal > 2 {
@@ -723,7 +724,7 @@ struct ChatView: View {
                 }
             }
         .modifier(
-            SubcoreSwipeToReplyModifier(enabled: msg.id != nil && extractPeerDmMeta(from: msg.content) == nil) {
+            SubcoreSwipeToReplyModifier(enabled: msg.id != nil && parsed.peerDm == nil) {
                 guard let mid = msg.id else { return }
                 let senderLabel = msg.role == "user" ? "You" : agentName
                 let snip = subcorePlainSnippet(msg.content)
@@ -758,17 +759,6 @@ struct ChatView: View {
                 }
             }
         }
-    }
-
-    private func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
-        let prefix = "[[peer_dm:"
-        guard raw.hasPrefix(prefix), let endRange = raw.range(of: "]]") else { return nil }
-        let jsonStr = String(raw[raw.index(raw.startIndex, offsetBy: prefix.count)..<endRange.lowerBound])
-        guard let data = jsonStr.data(using: .utf8),
-              let meta = try? JSONDecoder().decode(PeerDmMetadata.self, from: data)
-        else { return nil }
-        let body = String(raw[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (meta, body)
     }
 
     @ViewBuilder
@@ -851,27 +841,25 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func messageRowBody(_ msg: ChatMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
-        if let peerDm = extractPeerDmMeta(from: msg.content) {
+    private func messageRowBody(_ msg: ChatMessage, parsed: ParsedDMMessage, showSenderLabel: Bool, showAvatar: Bool) -> some View {
+        if let peerDm = parsed.peerDm {
             peerDmCardView(peerDm.meta, bodyText: peerDm.body)
         } else if msg.role == "user" {
-            let parsedStory = extractStoryReply(from: msg.content)
-            let parsedImgs = extractChatImages(from: parsedStory.cleaned)
             HStack {
                 Spacer(minLength: 52)
                 VStack(alignment: .trailing, spacing: 6) {
                     if let quote = msg.replyPreview {
                         SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: true)
                     }
-                    if let storyRef = parsedStory.story {
+                    if let storyRef = parsed.story {
                         storyReplyCardView(storyRef)
                     }
-                    ForEach(parsedImgs.images) { mediaItem in
+                    ForEach(parsed.images) { mediaItem in
                         chatMediaButton(mediaItem, maxDim: 230)
                     }
-                    if !parsedImgs.cleaned.isEmpty {
+                    if !parsed.cleaned.isEmpty {
                         SubcoreMessageTextBubble(
-                            text: parsedImgs.cleaned,
+                            text: parsed.cleaned,
                             isUser: true,
                             userColor: hub.agentBubbleColor,
                             textScale: hub.chatTextScale,
@@ -889,14 +877,11 @@ struct ChatView: View {
                 }
             }
         } else {
-            let parsedImgs = extractChatImages(from: sanitizedDisplayText(msg.content))
-            let parsedBsky = extractBskyCards(from: parsedImgs.cleaned)
-            let parsedActions = subcoreExtractActionCards(from: parsedBsky.cleaned)
-            let cleaned = parsedActions.cleaned
-            let bskyCards = parsedBsky.cards
-            let actionCards = parsedActions.actions
-            let sandboxPaths = extractSandboxPaths(from: msg.content)
-            let hasPrimaryContent = !cleaned.isEmpty || !parsedImgs.images.isEmpty || !bskyCards.isEmpty
+            let cleaned = parsed.cleaned
+            let bskyCards = parsed.bskyCards
+            let actionCards = parsed.actions
+            let sandboxPaths = parsed.sandboxPaths
+            let hasPrimaryContent = !cleaned.isEmpty || !parsed.images.isEmpty || !bskyCards.isEmpty
             let avatarSize: CGFloat = 26
             let avatarGap: CGFloat = 8
             let belowBubbleInset = avatarSize + avatarGap
@@ -937,7 +922,7 @@ struct ChatView: View {
                             )
                         }
 
-                        ForEach(parsedImgs.images) { mediaItem in
+                        ForEach(parsed.images) { mediaItem in
                             chatMediaButton(mediaItem, maxDim: 270)
                         }
 
@@ -1007,44 +992,9 @@ struct ChatView: View {
         }
     }
 
-    private func extractStoryReply(from raw: String) -> (cleaned: String, story: StoryReplyCardPayload?) {
-        if raw.contains("[[story_reply:"), let regex = ChatRegex.storyReplyStructured {
-            let ns = raw as NSString
-            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
-                let jsonStr = ns.substring(with: m.range(at: 1))
-                if let data = jsonStr.data(using: .utf8),
-                   let payload = try? JSONDecoder().decode(StoryReplyCardPayload.self, from: data) {
-                    let mutable = NSMutableString(string: raw)
-                    mutable.replaceCharacters(in: m.range, with: "")
-                    return ((mutable as String).trimmingCharacters(in: .whitespacesAndNewlines), payload)
-                }
-            }
-        }
-        if raw.hasPrefix("("), let regex = ChatRegex.storyReplyLegacy {
-            let ns = raw as NSString
-            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
-                let caption = ns.substring(with: m.range(at: 1))
-                let rest = ns.substring(from: m.range.location + m.range.length)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let payload = StoryReplyCardPayload(
-                    id: nil, kind: "story", title: nil, caption: caption, mediaPath: nil, moodColor: "#A78BFA"
-                )
-                return (rest, payload)
-            }
-        }
-        return (raw, nil)
-    }
-
     @ViewBuilder
     private func storyReplyCardView(_ story: StoryReplyCardPayload) -> some View {
-        let accent: Color = {
-            switch story.moodColor?.uppercased() {
-            case "#38BDF8": return Color(hex: 0x38BDF8)
-            case "#F59E0B": return Color(hex: 0xF59E0B)
-            case "#FB7185": return Color(hex: 0xFB7185)
-            default: return Color(hex: 0xA78BFA)
-            }
-        }()
+        let accent = SubcoreTheme.storyMoodColor(for: story.moodColor, default: Color(hex: 0xA78BFA))
         let hasActiveStories = !(hub.snapshot?.stories?.activeStories.isEmpty ?? true)
 
         VStack(alignment: .trailing, spacing: 4) {
@@ -1142,62 +1092,6 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
         }
-    }
-
-    private func extractChatImages(from raw: String) -> (cleaned: String, images: [ExtractedChatMedia]) {
-        guard raw.contains("[[image:") || raw.contains("![") || raw.contains("<svg") || raw.contains("<SVG") else {
-            return (raw.trimmingCharacters(in: .whitespacesAndNewlines), [])
-        }
-        var text = raw
-        var images: [ExtractedChatMedia] = []
-
-        func peel(_ regex: NSRegularExpression?, makeItem: (String) -> ExtractedChatMedia) {
-            guard let regex else { return }
-            let ns = text as NSString
-            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-            guard !matches.isEmpty else { return }
-            var found: [ExtractedChatMedia] = []
-            let mutable = NSMutableString(string: text)
-            for m in matches.reversed() {
-                if m.numberOfRanges >= 2 {
-                    found.insert(makeItem(ns.substring(with: m.range(at: 1))), at: 0)
-                }
-                mutable.replaceCharacters(in: m.range, with: "")
-            }
-            images.append(contentsOf: found)
-            text = mutable as String
-        }
-
-        peel(ChatRegex.inlineImageMarker) { .assetPath($0) }
-        peel(ChatRegex.markdownLinkedImage) { .assetPath($0) }
-        peel(ChatRegex.markdownStandaloneImage) { .assetPath($0) }
-        peel(ChatRegex.inlineSvgBlock) { .inlineSVG($0) }
-
-        return (text.trimmingCharacters(in: .whitespacesAndNewlines), images)
-    }
-
-    private func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
-        guard raw.contains("[[bsky_post:"), let regex = ChatRegex.bskyPost else {
-            return (raw, [])
-        }
-        let ns = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        if matches.isEmpty { return (raw, []) }
-
-        var cards: [BskyPostCardPayload] = []
-        let mutable = NSMutableString(string: raw)
-        for m in matches.reversed() {
-            if m.numberOfRanges >= 2 {
-                let jsonStr = ns.substring(with: m.range(at: 1))
-                if let data = jsonStr.data(using: .utf8),
-                   let payload = try? JSONDecoder().decode(BskyPostCardPayload.self, from: data) {
-                    cards.insert(payload, at: 0)
-                }
-            }
-            mutable.replaceCharacters(in: m.range, with: "")
-        }
-        let cleaned = (mutable as String).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (cleaned, cards)
     }
 
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
@@ -1298,18 +1192,6 @@ struct ChatView: View {
                 .stroke(Color(hex: 0x38BDF8).opacity(0.34), lineWidth: 1)
         )
         .shadow(color: Color(hex: 0x0085FF).opacity(0.18), radius: 12, x: 0, y: 6)
-    }
-
-    private func sanitizedDisplayText(_ raw: String) -> String {
-        if let range = raw.range(of: "<sandbox_", options: .caseInsensitive) {
-            let prefix = raw[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            return prefix.isEmpty ? "_(Sandbox snippet was truncated)_" : "\(prefix)\n\n_(Sandbox snippet was truncated)_"
-        }
-        return raw
-    }
-
-    private func extractSandboxPaths(from text: String) -> [String] {
-        SubcoreSandboxLinkHelper.extractPlayableSandboxPaths(from: text)
     }
 
     private func handleSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
@@ -1483,7 +1365,197 @@ private enum ChatRegex {
     static let salvagedActionCardTitle = try? NSRegularExpression(pattern: #""title"\s*:\s*("((?:\\.|[^"\\])+)")"#, options: [])
 }
 
+private let subcoreJSONDecoder = JSONDecoder()
+
+private struct ParsedDMMessage {
+    let peerDm: (meta: PeerDmMetadata, body: String)?
+    let story: StoryReplyCardPayload?
+    let images: [ExtractedChatMedia]
+    let bskyCards: [BskyPostCardPayload]
+    let actions: [ActionCardPayload]
+    let sandboxPaths: [String]
+    let cleaned: String
+}
+
+private struct ParsedBackchannelMessage {
+    let paths: [String]
+    let actions: [ActionCardPayload]
+    let cleaned: String
+}
+
+private final class ParsedDMBox {
+    let value: ParsedDMMessage
+    init(_ value: ParsedDMMessage) { self.value = value }
+}
+
+private final class ParsedBackchannelBox {
+    let value: ParsedBackchannelMessage
+    init(_ value: ParsedBackchannelMessage) { self.value = value }
+}
+
+private enum ChatMessageParseCache {
+    private static let dmCache: NSCache<NSString, ParsedDMBox> = {
+        let c = NSCache<NSString, ParsedDMBox>()
+        c.countLimit = 400
+        return c
+    }()
+
+    private static let backchannelCache: NSCache<NSString, ParsedBackchannelBox> = {
+        let c = NSCache<NSString, ParsedBackchannelBox>()
+        c.countLimit = 400
+        return c
+    }()
+
+    private static func peel<T>(_ regex: NSRegularExpression?, from text: inout String, makeItem: (String) -> T?) -> [T] {
+        guard let regex else { return [] }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return [] }
+        var found: [T] = []
+        let mutable = NSMutableString(string: text)
+        for m in matches.reversed() {
+            if m.numberOfRanges >= 2, let item = makeItem(ns.substring(with: m.range(at: 1))) {
+                found.insert(item, at: 0)
+            }
+            mutable.replaceCharacters(in: m.range, with: "")
+        }
+        text = mutable as String
+        return found
+    }
+
+    private static func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
+        let prefix = "[[peer_dm:"
+        guard raw.hasPrefix(prefix), let endRange = raw.range(of: "]]") else { return nil }
+        let jsonStr = String(raw[raw.index(raw.startIndex, offsetBy: prefix.count)..<endRange.lowerBound])
+        guard let data = jsonStr.data(using: .utf8),
+              let meta = try? subcoreJSONDecoder.decode(PeerDmMetadata.self, from: data)
+        else { return nil }
+        let body = String(raw[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (meta, body)
+    }
+
+    private static func extractStoryReply(from raw: String) -> (cleaned: String, story: StoryReplyCardPayload?) {
+        if raw.contains("[[story_reply:"), let regex = ChatRegex.storyReplyStructured {
+            let ns = raw as NSString
+            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
+                let jsonStr = ns.substring(with: m.range(at: 1))
+                if let data = jsonStr.data(using: .utf8),
+                   let payload = try? subcoreJSONDecoder.decode(StoryReplyCardPayload.self, from: data) {
+                    let mutable = NSMutableString(string: raw)
+                    mutable.replaceCharacters(in: m.range, with: "")
+                    return ((mutable as String).trimmingCharacters(in: .whitespacesAndNewlines), payload)
+                }
+            }
+        }
+        if raw.hasPrefix("("), let regex = ChatRegex.storyReplyLegacy {
+            let ns = raw as NSString
+            if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
+                let caption = ns.substring(with: m.range(at: 1))
+                let rest = ns.substring(from: m.range.location + m.range.length)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let payload = StoryReplyCardPayload(
+                    id: nil, kind: "story", title: nil, caption: caption, mediaPath: nil, moodColor: "#A78BFA"
+                )
+                return (rest, payload)
+            }
+        }
+        return (raw, nil)
+    }
+
+    private static func extractChatImages(from raw: String) -> (cleaned: String, images: [ExtractedChatMedia]) {
+        guard raw.contains("[[image:") || raw.contains("![") || raw.contains("<svg") || raw.contains("<SVG") else {
+            return (raw.trimmingCharacters(in: .whitespacesAndNewlines), [])
+        }
+        var text = raw
+        var images: [ExtractedChatMedia] = []
+        images.append(contentsOf: peel(ChatRegex.inlineImageMarker, from: &text) { .assetPath($0) })
+        images.append(contentsOf: peel(ChatRegex.markdownLinkedImage, from: &text) { .assetPath($0) })
+        images.append(contentsOf: peel(ChatRegex.markdownStandaloneImage, from: &text) { .assetPath($0) })
+        images.append(contentsOf: peel(ChatRegex.inlineSvgBlock, from: &text) { .inlineSVG($0) })
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), images)
+    }
+
+    private static func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
+        guard raw.contains("[[bsky_post:"), let regex = ChatRegex.bskyPost else {
+            return (raw, [])
+        }
+        var text = raw
+        let cards: [BskyPostCardPayload] = peel(regex, from: &text) { jsonStr -> BskyPostCardPayload? in
+            guard let data = jsonStr.data(using: .utf8) else { return nil }
+            return try? subcoreJSONDecoder.decode(BskyPostCardPayload.self, from: data)
+        }
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), cards)
+    }
+
+    private static func sanitizedDisplayText(_ raw: String) -> String {
+        if let range = raw.range(of: "<sandbox_", options: .caseInsensitive) {
+            let prefix = raw[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            return prefix.isEmpty ? "_(Sandbox snippet was truncated)_" : "\(prefix)\n\n_(Sandbox snippet was truncated)_"
+        }
+        return raw
+    }
+
+    static func parseDM(content: String, isUser: Bool) -> ParsedDMMessage {
+        let key = "\(isUser ? "u" : "a"):\(content)" as NSString
+        if let hit = dmCache.object(forKey: key) {
+            return hit.value
+        }
+        let parsed: ParsedDMMessage
+        if let peerDm = extractPeerDmMeta(from: content) {
+            parsed = ParsedDMMessage(peerDm: peerDm, story: nil, images: [], bskyCards: [], actions: [], sandboxPaths: [], cleaned: peerDm.body)
+        } else if isUser {
+            let storyRes = extractStoryReply(from: content)
+            let imgRes = extractChatImages(from: storyRes.cleaned)
+            parsed = ParsedDMMessage(peerDm: nil, story: storyRes.story, images: imgRes.images, bskyCards: [], actions: [], sandboxPaths: [], cleaned: imgRes.cleaned)
+        } else {
+            let imgRes = extractChatImages(from: sanitizedDisplayText(content))
+            let bskyRes = extractBskyCards(from: imgRes.cleaned)
+            let actionRes = subcoreExtractActionCards(from: bskyRes.cleaned)
+            let sandboxPaths = SubcoreSandboxLinkHelper.extractPlayableSandboxPaths(from: content)
+            parsed = ParsedDMMessage(
+                peerDm: nil,
+                story: nil,
+                images: imgRes.images,
+                bskyCards: bskyRes.cards,
+                actions: actionRes.actions,
+                sandboxPaths: sandboxPaths,
+                cleaned: actionRes.cleaned
+            )
+        }
+        dmCache.setObject(ParsedDMBox(parsed), forKey: key)
+        return parsed
+    }
+
+    static func parseBackchannel(content: String, isUser: Bool) -> ParsedBackchannelMessage {
+        let key = "\(isUser ? "u" : "a"):\(content)" as NSString
+        if let hit = backchannelCache.object(forKey: key) {
+            return hit.value
+        }
+        var text = content
+        var paths: [String] = []
+        if content.contains("[[image:") || content.contains("![") {
+            paths.append(contentsOf: peel(ChatRegex.inlineImageMarker, from: &text) { $0 })
+            paths.append(contentsOf: peel(ChatRegex.markdownStandaloneImage, from: &text) { $0 })
+        }
+        let imgCleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed: ParsedBackchannelMessage
+        if isUser {
+            parsed = ParsedBackchannelMessage(paths: paths, actions: [], cleaned: imgCleaned)
+        } else {
+            let actionRes = subcoreExtractActionCards(from: imgCleaned)
+            parsed = ParsedBackchannelMessage(paths: paths, actions: actionRes.actions, cleaned: actionRes.cleaned)
+        }
+        backchannelCache.setObject(ParsedBackchannelBox(parsed), forKey: key)
+        return parsed
+    }
+}
+
 enum ChatTimeFormatter {
+    private static let parseCache: NSCache<NSString, NSDate> = {
+        let c = NSCache<NSString, NSDate>()
+        c.countLimit = 600
+        return c
+    }()
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "h:mm a"
@@ -1503,7 +1575,14 @@ enum ChatTimeFormatter {
     }()
 
     static func parse(_ raw: String) -> Date? {
-        RelativeTimeFormatter.parseISO(raw)
+        guard !raw.isEmpty else { return nil }
+        let key = raw as NSString
+        if let hit = parseCache.object(forKey: key) {
+            return hit as Date
+        }
+        guard let date = RelativeTimeFormatter.parseISO(raw) else { return nil }
+        parseCache.setObject(date as NSDate, forKey: key)
+        return date
     }
 
     static func shouldShowDivider(previous: Date?, current: Date?) -> Bool {
@@ -1811,11 +1890,14 @@ final class LocalVoiceSessionController: NSObject, ObservableObject, AVAudioPlay
 }
 
 private struct VoicePlasmaOrbView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let phase: LocalVoiceSessionController.Phase
     let level: Double
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 45.0)) { timeline in
+        let paused = reduceMotion || scenePhase != .active || phase == .paused || phase == .idle
+        TimelineView(.animation(minimumInterval: 1.0 / 45.0, paused: paused)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, size in
                 let cx = size.width * 0.5
@@ -2418,7 +2500,7 @@ struct MediaLightboxView: View {
                 rawData = data
                 if media.isSVG {
                     loadedSVGMarkup = String(data: data, encoding: .utf8)
-                } else if let img = UIImage(data: data) {
+                } else if let img = await Task.detached(priority: .userInitiated, operation: { UIImage(data: data) }).value {
                     loadedImage = img
                 }
             }
@@ -3591,8 +3673,8 @@ struct BackchannelRoomView: View {
     @ViewBuilder
     private func backchannelRow(_ msg: BackchannelMessageItem, date: Date?, liveParticipant: BackchannelParticipant?) -> some View {
         let clockStr = date.map { ChatTimeFormatter.shortClock(for: $0) } ?? ""
-        let parsed = subcoreExtractImagePaths(from: msg.content)
         let isUser = msg.senderId == "user"
+        let parsed = ChatMessageParseCache.parseBackchannel(content: msg.content, isUser: isUser)
 
         Group {
             if isUser {
@@ -3635,9 +3717,8 @@ struct BackchannelRoomView: View {
                 let accent = Color(hexString: msg.senderAccent ?? "#38bdf8")
                 let avPath = liveParticipant?.avatarUrl ?? msg.senderAvatarUrl
                 let avURL = avPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: msg.senderId) }
-                let parsedActions = subcoreExtractActionCards(from: parsed.cleaned)
-                let cleanedText = parsedActions.cleaned
-                let actionCards = parsedActions.actions
+                let cleanedText = parsed.cleaned
+                let actionCards = parsed.actions
                 let hasPrimaryContent = !cleanedText.isEmpty || !parsed.paths.isEmpty
                 let avatarSize: CGFloat = 26
                 let avatarGap: CGFloat = 8
@@ -3821,7 +3902,7 @@ private func subcoreExtractActionCards(from raw: String) -> (cleaned: String, ac
                     if closeIdx + 1 < count && chars[closeIdx] == "]" && chars[closeIdx + 1] == "]" {
                         let jsonStr = String(chars[jsonStart...jsonEnd])
                         if let data = jsonStr.data(using: .utf8),
-                           let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
+                           let payload = try? subcoreJSONDecoder.decode(ActionCardPayload.self, from: data) {
                             actions.append(payload)
                             cursor = closeIdx + 2
                             continue
@@ -3850,7 +3931,7 @@ private func subcoreExtractActionCards(from raw: String) -> (cleaned: String, ac
                 guard m.numberOfRanges >= 2 else { continue }
                 let body = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if let data = body.data(using: .utf8),
-                   let payload = try? JSONDecoder().decode(ActionCardPayload.self, from: data) {
+                   let payload = try? subcoreJSONDecoder.decode(ActionCardPayload.self, from: data) {
                     fencedActions.insert(payload, at: 0)
                     mutable.replaceCharacters(in: m.range, with: "")
                 }
@@ -3997,35 +4078,9 @@ private func subcoreSalvageTruncatedActionCardTitle(from raw: String) -> String?
           match.numberOfRanges >= 2 else { return nil }
     let quoted = ns.substring(with: match.range(at: 1))
     guard let data = quoted.data(using: .utf8),
-          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+          let decoded = try? subcoreJSONDecoder.decode(String.self, from: data) else { return nil }
     let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
-}
-
-private func subcoreExtractImagePaths(from raw: String) -> (cleaned: String, paths: [String]) {
-    guard raw.contains("[[image:") || raw.contains("![") else {
-        return (raw.trimmingCharacters(in: .whitespacesAndNewlines), [])
-    }
-    var text = raw
-    var paths: [String] = []
-    let regexes = [ChatRegex.inlineImageMarker, ChatRegex.markdownStandaloneImage]
-    for regex in regexes {
-        guard let regex else { continue }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { continue }
-        let mutable = NSMutableString(string: text)
-        var found: [String] = []
-        for m in matches.reversed() {
-            if m.numberOfRanges >= 2 {
-                found.insert(ns.substring(with: m.range(at: 1)), at: 0)
-            }
-            mutable.replaceCharacters(in: m.range, with: "")
-        }
-        paths.append(contentsOf: found)
-        text = mutable as String
-    }
-    return (text.trimmingCharacters(in: .whitespacesAndNewlines), paths)
 }
 
 /// Non-publishing gesture state box so vertical ScrollView drags never schedule SwiftUI body diffs.

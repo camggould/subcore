@@ -185,12 +185,7 @@ struct SandboxesView: View {
                 }
             }
         }
-        .padding(16)
-        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(SubcoreTheme.hairline, lineWidth: 1)
-        )
+        .subcoreCard(cornerRadius: 18, padding: 16)
     }
 }
 
@@ -292,7 +287,7 @@ struct SandboxDetailView: View {
                             }
                         }
                     }
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(hub.themeMode.colorScheme)
                 }
             } else {
                 ContentUnavailableView("Sandbox Not Found", systemImage: "square.grid.2x2")
@@ -475,7 +470,7 @@ private struct AddSandboxSheetView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(hub.themeMode.colorScheme)
     }
 }
 
@@ -772,6 +767,7 @@ struct WorkspaceFileSheetView: View {
     @State private var currentPath: String
     @State private var pathHistory: [String] = []
     @State private var loadedFile: WorkspaceFileContent?
+    @State private var parsedMarkdownBlocks: [(id: Int, raw: String, attributed: AttributedString?)] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var copied = false
@@ -803,7 +799,7 @@ struct WorkspaceFileSheetView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             if file.isMarkdown {
-                                markdownBody(file.content)
+                                markdownBody
                             } else {
                                 Text(file.content)
                                     .font(.system(size: 12.5, design: .monospaced))
@@ -845,20 +841,15 @@ struct WorkspaceFileSheetView: View {
     }
 
     @ViewBuilder
-    private func markdownBody(_ content: String) -> some View {
-        let blocks = SubcoreSandboxLinkHelper.autoLinkMarkdown(content).components(separatedBy: "\n\n")
+    private var markdownBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                let trimmed = block.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    let md = try? AttributedString(markdown: trimmed, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                    Group { if let md { Text(md) } else { Text(trimmed) } }
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .tint(Color(hex: 0x7DD3FC))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            ForEach(parsedMarkdownBlocks, id: \.id) { block in
+                Group { if let md = block.attributed { Text(md) } else { Text(block.raw) } }
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(SubcoreTheme.fg)
+                    .tint(Color(hex: 0x7DD3FC))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .environment(\.openURL, OpenURLAction { url in
@@ -875,10 +866,27 @@ struct WorkspaceFileSheetView: View {
         })
     }
 
+    private static func parseMarkdownBlocks(_ content: String) -> [(id: Int, raw: String, attributed: AttributedString?)] {
+        let blocks = SubcoreSandboxLinkHelper.autoLinkMarkdown(content).components(separatedBy: "\n\n")
+        var out: [(id: Int, raw: String, attributed: AttributedString?)] = []
+        out.reserveCapacity(blocks.count)
+        for (idx, block) in blocks.enumerated() {
+            let trimmed = block.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let md = try? AttributedString(markdown: trimmed, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            out.append((id: idx, raw: trimmed, attributed: md))
+        }
+        return out
+    }
+
     private func loadFile(_ path: String) async {
-        isLoading = true; errorMessage = nil
+        isLoading = true; errorMessage = nil; parsedMarkdownBlocks = []
         do {
-            loadedFile = try await hub.fetchWorkspaceFile(path: path, agentId: target.ownerAgentId)
+            let file = try await hub.fetchWorkspaceFile(path: path, agentId: target.ownerAgentId)
+            loadedFile = file
+            if file.isMarkdown {
+                parsedMarkdownBlocks = Self.parseMarkdownBlocks(file.content)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

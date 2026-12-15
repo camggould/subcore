@@ -107,6 +107,110 @@ enum SubcoreTheme {
         default: return Color(hex: 0x34D399)
         }
     }
+
+    static func storyMoodColor(for hex: String?, default fallback: Color = Color(hex: 0x818CF8)) -> Color {
+        switch hex?.uppercased() {
+        case "#38BDF8": return Color(hex: 0x38BDF8)
+        case "#F59E0B": return Color(hex: 0xF59E0B)
+        case "#FB7185": return Color(hex: 0xFB7185)
+        case "#A78BFA": return Color(hex: 0xA78BFA)
+        default: return fallback
+        }
+    }
+}
+
+/// Shared card surface container (replaces repeated padding/background/stroke boilerplate across views).
+private struct SubcoreCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let padding: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .padding(padding)
+            .background(SubcoreTheme.card, in: shape)
+            .overlay(shape.stroke(SubcoreTheme.hairline, lineWidth: 1))
+    }
+}
+
+extension View {
+    func subcoreCard(cornerRadius: CGFloat = 18, padding: CGFloat = 16) -> some View {
+        modifier(SubcoreCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+}
+
+/// Zero-GeometryReader horizontal progress meter rendered directly in a single Canvas leaf.
+struct SubcoreMeterBar: View {
+    let fraction: Double
+    let color: Color
+    var trackOpacity: Double = 0.06
+    var height: CGFloat = 5
+    var minFillWidth: CGFloat = 4
+    var glowRadius: CGFloat = 0
+
+    var body: some View {
+        let clamped = min(max(fraction, 0), 1)
+        Canvas { ctx, size in
+            let trackRect = CGRect(origin: .zero, size: size)
+            let radius = size.height * 0.5
+            ctx.fill(
+                Path(roundedRect: trackRect, cornerRadius: radius),
+                with: .color(Color.white.opacity(trackOpacity))
+            )
+            let fillW = min(size.width, max(minFillWidth, size.width * clamped))
+            if fillW > 0 {
+                let fillRect = CGRect(x: 0, y: 0, width: fillW, height: size.height)
+                ctx.fill(
+                    Path(roundedRect: fillRect, cornerRadius: radius),
+                    with: .color(color)
+                )
+            }
+        }
+        .frame(height: height)
+        .shadow(color: glowRadius > 0 ? color.opacity(0.55) : .clear, radius: glowRadius)
+    }
+}
+
+/// Zero-GeometryReader segmented category share bar for Screen Time cards.
+struct SubcoreStackedCategoryBar: View {
+    struct Segment: Identifiable {
+        let id: String
+        let sharePct: Double
+        let color: Color
+    }
+
+    let segments: [Segment]
+    var height: CGFloat = 6
+    var spacing: CGFloat = 1.5
+    var cornerRadius: CGFloat = 2.5
+    var minSegmentWidth: CGFloat = 3
+
+    var body: some View {
+        Canvas { ctx, size in
+            if segments.isEmpty {
+                ctx.fill(
+                    Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.5),
+                    with: .color(Color.white.opacity(0.08))
+                )
+                return
+            }
+            var x: CGFloat = 0
+            for seg in segments {
+                let remaining = size.width - x
+                guard remaining > 0.5 else { break }
+                let rawW = max(minSegmentWidth, size.width * CGFloat(seg.sharePct / 100.0) - spacing)
+                let w = min(remaining, rawW)
+                let rect = CGRect(x: x, y: 0, width: w, height: size.height)
+                ctx.fill(
+                    Path(roundedRect: rect, cornerRadius: cornerRadius),
+                    with: .color(seg.color)
+                )
+                x += w + spacing
+            }
+        }
+        .frame(height: height)
+        .clipShape(Capsule())
+    }
 }
 
 extension Color {

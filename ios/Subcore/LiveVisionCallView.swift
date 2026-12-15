@@ -162,12 +162,14 @@ private struct CompanionPresenceTile: View {
     let fallbackTint: Color
     let isPulsing: Bool
 
-    @StateObject private var loader = AvatarImageLoader()
+    @State private var loadedImage: UIImage?
+    @State private var loadedURL: URL?
     @State private var pulseBreath = false
 
     var body: some View {
+        let resolvedImage = AvatarImageLoader.cachedImage(for: avatarURL) ?? (loadedURL == avatarURL ? loadedImage : nil)
         ZStack {
-            if let uiImage = loader.image {
+            if let uiImage = resolvedImage {
                 Image(uiImage: uiImage).resizable().scaledToFill()
             } else {
                 ZStack {
@@ -185,8 +187,23 @@ private struct CompanionPresenceTile: View {
             )
         )
         .shadow(color: isPulsing ? Color.white.opacity(pulseBreath ? 0.36 : 0.10) : Color.black.opacity(0.45), radius: isPulsing ? (pulseBreath ? 14 : 6) : 12, y: 4)
-        .onAppear { loader.load(url: avatarURL); updatePulse(isPulsing) }
-        .onChange(of: avatarURL) { _, newURL in loader.load(url: newURL) }
+        .task(id: avatarURL) {
+            guard let url = avatarURL else {
+                loadedImage = nil
+                loadedURL = nil
+                return
+            }
+            if let hit = AvatarImageLoader.cachedImage(for: url) {
+                loadedImage = hit
+                loadedURL = url
+                return
+            }
+            let rendered = await AvatarImageLoader.load(url: url)
+            guard !Task.isCancelled else { return }
+            loadedImage = rendered
+            loadedURL = url
+        }
+        .onAppear { updatePulse(isPulsing) }
         .onChange(of: isPulsing) { _, active in updatePulse(active) }
     }
 
