@@ -1,4 +1,4 @@
-// Thread Header, Contact Card Hero/Drawer, FaceTime Picker, Room Info/Create Modal & Theme Controls.
+// Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
 import { createRoom, deleteRoom, updateRoom } from "./api.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
 import { applyTheme, getDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
@@ -29,11 +29,16 @@ export function mountInboxChrome(actions) {
   document.getElementById("btnCcStory")?.addEventListener("click", () => {
     if (typeof globalThis.openStoryViewer === "function") globalThis.openStoryViewer();
   });
+  document.getElementById("contactCardAvatar")?.addEventListener("click", () => {
+    if (typeof globalThis.openStoryViewer === "function") globalThis.openStoryViewer();
+  });
   document.getElementById("contactCardBackdrop")?.addEventListener("click", () => actions.closeContactCard());
   document.getElementById("inboxMobileBackBtn")?.addEventListener("click", () => actions.showMobileInbox());
 
   document.getElementById("headerAgentIdentity")?.addEventListener("click", (e) => {
-    if (e.target.closest("#storyAvatarTrigger") || e.target.closest("#storyUnseenPill")) return;
+    if (e.target.closest("#storyUnseenPill")) return;
+    const avatarBtn = e.target.closest("#storyAvatarTrigger");
+    if (avatarBtn && (avatarBtn.classList.contains("story-ring-unseen") || avatarBtn.classList.contains("story-ring-seen"))) return;
     actions.toggleContactCard();
   });
   document.getElementById("headerBackchannelContext")?.addEventListener("click", () => openRoomModal("info"));
@@ -61,7 +66,7 @@ export function mountInboxChrome(actions) {
     if (members.length === 1) { actions.startFaceTime(members[0].id); return; }
     if (!ftPop) return;
     if (!ftPop.classList.contains("hidden")) { closeFtPicker(); return; }
-    ftPop.innerHTML = `<div class="inbox-pop-label">FaceTime member</div>` + members.map((m) =>
+    ftPop.innerHTML = `<div class="inbox-pop-label">Video Call member</div>` + members.map((m) =>
       `<button type="button" class="inbox-pop-item" data-ft-member="${esc(m.id)}">${renderAvatar(m, 26)}<span class="truncate">${esc(m.name)}</span></button>`
     ).join("");
     ftPop.classList.remove("hidden");
@@ -101,7 +106,7 @@ export function mountInboxChrome(actions) {
       roomQuickMembers.classList.toggle("hidden", !showQuick);
       if (showQuick) {
         roomQuickMembers.innerHTML = `<div class="inbox-section-label">Participants</div><div class="space-y-1">${room.members.map((m) =>
-          `<div class="inbox-participant-row"><button type="button" class="inbox-participant-open" data-open-contact="${esc(m.id)}">${renderAvatar(m, 30)}<span class="truncate font-medium">${esc(m.name)}</span><span class="inbox-row-chevron">›</span></button><button type="button" class="inbox-icon-btn" title="FaceTime ${esc(m.name)}" data-quick-ft="${esc(m.id)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button></div>`
+          `<div class="inbox-participant-row"><button type="button" class="inbox-participant-open" data-open-contact="${esc(m.id)}">${renderAvatar(m, 30)}<span class="truncate font-medium">${esc(m.name)}</span><span class="inbox-row-chevron">›</span></button><button type="button" class="inbox-icon-btn" title="Video Call ${esc(m.name)}" aria-label="Video Call ${esc(m.name)}" data-quick-ft="${esc(m.id)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button></div>`
         ).join("")}</div>`;
       }
     }
@@ -201,10 +206,18 @@ export function mountInboxChrome(actions) {
       const ccName = document.getElementById("contactCardName");
       const ccTagline = document.getElementById("contactCardTagline");
       const ccMood = document.getElementById("contactCardMood");
-      const avSig = `${dm.agent_id}|${dm.avatar_url || ""}|${dm.name}|${dm.accent}`;
+      const unseenStories = Number(dm.unseen_stories || 0);
+      const avRing = unseenStories > 0 ? "inbox-ring-story" : "";
+      const avSig = `${dm.agent_id}|${dm.avatar_url || ""}|${dm.name}|${dm.accent}|${avRing}`;
       if (ccAvatar && ccAvatar.dataset.sig !== avSig) {
         ccAvatar.dataset.sig = avSig;
-        ccAvatar.innerHTML = renderAvatar({ id: dm.agent_id, name: dm.name, accent: dm.accent, avatar_url: dm.avatar_url }, 64);
+        ccAvatar.innerHTML = renderAvatar({ id: dm.agent_id, name: dm.name, accent: dm.accent, avatar_url: dm.avatar_url }, 64, avRing);
+      }
+      if (ccAvatar) ccAvatar.style.cursor = unseenStories > 0 ? "pointer" : "";
+      const ccStoryBadge = document.getElementById("ccStoryBadge");
+      if (ccStoryBadge) {
+        ccStoryBadge.textContent = unseenStories > 0 ? String(unseenStories) : "";
+        ccStoryBadge.classList.toggle("hidden", unseenStories <= 0);
       }
       if (ccName && ccName.textContent !== dm.name) ccName.textContent = dm.name;
       if (ccTagline) { ccTagline.textContent = dm.tagline || ""; ccTagline.classList.toggle("hidden", !dm.tagline); }

@@ -382,7 +382,7 @@ function updateStoryRing(storiesSnap) {
     const trigger = document.getElementById(triggerId);
     if (!trigger) continue;
     trigger.classList.remove("story-ring-unseen", "story-ring-seen", "cursor-pointer", "cursor-default");
-    if (list.length > 0) {
+    if (list.length > 0 || unseen > 0) {
       trigger.classList.add(unseen > 0 ? "story-ring-unseen" : "story-ring-seen", "cursor-pointer");
       trigger.title = unseen > 0 ? `${unseen} new in ${currentAgentName}'s Story` : `View ${currentAgentName}'s Story`;
     } else {
@@ -586,7 +586,10 @@ function renderCurrentStory() {
     s.viewed_at = new Date().toISOString();
     fetch(resolveHubAssetUrl(`/api/stories/${s.id}/view`), { method: "POST" })
       .then((r) => r.ok ? r.json() : null)
-      .then((snap) => { if (snap) updateStoryRing(snap); })
+      .then((snap) => {
+        if (snap) updateStoryRing(snap);
+        document.dispatchEvent(new Event("subcore:inbox-refresh"));
+      })
       .catch(() => {});
   }
 }

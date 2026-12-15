@@ -1337,6 +1337,7 @@ async function switchActiveAgent(nextId) {
   lastRenderedMsgId = 0;
   oldestRenderedMsgId = null;
   chatLoadMoreBanner?.classList.add("hidden");
+  if (typeof updateStoryRing === "function") updateStoryRing(null);
   const feeds = await import("./js/feeds.js");
   feeds.resetFeedsState();
   liveVisualState.fabric = null;
