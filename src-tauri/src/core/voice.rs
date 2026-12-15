@@ -27,6 +27,9 @@ pub struct VoiceTurnRequest {
     pub skip_tts: bool,
     #[serde(default)]
     pub include_live_frame: bool,
+    /// Optional escape hatch to bypass the fast local voice reflex front-end and go straight to the main brain.
+    #[serde(default)]
+    pub bypass_reflex: bool,
 }
 
 fn default_sample_rate() -> u32 {
@@ -42,6 +45,8 @@ pub struct VoiceTurnResponse {
     pub speech_rate_wpm: u32,
     pub speaker: Option<SpeakerMatchResult>,
     pub activations: Vec<BrainActivationEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
 }
 
 /// Decode base64 little-endian signed 16-bit PCM into `Vec<i16>`.

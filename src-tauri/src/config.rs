@@ -580,6 +580,15 @@ pub struct SubcoreFileConfig {
     pub small_llm_model: Option<String>,
     #[serde(default)]
     pub small_llm_api_key: Option<String>,
+    /// Optional two-tier live voice reflex front-end (fast banter + handoff to main brain)
+    #[serde(default)]
+    pub voice_reflex_enabled: Option<bool>,
+    #[serde(default)]
+    pub voice_reflex_url: Option<String>,
+    #[serde(default)]
+    pub voice_reflex_model: Option<String>,
+    #[serde(default)]
+    pub voice_reflex_api_key: Option<String>,
     #[serde(default)]
     pub mock_hardware: Option<bool>,
     #[serde(default)]
@@ -884,6 +893,11 @@ pub struct Settings {
     pub small_llm_url: Option<String>,
     pub small_llm_model: String,
     pub small_llm_api_key: Option<String>,
+    // Optional fast voice reflex front-end (off by default; inherits SmallModel when URL is blank)
+    pub voice_reflex_enabled: bool,
+    pub voice_reflex_url: Option<String>,
+    pub voice_reflex_model: Option<String>,
+    pub voice_reflex_api_key: Option<String>,
     // Dedicated Bluesky (AT Protocol) independent social life
     pub bsky_handle: Option<String>,
     pub bsky_app_password: Option<String>,
@@ -954,6 +968,10 @@ impl Default for Settings {
             small_llm_url: None,
             small_llm_model: "qwen2.5:3b".to_string(),
             small_llm_api_key: None,
+            voice_reflex_enabled: false,
+            voice_reflex_url: None,
+            voice_reflex_model: None,
+            voice_reflex_api_key: None,
             bsky_handle: None,
             bsky_app_password: None,
             bsky_pds_url: "https://bsky.social".to_string(),
@@ -1214,6 +1232,20 @@ impl Settings {
             .unwrap_or_else(|| "qwen2.5:3b".to_string());
         let small_llm_api_key = clean_opt(&file_cfg.small_llm_api_key)
             .or_else(|| non_empty_env("SMALL_LLM_API_KEY"));
+        let voice_reflex_enabled = file_cfg
+            .voice_reflex_enabled
+            .or_else(|| {
+                env::var("VOICE_REFLEX_ENABLED")
+                    .ok()
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            })
+            .unwrap_or(false);
+        let voice_reflex_url =
+            clean_opt(&file_cfg.voice_reflex_url).or_else(|| non_empty_env("VOICE_REFLEX_URL"));
+        let voice_reflex_model =
+            clean_opt(&file_cfg.voice_reflex_model).or_else(|| non_empty_env("VOICE_REFLEX_MODEL"));
+        let voice_reflex_api_key = clean_opt(&file_cfg.voice_reflex_api_key)
+            .or_else(|| non_empty_env("VOICE_REFLEX_API_KEY"));
         let bsky_handle =
             clean_opt(&file_cfg.bsky_handle).or_else(|| non_empty_env("BSKY_HANDLE"));
         let bsky_app_password =
@@ -1280,6 +1312,10 @@ impl Settings {
             small_llm_url,
             small_llm_model,
             small_llm_api_key,
+            voice_reflex_enabled,
+            voice_reflex_url,
+            voice_reflex_model,
+            voice_reflex_api_key,
             bsky_handle,
             bsky_app_password,
             bsky_pds_url,
@@ -1418,6 +1454,22 @@ impl Settings {
         }
         if let Some(v) = clean_opt(&rt.small_llm_api_key) {
             s.small_llm_api_key = Some(v);
+        }
+        if let Some(v) = rt.voice_reflex_enabled {
+            s.voice_reflex_enabled = v;
+        }
+        if let Some(v) = clean_opt(&rt.voice_reflex_url) {
+            s.voice_reflex_url = Some(v);
+        } else if env::var("VOICE_REFLEX_URL").is_err() {
+            s.voice_reflex_url = None;
+        }
+        if let Some(v) = clean_opt(&rt.voice_reflex_model) {
+            s.voice_reflex_model = Some(v);
+        } else if env::var("VOICE_REFLEX_MODEL").is_err() {
+            s.voice_reflex_model = None;
+        }
+        if let Some(v) = clean_opt(&rt.voice_reflex_api_key) {
+            s.voice_reflex_api_key = Some(v);
         }
         if let Some(v) = rt.mock_hardware {
             s.mock_hardware = v;

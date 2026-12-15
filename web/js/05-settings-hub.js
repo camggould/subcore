@@ -81,7 +81,10 @@ function populateConfigFields(cfg) {
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
   setVal("cfgUserName", cfg.user_name || "");
   setVal("cfgAgentName", cfg.agent_name || "");
-  import("./js/voice-stream.js").then((m) => m.syncAgentVoiceSelection(cfg.tts_voice || null)).catch(() => {});
+  import("./js/voice-stream.js").then((m) => {
+    m.syncAgentVoiceSelection(cfg.tts_voice || null);
+    m.syncVoiceReflexSettings(cfg);
+  }).catch(() => {});
   setVal("cfgCortexProvider", cfg.cortex_provider || "auto");
   setVal("cfgCortexModel", cfg.cortex_model || cfg.agy_model || "");
   setVal("cfgCortexUrl", cfg.cortex_api_url || "");
@@ -333,6 +336,7 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       allow_agent_rebuild: cfgAllowAgentRebuildVal,
       ios_device_id: (document.getElementById("cfgIosDeviceId")?.value || "").trim(),
       auto_deploy_ios_on_rebuild: document.getElementById("cfgAutoDeployIosToggle")?.getAttribute("aria-checked") === "true",
+      ...((await import("./js/voice-stream.js").then((m) => m.readVoiceReflexConfigPayload()).catch(() => ({})))),
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);

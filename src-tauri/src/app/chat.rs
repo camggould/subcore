@@ -46,7 +46,7 @@ impl AppState {
         text: &str,
         app: Option<tauri::AppHandle>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, None, None, None)
+        self.process_message_internal(text, app, None, None, false, None, None, None, None)
             .await
     }
 
@@ -56,7 +56,7 @@ impl AppState {
         app: Option<tauri::AppHandle>,
         reply_to_id: Option<i64>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, reply_to_id, None, None)
+        self.process_message_internal(text, app, None, None, false, reply_to_id, None, None, None)
             .await
     }
 
@@ -71,6 +71,7 @@ impl AppState {
         reply_to_id: Option<i64>,
         ephemeral_live_frame: Option<&std::path::Path>,
         delta_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+        reflex_handoff_bridge: Option<Option<&str>>,
     ) -> Result<ChatReply, String> {
         let user_text = text.trim();
         if user_text.is_empty() {
@@ -718,6 +719,9 @@ impl AppState {
                  - You are speaking out loud in real time. Keep your reply natural, warm, punchy (1-3 spoken sentences), ZERO markdown syntax, ZERO bullet lists, ZERO `<next/>` tags.\n\
                  - If an unfamiliar voice was just introduced by name in conversation, emit `<name_speaker key=\"{eff_speaker_key}\">Their Name</name_speaker>` so your voiceprint memory binds their voice permanently!"
             ));
+            if let Some(bridge_opt) = reflex_handoff_bridge {
+                prompt.push_str(&crate::core::voice_reflex::format_handoff_context(bridge_opt));
+            }
         }
 
         // Inject the agent's own curated playlist tracklist glimpse so it remembers what's already in rotation

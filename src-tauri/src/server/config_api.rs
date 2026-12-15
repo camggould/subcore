@@ -42,6 +42,14 @@ pub(super) struct ConfigUpdatePayload {
     #[serde(default)]
     small_llm_api_key: Option<String>,
     #[serde(default)]
+    voice_reflex_enabled: Option<bool>,
+    #[serde(default)]
+    voice_reflex_url: Option<String>,
+    #[serde(default)]
+    voice_reflex_model: Option<String>,
+    #[serde(default)]
+    voice_reflex_api_key: Option<String>,
+    #[serde(default)]
     mock_hardware: Option<bool>,
     #[serde(default)]
     latitude: Option<f64>,
@@ -130,7 +138,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "kokoro_reachable": kokoro_reachable,
     });
 
-    serde_json::json!({
+    let mut resp = serde_json::json!({
         "app_version": env!("CARGO_PKG_VERSION"),
         "running_git_sha": crate::core::local_rebuild::RUNNING_GIT_SHA,
         "onboarding_completed": onboarding_completed,
@@ -171,7 +179,15 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "ios_device_id": file_cfg.ios_device_id,
         "auto_deploy_ios_on_rebuild": file_cfg.auto_deploy_ios_on_rebuild.unwrap_or(false),
         "diagnostics": diagnostics,
-    })
+    });
+    if let Some(map) = resp.as_object_mut() {
+        map.insert("voice_reflex_enabled".into(), serde_json::json!(eff.voice_reflex_enabled));
+        map.insert("voice_reflex_url".into(), serde_json::json!(eff.voice_reflex_url));
+        map.insert("voice_reflex_model".into(), serde_json::json!(eff.voice_reflex_model));
+        map.insert("has_voice_reflex_api_key".into(), serde_json::json!(eff.voice_reflex_api_key.as_deref().is_some_and(|s| !s.is_empty())));
+        map.insert("voice_reflex_backend".into(), serde_json::json!(crate::core::voice_reflex::reflex_backend_label(&eff)));
+    }
+    resp
 }
 
 pub(super) async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -281,6 +297,23 @@ pub(super) async fn api_set_config(
         let t = v.trim().to_string();
         if !t.is_empty() {
             cfg.small_llm_api_key = Some(t);
+        }
+    }
+    if let Some(v) = body.voice_reflex_enabled {
+        cfg.voice_reflex_enabled = Some(v);
+    }
+    if let Some(v) = body.voice_reflex_url {
+        let t = v.trim().to_string();
+        cfg.voice_reflex_url = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.voice_reflex_model {
+        let t = v.trim().to_string();
+        cfg.voice_reflex_model = if t.is_empty() { None } else { Some(t) };
+    }
+    if let Some(v) = body.voice_reflex_api_key {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.voice_reflex_api_key = Some(t);
         }
     }
     if let Some(v) = body.mock_hardware {

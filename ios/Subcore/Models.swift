@@ -845,11 +845,15 @@ struct VoiceStreamFrame: Codable {
     let audioBase64: String?
     let replyText: String?
     let error: String?
+    let tier: String?
+    let bridgeText: String?
+    let reason: String?
 
     enum CodingKeys: String, CodingKey {
-        case type, index, text, error
+        case type, index, text, error, tier, reason
         case audioBase64 = "audio_base64"
         case replyText = "reply_text"
+        case bridgeText = "bridge_text"
     }
 }
 

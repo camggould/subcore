@@ -310,6 +310,9 @@ async function stopVoiceCaptureAndSend(transcript) {
         const tag = speaker.is_novel ? "New voice" : `${Math.round(speaker.similarity * 100)}% match`;
         speakerEl.textContent = `${speaker.label} (${tag})`;
       },
+      onHandoff: (ev) => {
+        if (statusEl && ev?.bridge_text) statusEl.textContent = ev.bridge_text;
+      },
       onChunkText: (text) => {
         if (statusEl) statusEl.textContent = text;
       },
@@ -353,7 +356,7 @@ document.getElementById("btnVoiceHold")?.addEventListener("click", () => {
     if (typed) stopVoiceCaptureAndSend(typed);
     return;
   }
-  if (voiceModePhase === "speaking") {
+  if (voiceModePhase === "speaking" || voiceModePhase === "thinking") {
     import("./js/voice-stream.js").then((m) => m.cancelActiveVoiceStream()).catch(() => {});
     try { voicePlayer.pause(); } catch {}
     beginVoiceListenTurn();

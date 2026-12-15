@@ -55,7 +55,7 @@ export function cancelActiveVoiceStream() {
 /** Stream `POST /api/voice/turn/stream`, starting sentence 0 immediately while queuing subsequent chunks. */
 export async function runStreamingVoiceTurn({
   payload, player, isSessionActive,
-  onSpeaker, onChunkText, onStartSpeaking, onDone, onPlaybackFinished, onAutoplayBlocked,
+  onSpeaker, onHandoff, onChunkText, onStartSpeaking, onDone, onPlaybackFinished, onAutoplayBlocked,
 }) {
   cancelActiveVoiceStream();
   const ctrl = new AbortController();
@@ -67,6 +67,7 @@ export async function runStreamingVoiceTurn({
   let lastBlobUrl = null, donePayload = null, spokenSoFar = "";
 
   const notifyFinishedIfReady = () => {
+    if (ctrl.signal.aborted) { finishedNotified = true; return; }
     if (!finishedNotified && streamEnded && !isPlaying && queue.length === 0) {
       finishedNotified = true;
       onPlaybackFinished?.(lastBlobUrl);
@@ -75,7 +76,7 @@ export async function runStreamingVoiceTurn({
 
   const playNext = async () => {
     if (isPlaying || queue.length === 0) { notifyFinishedIfReady(); return; }
-    if (!isSessionActive?.() || ctrl.signal.aborted) { queue.length = 0; notifyFinishedIfReady(); return; }
+    if (!isSessionActive?.() || ctrl.signal.aborted) { queue.length = 0; finishedNotified = true; return; }
     const item = queue.shift();
     isPlaying = true;
     lastBlobUrl = item.url;
@@ -111,6 +112,8 @@ export async function runStreamingVoiceTurn({
     if (!ev || typeof ev !== "object") return;
     if (ev.type === "speaker" && ev.speaker) {
       onSpeaker?.(ev.speaker);
+    } else if (ev.type === "handoff") {
+      onHandoff?.(ev);
     } else if (ev.type === "audio" && ev.audio_base64) {
       if (ev.text) {
         spokenSoFar = spokenSoFar ? `${spokenSoFar} ${ev.text}` : ev.text;
@@ -271,12 +274,53 @@ async function previewSelectedVoice() {
   await previewVoiceById(voice, btn, currentAgentId());
 }
 
+export function syncVoiceReflexSettings(cfg) {
+  if (!cfg) return;
+  const toggle = document.getElementById("cfgVoiceReflexToggle");
+  const fields = document.getElementById("cfgVoiceReflexFields");
+  const urlEl = document.getElementById("cfgVoiceReflexUrl");
+  const modelEl = document.getElementById("cfgVoiceReflexModel");
+  const labelEl = document.getElementById("cfgVoiceReflexLabel");
+  const enabled = !!cfg.voice_reflex_enabled;
+  if (toggle) toggle.setAttribute("aria-checked", enabled ? "true" : "false");
+  if (fields) fields.classList.toggle("hidden", !enabled);
+  if (urlEl) urlEl.value = cfg.voice_reflex_url || "";
+  if (modelEl) modelEl.value = cfg.voice_reflex_model || "";
+  if (labelEl) {
+    labelEl.textContent = enabled
+      ? `Active: ${cfg.voice_reflex_backend || "fast local reflex + main brain handoff"}`
+      : "Off — all live voice turns go directly to the main brain.";
+  }
+}
+
+export function readVoiceReflexConfigPayload() {
+  const toggle = document.getElementById("cfgVoiceReflexToggle");
+  if (!toggle) return {};
+  return {
+    voice_reflex_enabled: toggle.getAttribute("aria-checked") === "true",
+    voice_reflex_url: (document.getElementById("cfgVoiceReflexUrl")?.value || "").trim(),
+    voice_reflex_model: (document.getElementById("cfgVoiceReflexModel")?.value || "").trim(),
+  };
+}
+
 async function wireVoicePickerControls() {
   const cfgSel = document.getElementById("cfgVoiceSelect");
   const barSel = document.getElementById("voiceModelSelect");
   cfgSel?.addEventListener("change", () => persistSelectedVoice(cfgSel.value));
   barSel?.addEventListener("change", () => persistSelectedVoice(barSel.value));
   document.getElementById("btnPreviewVoice")?.addEventListener("click", () => previewSelectedVoice());
+  const reflexToggle = document.getElementById("cfgVoiceReflexToggle");
+  reflexToggle?.addEventListener("click", () => {
+    const next = reflexToggle.getAttribute("aria-checked") !== "true";
+    reflexToggle.setAttribute("aria-checked", next ? "true" : "false");
+    document.getElementById("cfgVoiceReflexFields")?.classList.toggle("hidden", !next);
+    const labelEl = document.getElementById("cfgVoiceReflexLabel");
+    if (labelEl) {
+      labelEl.textContent = next
+        ? "Enabled — Save Changes to apply fast local banter + main brain handoff."
+        : "Off — Save Changes to route all live voice turns directly to the main brain.";
+    }
+  });
   await syncAgentVoiceSelection();
 }
 

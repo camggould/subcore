@@ -35,4 +35,5 @@ pub mod task_trigger;
 pub mod thalamus;
 pub mod vibe_learner;
 pub mod voice;
+pub mod voice_reflex;
 pub mod voice_stream;

@@ -38,6 +38,11 @@ pub struct VoicePreviewResponse {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VoiceStreamEvent {
     Speaker { speaker: SpeakerMatchResult },
+    Handoff {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bridge_text: Option<String>,
+        reason: String,
+    },
     Audio {
         index: usize,
         text: String,
@@ -46,6 +51,8 @@ pub enum VoiceStreamEvent {
         voice_name: String,
         speech_rate_wpm: u32,
         is_first: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tier: Option<String>,
     },
     Done {
         reply_text: String,
@@ -54,6 +61,8 @@ pub enum VoiceStreamEvent {
         speaker: Option<SpeakerMatchResult>,
         activations: Vec<BrainActivationEvent>,
         chunks: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tier: Option<String>,
     },
     Error { error: String },
 }
