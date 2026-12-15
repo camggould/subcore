@@ -1428,6 +1428,42 @@ final class HubClient: ObservableObject {
         return decoded?.agent?.id
     }
 
+    func updateAgent(id: String, name: String? = nil, tagline: String? = nil, accent: String? = nil) async -> Bool {
+        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        guard let url = try? endpoint("/api/agents/\(enc)", scopedToAgent: false) else { return false }
+        var req = URLRequest(url: url); req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [:]
+        if let name { body["name"] = name }
+        if let tagline { body["tagline"] = tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NSNull() : tagline }
+        if let accent, !accent.isEmpty { body["accent"] = accent }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (_, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
+        lastInboxData = nil; await refreshAgents(); await refreshInbox()
+        if activeAgentId == id { await refreshSnapshot() }
+        return true
+    }
+
+    func deleteAgent(id: String, purgeData: Bool = true) async -> Bool {
+        let target = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, target != "primary" else { return false }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/agents/\(enc)?purge_data=\(purgeData ? "true" : "false")", scopedToAgent: false) else { return false }
+        var req = URLRequest(url: url); req.httpMethod = "DELETE"
+        guard let (data, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
+        let decoded = try? JSONDecoder().decode(AgentDeleteResponse.self, from: data)
+        snapshotCache.removeValue(forKey: target)
+        lastInboxData = nil
+        await refreshAgents()
+        await refreshInbox()
+        if activeAgentId == target {
+            await switchActiveAgent(to: decoded?.activeId ?? "primary")
+        }
+        return true
+    }
+
     func reactToChatMessage(messageId: Int, emoji: String) async {
         guard let url = try? endpoint("/api/chat/react") else { return }
         var req = URLRequest(url: url)

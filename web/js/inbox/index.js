@@ -171,6 +171,27 @@ function bootInbox() {
     const id = e.detail?.agentId;
     refreshInbox().then(() => { if (id) selectDm(id); });
   });
+  document.addEventListener("subcore:open-manage-agent", (e) => {
+    const id = e.detail?.agentId || inboxState.contactCard.agentId || inboxState.activeThread.id;
+    if (id) chromeApi?.openManageAgentModal(id);
+  });
+  document.addEventListener("subcore:agent-deleted", async (e) => {
+    const removedId = e.detail?.agentId;
+    const fallbackId = e.detail?.activeId || "primary";
+    if (typeof globalThis.setHubEditMode === "function") globalThis.setHubEditMode(false);
+    if (inboxState.contactCard.open && (!removedId || inboxState.contactCard.agentId === removedId)) {
+      inboxState.contactCard.open = false;
+    }
+    await Promise.all([refreshInbox(), globalThis.loadAgentsRegistry?.()]);
+    const viewingDeletedDm = inboxState.activeThread.kind === "dm" && inboxState.activeThread.id === removedId;
+    const viewingArchivedRoom = inboxState.activeThread.kind === "room"
+      && !inboxState.inbox.rooms.some((r) => r.room_id === inboxState.activeThread.id);
+    if (viewingDeletedDm || viewingArchivedRoom) {
+      await selectDm(fallbackId);
+    } else {
+      notify();
+    }
+  });
 
   if (inboxState.activeThread.kind === "room") {
     selectRoom(inboxState.activeThread.id);

@@ -682,6 +682,14 @@ pub fn set_runtime_config_for_path(path: &Path, cfg: SubcoreFileConfig) {
     }
 }
 
+pub fn remove_runtime_config_for_path(path: &Path) {
+    let key = normalize_cfg_key(path);
+    if let Ok(mut map) = runtime_by_path_lock().write() {
+        map.remove(path);
+        map.remove(&key);
+    }
+}
+
 pub fn clear_runtime_config_cache() {
     set_runtime_config(SubcoreFileConfig::default());
     if let Ok(mut map) = runtime_by_path_lock().write() {

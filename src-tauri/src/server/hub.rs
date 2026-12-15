@@ -19,6 +19,7 @@ pub(super) struct AgentRuntimeEntry {
     pub(super) profile: crate::config::AgentProfile,
     pub(super) state: Arc<AppState>,
     pub(super) router: Router,
+    pub(super) bg_tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 /// Multi-agent host coordinator: manages isolated `AppState` + `Router` instances for every
@@ -57,6 +58,7 @@ impl AgentHub {
                         profile: profile.clone(),
                         state: Arc::clone(&primary_state),
                         router,
+                        bg_tasks: Vec::new(),
                     },
                 );
                 order.push(profile.id.clone());
@@ -74,6 +76,7 @@ impl AgentHub {
                                 profile: profile.clone(),
                                 state: arc_st,
                                 router,
+                                bg_tasks: Vec::new(),
                             },
                         );
                         order.push(profile.id.clone());
@@ -101,22 +104,31 @@ impl AgentHub {
     }
 
     pub fn spawn_all_background_loops(self: &Arc<Self>) {
-        let states: Vec<(bool, Arc<AppState>)> = self
+        let states: Vec<(String, bool, Arc<AppState>)> = self
             .entries
             .read()
             .map(|m| {
-                m.values()
-                    .map(|e| (e.profile.is_primary, Arc::clone(&e.state)))
+                m.iter()
+                    .map(|(id, e)| (id.clone(), e.profile.is_primary, Arc::clone(&e.state)))
                     .collect()
             })
             .unwrap_or_default();
-        for (is_primary, st) in states {
+        for (id, is_primary, st) in states {
             let host = if is_primary {
                 None
             } else {
                 Some(Arc::clone(&self.primary_state))
             };
-            crate::spawn_agent_background_loops(st, host);
+            let handles = crate::spawn_agent_background_loops(st, host);
+            if let Ok(mut map) = self.entries.write() {
+                if let Some(entry) = map.get_mut(&id) {
+                    entry.bg_tasks.extend(handles);
+                } else {
+                    for h in handles {
+                        h.abort();
+                    }
+                }
+            }
         }
         Self::spawn_backchannel_relay(Arc::clone(self));
         Self::spawn_autonomous_backchannel_impulses(Arc::clone(self));
@@ -712,7 +724,7 @@ impl AgentHub {
         }
     }
 
-    fn persist_registry(&self) -> Result<(), String> {
+    pub(super) fn persist_registry(&self) -> Result<(), String> {
         let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
         let active_id = self
             .active_id
@@ -755,218 +767,6 @@ impl AgentHub {
         }
         build_companion_router(Arc::clone(&self.primary_state))
     }
-}
-
-#[derive(Deserialize)]
-pub(super) struct CreateAgentPayload {
-    name: String,
-    tagline: Option<String>,
-    accent: Option<String>,
-    preset: Option<String>,
-    #[serde(default = "default_true_flag")]
-    activate: bool,
-}
-
-fn default_true_flag() -> bool {
-    true
-}
-
-pub(super) async fn api_agents_list(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
-    let active_id = hub
-        .active_id
-        .read()
-        .map(|g| g.clone())
-        .unwrap_or_else(|_| "primary".to_string());
-    let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
-    let entries: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
-        .entries
-        .read()
-        .map(|map| {
-            order
-                .iter()
-                .filter_map(|id| {
-                    map.get(id)
-                        .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut list = Vec::with_capacity(entries.len());
-    for (prof, st) in entries {
-        let ident = crate::load_agent_identity(&st.db);
-        let eff = st.settings.effective();
-        let cells_count = st.fabric.lock().await.state.cells.len();
-        list.push(serde_json::json!({
-            "id": prof.id,
-            "name": if ident.name.trim().is_empty() { prof.name } else { ident.name },
-            "tagline": prof.tagline.or(ident.tagline),
-            "accent": prof.accent,
-            "is_primary": prof.is_primary,
-            "active": prof.id == active_id,
-            "avatar_url": ident.avatar_url,
-            "cells_count": cells_count,
-            "sandboxes_count": eff.sandboxes.len(),
-            "connections": eff.connections,
-        }));
-    }
-    Json(serde_json::json!({
-        "active_id": active_id,
-        "agents": list,
-    }))
-}
-
-pub(super) async fn api_agents_create(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<CreateAgentPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let name = body.name.trim();
-    if name.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Agent name is required.".to_string()));
-    }
-    let mut slug = crate::config::sanitize_sandbox_slug(name);
-    if slug.is_empty() || slug == "primary" {
-        slug = format!("agent-{}", chrono::Utc::now().timestamp() % 10000);
-    }
-    {
-        let map = hub
-            .entries
-            .read()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "registry lock poisoned".to_string()))?;
-        if map.contains_key(&slug) {
-            slug = format!("{slug}-{}", chrono::Utc::now().timestamp() % 1000);
-        }
-    }
-
-    let accent = body
-        .accent
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| s.starts_with('#') && s.len() <= 9)
-        .unwrap_or("#a78bfa")
-        .to_string();
-    let tagline = body
-        .tagline
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let preset = body.preset.as_deref().unwrap_or("researcher");
-
-    let profile = crate::config::AgentProfile {
-        id: slug.clone(),
-        name: name.chars().take(40).collect(),
-        tagline: tagline.clone(),
-        accent: accent.clone(),
-        is_primary: false,
-        created_at: chrono::Utc::now().to_rfc3339(),
-    };
-    let dir = crate::config::agent_data_dir(&hub.root_data_dir, &profile);
-    let cfg_path = dir.join("subcore.config.json");
-    let mut file_cfg = crate::config::SubcoreFileConfig::default();
-    file_cfg.onboarding_completed = true;
-    file_cfg.user_name = Some(hub.primary_state.settings.effective_user_name());
-    file_cfg.agent_name = Some(profile.name.clone());
-    file_cfg.agent_tagline = tagline.clone();
-    file_cfg.connections = crate::config::ConnectionsConfig::for_preset(preset);
-    file_cfg.mock_hardware = Some(hub.primary_state.settings.effective().mock_hardware);
-    crate::config::save_file_config(&cfg_path, &file_cfg)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
-    let agent_settings =
-        crate::config::Settings::for_agent_dir(&hub.primary_state.settings, &profile, &dir);
-    let st = Arc::new(
-        AppState::new(agent_settings).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-    );
-    if let Some(ref tl) = tagline {
-        let mut ident = crate::load_agent_identity(&st.db);
-        ident.name = profile.name.clone();
-        ident.tagline = Some(tl.clone());
-        crate::save_agent_identity(&st.db, &ident);
-    }
-    let router = build_companion_router(Arc::clone(&st));
-    crate::spawn_agent_background_loops(Arc::clone(&st), Some(Arc::clone(&hub.primary_state)));
-
-    {
-        let mut map = hub
-            .entries
-            .write()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "registry lock poisoned".to_string()))?;
-        map.insert(
-            slug.clone(),
-            AgentRuntimeEntry {
-                profile: profile.clone(),
-                state: st,
-                router,
-            },
-        );
-    }
-    if let Ok(mut ord) = hub.order.write() {
-        if !ord.contains(&slug) {
-            ord.push(slug.clone());
-        }
-    }
-    if body.activate {
-        if let Ok(mut act) = hub.active_id.write() {
-            *act = slug.clone();
-        }
-    }
-    let _ = hub.persist_registry();
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "agent": profile,
-        "active_id": hub.active_id.read().map(|g| g.clone()).unwrap_or(slug),
-    })))
-}
-
-pub(super) async fn api_agents_activate(
-    State(hub): State<Arc<AgentHub>>,
-    AxumPath(id): AxumPath<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let exists = hub
-        .entries
-        .read()
-        .map(|m| m.contains_key(&id))
-        .unwrap_or(false);
-    if !exists {
-        return Err((StatusCode::NOT_FOUND, format!("Agent '{id}' not found.")));
-    }
-    if let Ok(mut act) = hub.active_id.write() {
-        *act = id.clone();
-    }
-    let _ = hub.persist_registry();
-    Ok(Json(serde_json::json!({ "ok": true, "active_id": id })))
-}
-
-pub(super) async fn api_agents_delete(
-    State(hub): State<Arc<AgentHub>>,
-    AxumPath(id): AxumPath<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if id == "primary" {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "Cannot remove the primary agent.".to_string(),
-        ));
-    }
-    let removed = hub
-        .entries
-        .write()
-        .map(|mut m| m.remove(&id).is_some())
-        .unwrap_or(false);
-    if !removed {
-        return Err((StatusCode::NOT_FOUND, format!("Agent '{id}' not found.")));
-    }
-    if let Ok(mut ord) = hub.order.write() {
-        ord.retain(|x| x != &id);
-    }
-    crate::core::backchannel::clear_backchannel_agent_active(&id);
-    if let Ok(mut act) = hub.active_id.write() {
-        if *act == id {
-            *act = "primary".to_string();
-        }
-    }
-    let _ = hub.persist_registry();
-    Ok(Json(serde_json::json!({ "ok": true, "removed": id })))
 }
 
 fn extract_requested_agent_id(req: &Request<Body>) -> Option<String> {

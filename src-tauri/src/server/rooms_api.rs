@@ -33,6 +33,7 @@ pub struct ParticipantChip {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DmThreadSummary {
     pub agent_id: String,
+    pub is_primary: bool,
     pub name: String,
     pub accent: String,
     pub avatar_url: Option<String>,
@@ -199,6 +200,7 @@ pub(super) async fn api_inbox(State(hub): State<Arc<AgentHub>>) -> Json<serde_js
 
         dms.push(DmThreadSummary {
             agent_id: prof.id,
+            is_primary: prof.is_primary,
             name: chip.name.clone(),
             accent: prof.accent,
             avatar_url: chip.avatar_url.clone(),
@@ -422,7 +424,7 @@ mod tests {
 
     fn dm(id: &str, name: &str, last_at: Option<&str>) -> DmThreadSummary {
         DmThreadSummary {
-            agent_id: id.into(), name: name.into(), accent: "#38bdf8".into(), avatar_url: None,
+            agent_id: id.into(), is_primary: id == "primary", name: name.into(), accent: "#38bdf8".into(), avatar_url: None,
             tagline: None, mood: "calm".into(), energy_state: "charged".into(), studio_active: false,
             chat_in_flight: false, last_message_id: last_at.map(|_| 1), last_snippet: None,
             last_role: None, last_at: last_at.map(str::to_string), unseen_stories: 0,

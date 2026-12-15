@@ -313,3 +313,36 @@ pub fn clear_done_tasks(root_data_dir: &Path) -> Result<usize, String> {
     Ok(removed)
 }
 
+/// Release any non-done tasks assigned to a deleted agent back into unassigned triage,
+/// preserving completed task history intact.
+pub fn unassign_tasks_for_agent(root_data_dir: &Path, agent_id: &str) -> Result<usize, String> {
+    let target = agent_id.trim();
+    if target.is_empty() || !tasks_path(root_data_dir).exists() {
+        return Ok(0);
+    }
+    let _guard = task_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store_unlocked(root_data_dir);
+    let now_iso = Utc::now().to_rfc3339();
+    let mut unassigned = 0usize;
+    for task in &mut store.tasks {
+        if task.status == TaskStatus::Done {
+            continue;
+        }
+        if task.assignee_id.as_deref() == Some(target) {
+            task.assignee_id = None;
+            task.assignee_name = None;
+            task.claimed_at = None;
+            task.execution = None;
+            if task.status == TaskStatus::Active {
+                task.status = TaskStatus::Triage;
+            }
+            task.updated_at = now_iso.clone();
+            unassigned += 1;
+        }
+    }
+    if unassigned > 0 {
+        save_store_unlocked(root_data_dir, &store)?;
+    }
+    Ok(unassigned)
+}
+

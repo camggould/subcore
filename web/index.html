@@ -121,6 +121,7 @@
         <!-- AGENT CONTACT CARD CONTAINER (Hero + Hub / Mind / World / Vibe / Sandboxes) -->
         <div id="agentStageContainer">
           <div class="cc-hero">
+            <button id="btnContactCardEdit" type="button" aria-label="Edit Agent" class="ui-btn text-[11.5px] cc-edit-btn">Edit</button>
             <button id="btnContactCardClose" type="button" aria-label="Close Contact Card" class="inbox-icon-btn cc-close-btn">✕</button>
             <button id="contactCardAvatar" type="button" class="cc-avatar-btn" aria-label="View Story"></button>
             <div>
@@ -2328,6 +2329,43 @@
           <button id="btnCreateAgentSubmit" type="submit" class="ui-btn ui-btn-accent px-4">Create</button>
         </div>
         <div id="createAgentError" class="hidden text-[12px] text-rose-300"></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="manageAgentModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
+        <h3 id="manageAgentTitle" class="text-[15px] font-semibold text-[#f4f4f6]">Edit Agent</h3>
+        <button id="manageAgentCloseBtn" type="button" class="ui-btn text-[12px]">Cancel</button>
+      </div>
+      <form id="manageAgentForm" class="p-5 space-y-4">
+        <label class="block space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Name</span>
+          <input id="manageAgentName" type="text" required maxlength="40" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+        </label>
+        <label class="block space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Focus / Role</span>
+          <input id="manageAgentTagline" type="text" maxlength="80" placeholder="Optional" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
+        </label>
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-2" id="manageAgentAccentRow">
+            <button type="button" data-manage-accent="#38bdf8" class="manage-accent-dot w-5 h-5 rounded-full bg-[#38bdf8] opacity-70 cursor-pointer"></button>
+            <button type="button" data-manage-accent="#a78bfa" class="manage-accent-dot w-5 h-5 rounded-full bg-[#a78bfa] opacity-70 cursor-pointer"></button>
+            <button type="button" data-manage-accent="#34d399" class="manage-accent-dot w-5 h-5 rounded-full bg-[#34d399] opacity-70 cursor-pointer"></button>
+            <button type="button" data-manage-accent="#f59e0b" class="manage-accent-dot w-5 h-5 rounded-full bg-[#f59e0b] opacity-70 cursor-pointer"></button>
+            <button type="button" data-manage-accent="#fb7185" class="manage-accent-dot w-5 h-5 rounded-full bg-[#fb7185] opacity-70 cursor-pointer"></button>
+          </div>
+          <button id="btnManageAgentSave" type="submit" class="ui-btn ui-btn-accent px-4">Save</button>
+        </div>
+        <div id="manageAgentDangerZone" class="hidden pt-3 border-t border-white/[0.07] space-y-2.5">
+          <label class="flex items-center justify-between text-[12px] text-[#a1a1aa] cursor-pointer">
+            <span>Delete local data &amp; history on disk</span>
+            <input id="manageAgentPurgeData" type="checkbox" checked class="cursor-pointer" />
+          </label>
+          <button id="btnManageAgentDelete" type="button" class="w-full px-3 py-2 rounded-xl border border-rose-400/25 bg-rose-500/10 hover:bg-rose-500/15 text-rose-300 text-[12.5px] font-medium cursor-pointer">Delete Agent</button>
+        </div>
+        <div id="manageAgentError" class="hidden text-[12px] text-rose-300"></div>
       </form>
     </div>
   </div>
