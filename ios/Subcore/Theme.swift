@@ -48,6 +48,8 @@ enum SubcoreTheme {
     static let surface = dynamic(dark: 0x111115, light: 0xF4F5F8)
     static let card = dynamic(dark: 0x141419, light: 0xF5F6F9)
     static let elevated = dynamic(dark: 0x1A1A22, light: 0xEEF0F4)
+    static let composerSurface = dynamic(dark: 0x161720, darkAlpha: 0.96, light: 0xF5F6F9, lightAlpha: 0.98)
+    static let floatingShadow = dynamic(dark: 0x000000, darkAlpha: 0.48, light: 0x0F172A, lightAlpha: 0.08)
     static let incomingBubble = dynamic(dark: 0x1D1D24, light: 0xECEEF3)
     static let chipFill = dynamic(dark: 0xFFFFFF, darkAlpha: 0.06, light: 0x0F172A, lightAlpha: 0.05)
     static let chipStroke = dynamic(dark: 0xFFFFFF, darkAlpha: 0.10, light: 0x0F172A, lightAlpha: 0.09)

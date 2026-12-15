@@ -2617,7 +2617,7 @@ private struct SubcoreMessageTextBubble: View {
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(fg)
-        .tint(isUser ? fg : Color(hex: 0x7DD3FC))
+        .tint(isUser ? fg : SubcoreTheme.accent)
         .textSelection(.enabled)
         .environment(\.openURL, OpenURLAction { url in
             if let handler = onOpenSandboxLink,
@@ -2670,7 +2670,7 @@ private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
                 Button(action: onSubmit) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(canSend ? accentColor.contrastingForeground : Color.white)
+                        .foregroundStyle(canSend ? accentColor.contrastingForeground : SubcoreTheme.secondary)
                         .frame(width: 34, height: 34)
                         .background(canSend ? accentColor : SubcoreTheme.elevated, in: Circle())
                 }
@@ -2679,12 +2679,12 @@ private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color(hex: 0x161720).opacity(0.96), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(SubcoreTheme.composerSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(isHighlighted ? accentColor.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
+                .stroke(isHighlighted ? accentColor.opacity(0.45) : SubcoreTheme.chipStroke, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.48), radius: 14, y: 6)
+        .shadow(color: SubcoreTheme.floatingShadow, radius: 14, y: 6)
     }
 }
 
@@ -2959,7 +2959,7 @@ struct BackchannelRoomView: View {
                                 .frame(width: 34, height: 34)
                                 .background(SubcoreTheme.elevated.opacity(0.95), in: Circle())
                                 .overlay(Circle().stroke(SubcoreTheme.hairline, lineWidth: 1))
-                                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                                .shadow(color: SubcoreTheme.floatingShadow, radius: 6, y: 2)
                         }
                         .buttonStyle(.plain)
                         .padding(.trailing, 14)
@@ -3007,12 +3007,16 @@ struct BackchannelRoomView: View {
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(SubcoreTheme.secondary)
                                 .frame(width: 24, height: 24)
-                                .background(Color.white.opacity(0.08), in: Circle())
+                                .background(SubcoreTheme.elevated, in: Circle())
                         }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(SubcoreTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(SubcoreTheme.hairline, lineWidth: 1)
+                    )
                 }
                 if !hub.backchannelParticipants.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -3032,12 +3036,12 @@ struct BackchannelRoomView: View {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(
-                                            (isBusy ? accentColor.opacity(0.14) : Color.white.opacity(0.06)),
+                                            (isBusy ? accentColor.opacity(0.14) : SubcoreTheme.chipFill),
                                             in: Capsule()
                                         )
                                         .overlay(
                                             Capsule().stroke(
-                                                isBusy ? accentColor.opacity(0.42) : Color.clear,
+                                                isBusy ? accentColor.opacity(0.42) : SubcoreTheme.chipStroke,
                                                 lineWidth: 1
                                             )
                                         )
@@ -3974,7 +3978,7 @@ private struct SubcoreActionCardChip: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(action.title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(SubcoreTheme.fg)
                     .lineLimit(1)
                 if let sub = action.subtitle, !sub.isEmpty {
                     Text(sub.replacingOccurrences(of: " · ", with: " — "))
@@ -4101,10 +4105,10 @@ private struct SubcoreSwipeToReplyModifier: ViewModifier {
                     let progress = min(1.0, Double(offsetX / triggerThreshold))
                     Image(systemName: "arrowshape.turn.up.left.fill")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(armed ? Color.white : Color(hex: 0x7DD3FC))
+                        .foregroundStyle(armed ? Color.white : SubcoreTheme.accent)
                         .frame(width: 28, height: 28)
                         .background(
-                            (armed ? Color(hex: 0x0A84FF) : Color(hex: 0x38BDF8).opacity(0.22)),
+                            (armed ? SubcoreTheme.accent : SubcoreTheme.accent.opacity(0.16)),
                             in: Circle()
                         )
                         .scaleEffect(0.65 + progress * 0.35)
@@ -4164,12 +4168,12 @@ private struct SubcoreReplyBannerView: View {
     var body: some View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color(hex: 0x38BDF8))
+                .fill(SubcoreTheme.accent)
                 .frame(width: 3, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Replying to \(sender)")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(hex: 0x7DD3FC))
+                    .foregroundStyle(SubcoreTheme.accent)
                     .lineLimit(1)
                 Text(snippet)
                     .font(.caption)
@@ -4182,16 +4186,16 @@ private struct SubcoreReplyBannerView: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(SubcoreTheme.secondary)
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.08), in: Circle())
+                    .background(SubcoreTheme.elevated, in: Circle())
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
-        .background(Color(hex: 0x14151E), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                .stroke(SubcoreTheme.hairline, lineWidth: 1)
         )
     }
 }
@@ -4210,12 +4214,12 @@ private struct SubcoreQuotedReplyChip: View {
     var body: some View {
         HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color(hex: 0x7DD3FC).opacity(0.8))
+                .fill(SubcoreTheme.accent.opacity(0.85))
                 .frame(width: 2.5)
             VStack(alignment: .leading, spacing: 1) {
                 Text(displaySender)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x7DD3FC))
+                    .foregroundStyle(SubcoreTheme.accent)
                     .lineLimit(1)
                 Text(subcorePlainSnippet(preview.snippet, maxLen: 90))
                     .font(.system(size: 11.5))
@@ -4225,10 +4229,10 @@ private struct SubcoreQuotedReplyChip: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(SubcoreTheme.chipFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                .stroke(SubcoreTheme.hairline, lineWidth: 1)
         )
         .frame(maxWidth: 260, alignment: alignTrailing ? .trailing : .leading)
     }
@@ -4267,9 +4271,9 @@ private struct SubcoreReactionsBar: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color(hex: 0x191B26), in: Capsule())
+                    .background(SubcoreTheme.elevated, in: Capsule())
                     .overlay(
-                        Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1)
+                        Capsule().stroke(SubcoreTheme.chipStroke, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
