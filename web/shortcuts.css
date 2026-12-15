@@ -1,0 +1,196 @@
+/* iPhone & Shortcuts Settings Panel — Token-driven Dark & Light Themes */
+
+:root, :root[data-theme="dark"] {
+  --ios-card: #16161d;
+  --ios-well: #0c0c12;
+  --ios-divider: rgba(255, 255, 255, 0.06);
+  --ios-icon-bg: rgba(255, 255, 255, 0.05);
+  --ios-icon-fg: #9aa0b4;
+  --ios-icon-on-bg: rgba(52, 211, 153, 0.12);
+  --ios-icon-on-fg: #6ee7b7;
+  --ios-pill-bg: rgba(255, 255, 255, 0.05);
+  --ios-pill-fg: #9aa0b4;
+  --ios-ok-fg: #6ee7b7;
+  --ios-ok-bg: rgba(16, 185, 129, 0.12);
+  --ios-err-fg: #fda4af;
+  --ios-code-fg: #c8d4f0;
+  --ios-accent-fg: #7dd3fc;
+  --ios-seg-bg: #0b0b10;
+  --ios-seg-active-bg: #232432;
+  --ios-seg-active-fg: #f4f4f6;
+  --ios-card-shadow: none;
+}
+
+:root[data-theme="light"] {
+  --ios-card: #ffffff;
+  --ios-well: #f4f6fa;
+  --ios-divider: rgba(15, 23, 42, 0.08);
+  --ios-icon-bg: rgba(15, 23, 42, 0.055);
+  --ios-icon-fg: #555c6a;
+  --ios-icon-on-bg: rgba(5, 150, 105, 0.13);
+  --ios-icon-on-fg: #047857;
+  --ios-pill-bg: rgba(15, 23, 42, 0.055);
+  --ios-pill-fg: #555c6a;
+  --ios-ok-fg: #047857;
+  --ios-ok-bg: rgba(5, 150, 105, 0.09);
+  --ios-err-fg: #be123c;
+  --ios-code-fg: #1e293b;
+  --ios-accent-fg: #0369a1;
+  --ios-seg-bg: #eef0f5;
+  --ios-seg-active-bg: #ffffff;
+  --ios-seg-active-fg: #111318;
+  --ios-card-shadow: var(--sc-shadow-card);
+}
+
+.ios-panel-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; }
+.ios-card {
+  border-radius: 14px; background: var(--ios-card); border: 1px solid var(--sc-border);
+  box-shadow: var(--ios-card-shadow); overflow: hidden; min-width: 0; max-width: 100%;
+}
+
+.ios-status-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 13px 16px; border-bottom: 1px solid var(--ios-divider);
+}
+.ios-status-lead { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.ios-device-icon {
+  width: 34px; height: 34px; border-radius: 10px; background: var(--ios-icon-bg);
+  color: var(--ios-icon-fg); display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0; transition: background 140ms ease, color 140ms ease;
+}
+.ios-device-icon.is-active { background: var(--ios-icon-on-bg); color: var(--ios-icon-on-fg); }
+
+.ios-status-text { min-width: 0; flex: 1; }
+.ios-status-title {
+  font-size: 13.5px; font-weight: 600; color: var(--sc-fg); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ios-status-sub {
+  font-size: 12px; color: var(--sc-muted); margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.ios-state-pill {
+  font-size: 11px; font-weight: 500; line-height: 1; padding: 5px 9px; border-radius: 999px;
+  background: var(--ios-pill-bg); color: var(--ios-pill-fg); white-space: nowrap; flex-shrink: 0;
+}
+.ios-state-pill.is-ok { background: var(--ios-ok-bg); color: var(--ios-ok-fg); }
+
+.ios-token-section { padding: 13px 16px 15px; display: flex; flex-direction: column; gap: 8px; }
+.ios-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ios-field-label { font-size: 12px; font-weight: 500; color: var(--sc-fg-2); }
+.ios-link-btn {
+  appearance: none; border: 0; background: transparent; padding: 0;
+  font-size: 11.5px; font-weight: 500; color: var(--sc-muted); cursor: pointer;
+  transition: color 120ms ease;
+}
+.ios-link-btn:hover { color: var(--sc-fg); }
+
+.ios-token-row { display: flex; align-items: center; gap: 8px; }
+.ios-input-shell {
+  flex: 1; min-width: 0; display: flex; align-items: center; border-radius: 10px;
+  background: var(--ios-well); border: 1px solid var(--sc-border);
+  transition: border-color 120ms ease;
+}
+.ios-input-shell:focus-within { border-color: var(--sc-unread); }
+.ios-token-input {
+  flex: 1; min-width: 0; background: transparent !important; border: 0 !important;
+  padding: 8px 11px; font-size: 12.5px; color: var(--sc-fg); outline: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.ios-token-input::placeholder {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: var(--sc-faint);
+}
+
+.ios-inline-actions { display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; flex-shrink: 0; }
+.ios-icon-btn {
+  width: 28px; height: 28px; border-radius: 7px; border: 0; background: transparent;
+  color: var(--sc-muted); display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: background 120ms ease, color 120ms ease;
+}
+.ios-icon-btn:hover:not(:disabled) { background: var(--sc-surface-hover); color: var(--sc-fg); }
+.ios-icon-btn:disabled { opacity: 0.35; cursor: default; }
+.ios-icon-btn.is-copied { color: var(--ios-ok-fg); }
+.ios-token-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.ios-feedback { font-size: 11.5px; line-height: 1.4; color: var(--ios-ok-fg); }
+.ios-feedback.is-error { color: var(--ios-err-fg); }
+.ios-feedback.is-muted { color: var(--sc-muted); }
+
+/* Collapsible Apple Shortcuts Disclosure */
+.ios-disclosure-summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 13px 16px; cursor: pointer; user-select: none;
+  transition: background 120ms ease;
+}
+.ios-disclosure-summary::-webkit-details-marker { display: none; }
+.ios-disclosure-summary:hover { background: var(--sc-surface-hover); }
+.ios-disclosure-chev {
+  width: 15px; height: 15px; color: var(--sc-muted); flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+.ios-disclosure[open] .ios-disclosure-chev { transform: rotate(90deg); }
+
+.ios-disclosure-body {
+  padding: 13px 16px 15px; border-top: 1px solid var(--ios-divider);
+  display: flex; flex-direction: column; gap: 11px;
+}
+
+.ios-ref-rows {
+  border-radius: 10px; background: var(--ios-well); border: 1px solid var(--sc-border);
+  overflow: hidden;
+}
+.ios-ref-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px 8px 12px;
+}
+.ios-ref-row + .ios-ref-row { border-top: 1px solid var(--ios-divider); }
+.ios-ref-main { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
+.ios-ref-key {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+  color: var(--sc-faint); width: 52px; flex-shrink: 0;
+}
+.ios-ref-val {
+  font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--ios-accent-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  user-select: text;
+}
+.ios-ref-copy { padding: 4px 9px; font-size: 11px; flex-shrink: 0; }
+
+.ios-step-hint { font-size: 12px; color: var(--sc-muted); line-height: 1.45; margin: 0; }
+.ios-step-hint strong { color: var(--sc-fg-2); font-weight: 500; }
+
+.ios-preset-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ios-seg {
+  display: inline-flex; align-items: center; padding: 2px; border-radius: 9px;
+  background: var(--ios-seg-bg); border: 1px solid var(--sc-border); gap: 1px; flex-wrap: wrap;
+}
+.ios-seg-btn {
+  appearance: none; border: 1px solid transparent; background: transparent; color: var(--sc-muted);
+  font-size: 11.5px; font-weight: 500; line-height: 1; padding: 6px 9px; border-radius: 7px;
+  cursor: pointer; white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.ios-seg-btn:hover:not(.is-active) { color: var(--sc-fg); }
+.ios-seg-btn.is-active {
+  background: var(--ios-seg-active-bg); color: var(--ios-seg-active-fg); border-color: var(--sc-border);
+}
+
+.ios-code-wrap { position: relative; }
+.ios-code-block {
+  margin: 0; border-radius: 10px; background: var(--ios-well); border: 1px solid var(--sc-border);
+  padding: 10px 13px; padding-right: 66px; font-size: 11.5px; line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--ios-code-fg); overflow-x: auto; user-select: text;
+}
+.ios-code-copy { position: absolute; top: 9px; right: 9px; padding: 4px 10px; font-size: 11px; }
+
+@media (max-width: 639px) {
+  .ios-status-head, .ios-token-section, .ios-disclosure-summary, .ios-disclosure-body {
+    padding-left: 14px; padding-right: 14px;
+  }
+  .ios-token-row { flex-direction: column; align-items: stretch; }
+  .ios-token-actions { justify-content: flex-end; }
+  .ios-seg { width: 100%; }
+  .ios-seg-btn { flex: 1; text-align: center; padding: 6px 4px; }
+}

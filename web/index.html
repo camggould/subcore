@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="./inbox.css" />
   <link rel="stylesheet" href="./theme-light.css" />
   <link rel="stylesheet" href="./connections.css" />
+  <link rel="stylesheet" href="./shortcuts.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
@@ -1557,44 +1558,92 @@
           </details>
         </div>
 
-        <div data-settings-panel="shortcuts" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-5">
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">iPhone Context &amp; Shortcuts</div>
-              <div class="text-[12px] text-[#8a8a94] mt-0.5">Set a shared ingest token here, then paste the same token in the Subcore iPhone app (Settings → Mac Hub) to enable one-tap phone signals and Apple Shortcuts automations.</div>
-            </div>
-
-            <div class="space-y-2 pt-1">
-              <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                <label for="iosIngestTokenInput" class="font-medium text-[#d4d4dc]">Shared Ingest Token (IOS_INGEST_TOKEN)</label>
-                <span id="iosTokenSourceBadge" class="text-[#7a7a88]">Optional</span>
+        <div data-settings-panel="shortcuts" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6">
+          <div class="ios-panel-stack">
+            <section class="ios-card" aria-label="iPhone pairing and shared token">
+              <div class="ios-status-head">
+                <div class="ios-status-lead">
+                  <span id="iosStatusIcon" class="ios-device-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                  </span>
+                  <div class="ios-status-text">
+                    <div id="iosStatusTitle" class="ios-status-title">iPhone</div>
+                    <div id="iosStatusDetail" class="ios-status-sub">Connect in the Subcore iOS app (Settings → Mac Hub)</div>
+                  </div>
+                </div>
+                <span id="iosTokenSourceBadge" class="ios-state-pill">Open Tailnet</span>
               </div>
-              <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                <input id="iosIngestTokenInput" type="text" placeholder="Leave blank for open Tailnet, or click Generate" class="flex-1 min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-lg px-3 py-2 text-[12.5px] font-mono text-[#e8ecf4] placeholder:text-[#555562] focus:outline-none focus:border-[#3b76ff]" />
-                <button id="btnGenIosToken" type="button" class="ui-btn shrink-0">Generate</button>
-                <button id="btnSaveIosToken" type="button" class="ui-btn ui-btn-accent shrink-0">Save</button>
+
+              <div class="ios-token-section">
+                <div class="ios-field-head">
+                  <label for="iosIngestTokenInput" class="ios-field-label">Shared token</label>
+                  <button id="btnClearIosToken" type="button" class="ios-link-btn hidden">Clear</button>
+                </div>
+                <div class="ios-token-row">
+                  <div class="ios-input-shell">
+                    <input id="iosIngestTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="Optional — leave blank for open Tailnet" class="ios-token-input" />
+                    <div class="ios-inline-actions">
+                      <button id="btnToggleIosToken" type="button" class="ios-icon-btn" title="Show token" aria-label="Show token" aria-pressed="false"></button>
+                      <button id="btnCopyIosToken" type="button" class="ios-icon-btn" title="Copy token" aria-label="Copy token"></button>
+                    </div>
+                  </div>
+                  <div class="ios-token-actions">
+                    <button id="btnGenIosToken" type="button" class="ui-btn shrink-0">Generate</button>
+                    <button id="btnSaveIosToken" type="button" class="ui-btn ui-btn-accent shrink-0">Save</button>
+                  </div>
+                </div>
+                <div id="iosTokenStatusMsg" class="ios-feedback hidden" role="status" aria-live="polite"></div>
               </div>
-              <div id="iosTokenStatusMsg" class="hidden text-[11.5px] text-emerald-300 break-words"></div>
-            </div>
+            </section>
 
-            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
-              <div class="text-[12px] font-medium text-[#d4d4dc]">Apple Shortcuts Automation (optional background triggers)</div>
-              <ol class="text-[12px] text-[#b4b8c6] space-y-1.5 list-decimal pl-4 leading-relaxed">
-                <li>In Apple <strong>Shortcuts → Automation → +</strong>, pick a trigger (Arrive Home, Focus Turns On, or Charger Connected).</li>
-                <li>Add <strong>Get Contents of URL</strong> targeting <code class="text-sky-300 break-all">https://your-mac.ts.net/api/ingest/ios</code> with Method <strong>POST</strong>.</li>
-                <li>Add header <code class="text-sky-300">X-Subcore-Token</code> with the token above, and paste this JSON body:</li>
-              </ol>
+            <details class="ios-card ios-disclosure">
+              <summary class="ios-disclosure-summary">
+                <div class="ios-status-text">
+                  <div class="ios-status-title">Apple Shortcuts</div>
+                  <div class="ios-status-sub">Optional background triggers from iOS</div>
+                </div>
+                <svg class="ios-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
+              </summary>
+              <div class="ios-disclosure-body">
+                <div class="ios-ref-rows">
+                  <div class="ios-ref-row">
+                    <div class="ios-ref-main">
+                      <span class="ios-ref-key">POST</span>
+                      <code id="shortcutsEndpointValue" class="ios-ref-val">https://your-mac.ts.net/api/ingest/ios</code>
+                    </div>
+                    <button id="btnCopyShortcutsEndpoint" type="button" class="ui-btn ios-ref-copy">Copy</button>
+                  </div>
+                  <div class="ios-ref-row">
+                    <div class="ios-ref-main">
+                      <span class="ios-ref-key">Header</span>
+                      <code class="ios-ref-val">X-Subcore-Token</code>
+                    </div>
+                    <button id="btnCopyShortcutsHeader" type="button" class="ui-btn ios-ref-copy">Copy</button>
+                  </div>
+                </div>
 
-              <div class="relative">
-                <pre id="shortcutsJsonSample" class="text-[11.5px] font-mono bg-[#0b0b10] border border-white/[0.07] rounded-xl p-3.5 text-[#c8d4f0] overflow-x-auto select-text">{
+                <p class="ios-step-hint">In <strong>Shortcuts → Automation → +</strong>, add <strong>Get Contents of URL</strong> with Method <strong>POST</strong> and a JSON body:</p>
+
+                <div class="ios-preset-bar">
+                  <div class="ios-seg" role="group" aria-label="Shortcut payload preset">
+                    <button type="button" data-shortcut-preset="arrived_home" aria-pressed="true" class="ios-seg-btn is-active">Arrive Home</button>
+                    <button type="button" data-shortcut-preset="left_home" aria-pressed="false" class="ios-seg-btn">Leave Home</button>
+                    <button type="button" data-shortcut-preset="focus_work" aria-pressed="false" class="ios-seg-btn">Focus</button>
+                    <button type="button" data-shortcut-preset="bedtime" aria-pressed="false" class="ios-seg-btn">Wind Down</button>
+                  </div>
+                </div>
+
+                <div class="ios-code-wrap">
+                  <pre id="shortcutsJsonSample" class="ios-code-block">{
   "event_type": "arrived_home",
   "location_context": "home",
   "focus_mode": "none",
   "is_charging": false
 }</pre>
-                <button id="btnCopyShortcutsJson" type="button" class="ui-btn absolute top-2.5 right-2.5 text-[11px] py-1 px-2.5">Copy</button>
+                  <button id="btnCopyShortcutsJson" type="button" class="ui-btn ios-code-copy">Copy</button>
+                </div>
               </div>
-            </div>
+            </details>
           </div>
         </div>
 
@@ -2389,6 +2438,7 @@
   <script defer src="./js/03b-fabric-vibe.js"></script>
   <script type="module" src="./js/feeds.js"></script>
   <script type="module" src="./js/connections/index.js"></script>
+  <script type="module" src="./js/shortcuts/index.js"></script>
   <script defer src="./js/04-voice-senses.js"></script>
   <script defer src="./js/05-settings-hub.js"></script>
   <script defer src="./js/06-backchannel.js"></script>

@@ -9,11 +9,12 @@ use crate::actuators::music::{
     load_now_playing, load_playlist_snapshot, read_mac_apple_music, save_now_playing,
 };
 use crate::actuators::push_apns::{
-    is_apns_configured, register_apns_device, try_send_apns_push_with_kind,
+    is_apns_configured, load_apns_devices, register_apns_device, try_send_apns_push_with_kind,
+    ApnsDeviceRecord,
 };
 use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
-    IosIngestResponse, IosSignalPayload,
+    IosIngestResponse, IosSignalPayload, IosState,
 };
 use crate::app::commands::{
     open_local_path_with_sandboxes, read_workspace_file_with_sandboxes, SandboxLookupRoot,
@@ -161,15 +162,55 @@ pub(super) struct IosTokenUpdatePayload {
     generate: Option<bool>,
 }
 
+fn format_ios_ingest_settings_json(
+    token: Option<String>,
+    source: &'static str,
+    devices: &[ApnsDeviceRecord],
+    last_signal: Option<&IosState>,
+) -> serde_json::Value {
+    let device_summaries: Vec<serde_json::Value> = devices
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "name": d.device_name.as_deref().unwrap_or("iPhone"),
+                "updated_at": d.updated_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    let signal_summary = last_signal.map(|s| {
+        serde_json::json!({
+            "event_type": s.last_event_type,
+            "location_context": s.location_context,
+            "focus_mode": s.focus_mode,
+            "is_charging": s.is_charging,
+            "updated_at": s.updated_at.to_rfc3339(),
+        })
+    });
+    serde_json::json!({
+        "configured": token.is_some(),
+        "token": token.unwrap_or_default(),
+        "source": source,
+        "device_count": devices.len(),
+        "devices": device_summaries,
+        "last_signal": signal_summary,
+    })
+}
+
 pub(super) async fn api_get_ios_ingest_settings(
     State(state): State<Arc<AppState>>,
 ) -> Json<serde_json::Value> {
     let (tok, source) = resolve_ios_ingest_token(&state);
-    Json(serde_json::json!({
-        "configured": tok.is_some(),
-        "token": tok.unwrap_or_default(),
-        "source": source,
-    }))
+    let devices = load_apns_devices(&state.db);
+    let last_signal = {
+        let th = state.thalamus.lock().await;
+        th.snapshot(chrono::Utc::now()).ios_state
+    };
+    Json(format_ios_ingest_settings_json(
+        tok,
+        source,
+        &devices,
+        last_signal.as_ref(),
+    ))
 }
 
 pub(super) async fn api_set_ios_ingest_settings(
@@ -189,11 +230,17 @@ pub(super) async fn api_set_ios_ingest_settings(
         .set_kv("ios_ingest_token_override", &next_token)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let (tok, source) = resolve_ios_ingest_token(&state);
-    Ok(Json(serde_json::json!({
-        "configured": tok.is_some(),
-        "token": tok.unwrap_or_default(),
-        "source": source,
-    })))
+    let devices = load_apns_devices(&state.db);
+    let last_signal = {
+        let th = state.thalamus.lock().await;
+        th.snapshot(chrono::Utc::now()).ios_state
+    };
+    Ok(Json(format_ios_ingest_settings_json(
+        tok,
+        source,
+        &devices,
+        last_signal.as_ref(),
+    )))
 }
 
 fn verify_ios_ingest_auth(headers: &HeaderMap, expected: Option<&str>) -> Result<(), (StatusCode, String)> {
@@ -565,5 +612,60 @@ pub(super) async fn api_playlist_mark_synced(
         .mark_playlist_tracks_synced(&payload.track_ids)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({ "marked_synced": updated })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    #[test]
+    fn ios_ingest_settings_json_redacts_device_tokens_and_includes_status() {
+        let now = Utc::now();
+        let devices = vec![ApnsDeviceRecord {
+            device_token: "deadbeef0123456789abcdef01234567".to_string(),
+            environment: "sandbox".to_string(),
+            device_name: Some("My iPhone".to_string()),
+            updated_at: now,
+        }];
+        let signal = IosState {
+            location_context: Some("home".to_string()),
+            eta_home_min: None,
+            focus_mode: Some("none".to_string()),
+            carplay_connected: None,
+            is_charging: Some(false),
+            battery_pct: Some(82.0),
+            steps_today: None,
+            active_energy_kcal: None,
+            mindful_minutes: None,
+            last_event_type: "arrived_home".to_string(),
+            updated_at: now,
+        };
+
+        let json = format_ios_ingest_settings_json(
+            Some("tok_123".to_string()),
+            "app",
+            &devices,
+            Some(&signal),
+        );
+        let serialized = json.to_string();
+        assert!(!serialized.contains("deadbeef"));
+        assert_eq!(json["configured"], true);
+        assert_eq!(json["source"], "app");
+        assert_eq!(json["device_count"], 1);
+        assert_eq!(json["devices"][0]["name"], "My iPhone");
+        assert_eq!(json["last_signal"]["event_type"], "arrived_home");
+        assert_eq!(json["last_signal"]["location_context"], "home");
+    }
+
+    #[test]
+    fn ios_ingest_settings_json_handles_empty_state() {
+        let json = format_ios_ingest_settings_json(None, "none", &[], None);
+        assert_eq!(json["configured"], false);
+        assert_eq!(json["token"], "");
+        assert_eq!(json["source"], "none");
+        assert_eq!(json["device_count"], 0);
+        assert!(json["last_signal"].is_null());
+    }
 }
 
