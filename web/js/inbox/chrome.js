@@ -41,6 +41,9 @@ export function mountInboxChrome(actions) {
     actions.toggleContactCard();
   });
   document.getElementById("headerBackchannelContext")?.addEventListener("click", () => openRoomModal("info"));
+  document.addEventListener("subcore:open-room-info", () => {
+    if (inboxState.activeThread.kind === "room") openRoomModal("info");
+  });
   infoBtn?.addEventListener("click", () => {
     if (inboxState.activeThread.kind === "room") openRoomModal("info");
     else actions.toggleContactCard();
@@ -373,10 +376,10 @@ export function mountInboxChrome(actions) {
       }
     }
 
-    ftBtn?.classList.toggle("hidden", isConn || isPeerDm);
-    infoBtn?.classList.toggle("hidden", isConn || isPeerDm);
+    ftBtn?.classList.toggle("hidden", isConn || isPeerDm || isRoom);
+    infoBtn?.classList.toggle("hidden", isConn || isPeerDm || isRoom);
     infoBtn?.classList.toggle("is-active", state.contactCard.open && !isConn);
-    if (infoBtn) infoBtn.title = isRoom ? "Room Info" : (state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)");
+    if (infoBtn) infoBtn.title = state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)";
 
     const ccAgentId = state.contactCard.open && state.contactCard.agentId ? state.contactCard.agentId : (state.activeThread.kind === "dm" ? state.activeThread.id : null);
     const dm = ccAgentId ? getDmSummary(ccAgentId) : null;

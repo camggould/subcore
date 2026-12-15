@@ -309,7 +309,7 @@ function ensureStripAnimation() {
   }
 }
 
-export const BC_TOP_CLEARANCE_GAP_PX = 18;
+export const BC_TOP_CLEARANCE_GAP_PX = 20;
 
 export function syncBackchannelTopChrome(active, deps = null) {
   const stage =

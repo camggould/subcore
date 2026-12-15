@@ -334,16 +334,7 @@
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08) !important;
 }
 :root[data-theme="light"] #btnVoiceHold { background: #0d101c; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.22); }
-:root[data-theme="light"] :is(#btnBcTasksPill, #btnBcWorkspacePill, #btnBcRoomSettings) {
-  background: #f2f4f8 !important;
-  border-color: var(--sc-border) !important;
-  color: #2d3340 !important;
-}
-:root[data-theme="light"] :is(#btnBcTasksPill, #btnBcWorkspacePill, #btnBcRoomSettings):hover {
-  background: #e8ecf4 !important;
-  color: #111318 !important;
-}
-:root[data-theme="light"] :is(#bcRoomSettingsPopover, #bcWorkspacePopover, #bcRosterPopover, #bcMentionPopover) {
+:root[data-theme="light"] :is(#bcRoomSettingsPopover, #bcRosterPopover, #bcMentionPopover) {
   background: var(--sc-popover) !important;
   border-color: var(--sc-border-strong) !important;
   box-shadow: var(--sc-shadow-pop) !important;

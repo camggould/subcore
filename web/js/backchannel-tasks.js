@@ -104,19 +104,34 @@ function renderExecutionBadges(t) {
   return parts.join("");
 }
 
+export function formatTasksTriggerSummary(tasks) {
+  const open = (Array.isArray(tasks) ? tasks : []).filter((t) => t && t.status !== "done");
+  const count = open.length;
+  const stale = open.filter((t) => t.is_stale_claim).length;
+  const running = open.filter((t) => t.studio_live || t.execution_state === "running").length;
+  const tone = stale > 0 ? "stale" : running > 0 ? "live" : "idle";
+  const details = [];
+  if (count > 0) details.push(`${count} open`);
+  if (running > 0) details.push(`${running} live`);
+  if (stale > 0) details.push(`${stale} stale`);
+  const title = details.length ? `Tasks · ${details.join(" · ")}` : "Room tasks";
+  return { count, tone, title };
+}
+
 function renderTasksPill() {
   const pill = $("btnBcTasksPill");
   const text = $("bcTasksPillText");
+  const countEl = $("bcTasksPillCount");
   if (!pill || !text) return;
-  const open = openTasks();
-  const n = open.length;
-  const stale = open.filter((t) => t.is_stale_claim).length;
-  const running = open.filter((t) => t.studio_live || t.execution_state === "running").length;
-  text.textContent = n > 0
-    ? (stale > 0 ? `Tasks · ${n} (${stale} stale)` : running > 0 ? `Tasks · ${n} (${running} live)` : `Tasks · ${n}`)
-    : "Tasks";
-  pill.classList.toggle("text-amber-300", stale > 0);
-  pill.classList.toggle("text-sky-300", stale === 0 && running > 0);
+  const { count, tone, title } = formatTasksTriggerSummary(cachedTasks);
+  text.textContent = "Tasks";
+  if (countEl) {
+    countEl.textContent = count > 0 ? String(count) : "";
+    countEl.classList.toggle("hidden", count === 0);
+  }
+  pill.dataset.taskTone = tone;
+  pill.title = title;
+  pill.setAttribute("aria-label", title);
   pill.setAttribute("aria-expanded", modalOpen ? "true" : "false");
 }
 
@@ -325,5 +340,7 @@ function wireEvents() {
   $("btnBcTasksClearDone")?.addEventListener("click", () => mutateRequest("/api/backchannel/tasks/clear-done", { method: "POST" }, "Could not clear done tasks."));
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireEvents, { once: true });
-else wireEvents();
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireEvents, { once: true });
+  else wireEvents();
+}
