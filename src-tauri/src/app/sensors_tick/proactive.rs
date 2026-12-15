@@ -22,19 +22,18 @@ use crate::{
     SOCIAL_RHYTHM_KV_KEY,
 };
 
+pub(super) type DueProactiveWake = (Option<i64>, String, String, Option<i64>, Option<String>);
+
 impl AppState {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn run_inner_impulse_phase(
+    /// Fast 0-token gate deciding whether an autonomous inner impulse evaluation is due right now.
+    /// Returns `Some(hours_since_chat)` when due so the slow LLM evaluation can run asynchronously.
+    pub(super) async fn check_inner_impulse_due(
         &self,
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
-        composite: &TelemetryTick,
-        next_state: &StateVector,
         thalamus_snap: &ThalamusSnapshot,
-        policy: &ModulationPolicy,
         insula_snap: &InsulaSnapshot,
-    ) {
-        // Decoupled Quiet-Default Inner Impulse Check (~9/10 wake-ups stay silent, 0 cloud tokens!)
+    ) -> Option<f64> {
         let last_user_chat_at = self.social_rhythm.lock().await.state.last_user_chat_at;
         let _ = crate::core::curiosity::CuriosityEngine::sweep_stale_experiences(&self.db, &self.settings);
         let unshared_finds = self.db.count_unshared_experiences();
@@ -50,33 +49,52 @@ impl AppState {
                 Some(insula_snap),
             )
         };
-        if should_impulse {
-            let hours_since_chat = last_user_chat_at
-                .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
-                .unwrap_or(6.0);
-            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap);
-            let mut cur_work = {
-                let cur = self.curiosity.lock().await;
-                CuriosityEngine::new(Some(cur.state.clone()))
-            };
-            let outcome = cur_work
-                .evaluate_inner_impulse(
-                    &self.db,
-                    &self.settings,
-                    &policy.mode,
-                    hours_since_chat,
-                    allow_ping,
-                    Some(insula_snap),
-                )
-                .await;
-            {
-                let mut cur = self.curiosity.lock().await;
-                cur.state = cur_work.state;
-                if let Ok(json) = serde_json::to_string(&cur.state) {
-                    let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
-                }
+        if !should_impulse {
+            return None;
+        }
+        let hours_since_chat = last_user_chat_at
+            .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
+            .unwrap_or(6.0);
+        Some(hours_since_chat)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn execute_inner_impulse(
+        &self,
+        now_local: DateTime<Local>,
+        hours_since_chat: f64,
+        composite: &TelemetryTick,
+        next_state: &StateVector,
+        thalamus_snap: &ThalamusSnapshot,
+        policy: &ModulationPolicy,
+        insula_snap: &InsulaSnapshot,
+    ) {
+        let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap);
+        let mut cur_work = {
+            let cur = self.curiosity.lock().await;
+            CuriosityEngine::new(Some(cur.state.clone()))
+        };
+        let outcome = cur_work
+            .evaluate_inner_impulse(
+                &self.db,
+                &self.settings,
+                &policy.mode,
+                hours_since_chat,
+                allow_ping,
+                Some(insula_snap),
+            )
+            .await;
+        if self.is_shutting_down() {
+            return;
+        }
+        {
+            let mut cur = self.curiosity.lock().await;
+            cur.state = cur_work.state;
+            if let Ok(json) = serde_json::to_string(&cur.state) {
+                let _ = self.db.set_kv(CURIOSITY_STATE_KV_KEY, &json);
             }
-            match outcome {
+        }
+        match outcome {
                 InnerImpulseOutcome::StayQuiet { private_note } => {
                     EnergyMeter::record_blocked_wakeup(
                         &self.db,
@@ -244,27 +262,23 @@ impl AppState {
                     }
                 }
             }
-        }
     }
 
+    /// Fast 0-token phase: logs subcortical anomalies and gathers any due proactive wakes
+    /// so LLM generation can execute off the sensor tick loop without delaying telemetry.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn run_proactive_wakes_phase(
+    pub(super) async fn collect_due_proactive_wakes(
         &self,
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
         today_local: &str,
         now_hhmm: &str,
-        composite: &TelemetryTick,
         next_state: &StateVector,
         thalamus_snap: &ThalamusSnapshot,
-        policy: &ModulationPolicy,
         anomalies: Vec<DetectedAnomaly>,
         checkins: &[ScheduledCheckin],
-    ) {
-        // Collect all proactive wake prompts (anomaly triggers + learned social rhythm + due daily schedules)
-        // Tuple: (optional checkin id, trigger kind, instruction, optional agent experience id to mark shared, optional social summary)
-        let mut due_wakes: Vec<(Option<i64>, String, String, Option<i64>, Option<String>)> =
-            Vec::new();
+    ) -> Vec<DueProactiveWake> {
+        let mut due_wakes: Vec<DueProactiveWake> = Vec::new();
 
         for anom in anomalies {
             info!("Subcortical anomaly detected: {}", anom.event_type);
@@ -376,11 +390,25 @@ impl AppState {
             }
         }
 
+        due_wakes
+    }
+
+    pub(super) async fn deliver_due_proactive_wakes(
+        &self,
+        due_wakes: Vec<DueProactiveWake>,
+        composite: &TelemetryTick,
+        next_state: &StateVector,
+        thalamus_snap: &ThalamusSnapshot,
+        policy: &ModulationPolicy,
+    ) {
         let focus_streak_min = composite.focus_streak_min.unwrap_or(0.0);
 
         for (checkin_id, trigger_kind, proactive_instruction, shared_exp_id, social_summary) in
             due_wakes
         {
+            if self.is_shutting_down() {
+                return;
+            }
             // Stage 2 (Locus Coeruleus) + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
             let gate_start = Instant::now();
             let lc_tier = {

@@ -32,7 +32,7 @@ pub async fn send_message(
 
 #[tauri::command]
 pub async fn sync_coros_now(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
-    app_state.run_sensor_tick(true).await;
+    app_state.inner().run_sensor_tick(true).await;
     get_snapshot(app_state).await
 }
 

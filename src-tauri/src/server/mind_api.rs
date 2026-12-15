@@ -425,7 +425,7 @@ pub(super) async fn api_live_vision_frame(
     let mut audio_base64 = None;
     let mut audio_mime = None;
 
-    if outcome.triggered && !state.chat_in_flight.load(std::sync::atomic::Ordering::SeqCst) {
+    if outcome.triggered && !state.is_chat_in_flight() {
         let prompt = "Something noticeably changed in the live camera frame. React briefly out loud in 1 natural sentence only if it is genuinely worth mentioning.".to_string();
         if let Ok(turn) = state
             .process_voice_turn(VoiceTurnRequest {

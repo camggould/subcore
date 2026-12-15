@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use chrono::{Local, Utc};
 use tracing::info;
 
@@ -12,6 +10,7 @@ use crate::cortex::small_model::SmallModel;
 
 use crate::{
     AppState,
+    AtomicFlagGuard,
     LOCUS_COERULEUS_KV_KEY,
     INSULA_STATE_KV_KEY,
 };
@@ -30,16 +29,10 @@ impl AppState {
         if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
             return Ok((0, 0, 0));
         }
-        if self
-            .bluesky_signal_in_flight
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        let Some(_bsky_guard) = AtomicFlagGuard::try_acquire(&self.bluesky_signal_in_flight) else {
             return Ok((0, 0, 0));
-        }
-        let res = self.poll_bluesky_sensory_signals_inner().await;
-        self.bluesky_signal_in_flight.store(false, Ordering::SeqCst);
-        res
+        };
+        self.poll_bluesky_sensory_signals_inner().await
     }
 
     async fn poll_bluesky_sensory_signals_inner(&self) -> Result<(u64, u64, u64), String> {

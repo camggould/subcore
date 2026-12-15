@@ -8,6 +8,88 @@ use crate::AppState;
 
 use super::hub::AgentHub;
 
+const ROOM_WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+struct RoomWorkerHandle {
+    tx: tokio::sync::mpsc::UnboundedSender<crate::core::rooms::RoomEvent>,
+    /// Serializes turns for a single room even across idle-worker retirement & respawn.
+    turn_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+async fn run_single_room_queue<F, Fut>(
+    mut room_rx: tokio::sync::mpsc::UnboundedReceiver<crate::core::rooms::RoomEvent>,
+    turn_lock: Arc<tokio::sync::Mutex<()>>,
+    idle_timeout: Duration,
+    user_debounce_ms: u64,
+    peer_debounce_ms: u64,
+    mut on_trigger: F,
+) where
+    F: FnMut(crate::core::rooms::RoomEvent) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut overflow = std::collections::VecDeque::new();
+    let mut retiring = false;
+    loop {
+        let mut trigger_ev = match overflow.pop_front() {
+            Some(ev) => ev,
+            None if retiring => match room_rx.try_recv() { Ok(ev) => ev, Err(_) => break },
+            None => match tokio::time::timeout(idle_timeout, room_rx.recv()).await {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(_) => {
+                    // Close before exiting so concurrent senders respawn while we drain raced items.
+                    room_rx.close();
+                    retiring = true;
+                    match room_rx.try_recv() { Ok(ev) => ev, Err(_) => break }
+                }
+            },
+        };
+        while let Ok(newer) = room_rx.try_recv() {
+            crate::core::backchannel_debounce::coalesce_queued_room_event(&mut trigger_ev, newer, &mut overflow);
+        }
+        let pause_ms = if trigger_ev.message.sender_id == "user" { user_debounce_ms } else { peer_debounce_ms };
+        if pause_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+        }
+        while let Ok(newer) = room_rx.try_recv() {
+            crate::core::backchannel_debounce::coalesce_queued_room_event(&mut trigger_ev, newer, &mut overflow);
+        }
+        let _turn_guard = turn_lock.lock().await;
+        on_trigger(trigger_ev).await;
+    }
+}
+
+/// Route room events to independent per-room workers so active turns in one room never
+/// head-of-line block other rooms, while keeping same-room events coalesced and ordered.
+fn dispatch_room_event_to_worker<F, Fut>(
+    workers: &mut HashMap<String, RoomWorkerHandle>,
+    ev: crate::core::rooms::RoomEvent,
+    idle_timeout: Duration,
+    user_debounce_ms: u64,
+    peer_debounce_ms: u64,
+    make_handler: F,
+) where
+    F: Fn() -> Box<dyn FnMut(crate::core::rooms::RoomEvent) -> Fut + Send>,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let room_id = ev.room_id.clone();
+    let (ev, turn_lock) = match workers.get(&room_id) {
+        Some(handle) => match handle.tx.send(ev) {
+            Ok(()) => return,
+            Err(tokio::sync::mpsc::error::SendError(returned)) => (returned, Arc::clone(&handle.turn_lock)),
+        },
+        None => (ev, Arc::new(tokio::sync::Mutex::new(()))),
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let _ = tx.send(ev);
+    workers.insert(room_id, RoomWorkerHandle { tx, turn_lock: Arc::clone(&turn_lock) });
+    let mut handler = make_handler();
+    tokio::spawn(async move {
+        run_single_room_queue(rx, turn_lock, idle_timeout, user_debounce_ms, peer_debounce_ms, move |e| handler(e)).await;
+    });
+}
+
 impl AgentHub {
     /// Lightweight pure-Rust background impulse loop (~0 mW idle): periodically checks whether
     /// any agent has strong internal energy/curiosity/social drive and wants to initiate a thought
@@ -150,86 +232,40 @@ impl AgentHub {
 
     pub(super) fn spawn_backchannel_relay(hub: Arc<Self>) {
         let mut rx = crate::core::rooms::room_bus().subscribe();
-        let (queue_tx, mut queue_rx) =
-            tokio::sync::mpsc::unbounded_channel::<crate::core::rooms::RoomEvent>();
-
-        // Forward room broadcast events into an ordered worker queue so concurrent agent turns
-        // across rooms are never silently dropped while another agent is still thinking.
         tokio::spawn(async move {
-            while let Ok(ev) = rx.recv().await {
-                let _ = queue_tx.send(ev);
-            }
-        });
-
-        tokio::spawn(async move {
-            let mut deferred = std::collections::VecDeque::new();
+            let mut room_workers: HashMap<String, RoomWorkerHandle> = HashMap::new();
             loop {
-                let mut trigger_ev = match deferred.pop_front() {
-                    Some(ev) => ev,
-                    None => match queue_rx.recv().await {
-                        Some(ev) => ev,
-                        None => break,
-                    },
-                };
-                // Coalesce burst arrivals within the same room while preserving human priority
-                // and deferring events for other rooms.
-                while let Ok(newer) = queue_rx.try_recv() {
-                    crate::core::backchannel_debounce::coalesce_queued_room_event(
-                        &mut trigger_ev,
-                        newer,
-                        &mut deferred,
-                    );
-                }
-
-                let pause_ms = if trigger_ev.message.sender_id == "user" {
-                    crate::core::backchannel_debounce::RELAY_USER_DEBOUNCE_MS
-                } else {
-                    crate::core::backchannel_debounce::RELAY_PEER_DEBOUNCE_MS
-                };
-                tokio::time::sleep(Duration::from_millis(pause_ms)).await;
-
-                // Trailing debounce drain: coalesce any burst messages that landed during the pause.
-                while let Ok(newer) = queue_rx.try_recv() {
-                    crate::core::backchannel_debounce::coalesce_queued_room_event(
-                        &mut trigger_ev,
-                        newer,
-                        &mut deferred,
-                    );
-                }
-
-                let Some(room) =
-                    crate::core::rooms::get_room_meta(&hub.root_data_dir, &trigger_ev.room_id)
-                else {
-                    continue;
-                };
-                if !room.auto_reply && trigger_ev.message.sender_id != "user" {
-                    continue;
-                }
-
-                // Guard against exact duplicate echo loops within the room.
-                if trigger_ev.message.sender_id != "user" {
-                    let log = crate::core::rooms::load_room_log(
-                        &hub.root_data_dir,
-                        &trigger_ev.room_id,
-                    );
-                    let norm = trigger_ev.message.content.trim().to_ascii_lowercase();
-                    let repeated_exact = log
-                        .messages
-                        .iter()
-                        .rev()
-                        .take(8)
-                        .filter(|m| {
-                            m.sender_id != "user" && m.content.trim().to_ascii_lowercase() == norm
-                        })
-                        .count();
-                    if repeated_exact >= 3 {
-                        continue;
+                match rx.recv().await {
+                    Ok(ev) => {
+                        let hub_for_room = Arc::clone(&hub);
+                        dispatch_room_event_to_worker(
+                            &mut room_workers, ev, ROOM_WORKER_IDLE_TIMEOUT,
+                            crate::core::backchannel_debounce::RELAY_USER_DEBOUNCE_MS,
+                            crate::core::backchannel_debounce::RELAY_PEER_DEBOUNCE_MS,
+                            move || {
+                                let h = Arc::clone(&hub_for_room);
+                                Box::new(move |e| { let h2 = Arc::clone(&h); async move { h2.process_debounced_room_event(e).await; } })
+                            },
+                        );
                     }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => warn!("Room relay bus lagged by {n} events"),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-
-                hub.handle_room_trigger(&room, &trigger_ev.message).await;
             }
         });
+    }
+
+    async fn process_debounced_room_event(&self, trigger_ev: crate::core::rooms::RoomEvent) {
+        let Some(room) = crate::core::rooms::get_room_meta(&self.root_data_dir, &trigger_ev.room_id) else { return; };
+        if !room.auto_reply && trigger_ev.message.sender_id != "user" { return; }
+        if trigger_ev.message.sender_id != "user" {
+            let log = crate::core::rooms::load_room_log(&self.root_data_dir, &trigger_ev.room_id);
+            let norm = trigger_ev.message.content.trim().to_ascii_lowercase();
+            let repeated = log.messages.iter().rev().take(8)
+                .filter(|m| m.sender_id != "user" && m.content.trim().to_ascii_lowercase() == norm).count();
+            if repeated >= 3 { return; }
+        }
+        self.handle_room_trigger(&room, &trigger_ev.message).await;
     }
 
     async fn handle_room_trigger(
@@ -529,5 +565,97 @@ impl AgentHub {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::sync::Barrier;
+
+    fn mk_room_event(room_id: &str, id: u64, sender_id: &str, content: &str) -> crate::core::rooms::RoomEvent {
+        crate::core::rooms::RoomEvent {
+            room_id: room_id.to_string(),
+            message: crate::core::backchannel::BackchannelMessage {
+                id,
+                sender_id: sender_id.to_string(),
+                sender_name: sender_id.to_string(),
+                sender_accent: "#38bdf8".to_string(),
+                sender_avatar_url: None,
+                content: content.to_string(),
+                reply_to: None,
+                reply_preview: None,
+                reactions: Vec::new(),
+                timestamp: "2026-01-01T00:00:00Z".to_string(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn distinct_rooms_execute_concurrently_without_head_of_line_blocking() {
+        let barrier = Arc::new(Barrier::new(2));
+        let completed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut workers = HashMap::new();
+
+        for (room_id, msg_id) in [("room-alpha", 1), ("room-beta", 2)] {
+            let (b, done) = (Arc::clone(&barrier), Arc::clone(&completed));
+            dispatch_room_event_to_worker(
+                &mut workers, mk_room_event(room_id, msg_id, "user", "hello"),
+                Duration::from_secs(2), 0, 0,
+                move || {
+                    let (b_in, d_in) = (Arc::clone(&b), Arc::clone(&done));
+                    Box::new(move |ev: crate::core::rooms::RoomEvent| {
+                        let (b_s, d_s) = (Arc::clone(&b_in), Arc::clone(&d_in));
+                        async move {
+                            // Both distinct rooms must enter concurrently to pass Barrier(2).
+                            b_s.wait().await;
+                            d_s.lock().unwrap().push(ev.room_id);
+                        }
+                    })
+                },
+            );
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while completed.lock().unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("distinct rooms must execute concurrently");
+    }
+
+    #[tokio::test]
+    async fn same_room_burst_coalesces_preserving_human_priority_and_respawns_after_idle() {
+        let seen = Arc::new(Mutex::new(Vec::<(u64, String)>::new()));
+        let mut workers = HashMap::new();
+        let dispatch = |workers: &mut HashMap<String, RoomWorkerHandle>, ev: crate::core::rooms::RoomEvent| {
+            let s = Arc::clone(&seen);
+            dispatch_room_event_to_worker(workers, ev, Duration::from_millis(60), 25, 25, move || {
+                let s_in = Arc::clone(&s);
+                Box::new(move |e: crate::core::rooms::RoomEvent| {
+                    let s_s = Arc::clone(&s_in);
+                    async move { s_s.lock().unwrap().push((e.message.id, e.message.sender_id)); }
+                })
+            });
+        };
+
+        dispatch(&mut workers, mk_room_event("room-one", 10, "user", "hey"));
+        dispatch(&mut workers, mk_room_event("room-one", 11, "peer-a", "yo"));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while seen.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("initial burst should process");
+        assert_eq!(seen.lock().unwrap().as_slice(), &[(10, "user".to_string())]);
+
+        // Wait past idle timeout so worker retires, then send another event -> must cleanly respawn
+        tokio::time::sleep(Duration::from_millis(110)).await;
+        dispatch(&mut workers, mk_room_event("room-one", 12, "user", "back"));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while seen.lock().unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("retired room worker should transparently respawn");
+        assert_eq!(seen.lock().unwrap().as_slice(), &[(10, "user".to_string()), (12, "user".to_string())]);
     }
 }
