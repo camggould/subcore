@@ -89,6 +89,7 @@ struct RootTabView: View {
                                 if navPath.last != .settings { navPath.append(.settings) }
                             },
                             onOpenVibe: {
+                                hub.flushCachedSnapshot()
                                 if navPath.last != .vibe { navPath.append(.vibe) }
                             },
                             onSwitchAgent: switchDmInPlace
@@ -170,6 +171,8 @@ struct RootTabView: View {
                     await hub.refreshInbox()
                 case .room:
                     break
+                case .chat:
+                    await hub.refreshSnapshot(chatOnlyDiff: true)
                 default:
                     await hub.refreshSnapshot()
                 }

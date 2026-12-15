@@ -90,26 +90,51 @@ final class HubClient: ObservableObject {
     @Published var inboxRooms: [RoomThreadSummary] = []
     @Published var inboxLoaded: Bool = false
     @Published var inboxReadMap: [String: Int] = InboxReadStore.load()
+    struct PendingOutgoingChat {
+        var text: String?
+        var imageData: Data?
+        var image: UIImage?
+    }
+
     private var snapshotCache: [String: LiveSnapshot] = [:]
     private var snapshotRefreshSeq: Int = 0
     private var backchannelRefreshSeq: Int = 0
     private var inboxRefreshSeq: Int = 0
     private var lastSnapshotData: Data?
+    private var snapshotHasUnpublishedTelemetry: Bool = false
     private var lastBackchannelData: Data?
     private var lastInboxData: Data?
     private var lastActivationsData: Data?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
-    @Published var isSending: Bool = false
-    @Published var pendingOutgoingMessage: String?
-    @Published var pendingOutgoingImageData: Data?
-    @Published var pendingOutgoingImage: UIImage?
+    @Published var sendingAgentIds: Set<String> = []
+    @Published var pendingOutgoingByAgent: [String: PendingOutgoingChat] = [:]
     @Published var olderChatMessages: [ChatMessage] = []
     @Published var hasMoreChatHistory: Bool = true
     @Published var isLoadingOlderChat: Bool = false
     @Published var isExploring: Bool = false
     @Published var lastError: String?
     @Published var statusBanner: String?
+
+    var isSending: Bool {
+        sendingAgentIds.contains(activeAgentId)
+    }
+
+    func isSending(agentId: String) -> Bool {
+        sendingAgentIds.contains(agentId)
+    }
+
+    var pendingOutgoingMessage: String? {
+        pendingOutgoingByAgent[activeAgentId]?.text
+    }
+
+    var pendingOutgoingImageData: Data? {
+        pendingOutgoingByAgent[activeAgentId]?.imageData
+    }
+
+    var pendingOutgoingImage: UIImage? {
+        pendingOutgoingByAgent[activeAgentId]?.image
+    }
 
     var combinedChatMessages: [ChatMessage] {
         let live = snapshot?.chatHistory ?? []
@@ -365,7 +390,13 @@ final class HubClient: ObservableObject {
         return try await Self.decodeJSONUnchecked(WorkspaceFileContent.self, from: data)
     }
 
-    func refreshSnapshot() async {
+    func flushCachedSnapshot() {
+        guard snapshotHasUnpublishedTelemetry, let cached = snapshotCache[activeAgentId] else { return }
+        snapshotHasUnpublishedTelemetry = false
+        snapshot = cached
+    }
+
+    func refreshSnapshot(chatOnlyDiff: Bool = false) async {
         let targetAgentId = activeAgentId
         snapshotRefreshSeq += 1
         let seq = snapshotRefreshSeq
@@ -380,27 +411,38 @@ final class HubClient: ObservableObject {
             if !isConnected { isConnected = true }
             if lastError != nil { lastError = nil }
             if let prevData = lastSnapshotData, prevData == data {
+                if !chatOnlyDiff { flushCachedSnapshot() }
                 return
             }
             let decoded = try await Self.decodeJSONUnchecked(LiveSnapshot.self, from: data)
             guard seq == snapshotRefreshSeq, targetAgentId == self.activeAgentId else { return }
             self.lastSnapshotData = data
-            self.snapshot = decoded
             self.snapshotCache[targetAgentId] = decoded
             // Clear optimistic pending bubble as soon as the server history contains it in the recent tail.
-            if let pending = self.pendingOutgoingMessage,
+            if var pending = self.pendingOutgoingByAgent[targetAgentId],
+               let pendingText = pending.text,
                decoded.chatHistory.suffix(6).contains(where: {
-                   $0.role == "user" && $0.content.trimmingCharacters(in: .whitespacesAndNewlines) == pending
+                   $0.role == "user" && $0.content.trimmingCharacters(in: .whitespacesAndNewlines) == pendingText
                }) {
-                self.pendingOutgoingMessage = nil
-            }
-            if self.actuatorActions != decoded.recentActions {
-                self.actuatorActions = decoded.recentActions
+                pending.text = nil
+                if pending.image == nil && pending.imageData == nil {
+                    self.pendingOutgoingByAgent.removeValue(forKey: targetAgentId)
+                } else {
+                    self.pendingOutgoingByAgent[targetAgentId] = pending
+                }
             }
             if let pl = decoded.playlist, !pl.unsyncedTrackIds.isEmpty {
                 Task { await self.syncAgentPlaylistIfNeeded(pl) }
             }
-            Task { await self.refreshBrainActivations() }
+            if chatOnlyDiff, let prev = self.snapshot, !decoded.hasChatVisibleDifference(from: prev) {
+                self.snapshotHasUnpublishedTelemetry = true
+                return
+            }
+            self.snapshotHasUnpublishedTelemetry = false
+            self.snapshot = decoded
+            if self.actuatorActions != decoded.recentActions {
+                self.actuatorActions = decoded.recentActions
+            }
         } catch {
             if self.isConnected { self.isConnected = false }
             let msg = error.localizedDescription
@@ -466,8 +508,9 @@ final class HubClient: ObservableObject {
             return
         }
 
-        isSending = true
-        pendingOutgoingMessage = trimmed
+        let targetAgentId = activeAgentId
+        sendingAgentIds.insert(targetAgentId)
+        pendingOutgoingByAgent[targetAgentId] = PendingOutgoingChat(text: trimmed)
 
         // Ask iOS for background execution time so leaving or locking the phone right after
         // tapping Send still finishes delivering the request to the Mac Hub cleanly.
@@ -479,8 +522,8 @@ final class HubClient: ObservableObject {
             }
         }
         defer {
-            isSending = false
-            pendingOutgoingMessage = nil
+            sendingAgentIds.remove(targetAgentId)
+            pendingOutgoingByAgent.removeValue(forKey: targetAgentId)
             if bgTaskId != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
                 bgTaskId = .invalid
@@ -488,7 +531,7 @@ final class HubClient: ObservableObject {
         }
 
         do {
-            var req = URLRequest(url: try endpoint("/api/message"))
+            var req = URLRequest(url: try endpoint("/api/message", agentId: targetAgentId))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var payload: [String: Any] = [
@@ -508,8 +551,13 @@ final class HubClient: ObservableObject {
             if reply.silentClosure == true {
                 flashStatus("Seen · 0 tokens")
             }
-            lastSnapshotData = nil
-            await refreshSnapshot()
+            if activeAgentId == targetAgentId {
+                lastSnapshotData = nil
+                await refreshSnapshot()
+            } else {
+                snapshotCache.removeValue(forKey: targetAgentId)
+                await refreshInbox()
+            }
         } catch {
             // If iOS suspended the socket after backgrounding, the Mac hub still finishes
             // generating the reply and pushes it via APNs; avoid a spurious offline error.
@@ -1136,12 +1184,15 @@ final class HubClient: ObservableObject {
         caption: String?,
         replyToId: Int? = nil
     ) async {
-        guard !isSending else { return }
+        let targetAgentId = activeAgentId
+        guard !sendingAgentIds.contains(targetAgentId) else { return }
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
-        isSending = true
-        pendingOutgoingImageData = imageData
-        pendingOutgoingImage = previewImage ?? UIImage(data: imageData)
-        pendingOutgoingMessage = (cleanCaption?.isEmpty == false) ? cleanCaption : nil
+        sendingAgentIds.insert(targetAgentId)
+        pendingOutgoingByAgent[targetAgentId] = PendingOutgoingChat(
+            text: (cleanCaption?.isEmpty == false) ? cleanCaption : nil,
+            imageData: imageData,
+            image: previewImage ?? UIImage(data: imageData)
+        )
 
         var bgTaskId: UIBackgroundTaskIdentifier = .invalid
         bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "SubcoreSendImage") {
@@ -1151,10 +1202,8 @@ final class HubClient: ObservableObject {
             }
         }
         defer {
-            isSending = false
-            pendingOutgoingImageData = nil
-            pendingOutgoingImage = nil
-            pendingOutgoingMessage = nil
+            sendingAgentIds.remove(targetAgentId)
+            pendingOutgoingByAgent.removeValue(forKey: targetAgentId)
             if bgTaskId != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
                 bgTaskId = .invalid
@@ -1162,7 +1211,7 @@ final class HubClient: ObservableObject {
         }
 
         do {
-            var req = URLRequest(url: try endpoint("/api/chat/image"))
+            var req = URLRequest(url: try endpoint("/api/chat/image", agentId: targetAgentId))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try await Self.buildImageRequestBody(
@@ -1179,8 +1228,13 @@ final class HubClient: ObservableObject {
                 throw HubError.server(decodeError(data, status: code))
             }
             _ = try? await Self.decodeJSONUnchecked(ChatImageUploadResponse.self, from: data)
-            lastSnapshotData = nil
-            await refreshSnapshot()
+            if activeAgentId == targetAgentId {
+                lastSnapshotData = nil
+                await refreshSnapshot()
+            } else {
+                snapshotCache.removeValue(forKey: targetAgentId)
+                await refreshInbox()
+            }
         } catch {
             let isBackgroundDisconnect = UIApplication.shared.applicationState != .active
             if !isBackgroundDisconnect {
@@ -1348,12 +1402,12 @@ final class HubClient: ObservableObject {
         }
         snapshotRefreshSeq += 1
         activeAgentId = target
+        snapshotHasUnpublishedTelemetry = false
         snapshot = snapshotCache[target]
         lastSnapshotData = nil
         lastActivationsData = nil
         olderChatMessages = []
         hasMoreChatHistory = true
-        pendingOutgoingMessage = nil
         bluesky = nil
         vision = nil
         if let url = try? endpoint("/api/agents/\(target)/activate", scopedToAgent: false) {
