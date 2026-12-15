@@ -1427,6 +1427,7 @@ impl AppState {
     pub async fn compose_peer_dm_reply(
         &self,
         dm: &crate::core::backchannel::PeerDmEvent,
+        recent_history: &[crate::core::peer_dms::PeerDmMessage],
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
@@ -1551,10 +1552,34 @@ impl AppState {
             .unwrap_or_default();
 
         let shared_sandbox_block = self.build_shared_sandboxes_live_context();
+        let prior_turns: Vec<String> = {
+            let trimmed_incoming = dm.content.trim();
+            let slice = match recent_history.last() {
+                Some(last) if last.from_id == dm.from_id && last.content.trim() == trimmed_incoming => {
+                    &recent_history[..recent_history.len() - 1]
+                }
+                _ => recent_history,
+            };
+            slice
+                .iter()
+                .rev()
+                .take(8)
+                .rev()
+                .map(|m| {
+                    let body: String = m.content.replace('\n', " ").chars().take(260).collect();
+                    format!("- {}: {}", m.from_name, body)
+                })
+                .collect()
+        };
+        let thread_history_block = if !prior_turns.is_empty() {
+            format!("\n\n=== RECENT PEER DM THREAD ===\n{}", prior_turns.join("\n"))
+        } else {
+            String::new()
+        };
         let hop_note = if dm.hop >= 6 {
             "This is a longer ongoing peer DM. Keep going naturally if there is still real work, banter, or a question to answer; once the exchange feels genuinely wrapped up, reply with literally the single word QUIET."
         } else {
-            "A sibling agent just sent you a direct 1-on-1 message in your dedicated chat. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). Have personality and wit, no polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
+            "A sibling agent just sent you a direct 1-on-1 message in your peer DM thread. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). Have personality and wit, no polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
         };
 
         let prompt = format!(
@@ -1567,8 +1592,8 @@ impl AppState {
              === LIVING MIND STATE ===\n\
              {mind_ctx}{stance_block}\n\n\
              {broca_block}\n\n\
-             {assoc_block}{recent_lines_block}\n\n\
-             === DIRECT MESSAGE RECEIVED IN YOUR DEDICATED CHAT ===\n\
+             {assoc_block}{recent_lines_block}{thread_history_block}\n\n\
+             === DIRECT PEER MESSAGE RECEIVED ===\n\
              You are {name} ({tagline}). Human observer: {user}.\n\
              From sibling agent {from_name}:\n\
              \"{msg}\"\n\n\
@@ -1588,6 +1613,7 @@ impl AppState {
             broca_block = broca_block,
             assoc_block = assoc_block,
             recent_lines_block = recent_lines_block,
+            thread_history_block = thread_history_block,
             name = ident.name,
             tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
             user = eff.effective_user_name(),

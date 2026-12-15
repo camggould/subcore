@@ -54,6 +54,7 @@ pub(super) struct AgentCleanupReport {
     pub(super) tasks_unassigned: usize,
     pub(super) rooms_updated: usize,
     pub(super) rooms_archived: usize,
+    pub(super) peer_dms_archived: usize,
     pub(super) worktrees_removed: usize,
 }
 
@@ -315,6 +316,7 @@ pub(super) async fn api_agents_delete(
         handle.abort();
     }
     crate::core::backchannel::clear_backchannel_agent_active(&id);
+    crate::core::peer_dms::clear_peer_dm_agent_active(&id);
 
     // 2. Snapshot paths & sandbox lists, evict config cache, flush WAL, then drop handles.
     let agent_dir: PathBuf = crate::config::agent_data_dir(&hub.root_data_dir, &entry.profile);
@@ -343,6 +345,10 @@ pub(super) async fn api_agents_delete(
             cleanup.rooms_archived = r.rooms_archived;
         }
         Err(err) => warn!("Failed pruning room membership for deleted agent '{id}': {err}"),
+    }
+    match crate::core::peer_dms::archive_peer_dms_for_agent(&hub.root_data_dir, &id) {
+        Ok(n) => cleanup.peer_dms_archived = n,
+        Err(err) => warn!("Failed archiving peer DMs for deleted agent '{id}': {err}"),
     }
     cleanup.worktrees_removed += crate::core::contrib_worktree::remove_agent_contrib_worktrees(
         &agent_sandboxes, &agent_sandbox_dir, &id,
@@ -464,6 +470,9 @@ mod tests {
 
         let shared_room = create_room(&root, "Pair Room", vec!["primary".into(), agent_id.clone()]).unwrap();
         let solo_room = create_room(&root, "Solo Atlas", vec![agent_id.clone()]).unwrap();
+        crate::core::peer_dms::append_peer_dm_message(
+            &root, "primary", "Primary", "#38bdf8", None, &agent_id, "Atlas Prime", "Check logs", 0,
+        ).unwrap();
         let active_task = create_task(&root, CreateTaskInput {
             title: "Active work".into(), status: Some(TaskStatus::Active),
             assignee_id: Some(agent_id.clone()), assignee_name: Some("Atlas Prime".into()),
@@ -492,7 +501,9 @@ mod tests {
         assert_eq!(deleted["cleanup"]["tasks_unassigned"], 1);
         assert_eq!(deleted["cleanup"]["rooms_updated"], 2);
         assert_eq!(deleted["cleanup"]["rooms_archived"], 1);
+        assert_eq!(deleted["cleanup"]["peer_dms_archived"], 1);
         assert_eq!(deleted["cleanup"]["worktrees_removed"], 1);
+        assert!(crate::core::peer_dms::list_peer_dm_threads(&root).is_empty());
 
         assert!(state_ref.is_shutting_down());
         assert!(!agent_dir.exists());

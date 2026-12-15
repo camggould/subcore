@@ -1,6 +1,7 @@
 // Renders the iMessage-style Inbox Rail (unified DMs + Rooms, search, compose menu, theme toggle).
 import { apiUrl, isThreadUnread } from "./api.js";
-import { getUnifiedThreads, setSearchQuery } from "./store.js";
+import { buildPeerDmPreview } from "./peer-dms-meta.js";
+import { getPeerDmThreads, getUnifiedThreads, hasUnreadPeerDms, setRailTab, setSearchQuery } from "./store.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -58,6 +59,12 @@ function buildRowHtml(item, state) {
     else if (d.studio_active) { previewText = "Working in studio"; previewLive = true; }
     else if (d.last_snippet) previewText = `${d.last_role === "user" ? "You: " : ""}${d.last_snippet}`;
     else previewText = d.tagline || "No messages yet";
+  } else if (item.kind === "peer_dm") {
+    const p = item.data;
+    avatarHtml = renderRoomCollage(p.participants, 40);
+    const preview = buildPeerDmPreview(p);
+    previewText = preview.text;
+    previewLive = preview.live;
   } else {
     const r = item.data;
     avatarHtml = renderRoomCollage(r.members, 40);
@@ -82,6 +89,12 @@ export function mountInboxRail(actions) {
   const composeBtn = document.getElementById("btnInboxCompose");
   const composeMenu = document.getElementById("inboxComposePopover");
   const themeBtn = document.getElementById("btnThemeToggle");
+  const tabBtns = Array.from(document.querySelectorAll("[data-rail-tab]"));
+  const peersUnreadDot = document.getElementById("inboxPeersUnreadDot");
+
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => setRailTab(btn.dataset.railTab));
+  });
 
   const closeCompose = () => {
     composeMenu?.classList.add("hidden");
@@ -113,6 +126,7 @@ export function mountInboxRail(actions) {
       if (e.target.closest(".inbox-ring-story") && actions.openStoryFor) return actions.openStoryFor(btn.dataset.inboxId);
       actions.selectDm(btn.dataset.inboxId);
     } else if (btn.dataset.inboxKind === "room") actions.selectRoom(btn.dataset.inboxId);
+    else if (btn.dataset.inboxKind === "peer_dm") actions.selectPeerDm(btn.dataset.inboxId);
   });
 
   let lastSig = "";
@@ -122,13 +136,23 @@ export function mountInboxRail(actions) {
       themeBtn.title = label;
       themeBtn.setAttribute("aria-label", label);
     }
+    const isPeersTab = state.railTab === "peers";
+    tabBtns.forEach((btn) => {
+      const active = btn.dataset.railTab === state.railTab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    peersUnreadDot?.classList.toggle("hidden", !hasUnreadPeerDms());
     if (!listEl) return;
-    const items = getUnifiedThreads();
+    const items = isPeersTab ? getPeerDmThreads() : getUnifiedThreads();
     if (!items.length && state.loaded) {
-      const emptySig = `empty:${state.searchQuery}`;
+      const emptySig = `empty:${state.railTab}:${state.searchQuery}`;
       if (emptySig !== lastSig) {
         lastSig = emptySig;
-        listEl.innerHTML = `<div class="inbox-empty">${state.searchQuery ? "No matching threads" : "No conversations yet"}</div>`;
+        const msg = state.searchQuery
+          ? "No matching threads"
+          : isPeersTab ? "No agent DMs yet" : "No conversations yet";
+        listEl.innerHTML = `<div class="inbox-empty">${msg}</div>`;
       }
       return;
     }

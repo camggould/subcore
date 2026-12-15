@@ -1,5 +1,6 @@
 // Entrypoint for the Inbox-first Web UI: coordinates ES modules with Subcore's live views.
 import { mountInboxChrome } from "./chrome.js";
+import { mountPeerDmStage } from "./peer-dms.js";
 import { mountInboxRail } from "./rail.js";
 import {
   applyTheme, inboxState, markActiveThreadRead, notify,
@@ -13,35 +14,43 @@ function syncWorkspaceLayout(state) {
   const agentBox = document.getElementById("agentStageContainer");
   const connBox = document.getElementById("connectionsStageView");
   const bcBox = document.getElementById("backchannelStageView");
+  const peerDmBox = document.getElementById("peerDmStageView");
   const backdrop = document.getElementById("contactCardBackdrop");
   const dmHeader = document.getElementById("headerAgentIdentity");
   const roomHeader = document.getElementById("headerBackchannelContext");
+  const peerDmHeader = document.getElementById("headerPeerDmContext");
   const mobileBack = document.getElementById("inboxMobileBackBtn");
 
   const isConn = state.connectionsOpen;
   const isRoom = !isConn && state.activeThread.kind === "room";
+  const isPeerDm = !isConn && state.activeThread.kind === "peer_dm";
   const isDm = !isConn && state.activeThread.kind === "dm";
   const ccOpen = !isConn && state.contactCard.open;
 
   shell?.setAttribute("data-mobile-pane", state.mobilePane);
   document.body.setAttribute("data-mobile-pane", state.mobilePane);
   mobileBack?.classList.toggle("hidden", state.mobilePane === "inbox");
-  dmHeader?.classList.toggle("hidden", isRoom);
+  dmHeader?.classList.toggle("hidden", !isDm);
   if (roomHeader) {
     roomHeader.classList.toggle("hidden", !isRoom);
     roomHeader.classList.toggle("flex", isRoom);
   }
+  if (peerDmHeader) {
+    peerDmHeader.classList.toggle("hidden", !isPeerDm);
+    peerDmHeader.classList.toggle("flex", isPeerDm);
+  }
   dmStage?.classList.toggle("hidden", !isDm);
 
-  const showWs = isConn || isRoom || ccOpen;
+  const showWs = isConn || isRoom || isPeerDm || ccOpen;
   ws?.classList.toggle("hidden", !showWs);
-  ws?.classList.toggle("is-backchannel-mode", isRoom && !ccOpen);
+  ws?.classList.toggle("is-backchannel-mode", (isRoom || isPeerDm) && !ccOpen);
   ws?.classList.toggle("is-contact-card-drawer", ccOpen);
   backdrop?.classList.toggle("hidden", !ccOpen);
 
   agentBox?.classList.toggle("hidden", !ccOpen);
   connBox?.classList.toggle("hidden", !isConn);
   bcBox?.classList.toggle("hidden", !(isRoom && !ccOpen));
+  peerDmBox?.classList.toggle("hidden", !(isPeerDm && !ccOpen));
   document.getElementById("railConnectionsBtn")?.classList.toggle("is-active", isConn);
 }
 
@@ -55,6 +64,7 @@ async function selectDm(agentId, { focusComposer = false } = {}) {
   if (!agentId) return;
   inboxState.connectionsOpen = false;
   inboxState.contactCard.open = false;
+  inboxState.railTab = "inbox";
   inboxState.activeThread = { kind: "dm", id: agentId };
   persistThread(inboxState.activeThread);
   markActiveThreadRead();
@@ -69,6 +79,7 @@ async function selectRoom(roomId) {
   const id = roomId || "general";
   inboxState.connectionsOpen = false;
   inboxState.contactCard.open = false;
+  inboxState.railTab = "inbox";
   inboxState.activeThread = { kind: "room", id };
   persistThread(inboxState.activeThread);
   markActiveThreadRead();
@@ -77,6 +88,21 @@ async function selectRoom(roomId) {
   if (typeof globalThis.setGlobalStage === "function") globalThis.setGlobalStage("backchannel");
   notify();
   if (typeof globalThis.loadBackchannel === "function") await globalThis.loadBackchannel(true);
+}
+
+let peerDmStageApi = null;
+
+async function selectPeerDm(threadId) {
+  if (!threadId) return;
+  inboxState.connectionsOpen = false;
+  inboxState.contactCard.open = false;
+  inboxState.railTab = "peers";
+  inboxState.activeThread = { kind: "peer_dm", id: threadId };
+  persistThread(inboxState.activeThread);
+  markActiveThreadRead();
+  setMobilePane("thread");
+  notify();
+  await peerDmStageApi?.openThread(threadId);
 }
 
 async function openContactCardFor(agentId) {
@@ -114,6 +140,7 @@ function bootInbox() {
   const actions = {
     selectDm,
     selectRoom,
+    selectPeerDm,
     openContactCardFor,
     closeContactCard,
     toggleContactCard: () => (inboxState.contactCard.open ? closeContactCard() : openContactCardFor(inboxState.activeThread.id)),
@@ -132,10 +159,12 @@ function bootInbox() {
 
   const renderRail = mountInboxRail(actions);
   chromeApi = mountInboxChrome(actions);
+  peerDmStageApi = mountPeerDmStage(actions);
   subscribe((state) => {
     syncWorkspaceLayout(state);
     renderRail(state);
     chromeApi.renderChrome(state);
+    peerDmStageApi.syncFromInbox(state);
   });
 
   document.getElementById("railConnectionsBtn")?.addEventListener("click", () => {
@@ -154,7 +183,7 @@ function bootInbox() {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
       e.preventDefault();
       if (inboxState.activeThread.kind === "room") chromeApi.openRoomModal("info");
-      else actions.toggleContactCard();
+      else if (inboxState.activeThread.kind === "dm") actions.toggleContactCard();
     }
   });
 
@@ -186,7 +215,9 @@ function bootInbox() {
     const viewingDeletedDm = inboxState.activeThread.kind === "dm" && inboxState.activeThread.id === removedId;
     const viewingArchivedRoom = inboxState.activeThread.kind === "room"
       && !inboxState.inbox.rooms.some((r) => r.room_id === inboxState.activeThread.id);
-    if (viewingDeletedDm || viewingArchivedRoom) {
+    const viewingArchivedPeer = inboxState.activeThread.kind === "peer_dm"
+      && !inboxState.inbox.peer_dms.some((p) => p.thread_id === inboxState.activeThread.id);
+    if (viewingDeletedDm || viewingArchivedRoom || viewingArchivedPeer) {
       await selectDm(fallbackId);
     } else {
       notify();
@@ -195,6 +226,8 @@ function bootInbox() {
 
   if (inboxState.activeThread.kind === "room") {
     selectRoom(inboxState.activeThread.id);
+  } else if (inboxState.activeThread.kind === "peer_dm") {
+    selectPeerDm(inboxState.activeThread.id);
   } else {
     if (window.innerWidth < 768) inboxState.mobilePane = "inbox";
     syncWorkspaceLayout(inboxState);

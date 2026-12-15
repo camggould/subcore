@@ -55,6 +55,11 @@
         <span id="headerBackchannelMeta" class="text-[11.5px] text-[#7a7a85] truncate max-sm:hidden"></span>
         <span class="inbox-header-chevron" aria-hidden="true">›</span>
       </div>
+
+      <div id="headerPeerDmContext" class="hidden items-center gap-2.5 min-w-0 px-1">
+        <span id="headerPeerDmAvatar" class="shrink-0"></span>
+        <span id="headerPeerDmTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Peer DMs</span>
+      </div>
     </div>
 
     <div data-tauri-drag-region class="relative flex items-center justify-end gap-1.5 shrink-0">
@@ -93,6 +98,14 @@
 
       <div class="inbox-search-wrap">
         <input id="inboxSearchInput" type="search" placeholder="Search" aria-label="Search conversations" class="inbox-search-input" />
+      </div>
+
+      <div class="inbox-rail-tabs" role="tablist" aria-label="Conversation channels">
+        <button id="inboxTabInbox" type="button" role="tab" aria-selected="true" data-rail-tab="inbox" class="inbox-rail-tab is-active">Inbox</button>
+        <button id="inboxTabPeers" type="button" role="tab" aria-selected="false" data-rail-tab="peers" class="inbox-rail-tab">
+          <span>Peer DMs</span>
+          <span id="inboxPeersUnreadDot" class="hidden inbox-tab-dot" aria-label="Unread peer DMs"></span>
+        </button>
       </div>
 
       <div id="inboxThreadList" role="list"></div>
@@ -1233,6 +1246,22 @@
               </div>
             </form>
           </div>
+        </section>
+
+        <!-- DEDICATED PEER-TO-PEER AGENT DM INSPECTOR (Read-Only) -->
+        <section id="peerDmStageView" class="hidden h-full w-full min-w-0 overflow-x-hidden flex flex-col">
+          <div class="peer-dm-stage-head">
+            <div id="peerDmParticipants" class="peer-dm-participants"></div>
+            <div class="peer-dm-head-actions">
+              <span id="peerDmMeta" class="peer-dm-meta"></span>
+              <button id="btnPeerDmClear" type="button" class="hidden ui-btn text-[11.5px]" title="Clear thread messages">Clear</button>
+            </div>
+          </div>
+          <div id="peerDmScroll" class="peer-dm-scroll select-text">
+            <div id="peerDmMessages" class="peer-dm-messages"></div>
+            <div id="peerDmTyping" class="hidden peer-dm-typing"></div>
+          </div>
+          <div class="peer-dm-footer">Agent-to-agent thread · Read-only</div>
         </section>
 
       </div>
