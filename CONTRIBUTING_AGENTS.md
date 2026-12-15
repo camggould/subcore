@@ -45,8 +45,15 @@ Agents contributing to Subcore follow the same bar as human maintainers, plus st
 ## Deploying Merged Changes (Mac & iPhone)
 - Never overwrite `/Applications/Subcore.app` or run `devicectl` directly from the shell.
 - After a human merges your PR into `origin/main` (if enabled in **Preferences → Local Dev Build**):
-  - Emit `<rebuild_app reason="..." />` to safely fast-forward pull `origin/main`, run tests, rebuild/re-sign `Subcore.app`, and relaunch with automatic session recovery. If your PR also modified `ios/` and iOS auto-deploy is enabled, Subcore automatically builds and wirelessly installs the updated iOS app onto the user's paired iPhone right after restart.
-  - Emit `<deploy_ios reason="..." />` to build and wirelessly install merged `main` iOS changes onto the paired iPhone on its own.
+  - Emit `<rebuild_app reason="..." />` to safely fast-forward pull `origin/main`, run tests, rebuild/re-sign `Subcore.app`, and relaunch with automatic session recovery. If your PR also modified `ios/` and iOS auto-deploy is enabled, Subcore automatically deploys the updated iOS app right after restart.
+  - Emit `<deploy_ios reason="..." />` to build and deploy merged `main` iOS changes on its own (without restarting Mac).
+- **Remote iOS OTA via optional `tailwind` CLI (network-agnostic):**
+  - If the host machine has the optional `tailwind` CLI installed and configured for the user's private Tailscale network, `<deploy_ios />` automatically archives `Subcore.xcarchive` and runs `tailwind push` — installing silently via `devicectl` when the phone is on local Wi-Fi, and publishing a Tailscale HTTPS OTA release when away from home.
+  - If the user explicitly asks you to push a specific iOS build artifact (`.ipa` or `.xcarchive`, e.g. from a branch or specific commit) directly, check `command -v tailwind` first; when available, run:
+    ```bash
+    tailwind push <artifact.ipa-or-.xcarchive> -app subcore -commit <short-sha> -branch <branch> -notes "<short summary>" -json
+    ```
+  - Always share the exact `page_url` returned in the JSON output with the user so they can tap **Install** on their iPhone. Never hardcode or commit a user's Tailscale hostname, device UDID, or Apple Team ID.
 
 ## Hard Off-Limits (Blocked by Git Hooks)
 - Committing or pushing directly to `main` / `master`, or force-pushing any branch.
