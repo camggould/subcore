@@ -43,18 +43,18 @@ struct LiveVisionCallView: View {
 
                 CompanionPresenceTile(avatarURL: agentAvatarURL, fallbackTint: SubcoreTheme.accent, isPulsing: controller.isCompanionPulsing)
                     .accessibilityLabel(agentName)
-                    .position(pipPosition(for: pipCorner, in: geo.size, safeArea: geo.safeAreaInsets))
-                    .offset(pipDragOffset)
                     .gesture(
-                        DragGesture()
+                        DragGesture(coordinateSpace: .named("liveVisionGlass"))
                             .onChanged { value in pipDragOffset = value.translation; wakeControls() }
                             .onEnded { value in
-                                let base = pipPosition(for: pipCorner, in: geo.size, safeArea: geo.safeAreaInsets)
+                                let base = pipPosition(for: pipCorner, in: geo.size)
                                 let target = CGPoint(x: base.x + value.predictedEndTranslation.width, y: base.y + value.predictedEndTranslation.height)
-                                let snapped = nearestCorner(to: target, in: geo.size, safeArea: geo.safeAreaInsets)
+                                let snapped = nearestCorner(to: target, in: geo.size)
                                 withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { pipCorner = snapped; pipDragOffset = .zero }
                             }
                     )
+                    .position(pipPosition(for: pipCorner, in: geo.size))
+                    .offset(pipDragOffset)
 
                 VStack {
                     Spacer()
@@ -64,6 +64,7 @@ struct LiveVisionCallView: View {
                         .padding(.bottom, max(24, geo.safeAreaInsets.bottom + 10))
                 }
             }
+            .coordinateSpace(name: "liveVisionGlass")
             .ignoresSafeArea(edges: .bottom)
         }
         .statusBarHidden(true)
@@ -77,14 +78,19 @@ struct LiveVisionCallView: View {
             fadeTask?.cancel()
             controller.endCall(hub: hub)
         }
-        .onChange(of: scenePhase) { _, newPhase in if newPhase != .active { endAndDismiss() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in endAndDismiss() }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background || (newPhase != .active && !controller.isRequestingPermission) { endAndDismiss() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            if !controller.isRequestingPermission { endAndDismiss() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in endAndDismiss() }
     }
 
-    private func pipPosition(for corner: PiPCorner, in size: CGSize, safeArea: EdgeInsets) -> CGPoint {
+    private func pipPosition(for corner: PiPCorner, in size: CGSize) -> CGPoint {
         let marginX: CGFloat = 55
-        let topY: CGFloat = max(safeArea.top, 20) + 63
-        let bottomY: CGFloat = size.height - max(safeArea.bottom, 24) - 145
+        let topY: CGFloat = 65
+        let bottomY: CGFloat = max(topY + 120, size.height - 152)
         switch corner {
         case .topLeading: return CGPoint(x: marginX, y: topY)
         case .topTrailing: return CGPoint(x: size.width - marginX, y: topY)
@@ -93,10 +99,10 @@ struct LiveVisionCallView: View {
         }
     }
 
-    private func nearestCorner(to point: CGPoint, in size: CGSize, safeArea: EdgeInsets) -> PiPCorner {
+    private func nearestCorner(to point: CGPoint, in size: CGSize) -> PiPCorner {
         PiPCorner.allCases.min { a, b in
-            let pa = pipPosition(for: a, in: size, safeArea: safeArea)
-            let pb = pipPosition(for: b, in: size, safeArea: safeArea)
+            let pa = pipPosition(for: a, in: size)
+            let pb = pipPosition(for: b, in: size)
             return hypot(pa.x - point.x, pa.y - point.y) < hypot(pb.x - point.x, pb.y - point.y)
         } ?? .topTrailing
     }
@@ -215,6 +221,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     @Published var isCompanionPulsing = false
     @Published var cameraPosition: AVCaptureDevice.Position = .back
     @Published var blockNotice: String?
+    private(set) var isRequestingPermission = false
 
     nonisolated(unsafe) let captureSession = AVCaptureSession()
 
@@ -303,6 +310,8 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: return true
         case .notDetermined:
+            isRequestingPermission = true
+            defer { isRequestingPermission = false }
             return await withCheckedContinuation { cont in AVCaptureDevice.requestAccess(for: .video) { cont.resume(returning: $0) } }
         default: return false
         }
@@ -375,12 +384,14 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
 
     private func startOpenMicIfAllowed() {
         guard callActive, !isMuted, !isSpeakingOrThinking else { return }
-        SFSpeechRecognizer.requestAuthorization { [weak self] auth in
-            Task { @MainActor [weak self] in
-                guard let self, auth == .authorized, self.callActive, !self.isMuted, !self.isSpeakingOrThinking else { return }
-                guard await AVAudioApplication.requestRecordPermission(), self.callActive, !self.isMuted, !self.isSpeakingOrThinking else { return }
-                self.beginMicCapture()
-            }
+        Task {
+            isRequestingPermission = true
+            let speechAuth = await withCheckedContinuation { cont in SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) } }
+            guard speechAuth == .authorized, callActive, !isMuted, !isSpeakingOrThinking else { isRequestingPermission = false; return }
+            let micAllowed = await AVAudioApplication.requestRecordPermission()
+            isRequestingPermission = false
+            guard micAllowed, callActive, !isMuted, !isSpeakingOrThinking else { return }
+            beginMicCapture()
         }
     }
 
@@ -407,6 +418,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
 
             let inputNode = audioEngine.inputNode
             let hwFormat = inputNode.outputFormat(forBus: 0)
+            guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else { return }
             let strideRatio = max(8000.0, hwFormat.sampleRate) / 16000.0
             inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 2048, format: hwFormat) { [weak self] buffer, _ in
