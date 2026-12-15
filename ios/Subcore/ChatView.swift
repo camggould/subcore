@@ -952,7 +952,7 @@ struct ChatView: View {
                         if !hasPrimaryContent && !actionCards.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                                    SubcoreActionCardChip(action: action)
+                                    SubcoreActionCardChip(action: action, onOpenSandboxURL: { activeSandbox = SandboxTarget(title: $0, url: $1) })
                                 }
                             }
                             .padding(.top, 2)
@@ -965,7 +965,7 @@ struct ChatView: View {
                 if hasPrimaryContent && !actionCards.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                            SubcoreActionCardChip(action: action)
+                            SubcoreActionCardChip(action: action, onOpenSandboxURL: { activeSandbox = SandboxTarget(title: $0, url: $1) })
                         }
                     }
                     .padding(.top, 2)
@@ -3667,7 +3667,7 @@ struct BackchannelRoomView: View {
                             if !hasPrimaryContent && !actionCards.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                                        SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                                        SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId, onOpenSandboxURL: { activeSandbox = SandboxTarget(title: $0, url: $1) })
                                     }
                                 }
                                 .padding(.top, 2)
@@ -3678,7 +3678,7 @@ struct BackchannelRoomView: View {
                     if hasPrimaryContent && !actionCards.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                                SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                                SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId, onOpenSandboxURL: { activeSandbox = SandboxTarget(title: $0, url: $1) })
                             }
                         }
                         .padding(.top, 2)
@@ -3773,7 +3773,7 @@ private func subcoreExtractActionCards(from raw: String) -> (cleaned: String, ac
     let hasInline = raw.contains("[[action_card:")
     let hasFenced = raw.contains("```") && raw.range(of: "action_card", options: .caseInsensitive) != nil
     guard hasInline || hasFenced else {
-        return (raw.trimmingCharacters(in: .whitespacesAndNewlines), [])
+        return subcoreExtractLegacyDeployCards(from: raw.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     var intermediate: String
@@ -3873,6 +3873,8 @@ private func subcoreActionChipStyle(for kind: String) -> (icon: String, tint: Co
     case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
     case "camera_glance": return ("camera.fill", Color(hex: 0x22D3EE))
     case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
+    case "device_deploy": return ("arrow.down.app.fill", Color(hex: 0x38BDF8))
+    case "device_deploy_error": return ("exclamationmark.triangle.fill", Color(hex: 0xFBBF24))
     case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
     case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
     default: return ("bolt.fill", Color(hex: 0x93C5FD))
@@ -3899,9 +3901,25 @@ private struct SubcoreActionCardChip: View {
     @EnvironmentObject private var hub: HubClient
     let action: ActionCardPayload
     var ownerAgentId: String? = nil
+    var onOpenSandboxURL: ((String, URL) -> Void)? = nil
 
     var body: some View {
         let style = subcoreActionChipStyle(for: action.kind)
+        if action.isRichCard {
+            SubcoreRichActionCard(
+                action: action,
+                icon: style.icon,
+                tint: style.tint,
+                ownerAgentId: ownerAgentId,
+                onOpenSandboxURL: onOpenSandboxURL
+            )
+        } else {
+            compactChipBody(style: style)
+        }
+    }
+
+    @ViewBuilder
+    private func compactChipBody(style: (icon: String, tint: Color)) -> some View {
         let safeURL = subcoreSafeActionCardURL(action.url, hub: hub, ownerAgentId: ownerAgentId)
         let chipBody = HStack(spacing: 9) {
             ZStack {

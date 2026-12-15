@@ -1317,30 +1317,15 @@ impl AppState {
                 }
             }
         }
-        let mut rebuild_notice: Option<String> = None;
-        if let Some(reason) = tag_out.rebuild_reason.as_deref() {
-            match self.try_dispatch_agent_rebuild(reason, "backchannel").await {
-                Ok(target_sha) => {
-                    rebuild_notice = Some(format!(
-                        "*(Pulling merged `main` `{target_sha}`, running tests, rebuilding & relaunching — will check back in after restart.)*"
-                    ));
-                }
-                Err(err) => {
-                    rebuild_notice = Some(format!("*(Rebuild skipped: {err})*"));
-                }
-            }
+        let rebuild_notice: Option<String> = if let Some(reason) = tag_out.rebuild_reason.as_deref() {
+            let res = self.try_dispatch_agent_rebuild(reason, "backchannel").await;
+            Some(super::tags::format_deploy_kickoff_card(false, &res, reason))
         } else if let Some(reason) = tag_out.deploy_ios_reason.as_deref() {
-            match self.try_dispatch_agent_ios_deploy(reason, "backchannel").await {
-                Ok(target_sha) => {
-                    rebuild_notice = Some(format!(
-                        "*(Building & installing merged `main` iOS `{target_sha}` onto paired iPhone — will report back when finished.)*"
-                    ));
-                }
-                Err(err) => {
-                    rebuild_notice = Some(format!("*(iOS deploy skipped: {err})*"));
-                }
-            }
-        }
+            let res = self.try_dispatch_agent_ios_deploy(reason, "backchannel").await;
+            Some(super::tags::format_deploy_kickoff_card(true, &res, reason))
+        } else {
+            None
+        };
         bc_origin.task_id = tag_out.claimed_task_id;
         let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
         let _ = self

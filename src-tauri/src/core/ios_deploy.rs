@@ -469,6 +469,10 @@ pub struct IosDeployOutcome {
     pub lan_installed: bool,
     pub ota_page_url: Option<String>,
     pub ota_install_url: Option<String>,
+    #[serde(default)]
+    pub commit_subject: Option<String>,
+    #[serde(default)]
+    pub commits_summary: Vec<String>,
 }
 
 /// Optional external `tailwind` CLI discovery for Tailscale HTTPS OTA fallback.
@@ -629,6 +633,8 @@ pub async fn run_ios_build_and_install(
                     lan_installed,
                     ota_page_url: page_url,
                     ota_install_url: install_url,
+                    commit_subject: Some(ios_subject.trim().to_string()).filter(|s| !s.is_empty()),
+                    commits_summary: validated.commits_summary,
                 });
             }
             Err(err) => {
@@ -729,6 +735,8 @@ pub async fn run_ios_build_and_install(
                 lan_installed: true,
                 ota_page_url: None,
                 ota_install_url: None,
+                commit_subject: Some(ios_subject.trim().to_string()).filter(|s| !s.is_empty()),
+                commits_summary: validated.commits_summary,
             })
         }
         Err(err) => {

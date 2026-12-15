@@ -314,16 +314,21 @@ impl AgentHub {
             } else {
                 format!(" Resuming paused Studio: {}.", resumed_titles.join(", "))
             };
-            let status_line = if upgraded {
+            let push_status_line = if upgraded {
                 format!(
-                    "Back online on `{running_sha}` (from `{}`{commits_brief}). Systems recovered.{resumed_suffix}",
+                    "Back online on {running_sha} (from {}{commits_brief}). Systems recovered.{resumed_suffix}",
                     handoff.from_sha
                 )
             } else {
                 format!(
-                    "Back online on `{running_sha}` after rebuild. Systems recovered.{resumed_suffix}"
+                    "Back online on {running_sha} after rebuild. Systems recovered.{resumed_suffix}"
                 )
             };
+            let chat_card = format_rebuild_recovery_chat_report(
+                &running_sha,
+                &handoff,
+                &resumed_titles,
+            );
 
             match handoff.channel.as_str() {
                 "backchannel" => {
@@ -349,7 +354,7 @@ impl AgentHub {
                         &sender_name,
                         &sender_accent,
                         sender_avatar,
-                        &status_line,
+                        &chat_card,
                         None,
                     );
                     let _ = hub
@@ -373,7 +378,7 @@ impl AgentHub {
                     let ident = crate::load_agent_identity(&target_state.db);
                     let _ = target_state.db.insert_chat_message(
                         "assistant",
-                        &status_line,
+                        &chat_card,
                         Some("Rebuild recovery"),
                         true,
                     );
@@ -390,7 +395,7 @@ impl AgentHub {
                         &target_state.settings,
                         &target_state.db,
                         &ident.name,
-                        &status_line,
+                        &push_status_line,
                         Some("chat_reply"),
                     )
                     .await;
@@ -447,5 +452,42 @@ impl AgentHub {
                 }
             }
         });
+    }
+}
+
+pub(crate) fn format_rebuild_recovery_chat_report(
+    running_sha: &str,
+    handoff: &crate::core::local_rebuild::RestartHandoff,
+    resumed_titles: &[String],
+) -> String {
+    let upgraded = running_sha != handoff.from_sha;
+    let title = if upgraded { "App Updated" } else { "App Rebuilt" };
+    let subtitle = if upgraded { format!("Running {running_sha} (from {})", handoff.from_sha) } else { format!("Running {running_sha}") };
+    let mut details: Vec<String> = handoff.commits_summary.iter().take(5).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if !resumed_titles.is_empty() { details.push(format!("Resumed Studio: {}", resumed_titles.join(", "))); }
+    if !handoff.triggered_by.trim().is_empty() { details.push(format!("Triggered by {}", handoff.triggered_by.trim())); }
+    crate::app::tags::format_rich_action_card("device_deploy", title, Some(&subtitle), None, &[], &details)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::local_rebuild::RestartHandoff;
+
+    #[test]
+    fn formats_rebuild_recovery_as_device_deploy_card() {
+        let handoff = RestartHandoff {
+            triggered_by: "Agent".into(), triggered_by_agent_id: Some("primary".into()),
+            channel: "dm".into(), reason: "Pull latest merged main".into(),
+            from_sha: "1111aaa".into(), target_sha: "2222bbb".into(),
+            commits_summary: vec!["2222bbb feat: rich deploy cards".into()],
+            interrupted_studios: vec![], ios_changed: false, initiated_at: "2026-12-15T12:00:00Z".into(),
+        };
+        let card = format_rebuild_recovery_chat_report("2222bbb", &handoff, &["Agent: Layout Polish".into()]);
+        let v: serde_json::Value = serde_json::from_str(&card["[[action_card:".len()..card.len() - 2]).expect("valid card json");
+        assert_eq!(v["kind"], "device_deploy");
+        assert_eq!(v["title"], "App Updated");
+        assert_eq!(v["subtitle"], "Running 2222bbb (from 1111aaa)");
+        assert!(v["details"].as_array().unwrap().iter().any(|d| d == "Resumed Studio: Agent: Layout Polish"));
     }
 }

@@ -730,22 +730,96 @@ struct VisionStateSnapshot: Codable {
 
 }
 
+struct ActionCardLink: Codable, Hashable, Identifiable {
+    let label: String
+    let url: String
+    let primary: Bool
+
+    var id: String { "\(label)|\(url)" }
+
+    enum CodingKeys: String, CodingKey { case label, url, primary }
+
+    init(label: String, url: String, primary: Bool = false) {
+        self.label = label
+        self.url = url
+        self.primary = primary
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawUrl = (try container.decode(String.self, forKey: .url))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawUrl.isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .url,
+                in: container,
+                debugDescription: "ActionCardLink url must not be empty"
+            )
+        }
+        let rawLabel = (try container.decodeIfPresent(String.self, forKey: .label) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.label = rawLabel.isEmpty ? ActionCardPayload.inferLinkLabel(rawUrl) : rawLabel
+        self.url = rawUrl
+        self.primary = (try container.decodeIfPresent(Bool.self, forKey: .primary)) ?? false
+    }
+}
+
 struct ActionCardPayload: Codable, Identifiable {
     let kind: String
     let title: String
     let subtitle: String?
     let url: String?
+    let links: [ActionCardLink]
+    let details: [String]
 
-    var id: String { "\(kind)-\(title)-\(subtitle ?? "")-\(url ?? "")" }
+    var id: String { "\(kind)-\(title)-\(subtitle ?? "")-\(url ?? "")-\(links.count)-\(details.count)" }
 
-    init(kind: String = "action", title: String, subtitle: String? = nil, url: String? = nil) {
-        self.kind = kind
-        self.title = title
-        self.subtitle = subtitle
-        self.url = url
+    var isRichCard: Bool {
+        ["device_deploy", "device_deploy_error", "studio_complete", "studio_halt"].contains(kind)
+            || !links.isEmpty || !details.isEmpty
     }
 
-    enum CodingKeys: String, CodingKey { case kind, title, subtitle, url }
+    var resolvedLinks: [ActionCardLink] {
+        var out: [ActionCardLink] = []; var seen = Set<String>(); var seenPrimary = false
+        for item in links where !item.url.isEmpty && !seen.contains(item.url) && out.count < 4 {
+            seen.insert(item.url)
+            let isPrimary = item.primary && !seenPrimary
+            if isPrimary { seenPrimary = true }
+            out.append(ActionCardLink(label: item.label, url: item.url, primary: isPrimary))
+        }
+        if out.isEmpty, let fallback = url, !fallback.isEmpty {
+            out.append(ActionCardLink(label: Self.inferLinkLabel(fallback), url: fallback, primary: true))
+        }
+        return out
+    }
+
+    static func inferLinkLabel(_ rawUrl: String) -> String {
+        let s = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (needle, prefix) in [("/pull/", "PR #"), ("/issues/", "Issue #")] {
+            if let r = s.range(of: needle) {
+                let digits = s[r.upperBound...].prefix { $0.isNumber }
+                if !digits.isEmpty { return "\(prefix)\(digits)" }
+            }
+        }
+        if s.hasPrefix("/sandbox/") {
+            let clean = (String(s.dropFirst(9)).split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if clean.hasSuffix("/index.html"), let name = clean.dropLast(11).split(separator: "/").last.map(String.init), !name.isEmpty {
+                return name.lowercased().contains("preview") ? name : "\(name) preview"
+            }
+            let segs = clean.split(separator: "/").map(String.init)
+            if segs.count >= 2 { return "\(segs[segs.count - 2])/\(segs[segs.count - 1])" }
+            if let last = segs.last, !last.isEmpty { return last }
+        }
+        if let host = URL(string: s)?.host, !host.isEmpty { return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        return "Open"
+    }
+
+    init(kind: String = "action", title: String, subtitle: String? = nil, url: String? = nil, links: [ActionCardLink] = [], details: [String] = []) {
+        self.kind = kind; self.title = title; self.subtitle = subtitle; self.url = url; self.links = links; self.details = details
+    }
+
+    enum CodingKeys: String, CodingKey { case kind, title, subtitle, url, links, details }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -764,10 +838,24 @@ struct ActionCardPayload: Codable, Identifiable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let rawUrl = (try container.decodeIfPresent(String.self, forKey: .url))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLinks = (try? container.decodeIfPresent([ActionCardLink].self, forKey: .links)) ?? []
+        var parsedDetails: [String] = []
+        if let arr = try? container.decodeIfPresent([String].self, forKey: .details) {
+            parsedDetails = arr
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        } else if let single = try? container.decodeIfPresent(String.self, forKey: .details) {
+            parsedDetails = single
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
         self.kind = rawKind.isEmpty ? "action" : rawKind
         self.title = rawTitle
         self.subtitle = (rawSub?.isEmpty == false) ? rawSub : nil
         self.url = (rawUrl?.isEmpty == false) ? rawUrl : nil
+        self.links = Array(rawLinks.prefix(4))
+        self.details = Array(parsedDetails.prefix(8))
     }
 }
 
