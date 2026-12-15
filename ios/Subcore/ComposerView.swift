@@ -15,6 +15,7 @@ struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
     let textScale: Double
     var maxLines: Int = 8
     var isHighlighted: Bool = false
+    var mentionParticipants: [MentionParticipant] = []
     let onSubmit: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let idleTrailing: () -> IdleTrailing
@@ -36,6 +37,7 @@ struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
                 fontSize: fontSize,
                 maxLines: maxLines,
                 accentColor: accentColor,
+                mentionParticipants: mentionParticipants,
                 bridge: bridge,
                 onCommandReturn: triggerSubmit
             )
@@ -122,6 +124,7 @@ struct GrowingComposerTextView: UIViewRepresentable {
     let fontSize: CGFloat
     let maxLines: Int
     let accentColor: Color
+    let mentionParticipants: [MentionParticipant]
     let bridge: ComposerTextBridge
     let onCommandReturn: () -> Void
 
@@ -130,7 +133,13 @@ struct GrowingComposerTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> ComposerUITextView {
         let tv = ComposerUITextView()
         tv.delegate = context.coordinator
-        tv.configure(fontSize: fontSize, maxLines: maxLines, placeholder: placeholder, accentColor: accentColor)
+        tv.configure(
+            fontSize: fontSize,
+            maxLines: maxLines,
+            placeholder: placeholder,
+            accentColor: accentColor,
+            mentionParticipants: mentionParticipants
+        )
         tv.onLiveTextMutation = { [weak coordinator = context.coordinator] newText in
             coordinator?.syncTextFromUIKit(newText)
         }
@@ -150,7 +159,8 @@ struct GrowingComposerTextView: UIViewRepresentable {
             fontSize: fontSize,
             maxLines: maxLines,
             placeholder: placeholder,
-            accentColor: accentColor
+            accentColor: accentColor,
+            mentionParticipants: mentionParticipants
         )
 
         var didResignForClear = false
@@ -283,6 +293,7 @@ struct GrowingComposerTextView: UIViewRepresentable {
                 return
             }
             syncTextFromUIKit(composer.sanitizedText)
+            composer.applyMentionStylingIfNeeded()
             composer.handleContentSizeChange()
         }
     }
@@ -296,6 +307,7 @@ final class ComposerUITextView: UITextView {
     private static let minimumHeight: CGFloat = 34.0
 
     var maxLines: Int = 8
+    var mentionParticipants: [MentionParticipant] = []
     var onLiveTextMutation: ((String) -> Void)?
     var onCommandReturn: (() -> Void)?
 
@@ -307,6 +319,8 @@ final class ComposerUITextView: UITextView {
     private var suppressUnfocusedUntil: CFTimeInterval = 0
     private var clearEpoch: UInt64 = 0
     private var lastLayoutWidth: CGFloat = 0
+    private var lastMentionStyleFingerprint: String = ""
+    private var hasStyledMentions: Bool = false
 
     private let placeholderLabel = UILabel()
     private var inputModeObserver: NSObjectProtocol?
@@ -387,10 +401,21 @@ final class ComposerUITextView: UITextView {
                 self.lastDictationEventTime = CACurrentMediaTime()
             }
         }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ComposerUITextView, _) in
+            self.lastMentionStyleFingerprint = ""
+            self.applyMentionStylingIfNeeded(force: true)
+        }
     }
 
-    func configure(fontSize: CGFloat, maxLines: Int, placeholder: String, accentColor: Color) {
+    func configure(
+        fontSize: CGFloat,
+        maxLines: Int,
+        placeholder: String,
+        accentColor: Color,
+        mentionParticipants: [MentionParticipant] = []
+    ) {
         self.maxLines = max(1, maxLines)
+        self.mentionParticipants = mentionParticipants
         let uiFont = UIFont.systemFont(ofSize: fontSize)
         font = uiFont
         textColor = UIColor(SubcoreTheme.fg)
@@ -398,12 +423,20 @@ final class ComposerUITextView: UITextView {
         placeholderLabel.font = uiFont
         placeholderLabel.textColor = UIColor(SubcoreTheme.secondary)
         placeholderText = placeholder
+        resetTypingAttributes()
         updatePlaceholderVisibility()
     }
 
-    func updateConfiguration(fontSize: CGFloat, maxLines: Int, placeholder: String, accentColor: Color) {
+    func updateConfiguration(
+        fontSize: CGFloat,
+        maxLines: Int,
+        placeholder: String,
+        accentColor: Color,
+        mentionParticipants: [MentionParticipant] = []
+    ) {
         let clampedMax = max(1, maxLines)
         var needsLayout = false
+        var needsRestyle = false
         if self.maxLines != clampedMax {
             self.maxLines = clampedMax
             needsLayout = true
@@ -413,12 +446,59 @@ final class ComposerUITextView: UITextView {
             font = uiFont
             placeholderLabel.font = uiFont
             needsLayout = true
+            needsRestyle = true
+        }
+        if self.mentionParticipants != mentionParticipants {
+            self.mentionParticipants = mentionParticipants
+            needsRestyle = true
         }
         if placeholderText != placeholder { placeholderText = placeholder }
         textColor = UIColor(SubcoreTheme.fg)
         tintColor = UIColor(accentColor)
         placeholderLabel.textColor = UIColor(SubcoreTheme.secondary)
+        if needsRestyle { applyMentionStylingIfNeeded(force: true) }
         if needsLayout { handleContentSizeChange() }
+    }
+
+    private func resetTypingAttributes() {
+        let baseFont = font ?? UIFont.systemFont(ofSize: 15.5)
+        typingAttributes = [
+            .font: baseFont,
+            .foregroundColor: UIColor(SubcoreTheme.fg),
+        ]
+    }
+
+    func applyMentionStylingIfNeeded(force: Bool = false) {
+        guard !isProgrammaticClear, !isResigningForClear, markedTextRange == nil else { return }
+        let currentText = text ?? ""
+        let fontSize = font?.pointSize ?? 15.5
+        if currentText.isEmpty {
+            lastMentionStyleFingerprint = ""
+            hasStyledMentions = false
+            resetTypingAttributes()
+            return
+        }
+        if !force && !hasStyledMentions && (!currentText.contains("@") || mentionParticipants.isEmpty) {
+            return
+        }
+        let partSig = MentionParticipant.signature(for: mentionParticipants)
+        let styleTag = traitCollection.userInterfaceStyle == .light ? "L" : "D"
+        let fp = "\(styleTag)|\(Int((fontSize * 10).rounded()))|\(partSig)|\(currentText)"
+        if !force && fp == lastMentionStyleFingerprint { return }
+        lastMentionStyleFingerprint = fp
+
+        let savedSelection = selectedRange
+        hasStyledMentions = MentionStyler.applyToComposerTextStorage(
+            textStorage,
+            fontSize: fontSize,
+            participants: mentionParticipants,
+            baseForeground: UIColor(SubcoreTheme.fg)
+        )
+        let maxLen = textStorage.length
+        let clampedLoc = min(savedSelection.location, maxLen)
+        let clampedLen = min(savedSelection.length, max(0, maxLen - clampedLoc))
+        selectedRange = NSRange(location: clampedLoc, length: clampedLen)
+        resetTypingAttributes()
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -505,6 +585,7 @@ final class ComposerUITextView: UITextView {
         text = newText
         selectedRange = NSRange(location: (newText as NSString).length, length: 0)
         isProgrammaticClear = false
+        applyMentionStylingIfNeeded(force: true)
         handleContentSizeChange()
     }
 
@@ -567,6 +648,9 @@ final class ComposerUITextView: UITextView {
         isScrollEnabled = false
         setContentOffset(.zero, animated: false)
         isProgrammaticClear = false
+        lastMentionStyleFingerprint = ""
+        hasStyledMentions = false
+        resetTypingAttributes()
         updatePlaceholderVisibility()
         invalidateIntrinsicContentSize()
     }

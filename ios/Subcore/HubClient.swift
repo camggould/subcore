@@ -159,6 +159,53 @@ final class HubClient: ObservableObject {
         sendingAgentIds.contains(agentId)
     }
 
+    /// Dynamically resolves mentionable participants from active room participants, registered agents,
+    /// optional thread extras, and configured user display name (never hardcoded).
+    func mentionParticipants(extra: [MentionParticipant] = []) -> [MentionParticipant] {
+        var seenIds = Set<String>()
+        var seenNames = Set<String>()
+        var out: [MentionParticipant] = []
+
+        func appendUnique(_ item: MentionParticipant) {
+            let trimmedName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else { return }
+            let lowId = item.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let lowName = trimmedName.lowercased()
+            if (!lowId.isEmpty && seenIds.contains(lowId)) || seenNames.contains(lowName) {
+                return
+            }
+            if !lowId.isEmpty { seenIds.insert(lowId) }
+            seenNames.insert(lowName)
+            out.append(MentionParticipant(
+                id: lowId.isEmpty ? lowName : item.id,
+                name: trimmedName,
+                accentHex: item.accentHex,
+                isUser: item.isUser
+            ))
+        }
+
+        for p in backchannelParticipants {
+            appendUnique(MentionParticipant(id: p.id, name: p.name, accentHex: p.accent))
+        }
+        for p in extra {
+            appendUnique(p)
+        }
+        for a in agents {
+            appendUnique(MentionParticipant(id: a.id, name: a.name, accentHex: a.accent))
+        }
+        if let activeName = snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines), !activeName.isEmpty {
+            appendUnique(MentionParticipant(id: activeAgentId, name: activeName, accentHex: nil))
+        }
+        if let userMsg = backchannelMessages.last(where: { $0.senderId == "user" }) {
+            let cleanUser = userMsg.senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = cleanUser.lowercased()
+            if !cleanUser.isEmpty && low != "user" && low != "you" && low != "me" {
+                appendUnique(MentionParticipant(id: "user", name: cleanUser, accentHex: "#38bdf8", isUser: true))
+            }
+        }
+        return out
+    }
+
     var pendingOutgoingMessage: String? {
         pendingOutgoingByAgent[activeAgentId]?.text
     }

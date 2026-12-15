@@ -1,13 +1,18 @@
 // Dedicated Peer-to-Peer Agent DM stage (read-only observer view + participant jump & clear).
 import { clearPeerDmThread, fetchPeerDmThread } from "./api.js";
+import { formatMentionsInHtml, getMentionParticipants } from "../mentions.js";
 import { formatClockLabel, groupPeerMessages } from "./peer-dms-meta.js";
 import { esc, renderAvatar } from "./rail.js";
 import { getPeerDmSummary, refreshInbox } from "./store.js";
 
-function renderBodyHtml(rawText) {
+function renderBodyHtml(rawText, mentionParticipants = []) {
   const text = String(rawText ?? "").trim();
-  if (typeof globalThis.renderMarkdownHtml === "function") return globalThis.renderMarkdownHtml(text);
-  return esc(text).replace(/\n/g, "<br>");
+  const baseHtml = typeof globalThis.renderMarkdownHtml === "function"
+    ? globalThis.renderMarkdownHtml(text)
+    : esc(text).replace(/\n/g, "<br>");
+  return mentionParticipants.length
+    ? formatMentionsInHtml(baseHtml, mentionParticipants, { isUserBubble: false })
+    : baseHtml;
 }
 
 export function mountPeerDmStage(actions) {
@@ -72,6 +77,7 @@ export function mountPeerDmStage(actions) {
     }
 
     const grouped = groupPeerMessages(messages, participants);
+    const mentionParticipants = getMentionParticipants(participants);
     listEl.innerHTML = grouped.map(({ msg, side, showHeader, timeDivider }) => {
       const sender = resolveSender(msg, participants);
       const clock = formatClockLabel(msg.timestamp);
@@ -79,7 +85,7 @@ export function mountPeerDmStage(actions) {
       const headHtml = showHeader
         ? `<div class="peer-dm-sender">${renderAvatar(sender, 20)}<span class="peer-dm-sender-name" style="color:${esc(sender.accent)}">${esc(sender.name)}</span>${clock ? `<span class="peer-dm-clock">${esc(clock)}</span>` : ""}</div>`
         : "";
-      return `${dividerHtml}<div class="peer-dm-row is-${side}${showHeader ? " has-head" : ""}" data-peer-msg-id="${msg.id}">${headHtml}<div class="peer-dm-bubble" style="--peer-accent:${esc(sender.accent)}"><div class="md-prose text-[13.5px] leading-relaxed">${renderBodyHtml(msg.content)}</div></div></div>`;
+      return `${dividerHtml}<div class="peer-dm-row is-${side}${showHeader ? " has-head" : ""}" data-peer-msg-id="${msg.id}">${headHtml}<div class="peer-dm-bubble" style="--peer-accent:${esc(sender.accent)}"><div class="md-prose text-[13.5px] leading-relaxed">${renderBodyHtml(msg.content, mentionParticipants)}</div></div></div>`;
     }).join("");
 
     if (typeof globalThis.wireFileLinks === "function") {

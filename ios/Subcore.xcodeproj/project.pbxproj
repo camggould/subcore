@@ -28,6 +28,7 @@
 		D1E2F3A4B5C60718293A4B5C /* PeerDmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */; };
 		D2E3F4A5B6C718293A4B5C6D /* PeerDmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */; };
 		D3E4F5A6B7C8293A4B5C6D7E /* RichActionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */; };
+		D4E5F6A7B8C9304B5C6D7E8F /* MentionStyling.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */; };
 		DE861C5C2F19FDD05A32D3AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 91E270047AAD27E079A402E7 /* Assets.xcassets */; };
 		E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */; };
 		F91FDEC964519B6C159C56F3 /* InboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662F1E25D057BDC4D9280BB5 /* InboxView.swift */; };
@@ -57,6 +58,7 @@
 		D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmModels.swift; sourceTree = "<group>"; };
 		D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmView.swift; sourceTree = "<group>"; };
 		D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichActionCardView.swift; sourceTree = "<group>"; };
+		D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionStyling.swift; sourceTree = "<group>"; };
 		D35AD4694343BFBFC7631E2F /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		E98CAF871CF3710007079FCF /* VibeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeView.swift; sourceTree = "<group>"; };
 		FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowStudioCard.swift; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 				D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */,
 				D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */,
 				D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */,
+				D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */,
 				24DEFC8EE806360E064F443E /* PushManager.swift */,
 				61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */,
 				FCED7CDD22903FFB845E486A /* SettingsView.swift */,
@@ -200,6 +203,7 @@
 				D1E2F3A4B5C60718293A4B5C /* PeerDmModels.swift in Sources */,
 				D2E3F4A5B6C718293A4B5C6D /* PeerDmView.swift in Sources */,
 				D3E4F5A6B7C8293A4B5C6D7E /* RichActionCardView.swift in Sources */,
+				D4E5F6A7B8C9304B5C6D7E8F /* MentionStyling.swift in Sources */,
 				BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */,
 				911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */,
 				6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */,

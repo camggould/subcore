@@ -2,6 +2,42 @@ let currentAgentName = "Subcore";
 let currentAgentAvatarUrl = "";
 const BUBBLE_PRESETS = ["#0A84FF", "#5E5CE6", "#10B981", "#D97757", "#FF5E57", "#BF5AF2", "#2E2E38"];
 
+let mentionsMod = null;
+const mentionsModPromise = import("./mentions.js")
+  .then((mod) => {
+    mentionsMod = mod;
+    if (typeof textInput !== "undefined" && textInput) {
+      mod.attachMentionComposer(textInput, getChatMentionParticipants);
+    }
+    return mod;
+  })
+  .catch(() => null);
+
+function getChatMentionParticipants() {
+  if (!mentionsMod) return [];
+  const activeAgent =
+    typeof currentAgentName === "string" && currentAgentName
+      ? { id: typeof activeAgentId === "string" ? activeAgentId : "", name: currentAgentName }
+      : null;
+  const fromGlobals = mentionsMod.collectMentionParticipants({
+    roomParticipants: typeof bcParticipantsCache !== "undefined" ? bcParticipantsCache : [],
+    agents: typeof cachedAgentsList !== "undefined" ? cachedAgentsList : [],
+    activeAgent,
+    userName:
+      typeof currentUserName === "string" && currentUserName
+        ? currentUserName
+        : (typeof cachedHubConfig !== "undefined" && cachedHubConfig?.user_name ? cachedHubConfig.user_name : ""),
+  });
+  return fromGlobals.length ? fromGlobals : mentionsMod.getMentionParticipants();
+}
+
+function formatChatMentionsHtml(rawHtml, isUserBubble) {
+  if (!rawHtml || !mentionsMod) return rawHtml;
+  const participants = getChatMentionParticipants();
+  if (!participants.length) return rawHtml;
+  return mentionsMod.formatMentionsInHtml(rawHtml, participants, { isUserBubble });
+}
+
 function computeContrastFg(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
   if (!m) return "#ffffff";
@@ -1243,12 +1279,23 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
         ? window.SubcoreSandboxLinks.linkifyPlainTextSandboxPaths(userText, escapeHtml)
         : escapeHtml(userText);
       const hasHtmlLinks = linkedUserHtml.includes("<a ");
-      if (opts.formatMentions && typeof formatBackchannelMentionsHtml === "function") {
-        bubble.innerHTML = formatBackchannelMentionsHtml(linkedUserHtml, true);
-      } else if (hasHtmlLinks) {
-        bubble.innerHTML = linkedUserHtml;
+      const allowMentions = opts.formatMentions !== false;
+      const formattedUserHtml = allowMentions
+        ? formatChatMentionsHtml(linkedUserHtml, true)
+        : linkedUserHtml;
+      if (formattedUserHtml !== linkedUserHtml || hasHtmlLinks) {
+        bubble.innerHTML = formattedUserHtml;
       } else {
         bubble.textContent = userText;
+      }
+      if (allowMentions && !mentionsMod && userText.includes("@")) {
+        mentionsModPromise.then(() => {
+          const nextHtml = formatChatMentionsHtml(linkedUserHtml, true);
+          if (nextHtml !== linkedUserHtml) {
+            bubble.innerHTML = nextHtml;
+            if (hasHtmlLinks) wireFileLinks(bubble, null);
+          }
+        });
       }
       if (hasHtmlLinks) wireFileLinks(bubble, null);
       col.appendChild(bubble);
@@ -1300,10 +1347,17 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       const body = document.createElement("div");
       body.className = "md-prose";
       const rendered = renderMarkdownHtml(proseText);
-      body.innerHTML =
-        opts.formatMentions && typeof formatBackchannelMentionsHtml === "function"
-          ? formatBackchannelMentionsHtml(rendered, false)
-          : rendered;
+      const allowMentions = opts.formatMentions !== false;
+      body.innerHTML = allowMentions ? formatChatMentionsHtml(rendered, false) : rendered;
+      if (allowMentions && !mentionsMod && rendered.includes("@")) {
+        mentionsModPromise.then(() => {
+          const nextHtml = formatChatMentionsHtml(rendered, false);
+          if (nextHtml !== rendered) {
+            body.innerHTML = nextHtml;
+            wireFileLinks(body, sender?.id || null);
+          }
+        });
+      }
       wireFileLinks(body, sender?.id || null);
       bubble.appendChild(body);
       col.appendChild(bubble);

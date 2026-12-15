@@ -92,6 +92,24 @@
   background: rgba(37, 99, 235, 0.14);
   border-color: rgba(37, 99, 235, 0.42);
 }
+:root[data-theme="light"] :is(.mention-chip, .bc-mention-chip):not(.mention-chip-user):not(.bc-mention-chip-user) {
+  background: color-mix(in srgb, var(--mention-accent, #0284c7) 13%, transparent);
+  color: color-mix(in srgb, var(--mention-accent, #0284c7) 66%, #0f172a);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mention-accent, #0284c7) 28%, transparent);
+}
+:root[data-theme="light"] .bc-composer-chip {
+  background: color-mix(in srgb, var(--mention-accent, #0284c7) 13%, transparent);
+  color: color-mix(in srgb, var(--mention-accent, #0284c7) 66%, #0f172a);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mention-accent, #0284c7) 30%, transparent);
+}
+:root[data-theme="light"] .bc-mention-opt-name {
+  color: color-mix(in srgb, var(--mention-accent, #0284c7) 68%, #0f172a);
+}
+:root[data-theme="light"] .mention-composer-token {
+  background: color-mix(in srgb, var(--mention-accent, #0284c7) 14%, transparent);
+  color: color-mix(in srgb, var(--mention-accent, #0284c7) 66%, #0f172a);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-accent, #0284c7) 28%, transparent);
+}
 
 :root[data-theme="light"] .imessage-typing-bubble,
 :root[data-theme="light"] .imessage-typing-bubble::before { background: #eceef3; }
