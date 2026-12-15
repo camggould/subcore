@@ -18,6 +18,8 @@ pub struct TaskTagOutcome {
     pub task_id: u64,
     pub title: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<String>,
 }
 
 fn extract_tag_attr(tag: &str, attr: &str) -> Option<String> {
@@ -109,12 +111,36 @@ pub fn apply_task_tags(
     self_agent_name: &str,
     user_name: &str,
 ) -> Vec<TaskTagOutcome> {
+    apply_task_tags_in_room(
+        root_data_dir,
+        commands,
+        self_agent_id,
+        self_agent_name,
+        user_name,
+        None,
+    )
+}
+
+pub fn apply_task_tags_in_room(
+    root_data_dir: &Path,
+    commands: &[TaskTagCommand],
+    self_agent_id: &str,
+    self_agent_name: &str,
+    user_name: &str,
+    room_id: Option<&str>,
+) -> Vec<TaskTagOutcome> {
     let mut outcomes = Vec::new();
     for cmd in commands {
         let action = cmd.action.as_deref().unwrap_or("").trim().to_ascii_lowercase();
         if action == "delete" || action == "remove" {
             if let Some(id) = cmd.id.filter(|&id| delete_task(root_data_dir, id).is_ok()) {
-                outcomes.push(TaskTagOutcome { verb: "deleted".into(), task_id: id, title: String::new(), status: "deleted".into() });
+                outcomes.push(TaskTagOutcome {
+                    verb: "deleted".into(),
+                    task_id: id,
+                    title: String::new(),
+                    status: "deleted".into(),
+                    assignee_id: None,
+                });
             }
             continue;
         }
@@ -152,6 +178,7 @@ pub fn apply_task_tags(
                         task_id: task.id,
                         title: task.title,
                         status: task.status.as_str().into(),
+                        assignee_id: task.assignee_id,
                     });
                 }
                 Err(err) => {
@@ -183,7 +210,7 @@ pub fn apply_task_tags(
                 assignee_name,
                 note: cmd.note.clone(),
                 pr_url: cmd.pr_url.clone(),
-                room_id: None,
+                room_id: room_id.map(str::to_string),
                 created_by: self_agent_name.to_string(),
                 actor: TaskActor::Agent(self_agent_id.to_string()),
             };
@@ -194,6 +221,7 @@ pub fn apply_task_tags(
                         task_id: task.id,
                         title: task.title,
                         status: task.status.as_str().into(),
+                        assignee_id: task.assignee_id,
                     });
                 }
                 Err(err) => {

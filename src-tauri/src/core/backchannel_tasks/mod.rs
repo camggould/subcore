@@ -15,9 +15,38 @@ const MAX_PR_URL_CHARS: usize = 240;
 pub const STALE_CLAIM_THRESHOLD_MINS: i64 = 15;
 
 static TASK_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static TASK_WAKE_BUS: OnceLock<tokio::sync::broadcast::Sender<String>> = OnceLock::new();
 
 fn task_io_lock() -> &'static Mutex<()> {
     TASK_IO_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Broadcast bus notifying an agent (by `agent_id`) when an external actor (human or peer)
+/// assigns or activates an unstarted `Active` task for it.
+pub fn task_wake_bus() -> &'static tokio::sync::broadcast::Sender<String> {
+    TASK_WAKE_BUS.get_or_init(|| {
+        let (tx, _) = tokio::sync::broadcast::channel(64);
+        tx
+    })
+}
+
+pub(super) fn maybe_notify_external_assignee(task: &BackchannelTask, actor: &TaskActor) {
+    if task.status != TaskStatus::Active || task.execution.is_some() || task.pr_url.is_some() {
+        return;
+    }
+    let Some(assignee_id) = task.assignee_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    if assignee_id.eq_ignore_ascii_case("user") {
+        return;
+    }
+    if let TaskActor::Agent(actor_id) = actor {
+        if actor_id.eq_ignore_ascii_case(assignee_id) {
+            return;
+        }
+    }
+    let _ = task_wake_bus().send(assignee_id.to_string());
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

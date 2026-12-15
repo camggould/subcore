@@ -150,6 +150,7 @@ pub fn create_task(
     store.tasks.push(task.clone());
     prune_store_cap(&mut store.tasks);
     save_store_unlocked(root_data_dir, &store)?;
+    maybe_notify_external_assignee(&task, &input.actor);
     Ok(task)
 }
 
@@ -287,6 +288,7 @@ pub fn update_task_with_live(
     task.updated_at = now_iso;
     let updated = task.clone();
     save_store_unlocked(root_data_dir, &store)?;
+    maybe_notify_external_assignee(&updated, &input.actor);
     Ok(updated)
 }
 

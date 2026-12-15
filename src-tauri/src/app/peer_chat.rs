@@ -10,9 +10,10 @@ use crate::actuators::push_apns::try_send_apns_push_with_kind;
 use crate::core::amygdala::Amygdala;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::broca::Broca;
+use crate::core::commitment::CommitmentChannel;
 use crate::core::energy::EnergyMeter;
-use crate::core::task_trigger::{detect_unbacked_task_claim, TurnExecutionEvidence};
-use crate::cortex::agy::generate_with_agy_custom;
+use crate::core::task_trigger::TurnExecutionEvidence;
+use crate::cortex::agy::generate_with_agy_streaming_custom;
 
 use crate::{AppState, INSULA_STATE_KV_KEY};
 
@@ -32,6 +33,7 @@ pub(crate) struct ExecutedReplyTags {
     pub ran_skills_count: usize,
     pub had_deferred_trigger: bool,
     pub claimed_task_id: Option<u64>,
+    pub claimed_task_title: Option<String>,
 }
 
 impl ExecutedReplyTags {
@@ -150,6 +152,7 @@ impl AppState {
         trigger_text: &str,
         trigger_is_human: bool,
         active_studio_running: bool,
+        room_id: Option<&str>,
     ) -> ExecutedReplyTags {
         let parsed_studio = extract_studio_tags(raw_reply);
         let after_checkin =
@@ -177,21 +180,28 @@ impl AppState {
             crate::core::backchannel::extract_dm_tags(&after_task_tags);
 
         let mut claimed_task_id = None;
+        let mut claimed_task_title = None;
         if !task_cmds.is_empty() {
             let bc_root =
                 crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
             let ident_task = load_agent_identity(&self.db);
             let user_name = self.settings.effective_user_name();
-            let outcomes = crate::core::backchannel_tasks::apply_task_tags(
+            let outcomes = crate::core::backchannel_tasks::apply_task_tags_in_room(
                 &bc_root,
                 &task_cmds,
                 &self.settings.agent_id,
                 &ident_task.name,
                 &user_name,
+                room_id,
             );
             for o in outcomes {
-                if o.status == "active" {
+                let owned_by_self = o
+                    .assignee_id
+                    .as_deref()
+                    .is_some_and(|aid| aid.eq_ignore_ascii_case(&self.settings.agent_id));
+                if o.status == "active" && owned_by_self && claimed_task_id.is_none() {
                     claimed_task_id = Some(o.task_id);
+                    claimed_task_title = Some(o.title.clone());
                 }
                 let _ = self.db.insert_episodic_event(
                     "backchannel_task_updated",
@@ -452,6 +462,7 @@ impl AppState {
             ran_skills_count,
             had_deferred_trigger,
             claimed_task_id,
+            claimed_task_title,
         }
     }
 
@@ -543,109 +554,6 @@ impl AppState {
             }
             Err(err) => Err(err),
         }
-    }
-
-    /// Shared Studio steer/spawn lifecycle used by both 1-on-1 DM chat and Backchannel.
-    /// Also enforces claim-to-trigger parity: if a reply claims to start or run background work
-    /// without emitting `<studio_delegate>` or executing a tool, wires a real Studio run automatically.
-    pub(crate) async fn apply_studio_tags_lifecycle(
-        &self,
-        parsed_studio: StudioTagParse,
-        active_studio_running: bool,
-        trigger_text: &str,
-        reply_text: &str,
-        evidence: TurnExecutionEvidence,
-        execution_log: String,
-        playable_urls: Vec<String>,
-        origin_backchannel: Option<super::studio::StudioBackchannelOrigin>,
-    ) -> bool {
-        if active_studio_running && parsed_studio.finish.is_some() {
-            self.stop_creative_studio_loop().await;
-        }
-        if !parsed_studio.steer_notes.is_empty() {
-            let mut inbox = self.studio_inbox.lock().await;
-            for note in parsed_studio.steer_notes {
-                inbox.push(note);
-            }
-        }
-        let wants_spawn = parsed_studio.delegate.is_some()
-            || parsed_studio.status_update.is_some()
-            || parsed_studio.continue_note.is_some();
-        if !active_studio_running && parsed_studio.finish.is_none() && wants_spawn {
-            let del = parsed_studio.delegate.as_ref();
-            let title = del
-                .and_then(|d| d.title.clone())
-                .or_else(|| parsed_studio.status_update.as_ref().and_then(|u| u.title.clone()));
-            let goal = del
-                .and_then(|d| d.goal.clone())
-                .filter(|g| !g.trim().is_empty())
-                .unwrap_or_else(|| trigger_text.chars().take(240).collect());
-            let phase = parsed_studio
-                .status_update
-                .as_ref()
-                .and_then(|u| u.phase.clone())
-                .or_else(|| {
-                    del.map(|d| d.instructions.clone())
-                        .filter(|s| !s.trim().is_empty())
-                })
-                .or(parsed_studio.continue_note)
-                .unwrap_or_else(|| "Working in studio…".to_string());
-            let progress = parsed_studio
-                .status_update
-                .as_ref()
-                .and_then(|u| u.progress);
-            return self
-                .spawn_creative_studio_loop_with_origin(
-                    goal,
-                    title,
-                    phase,
-                    progress,
-                    execution_log,
-                    playable_urls,
-                    origin_backchannel,
-                )
-                .await;
-        }
-        if !active_studio_running && parsed_studio.finish.is_none() {
-            if let Some(synth) = detect_unbacked_task_claim(reply_text, trigger_text, &evidence) {
-                let channel = if origin_backchannel.is_some() {
-                    "backchannel"
-                } else {
-                    "dm"
-                };
-                let spawned = self
-                    .spawn_creative_studio_loop_with_origin(
-                        synth.goal.clone(),
-                        Some(synth.title.clone()),
-                        synth.phase.clone(),
-                        Some(0.05),
-                        execution_log,
-                        playable_urls,
-                        origin_backchannel,
-                    )
-                    .await;
-                tracing::info!(
-                    "Cortex task-trigger guard auto-wired unbacked claim ({channel}, spawned={spawned}): title={:?} cues={:?}",
-                    synth.title,
-                    synth.matched_cues
-                );
-                let _ = self
-                    .db
-                    .insert_episodic_event("task_trigger_enforced", &synth.audit_json(channel, spawned));
-                if spawned {
-                    self.emit_activation(
-                        "basal_ganglia",
-                        0.85,
-                        0.30,
-                        "Task trigger enforced",
-                        format!("Wired unbacked claim → Studio: {}", synth.title),
-                    )
-                    .await;
-                }
-                return spawned;
-            }
-        }
-        false
     }
 
     /// Build a live, filesystem-grounded snapshot of every registered/shared sandbox so agents in
@@ -884,6 +792,8 @@ struct PeerMindContext {
     assoc_block: String,
     recent_lines_block: String,
     stance_block: String,
+    appraisal_stance: String,
+    appraisal_anchor_ids: Vec<u64>,
 }
 
 impl AppState {
@@ -924,7 +834,7 @@ impl AppState {
         let assoc_snap = AssociativeMemory::snapshot(&self.db);
         let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
 
-        let (fabric_mind_context, fabric_stance, top_labels) = {
+        let (fabric_mind_context, fabric_stance, appraisal_stance, appraisal_anchor_ids, top_labels) = {
             let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
                 let ins = self.insula.lock().await;
@@ -945,7 +855,13 @@ impl AppState {
             let appraisal = fab.appraise_input(&sensory_vec, e_level, strain_level, drive_level, dom_level, entropy_seed);
             let mind_ctx = fab.build_unified_mind_context(Some(speaker_key), true);
             fab.save(&self.db);
-            (mind_ctx, appraisal.felt_directive, res.top_labels)
+            (
+                mind_ctx,
+                appraisal.felt_directive,
+                appraisal.stance,
+                appraisal.anchor_cell_ids,
+                res.top_labels,
+            )
         };
 
         let self_model = self.build_self_model(None, None).await;
@@ -977,7 +893,7 @@ impl AppState {
         PeerMindContext {
             now_utc, now_local, policy, ins_snap, style_policy, voice_anchors, overused_tics,
             emo_weight, emo_valence, mind_ctx, turn_self_block, broca_block, assoc_block,
-            recent_lines_block, stance_block,
+            recent_lines_block, stance_block, appraisal_stance, appraisal_anchor_ids,
         }
     }
 
@@ -1298,6 +1214,7 @@ impl AppState {
                 trigger_text,
                 trigger_is_human,
                 active_studio_running,
+                Some(room_id),
             )
             .await;
         // Apply any <react emoji="..." /> tags emitted by this agent onto the Backchannel message
@@ -1342,19 +1259,35 @@ impl AppState {
             }
         }
         bc_origin.task_id = tag_out.claimed_task_id;
+        let claimed_task = tag_out
+            .claimed_task_id
+            .zip(tag_out.claimed_task_title.clone());
+        let had_studio_finish = tag_out.parsed_studio.finish.is_some();
         let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
-        let _ = self
+        let studio_committed = self
             .apply_studio_tags_lifecycle(
                 tag_out.parsed_studio,
                 active_studio_running,
                 trigger_text,
-                &tag_out.cleaned_reply,
-                evidence,
                 tag_out.sandbox_res.execution_log,
                 tag_out.sandbox_res.playable_urls,
+                CommitmentChannel::Backchannel,
+                Some(room_id.to_string()),
+                claimed_task,
                 Some(bc_origin),
             )
             .await;
+        self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
+            channel: CommitmentChannel::Backchannel,
+            room_id: Some(room_id.to_string()),
+            trigger_speaker: trigger_speaker_label.clone(),
+            trigger_text: trigger_text.to_string(),
+            reply_text: tag_out.cleaned_reply.clone(),
+            pre_reply_stance: mind.appraisal_stance.clone(),
+            anchor_cell_ids: mind.appraisal_anchor_ids.clone(),
+            evidence,
+            already_committed_or_spawned: studio_committed || had_studio_finish,
+        });
         let after_stories = self
             .extract_and_apply_story_tags(&tag_out.cleaned_reply)
             .await;
@@ -1496,9 +1429,24 @@ impl AppState {
         } else {
             policy.effort.as_str()
         };
+        let active_studio_running = self.studio_status.lock().await.active;
+        let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
+        let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
         let llm_start = Instant::now();
-        let raw = generate_with_agy_custom(&prompt, &self.settings, true, Some(chat_effort), Some(120))
-            .await?;
+        let raw = generate_with_agy_streaming_custom(
+            &prompt,
+            &self.settings,
+            true,
+            Some(chat_effort),
+            Some(120),
+            move |ev| {
+                if ev.kind == "tool" {
+                    cortex_ran_tools_cb.store(true, Ordering::Relaxed);
+                }
+            },
+        )
+        .await?;
+        let cortex_ran_tools = cortex_ran_tools_flag.load(Ordering::Relaxed);
         EnergyMeter::record_cortical_call(
             &self.db,
             &self.settings,
@@ -1510,9 +1458,39 @@ impl AppState {
             chat_effort,
         );
 
-        let raw_with_memes =
-            extract_and_apply_meme_tags(raw.trim(), &self.settings.gallery_dir).await;
-        let sanitized_dm = super::studio::sanitize_studio_chat_message(&raw_with_memes);
+        let tag_out = self
+            .execute_shared_reply_tags(raw.trim(), &dm.content, false, active_studio_running, None)
+            .await;
+        let claimed_task = tag_out
+            .claimed_task_id
+            .zip(tag_out.claimed_task_title.clone());
+        let had_studio_finish = tag_out.parsed_studio.finish.is_some();
+        let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
+        let studio_committed = self
+            .apply_studio_tags_lifecycle(
+                tag_out.parsed_studio,
+                active_studio_running,
+                &dm.content,
+                tag_out.sandbox_res.execution_log,
+                tag_out.sandbox_res.playable_urls,
+                CommitmentChannel::PeerDm,
+                None,
+                claimed_task,
+                None,
+            )
+            .await;
+        self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
+            channel: CommitmentChannel::PeerDm,
+            room_id: None,
+            trigger_speaker: dm.from_name.clone(),
+            trigger_text: dm.content.clone(),
+            reply_text: tag_out.cleaned_reply.clone(),
+            pre_reply_stance: mind.appraisal_stance.clone(),
+            anchor_cell_ids: mind.appraisal_anchor_ids.clone(),
+            evidence,
+            already_committed_or_spawned: studio_committed || had_studio_finish,
+        });
+        let sanitized_dm = super::studio::sanitize_studio_chat_message(&tag_out.cleaned_reply);
         let cleaned = sanitized_dm.trim().trim_matches('"').trim();
         let clean_no_prefix = cleaned
             .strip_prefix(&format!("[{}]", ident.name))
