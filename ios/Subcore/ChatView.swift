@@ -3098,7 +3098,7 @@ struct BackchannelRoomView: View {
         .sheet(item: $inspectedStudioParticipant) { participant in
             let liveParticipant = hub.backchannelParticipants.first(where: { $0.id == participant.id }) ?? participant
             backchannelStudioSheet(liveParticipant)
-                .presentationDetents([.fraction(0.42), .medium])
+                .presentationDetents([.fraction(0.48), .medium])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showRosterSheet, onDismiss: {
@@ -3351,17 +3351,17 @@ struct BackchannelRoomView: View {
             if items.count == 1, let item = items.first {
                 activeWorkCard(item, fullWidth: true)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 9)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         ForEach(items) { item in
                             activeWorkCard(item, fullWidth: false)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 9)
                 }
             }
             Rectangle()
@@ -3374,64 +3374,23 @@ struct BackchannelRoomView: View {
     private func activeWorkCard(_ item: BackchannelActiveWorkItem, fullWidth: Bool) -> some View {
         let accent = Color(hexString: item.accentHex)
         let avatarURL = item.avatarPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: item.id) }
-        return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            if item.isStudio, let participant = item.participant {
-                inspectedStudioParticipant = participant
-            } else {
-                insertMention(for: item.name)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                AgentAvatarView(url: avatarURL, fallbackTint: accent, size: 28)
-                    .overlay(Circle().stroke(accent.opacity(item.isStudio ? 0.85 : 0.50), lineWidth: 1.5))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(item.name)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                            .layoutPriority(2)
-                        Spacer(minLength: 4)
-                        if let step = item.stepBadge {
-                            Text(step)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(SubcoreTheme.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .layoutPriority(1)
-                        }
-                        if item.isStudio {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(SubcoreTheme.faint)
-                        }
-                    }
-                    Text(item.summary)
-                        .font(.caption)
-                        .foregroundStyle(SubcoreTheme.fg.opacity(0.86))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .truncationMode(.tail)
+        return BackchannelFlowStudioCard(
+            name: item.name,
+            summary: item.summary,
+            stepBadge: item.stepBadge,
+            avatarURL: avatarURL,
+            fallbackTint: accent,
+            fullWidth: fullWidth,
+            showsChevron: item.isStudio,
+            onTap: {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if item.isStudio, let participant = item.participant {
+                    inspectedStudioParticipant = participant
+                } else {
+                    insertMention(for: item.name)
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .frame(width: fullWidth ? nil : 268, alignment: .leading)
-            .frame(
-                maxWidth: fullWidth ? .infinity : nil,
-                maxHeight: fullWidth ? nil : .infinity,
-                alignment: .leading
-            )
-            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(accent.opacity(item.isStudio ? 0.38 : 0.22), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.name), \(item.summary)\(item.stepBadge.map { ", step \($0)" } ?? "")")
+        )
     }
 
     private func backchannelRosterSheet(activeWork: [BackchannelActiveWorkItem]) -> some View {
@@ -3558,49 +3517,39 @@ struct BackchannelRoomView: View {
                     }
                 }
             }
-            HStack(alignment: .top, spacing: 10) {
-                AgentAvatarView(url: avURL, fallbackTint: accent, size: 36)
-                    .overlay(Circle().stroke(accent.opacity(0.8), lineWidth: 1.5))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(titleText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text(participant.name)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(accent)
-                        if let st, st.active {
-                            Text("Step \(st.step)/\(max(st.maxSteps, 1))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(SubcoreTheme.secondary)
-                        } else {
-                            Text("Finished")
-                                .font(.caption)
-                                .foregroundStyle(SubcoreTheme.secondary)
-                        }
-                    }
+            let statusBadge: String = {
+                if let st, st.active {
+                    return "Step \(st.step)/\(max(st.maxSteps, 1))"
                 }
-                Spacer(minLength: 0)
-            }
-            Text(bodyStatus)
-                .font(.footnote)
-                .foregroundStyle(SubcoreTheme.fg.opacity(0.9))
+                return "Finished"
+            }()
+            BackchannelFlowStudioSheetHeader(
+                title: titleText,
+                agentName: participant.name,
+                statusBadge: statusBadge,
+                bodyStatus: bodyStatus,
+                avatarURL: avURL,
+                fallbackTint: accent,
+                isActive: st?.active == true
+            )
             if let steps = st?.recentSteps, !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(steps.suffix(5)) { step in
+                let recent = Array(steps.suffix(5))
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { idx, step in
+                        let isLatest = idx == recent.count - 1
                         HStack(alignment: .top, spacing: 8) {
                             Circle()
-                                .fill(accent.opacity(0.8))
-                                .frame(width: 5, height: 5)
+                                .fill(accent.opacity(isLatest ? 0.95 : 0.45))
+                                .frame(width: isLatest ? 6 : 5, height: isLatest ? 6 : 5)
                                 .padding(.top, 5)
                             Text(step.phase)
-                                .font(.caption)
-                                .foregroundStyle(SubcoreTheme.secondary)
+                                .font(.caption.weight(isLatest ? .medium : .regular))
+                                .foregroundStyle(isLatest ? SubcoreTheme.fg : SubcoreTheme.secondary)
                                 .lineLimit(2)
                         }
                     }
                 }
+                .padding(.horizontal, 4)
             }
             Spacer(minLength: 0)
         }

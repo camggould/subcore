@@ -1,11 +1,71 @@
 import SwiftUI
 
-/// Native SwiftUI recreation of the smoked-glass unison-shifting AI Flow State card:
+/// Theme-aware color tokens for the unison-shifting Flow Studio cards.
+/// Dark Mode preserves the smoked-glass neon aesthetic; Light Mode shifts to
+/// luminous frosted opal glass with rich jewel-toned waves and crystal orb highlights.
+struct FlowStudioPalette {
+    let hue: Double
+    let isLight: Bool
+
+    var title: Color { isLight ? SubcoreTheme.fg : Color(hex: 0xF7F8FC) }
+    var secondary: Color { isLight ? SubcoreTheme.secondary : Color.white.opacity(0.50) }
+    var phase: Color { isLight ? Color(hex: 0x1E2534, opacity: 0.88) : Color(hex: 0xE8EEFC, opacity: 0.84) }
+    var phaseShadow: Color { isLight ? Color.white.opacity(0.70) : Color(hex: 0x05060C, opacity: 0.85) }
+    var chevronIcon: Color { isLight ? SubcoreTheme.fg.opacity(0.68) : Color.white.opacity(0.72) }
+    var chevronFill: Color { isLight ? Color.white.opacity(0.72) : Color.white.opacity(0.06) }
+    var chevronStroke: Color {
+        isLight ? FlowStudioCard.hslColor(hue, s: 0.56, b: 0.72, a: 0.30) : Color.white.opacity(0.10)
+    }
+    var divider: Color { isLight ? SubcoreTheme.hairline : Color.white.opacity(0.08) }
+    var accentFallback: Color {
+        isLight ? FlowStudioCard.hslColor(hue, s: 0.84, b: 0.68) : FlowStudioCard.hslColor(hue, s: 0.86, b: 0.96)
+    }
+    var cardShadow: Color {
+        isLight ? FlowStudioCard.hslColor(hue, s: 0.76, b: 0.70, a: 0.16) : FlowStudioCard.hslColor(hue, s: 0.92, b: 0.78, a: 0.14)
+    }
+    var stepDotShadow: Color {
+        isLight ? FlowStudioCard.hslColor(hue, s: 0.84, b: 0.72, a: 0.42) : FlowStudioCard.hslColor(hue, s: 0.95, b: 0.95, a: 0.85)
+    }
+    var haltForeground: Color { isLight ? Color(hex: 0xC8323B) : Color(hex: 0xF8AFAF, opacity: 0.88) }
+    var haltFill: Color { isLight ? Color(hex: 0xE11D48, opacity: 0.08) : Color.white.opacity(0.05) }
+    var haltStroke: Color { isLight ? Color(hex: 0xE11D48, opacity: 0.24) : Color.white.opacity(0.11) }
+
+    var borderColors: [Color] {
+        if isLight {
+            return [
+                FlowStudioCard.hslColor(hue, s: 0.78, b: 0.72, a: 0.52),
+                FlowStudioCard.hslColor(hue, s: 0.62, b: 0.78, a: 0.22),
+                FlowStudioCard.hslColor(hue, s: 0.78, b: 0.70, a: 0.42),
+            ]
+        }
+        return [
+            FlowStudioCard.hslColor(hue, s: 0.85, b: 0.92, a: 0.44),
+            FlowStudioCard.hslColor(hue, s: 0.80, b: 0.72, a: 0.14),
+            FlowStudioCard.hslColor(hue, s: 0.85, b: 0.92, a: 0.34),
+        ]
+    }
+
+    func stepDot(isLatest: Bool) -> Color {
+        isLight
+            ? FlowStudioCard.hslColor(hue, s: 0.86, b: 0.70, a: isLatest ? 1.0 : 0.42)
+            : FlowStudioCard.hslColor(hue, s: 0.90, b: 0.96, a: isLatest ? 1.0 : 0.42)
+    }
+
+    func stepText(isLatest: Bool) -> Color {
+        isLight
+            ? (isLatest ? SubcoreTheme.fg : SubcoreTheme.secondary)
+            : (isLatest ? Color(hex: 0xF8F9FC) : Color.white.opacity(0.66))
+    }
+}
+
+/// Native SwiftUI recreation of the unison-shifting AI Flow State card:
 /// - Single unified hue breathing smoothly across cobalt -> cyan -> violet -> magenta -> coral
-/// - Dotted harmonic wave mesh + luminous silk crests behind smoked-glass blur & darkening scrim
-/// - Glass orb housing additive-blended Lissajous plasma ribbons + crossing silk waves + agent PFP badge
+/// - Dotted harmonic wave mesh + luminous silk crests behind smoked-glass (Dark) or frosted-opal (Light) scrim
+/// - Glass orb housing Lissajous plasma ribbons + crossing silk waves + agent PFP badge
 /// - Zero monospace telemetry or status badges; clean expandable step trace with tucked Pause control
 struct FlowStudioCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let studio: StudioLoopStatus
     let avatarURL: URL?
     let onPause: () -> Void
@@ -60,6 +120,7 @@ struct FlowStudioCard: View {
     }
 
     var body: some View {
+        let isLight = colorScheme == .light
         let titleText = (studio.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? studio.title!
             : "Creative Studio"
@@ -70,74 +131,41 @@ struct FlowStudioCard: View {
 
         let elapsedText = compactElapsed(since: studio.startedAt)
         let staticHue = Self.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
-        let accent = Self.hslColor(staticHue, s: 0.86, b: 0.96)
-        let borderTop = Self.hslColor(staticHue, s: 0.85, b: 0.92, a: 0.44)
-        let borderMid = Self.hslColor(staticHue, s: 0.80, b: 0.72, a: 0.14)
-        let borderBot = Self.hslColor(staticHue, s: 0.85, b: 0.92, a: 0.34)
+        let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
 
         // VStack drives the exact compact height (fits only the text + padding);
         // TimelineView is isolated strictly inside the leaf orb/wave Canvas views so
-        // ScrollView safeAreaInset layout NEVER re-evaluates at 30 Hz.
+        // ScrollView safeAreaInset layout NEVER re-evaluates on animation frames.
         VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
             HStack(alignment: .center, spacing: 10) {
-                // Glass Flow Orb + the agent PFP badge (compact when peeking, full when expanded)
-                ZStack(alignment: .bottomTrailing) {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        Color.white.opacity(0.14),
-                                        Color(hex: 0x06070E, opacity: 0.96),
-                                    ],
-                                    center: UnitPoint(x: 0.32, y: 0.26),
-                                    startRadius: 1,
-                                    endRadius: expanded ? 22 : 14
-                                )
-                            )
-                        TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
-                            let t = timeline.date.timeIntervalSinceReferenceDate
-                            UnisonOrbCanvas(t: t, hue: Self.sampleUnisonHue(at: t))
-                        }
-                    }
-                    .frame(width: expanded ? 40 : 28, height: expanded ? 40 : 28)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(Self.hslColor(staticHue, s: 0.82, b: 0.94, a: 0.34), lineWidth: 1)
-                    )
-                    .shadow(color: Self.hslColor(staticHue, s: 0.90, b: 0.86, a: 0.28), radius: 8)
-
-                    if expanded {
-                        AgentAvatarView(
-                            url: avatarURL,
-                            fallbackTint: accent,
-                            size: 16
-                        )
-                        .overlay(Circle().stroke(Color(hex: 0x080910), lineWidth: 1.5))
-                        .offset(x: 2, y: 2)
-                    }
-                }
+                FlowStudioOrb(
+                    size: expanded ? 40 : 28,
+                    avatarURL: expanded ? avatarURL : nil,
+                    avatarSize: expanded ? 16 : nil,
+                    fallbackTint: palette.accentFallback,
+                    isLight: isLight,
+                    isAnimating: !reduceMotion
+                )
 
                 VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
                     HStack(spacing: 6) {
                         Text(titleText)
                             .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: 0xF7F8FC))
+                            .foregroundStyle(palette.title)
                             .lineLimit(1)
                         if let elapsed = elapsedText {
                             Text(elapsed)
                                 .font(.system(size: 11, weight: .regular))
-                                .foregroundStyle(Color.white.opacity(0.50))
+                                .foregroundStyle(palette.secondary)
                         }
                     }
 
                     if expanded {
                         Text(phaseText)
                             .font(.system(size: 12, weight: .regular))
-                            .foregroundStyle(Color(hex: 0xE8EEFC, opacity: 0.84))
+                            .foregroundStyle(palette.phase)
                             .lineLimit(6)
-                            .shadow(color: Color(hex: 0x05060C, opacity: 0.85), radius: 4, y: 1)
+                            .shadow(color: palette.phaseShadow, radius: isLight ? 2 : 4, y: isLight ? 0 : 1)
                     }
                 }
 
@@ -145,10 +173,10 @@ struct FlowStudioCard: View {
 
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .foregroundStyle(palette.chevronIcon)
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.06), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .background(palette.chevronFill, in: Circle())
+                    .overlay(Circle().stroke(palette.chevronStroke, lineWidth: 1))
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -161,7 +189,7 @@ struct FlowStudioCard: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     Rectangle()
-                        .fill(Color.white.opacity(0.08))
+                        .fill(palette.divider)
                         .frame(height: 0.5)
 
                     if !steps.isEmpty {
@@ -169,15 +197,15 @@ struct FlowStudioCard: View {
                             let isLatest = idx == min(steps.count, 5) - 1
                             HStack(alignment: .center, spacing: 9) {
                                 Circle()
-                                    .fill(Self.hslColor(staticHue, s: 0.90, b: 0.96, a: isLatest ? 1.0 : 0.42))
+                                    .fill(palette.stepDot(isLatest: isLatest))
                                     .frame(width: isLatest ? 6.5 : 5, height: isLatest ? 6.5 : 5)
                                     .shadow(
-                                        color: isLatest ? Self.hslColor(staticHue, s: 0.95, b: 0.95, a: 0.85) : .clear,
+                                        color: isLatest ? palette.stepDotShadow : .clear,
                                         radius: 5
                                     )
                                 Text(entry.phase)
                                     .font(.system(size: 12, weight: isLatest ? .medium : .regular))
-                                    .foregroundStyle(isLatest ? Color(hex: 0xF8F9FC) : Color.white.opacity(0.66))
+                                    .foregroundStyle(palette.stepText(isLatest: isLatest))
                                     .lineLimit(2)
                             }
                         }
@@ -191,11 +219,11 @@ struct FlowStudioCard: View {
                         } label: {
                             Text("Halt build")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color(hex: 0xF8AFAF, opacity: 0.88))
+                                .foregroundStyle(palette.haltForeground)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(Color.white.opacity(0.05), in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.11), lineWidth: 1))
+                                .background(palette.haltFill, in: Capsule())
+                                .overlay(Capsule().stroke(palette.haltStroke, lineWidth: 1))
                         }
                     }
                     .padding(.top, 2)
@@ -208,28 +236,240 @@ struct FlowStudioCard: View {
         .padding(.bottom, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
-                    let t = timeline.date.timeIntervalSinceReferenceDate
-                    let hue = Self.sampleUnisonHue(at: t)
-                    ZStack {
-                        RadialGradient(
-                            colors: [
-                                Self.hslColor(hue, s: 0.72, b: 0.24, a: 0.75),
-                                Color(hex: 0x090A11),
-                                Color(hex: 0x07070B),
-                            ],
-                            center: UnitPoint(x: 0.5, y: 0.92),
-                            startRadius: 8,
-                            endRadius: 200
-                        )
+            FlowStudioWaveBackground(isLight: isLight, isAnimating: !reduceMotion)
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
+        .overlay {
+            FlowStudioBorderOverlay(
+                shape: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous),
+                isLight: isLight,
+                isAnimating: !reduceMotion
+            )
+        }
+        .shadow(color: palette.cardShadow, radius: 12, y: -2)
+    }
+}
 
-                        UnisonWaveCanvas(t: t, hue: hue)
-                            .blur(radius: 1.6)
-                            .opacity(0.92)
+/// Compact animated Studio card for Backchannel group chats, sharing the exact
+/// unison-shifting wave canvas and luminous glass orb with 1-on-1 DM Studio cards.
+struct BackchannelFlowStudioCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let name: String
+    let summary: String
+    let stepBadge: String?
+    let avatarURL: URL?
+    let fallbackTint: Color
+    let fullWidth: Bool
+    var showsChevron: Bool = true
+    let onTap: () -> Void
+
+    var body: some View {
+        let isLight = colorScheme == .light
+        let isAnimating = !reduceMotion
+        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
+
+        Button(action: onTap) {
+            HStack(alignment: .center, spacing: 10) {
+                FlowStudioOrb(
+                    size: 34,
+                    avatarURL: avatarURL,
+                    avatarSize: 15,
+                    fallbackTint: fallbackTint,
+                    isLight: isLight,
+                    isAnimating: isAnimating
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.title)
+                            .lineLimit(1)
+                            .layoutPriority(2)
+                        Spacer(minLength: 4)
+                        if let step = stepBadge {
+                            Text(step)
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(palette.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .layoutPriority(1)
+                        }
+                        if showsChevron {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.chevronIcon)
+                                .frame(width: 20, height: 20)
+                                .background(palette.chevronFill, in: Circle())
+                                .overlay(Circle().stroke(palette.chevronStroke, lineWidth: 1))
+                        }
+                    }
+
+                    Text(summary)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(palette.phase)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.tail)
+                        .shadow(color: palette.phaseShadow, radius: isLight ? 2 : 4, y: isLight ? 0 : 1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(width: fullWidth ? nil : 272, alignment: .leading)
+            .frame(
+                maxWidth: fullWidth ? .infinity : nil,
+                maxHeight: fullWidth ? nil : .infinity,
+                alignment: .leading
+            )
+            .background {
+                FlowStudioWaveBackground(isLight: isLight, compact: true, isAnimating: isAnimating)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                FlowStudioBorderOverlay(
+                    shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                    isLight: isLight,
+                    isAnimating: isAnimating
+                )
+            }
+            .shadow(color: palette.cardShadow, radius: isLight ? 6 : 7, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name), \(summary)\(stepBadge.map { ", step \($0)" } ?? "")")
+    }
+}
+
+/// Animated Studio hero header used inside the Backchannel Studio inspection sheet.
+struct BackchannelFlowStudioSheetHeader: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let agentName: String
+    let statusBadge: String
+    let bodyStatus: String
+    let avatarURL: URL?
+    let fallbackTint: Color
+    let isActive: Bool
+
+    var body: some View {
+        let isLight = colorScheme == .light
+        let isAnimating = isActive && !reduceMotion
+        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 11) {
+                FlowStudioOrb(
+                    size: 40,
+                    avatarURL: avatarURL,
+                    avatarSize: 16,
+                    fallbackTint: fallbackTint,
+                    isLight: isLight,
+                    isAnimating: isAnimating
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.title)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(agentName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.phase)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(palette.secondary)
+                        Text(statusBadge)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.secondary)
                     }
                 }
 
+                Spacer(minLength: 0)
+            }
+
+            Text(bodyStatus)
+                .font(.footnote)
+                .foregroundStyle(palette.phase)
+                .shadow(color: palette.phaseShadow, radius: isLight ? 2 : 4, y: isLight ? 0 : 1)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            FlowStudioWaveBackground(isLight: isLight, compact: true, isAnimating: isAnimating)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            FlowStudioBorderOverlay(
+                shape: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                isLight: isLight,
+                isAnimating: isAnimating
+            )
+        }
+        .shadow(color: palette.cardShadow, radius: isLight ? 10 : 12, y: 2)
+    }
+}
+
+/// Leaf-isolated iridescent border stroke that shifts smoothly in unison with the wave backdrop
+/// without triggering layout passes on parent cards or scroll views.
+private struct FlowStudioBorderOverlay<S: Shape>: View {
+    let shape: S
+    let isLight: Bool
+    var isAnimating: Bool = true
+
+    var body: some View {
+        if isAnimating {
+            TimelineView(.animation(minimumInterval: 1.0 / 6.0)) { timeline in
+                stroke(at: timeline.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            stroke(at: 0)
+        }
+    }
+
+    private func stroke(at t: Double) -> some View {
+        let palette = FlowStudioPalette(hue: FlowStudioCard.sampleUnisonHue(at: t), isLight: isLight)
+        return shape.stroke(
+            LinearGradient(colors: palette.borderColors, startPoint: .topLeading, endPoint: .bottomTrailing),
+            lineWidth: 1
+        )
+    }
+}
+
+/// Reusable animated harmonic wave + smoked/frosted veil backdrop isolated in its own leaf TimelineView.
+struct FlowStudioWaveBackground: View {
+    let isLight: Bool
+    var compact: Bool = false
+    var isAnimating: Bool = true
+
+    var body: some View {
+        ZStack {
+            if isAnimating {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    waveBackdrop(at: t)
+                }
+            } else {
+                waveBackdrop(at: 0)
+            }
+
+            if isLight {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(0.48), location: 0.0),
+                        .init(color: Color.white.opacity(0.22), location: 0.48),
+                        .init(color: Color.white.opacity(0.04), location: 0.82),
+                        .init(color: Color.white.opacity(0.18), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
                 LinearGradient(
                     stops: [
                         .init(color: Color(hex: 0x06070C, opacity: 0.68), location: 0.0),
@@ -242,19 +482,127 @@ struct FlowStudioCard: View {
                 )
             }
         }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
-        .overlay(
-            UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [borderTop, borderMid, borderBot],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
+    }
+
+    @ViewBuilder
+    private func waveBackdrop(at t: Double) -> some View {
+        let hue = FlowStudioCard.sampleUnisonHue(at: t)
+        ZStack {
+            if isLight {
+                RadialGradient(
+                    colors: [
+                        FlowStudioCard.hslColor(hue, s: 0.42, b: 0.96, a: 0.72),
+                        FlowStudioCard.hslColor(hue, s: 0.16, b: 0.99, a: 0.94),
+                        Color(hex: 0xF5F7FC),
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.92),
+                    startRadius: 8,
+                    endRadius: compact ? 160 : 210
+                )
+            } else {
+                RadialGradient(
+                    colors: [
+                        FlowStudioCard.hslColor(hue, s: 0.72, b: 0.24, a: 0.75),
+                        Color(hex: 0x090A11),
+                        Color(hex: 0x07070B),
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.92),
+                    startRadius: 8,
+                    endRadius: compact ? 155 : 200
+                )
+            }
+
+            UnisonWaveCanvas(t: t, hue: hue, isLight: isLight, compact: compact)
+                .blur(radius: isLight ? 0.9 : 1.6)
+                .opacity(isLight ? 0.96 : 0.92)
+        }
+    }
+}
+
+/// Reusable glass Flow Orb with optional corner agent avatar badge.
+struct FlowStudioOrb: View {
+    let size: CGFloat
+    let avatarURL: URL?
+    let avatarSize: CGFloat?
+    let fallbackTint: Color
+    let isLight: Bool
+    var isAnimating: Bool = true
+
+    var body: some View {
+        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if isAnimating {
+                    TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                        let t = timeline.date.timeIntervalSinceReferenceDate
+                        orbCore(t: t, hue: FlowStudioCard.sampleUnisonHue(at: t))
+                    }
+                } else {
+                    orbCore(t: 0, hue: staticHue)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .shadow(
+                color: isLight
+                    ? FlowStudioCard.hslColor(staticHue, s: 0.74, b: 0.74, a: 0.22)
+                    : FlowStudioCard.hslColor(staticHue, s: 0.90, b: 0.86, a: 0.28),
+                radius: isLight ? 7 : 8
+            )
+
+            if let badgeSize = avatarSize {
+                AgentAvatarView(
+                    url: avatarURL,
+                    fallbackTint: fallbackTint,
+                    size: badgeSize
+                )
+                .overlay(Circle().stroke(isLight ? Color.white : Color(hex: 0x080910), lineWidth: 1.5))
+                .offset(x: 2, y: 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func orbCore(t: Double, hue: Double) -> some View {
+        ZStack {
+            if isLight {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.white,
+                                FlowStudioCard.hslColor(hue, s: 0.14, b: 0.97),
+                                FlowStudioCard.hslColor(hue, s: 0.34, b: 0.90),
+                            ],
+                            center: UnitPoint(x: 0.30, y: 0.24),
+                            startRadius: 1,
+                            endRadius: size * 0.58
+                        )
+                    )
+            } else {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.white.opacity(0.14),
+                                Color(hex: 0x06070E, opacity: 0.96),
+                            ],
+                            center: UnitPoint(x: 0.32, y: 0.26),
+                            startRadius: 1,
+                            endRadius: size * 0.55
+                        )
+                    )
+            }
+            UnisonOrbCanvas(t: t, hue: hue, isLight: isLight)
+
+            Circle()
+                .strokeBorder(
+                    isLight
+                        ? FlowStudioCard.hslColor(hue, s: 0.72, b: 0.76, a: 0.44)
+                        : FlowStudioCard.hslColor(hue, s: 0.82, b: 0.94, a: 0.34),
                     lineWidth: 1
                 )
-        )
-        .shadow(color: Self.hslColor(staticHue, s: 0.92, b: 0.78, a: 0.14), radius: 12, y: -2)
+        }
     }
 }
 
@@ -262,6 +610,8 @@ struct FlowStudioCard: View {
 private struct UnisonWaveCanvas: View {
     let t: Double
     let hue: Double
+    let isLight: Bool
+    var compact: Bool = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -269,21 +619,30 @@ private struct UnisonWaveCanvas: View {
             let h = size.height
             let cols = 36
             let rows = 7
-            let cy = h * 0.66
-            let ampBase = h * 0.30
+            let cy = h * (compact ? 0.62 : 0.66)
+            let ampBase = h * (compact ? 0.32 : 0.30)
 
-            ctx.blendMode = .plusLighter
+            // Additive blending washes out to white on light surfaces; use normal
+            // blending with saturated jewel tones in Light Mode for crisp prism contrast.
+            ctx.blendMode = isLight ? .normal : .plusLighter
 
             // Soft unified ambient bloom beneath the crest
             let bloomRect = CGRect(x: w * 0.05, y: cy - h * 0.45, width: w * 0.90, height: h * 0.90)
+            let bloomColors: [Color] = isLight
+                ? [
+                    Color(hue: hue / 360.0, saturation: 0.76, brightness: 0.82, opacity: 0.24),
+                    Color(hue: hue / 360.0, saturation: 0.66, brightness: 0.88, opacity: 0.10),
+                    Color.clear,
+                ]
+                : [
+                    Color(hue: hue / 360.0, saturation: 0.92, brightness: 0.85, opacity: 0.26),
+                    Color(hue: hue / 360.0, saturation: 0.88, brightness: 0.65, opacity: 0.10),
+                    Color.clear,
+                ]
             ctx.fill(
                 Path(ellipseIn: bloomRect),
                 with: .radialGradient(
-                    Gradient(colors: [
-                        Color(hue: hue / 360.0, saturation: 0.92, brightness: 0.85, opacity: 0.26),
-                        Color(hue: hue / 360.0, saturation: 0.88, brightness: 0.65, opacity: 0.10),
-                        Color.clear,
-                    ]),
+                    Gradient(colors: bloomColors),
                     center: CGPoint(x: w * 0.5, y: cy),
                     startRadius: 6,
                     endRadius: w * 0.48
@@ -295,7 +654,10 @@ private struct UnisonWaveCanvas: View {
                 let rn = Double(r) / Double(max(1, rows - 1))
                 let depthPhase = rn * 2.2
                 let centerWeight = max(0.0, 1.0 - abs(rn - 0.5) * 1.75)
-                let brightness = 0.62 + 0.34 * centerWeight
+                let brightness = isLight
+                    ? (0.64 + 0.14 * (1.0 - centerWeight))
+                    : (0.62 + 0.34 * centerWeight)
+                let saturation = isLight ? 0.86 : 0.90
 
                 for c in 0..<cols {
                     let xn = Double(c) / Double(cols - 1)
@@ -306,21 +668,28 @@ private struct UnisonWaveCanvas: View {
                     let spread = (rn - 0.5) * ampBase * 1.18 * sin(xn * 4.2 + t * 0.72)
                     let y = cy + (wave1 * 0.74 + wave2 * 0.36) * ampBase * env + spread * env
 
-                    let alpha = (0.10 + 0.56 * env) * (0.35 + 0.65 * centerWeight)
+                    let alpha = isLight
+                        ? (0.16 + 0.56 * env) * (0.42 + 0.58 * centerWeight)
+                        : (0.10 + 0.56 * env) * (0.35 + 0.65 * centerWeight)
                     let rad = 0.85 + 1.05 * env
                     let dotRect = CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)
                     ctx.fill(
                         Path(ellipseIn: dotRect),
-                        with: .color(Color(hue: hue / 360.0, saturation: 0.90, brightness: brightness, opacity: alpha))
+                        with: .color(Color(hue: hue / 360.0, saturation: saturation, brightness: brightness, opacity: alpha))
                     )
                 }
             }
 
             // Two monochromatic silk crests
-            let silks: [(b: Double, a: Double, ph: Double, freq: Double, amp: Double, lw: Double)] = [
-                (0.98, 0.78, 0.0, 6.2, 0.90, 1.8),
-                (0.84, 0.42, 1.4, 5.0, 0.72, 1.3),
-            ]
+            let silks: [(s: Double, b: Double, a: Double, ph: Double, freq: Double, amp: Double, lw: Double)] = isLight
+                ? [
+                    (0.88, 0.66, 0.84, 0.0, 6.2, 0.90, 2.0),
+                    (0.78, 0.74, 0.54, 1.4, 5.0, 0.72, 1.4),
+                ]
+                : [
+                    (0.92, 0.98, 0.78, 0.0, 6.2, 0.90, 1.8),
+                    (0.92, 0.84, 0.42, 1.4, 5.0, 0.72, 1.3),
+                ]
             for s in silks {
                 var path = Path()
                 for i in 0...72 {
@@ -336,7 +705,7 @@ private struct UnisonWaveCanvas: View {
                 }
                 ctx.stroke(
                     path,
-                    with: .color(Color(hue: hue / 360.0, saturation: 0.92, brightness: s.b, opacity: s.a)),
+                    with: .color(Color(hue: hue / 360.0, saturation: s.s, brightness: s.b, opacity: s.a)),
                     lineWidth: s.lw
                 )
             }
@@ -348,6 +717,7 @@ private struct UnisonWaveCanvas: View {
 private struct UnisonOrbCanvas: View {
     let t: Double
     let hue: Double
+    let isLight: Bool
 
     var body: some View {
         Canvas { ctx, size in
@@ -358,17 +728,24 @@ private struct UnisonOrbCanvas: View {
             let r = min(w, h) * 0.44
             let subHue = (hue + 18).truncatingRemainder(dividingBy: 360)
 
-            ctx.blendMode = .plusLighter
+            ctx.blendMode = isLight ? .normal : .plusLighter
 
             // Soft internal core glow
+            let coreColors: [Color] = isLight
+                ? [
+                    Color(hue: hue / 360.0, saturation: 0.72, brightness: 0.78, opacity: 0.28),
+                    Color(hue: subHue / 360.0, saturation: 0.64, brightness: 0.86, opacity: 0.12),
+                    Color.clear,
+                ]
+                : [
+                    Color(hue: hue / 360.0, saturation: 0.92, brightness: 0.95, opacity: 0.36),
+                    Color(hue: subHue / 360.0, saturation: 0.88, brightness: 0.75, opacity: 0.16),
+                    Color.clear,
+                ]
             ctx.fill(
                 Path(CGRect(origin: .zero, size: size)),
                 with: .radialGradient(
-                    Gradient(colors: [
-                        Color(hue: hue / 360.0, saturation: 0.92, brightness: 0.95, opacity: 0.36),
-                        Color(hue: subHue / 360.0, saturation: 0.88, brightness: 0.75, opacity: 0.16),
-                        Color.clear,
-                    ]),
+                    Gradient(colors: coreColors),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: 1,
                     endRadius: r * 1.05
@@ -376,10 +753,15 @@ private struct UnisonOrbCanvas: View {
             )
 
             // Lissajous plasma petals
-            let petals: [(a: Double, b: Double, d: Double, rot: Double, h: Double, alpha: Double, lw: Double)] = [
-                (2, 3, 0.4, t * 0.65, hue, 0.72, 1.3),
-                (3, 2, 1.3, -t * 0.50, subHue, 0.54, 1.05),
-            ]
+            let petals: [(a: Double, b: Double, d: Double, rot: Double, h: Double, s: Double, br: Double, alpha: Double, lw: Double)] = isLight
+                ? [
+                    (2, 3, 0.4, t * 0.65, hue, 0.88, 0.64, 0.84, 1.4),
+                    (3, 2, 1.3, -t * 0.50, subHue, 0.80, 0.72, 0.62, 1.15),
+                ]
+                : [
+                    (2, 3, 0.4, t * 0.65, hue, 0.90, 0.96, 0.72, 1.3),
+                    (3, 2, 1.3, -t * 0.50, subHue, 0.90, 0.96, 0.54, 1.05),
+                ]
             for p in petals {
                 var path = Path()
                 let cosR = cos(p.rot)
@@ -400,7 +782,7 @@ private struct UnisonOrbCanvas: View {
                 path.closeSubpath()
                 ctx.stroke(
                     path,
-                    with: .color(Color(hue: p.h / 360.0, saturation: 0.90, brightness: 0.96, opacity: p.alpha)),
+                    with: .color(Color(hue: p.h / 360.0, saturation: p.s, brightness: p.br, opacity: p.alpha)),
                     lineWidth: p.lw
                 )
             }
@@ -420,10 +802,14 @@ private struct UnisonOrbCanvas: View {
                     }
                 }
                 let hUse = k == 0 ? hue : subHue
+                let sat = isLight ? (k == 0 ? 0.90 : 0.80) : 0.90
+                let brt = isLight ? (k == 0 ? 0.62 : 0.72) : (k == 0 ? 1.0 : 0.88)
+                let alp = isLight ? (k == 0 ? 0.90 : 0.62) : (k == 0 ? 0.88 : 0.56)
+                let lw = isLight ? (k == 0 ? 1.55 : 1.15) : (k == 0 ? 1.45 : 1.05)
                 ctx.stroke(
                     path,
-                    with: .color(Color(hue: hUse / 360.0, saturation: 0.90, brightness: k == 0 ? 1.0 : 0.88, opacity: k == 0 ? 0.88 : 0.56)),
-                    lineWidth: k == 0 ? 1.45 : 1.05
+                    with: .color(Color(hue: hUse / 360.0, saturation: sat, brightness: brt, opacity: alp)),
+                    lineWidth: lw
                 )
             }
 
@@ -435,9 +821,26 @@ private struct UnisonOrbCanvas: View {
                 arc.addArc(center: CGPoint(x: cx, y: cy), radius: r * 0.98, startAngle: a0, endAngle: a1, clockwise: false)
                 ctx.stroke(
                     arc,
-                    with: .color(Color(hue: hue / 360.0, saturation: 0.85, brightness: 0.98, opacity: 0.55)),
+                    with: .color(
+                        isLight
+                            ? Color(hue: hue / 360.0, saturation: 0.82, brightness: 0.74, opacity: 0.54)
+                            : Color(hue: hue / 360.0, saturation: 0.85, brightness: 0.98, opacity: 0.55)
+                    ),
                     lineWidth: 1.0
                 )
+            }
+
+            // Subtle upper-left crystal highlight in Light Mode
+            if isLight {
+                var glint = Path()
+                glint.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: r * 0.86,
+                    startAngle: .degrees(205),
+                    endAngle: .degrees(252),
+                    clockwise: false
+                )
+                ctx.stroke(glint, with: .color(Color.white.opacity(0.76)), lineWidth: 1.35)
             }
         }
     }
