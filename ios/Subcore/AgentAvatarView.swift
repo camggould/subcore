@@ -220,9 +220,9 @@ struct ImessageTypingIndicator: View {
                 dotSize: 7.5,
                 spacing: 5,
                 lift: 3.2,
-                color: .white,
-                baseOpacity: 0.45,
-                peakOpacity: 0.95
+                color: SubcoreTheme.fg,
+                baseOpacity: 0.36,
+                peakOpacity: 0.88
             )
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -239,7 +239,7 @@ struct ImessageTypingIndicator: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(bubbleTint.opacity(0.28), lineWidth: 1)
+                    .stroke(SubcoreTheme.hairline, lineWidth: 1)
             )
 
             Spacer(minLength: 48)

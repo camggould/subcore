@@ -153,7 +153,7 @@ struct InboxView: View {
     private func previewText(for thread: InboxThread) -> String {
         switch thread {
         case .dm(let dm):
-            if dm.chatInFlight { return "Typing…" }
+            if dm.chatInFlight || hub.isSending(agentId: dm.agentId) { return "Typing…" }
             if dm.studioActive { return "Working in studio…" }
             let snippet = (dm.lastSnippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !snippet.isEmpty { return dm.lastRole == "user" ? "You: \(snippet)" : snippet }

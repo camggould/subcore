@@ -63,7 +63,9 @@ struct ChatView: View {
     @State private var showLiveVisionCall = false
     @State private var showStoryViewer = false
     @State private var timestampReveal: CGFloat = 0
+    @State private var timestampAxisTracker = SwipeAxisTracker()
     @State private var isNearBottom: Bool = true
+    @State private var didInitialScroll: Bool = false
     @FocusState private var composerFocused: Bool
 
     private var activeMode: String {
@@ -697,7 +699,14 @@ struct ChatView: View {
                     .onChanged { value in
                         let dx = value.translation.width
                         let dy = value.translation.height
-                        guard abs(dx) > abs(dy) * 1.6 else { return }
+                        if timestampAxisTracker.axisLock == 0 {
+                            if dx < -14 && -dx > abs(dy) * 1.8 {
+                                timestampAxisTracker.axisLock = 1
+                            } else {
+                                timestampAxisTracker.axisLock = -1
+                            }
+                        }
+                        guard timestampAxisTracker.axisLock == 1 else { return }
                         if dx < 0 {
                             timestampReveal = min(58, max(0, -dx * 0.75))
                         } else if timestampReveal > 0 {
@@ -705,6 +714,7 @@ struct ChatView: View {
                         }
                     }
                     .onEnded { _ in
+                        timestampAxisTracker.axisLock = 0
                         guard timestampReveal > 0 else { return }
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                             timestampReveal = 0
@@ -716,16 +726,36 @@ struct ChatView: View {
                 await hub.refreshSnapshot()
             }
             .onAppear {
-                DispatchQueue.main.async {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                if !(hub.snapshot?.chatHistory.isEmpty ?? true) {
+                    didInitialScroll = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
                 }
             }
-            .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { _, newLastId in
+            .onChange(of: hub.activeAgentId) { _, _ in
+                didInitialScroll = false
+                isNearBottom = true
+                if !(hub.snapshot?.chatHistory.isEmpty ?? true) {
+                    didInitialScroll = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: hub.snapshot?.chatHistory.last?.stableId) { oldLastId, newLastId in
                 guard newLastId != nil else { return }
+                let isInitialLoad = !didInitialScroll || oldLastId == nil
                 let sentByUser = hub.snapshot?.chatHistory.last?.role == "user"
-                guard isNearBottom || hub.isSending || sentByUser else { return }
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                if isInitialLoad {
+                    didInitialScroll = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                } else if isNearBottom || hub.isSending || sentByUser {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
                 }
             }
             .onChange(of: isChatTyping) { _, typing in

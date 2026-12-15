@@ -503,7 +503,7 @@ struct TotemHubSnapshot: Codable {
     }
 }
 
-struct AgentIdentity: Codable {
+struct AgentIdentity: Codable, Equatable {
     let name: String
     let tagline: String?
     let avatarUrl: String?
@@ -952,6 +952,20 @@ struct LiveSnapshot: Codable {
         case recentActions = "recent_actions"
         case vibeCorrections = "vibe_corrections"
         case socialRhythm = "social_rhythm"
+    }
+
+    /// True only when fields rendered by `ChatView` changed, letting background polling skip
+    /// telemetry-only churn (e.g. `energy.avg_total_mw`) that would otherwise re-diff the scroll list every 2s.
+    func hasChatVisibleDifference(from other: LiveSnapshot) -> Bool {
+        if chatInFlight != other.chatInFlight { return true }
+        if chatHistory != other.chatHistory { return true }
+        if studio != other.studio { return true }
+        if identity != other.identity { return true }
+        if stories != other.stories { return true }
+        if policy.mode != other.policy.mode || policy.rationale != other.policy.rationale { return true }
+        if insula?.endocrine?.emotionLabel != other.insula?.endocrine?.emotionLabel { return true }
+        if latestTick?.hrBpm != other.latestTick?.hrBpm { return true }
+        return false
     }
 }
 
