@@ -81,7 +81,6 @@ async function invoke(cmd, args = {}) {
 
 const hubWorkspace = document.getElementById("hubWorkspace");
 const leftSidebar = document.getElementById("leftSidebar");
-const railSettingsBtn = document.getElementById("railSettingsBtn");
 
 let activeHubTab = "overview";
 let activeMindSubtab = "overview";
@@ -793,14 +792,12 @@ const toggleSidebar = () => {
   }
 };
 
-function openSettingsModal(initialTab = "appearance") {
-  settingsModal.classList.remove("hidden");
-  setSettingsTab(initialTab);
-  loadCheckins();
+function openSettingsModal(initialTab = "preferences") {
+  document.dispatchEvent(new CustomEvent("subcore:open-settings", { detail: { tab: initialTab } }));
 }
-railSettingsBtn?.addEventListener("click", () => openSettingsModal("appearance"));
 window.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+    if (document.body?.getAttribute("data-settings-open") === "true") return;
     e.preventDefault();
     toggleSidebar();
   }
@@ -1217,7 +1214,6 @@ fileDrawer.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!fileDrawer.classList.contains("hidden")) closeReaderModal();
-    if (!settingsModal.classList.contains("hidden")) settingsModal.classList.add("hidden");
     if (smartHomeModal && !smartHomeModal.classList.contains("hidden")) smartHomeModal.classList.add("hidden");
   }
 });

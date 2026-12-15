@@ -1,6 +1,6 @@
 /* Subcore Inbox-First 2-Pane Messenger, Contact Card Drawer & Light/Dark Themes */
 :root, :root[data-theme="dark"] {
-  --sc-top-bar-h: 48px; --sc-traffic-clearance: 82px; --sc-collapsed-clearance: 124px; --sc-rail-width: 288px;
+  --sc-top-bar-h: 48px; --sc-traffic-clearance: 82px; --sc-collapsed-toggle-left: 96px; --sc-collapsed-clearance: 140px; --sc-rail-width: 288px;
   --sc-edge-fade-size: 48px; --sc-edge-fade-blur: 10px; --sc-composer-fade-h: var(--sc-edge-fade-size);
   --sc-bg: #0a0a0c; --sc-rail: #0d0d12; --sc-header: rgba(11,11,15,.94); --sc-surface: #14141b;
   --sc-surface-hover: rgba(255,255,255,.055); --sc-surface-active: rgba(59,130,246,.16);
@@ -40,9 +40,6 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 .inbox-icon-btn.is-active {
   background: var(--sc-surface-active); border-color: var(--sc-surface-active-border); color: var(--sc-unread);
 }
-#btnThemeToggle .icon-sun { display: none; }
-:root[data-theme="light"] #btnThemeToggle .icon-sun { display: block; }
-:root[data-theme="light"] #btnThemeToggle .icon-moon { display: none; }
 
 /* 2-Pane Inbox Shell */
 #inboxShell { position: relative; }
@@ -118,15 +115,19 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 .inbox-row-sub.is-live { color: var(--sc-unread); font-weight: 500; }
 .inbox-empty { padding: 28px 14px; text-align: center; font-size: 12.5px; color: var(--sc-faint); }
 .inbox-rail-footer {
-  display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--sc-border);
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--sc-border);
 }
 .inbox-footer-btn {
-  flex: 1; height: 32px; border-radius: 9px; border: 1px solid transparent; background: transparent;
-  color: var(--sc-muted); font-size: 11.5px; font-weight: 500; display: inline-flex;
-  align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+  flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid transparent;
+  background: transparent; color: var(--sc-muted); font-size: 12.5px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
 .inbox-footer-btn:hover, .inbox-footer-btn.is-active { background: var(--sc-surface-hover); color: var(--sc-fg); }
+.inbox-footer-btn-pill {
+  flex: 0 0 auto; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 11.5px;
+  border-color: var(--sc-border); background: var(--sc-surface); justify-content: center;
+}
 
 /* Primary DM Thread Stage */
 #leftSidebar.inbox-dm-stage {
@@ -375,13 +376,6 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 .inbox-participant-open { flex: 1; min-width: 0; }
 .inbox-pop-item:hover, .inbox-member-check:hover, .inbox-participant-open:hover { background: var(--sc-surface-hover); }
 .inbox-row-chevron { margin-left: auto; color: var(--sc-faint); }
-.theme-choice-btn {
-  padding: 7px 14px; border-radius: 10px; border: 1px solid var(--sc-border); background: var(--sc-surface);
-  color: var(--sc-muted); font-size: 12.5px; font-weight: 500; cursor: pointer;
-}
-.theme-choice-btn.is-active {
-  background: var(--sc-surface-active); border-color: var(--sc-surface-active-border); color: var(--sc-unread);
-}
 
 /* Dedicated Peer-to-Peer Agent DM Stage */
 .peer-dm-stage-head {
@@ -452,7 +446,20 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   #headerAgentIdentity,
   #headerBackchannelContext,
   #headerPeerDmContext { display: none !important; }
-  #btnSidebarToggle { pointer-events: auto; }
+  #btnSidebarToggle {
+    position: fixed;
+    top: calc((var(--sc-top-bar-h) - 32px) / 2);
+    left: var(--sc-collapsed-toggle-left);
+    transform: translateX(calc(var(--sc-rail-width) - 44px - var(--sc-collapsed-toggle-left)));
+    pointer-events: auto;
+    z-index: 31;
+  }
+  body[data-sidebar-ready="true"] #btnSidebarToggle {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  body[data-sidebar-collapsed="true"] #btnSidebarToggle {
+    transform: translateX(0);
+  }
   #appHeader .app-header-actions { pointer-events: auto; }
   #appHeader[data-contact-card-open="true"] .app-header-actions { display: none !important; }
 
@@ -464,7 +471,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   }
   #inboxRail > * { min-width: var(--sc-rail-width); }
   .inbox-rail-head {
-    height: var(--sc-top-bar-h); padding: 0 12px 0 calc(var(--sc-traffic-clearance) + 40px);
+    height: var(--sc-top-bar-h); padding: 0 50px 0 var(--sc-traffic-clearance);
     justify-content: flex-end; flex-shrink: 0;
   }
   .inbox-rail-title { display: none; }
@@ -502,16 +509,12 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   #inboxShell[data-sidebar-collapsed="true"] .cc-edit-btn {
     left: max(6px, calc(var(--sc-collapsed-clearance) - max(0px, 100vw - 860px) - 24px));
   }
-
-  #inboxShell #connectionsStageView { padding-top: 12px; }
-}
-@media (min-width: 768px) and (max-width: 1020px) {
-  #inboxShell[data-sidebar-collapsed="true"] #connectionsStageView { padding-top: 52px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #inboxShell[data-sidebar-ready="true"] #inboxRail,
   #inboxShell[data-sidebar-ready="true"] .bc-stage-head,
   #inboxShell[data-sidebar-ready="true"] .peer-dm-stage-head,
+  body[data-sidebar-ready="true"] #btnSidebarToggle,
   #btnSidebarToggle .sidebar-toggle-pane {
     transition: none;
   }

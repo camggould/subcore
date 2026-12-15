@@ -172,7 +172,7 @@ async function loadHubConfig(autoShowOnboarding = false) {
 }
 
 function openOnboardingModal() {
-  document.getElementById("settingsModal")?.classList.add("hidden");
+  document.dispatchEvent(new Event("subcore:close-settings"));
   setObStep(0);
   document.getElementById("onboardingModal")?.classList.remove("hidden");
 }
@@ -491,7 +491,6 @@ function setGlobalStage(stage) {
   if (document.getElementById("inboxShell")) {
     if (globalStage === "connections") {
       setHubEditMode(false);
-      loadConnectionsAndWidgets();
       document.dispatchEvent(new Event("subcore:open-connections"));
     } else if (isBc) {
       setHubEditMode(false);
@@ -500,7 +499,6 @@ function setGlobalStage(stage) {
     return;
   }
   document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
-  document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
   document.getElementById("backchannelStageView")?.classList.toggle("hidden", !isBc);
   document.getElementById("headerAgentIdentity")?.classList.toggle("hidden", isBc);
   const bcHeaderCtx = document.getElementById("headerBackchannelContext");
@@ -526,15 +524,10 @@ function setGlobalStage(stage) {
     }
   }
 
-  const connBtn = document.getElementById("railConnectionsBtn");
-  if (connBtn) {
-    connBtn.className = globalStage === "connections"
-      ? "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
-      : "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
-  }
   if (globalStage === "connections") {
     setHubEditMode(false);
     loadConnectionsAndWidgets();
+    document.dispatchEvent(new Event("subcore:open-connections"));
   } else if (globalStage === "backchannel") {
     setHubEditMode(false);
     if (typeof renderBackchannelView === "function") renderBackchannelView(true);
@@ -1043,15 +1036,7 @@ async function saveConnectionsAndWidgets(patch) {
   } catch {}
 }
 
-if (!document.getElementById("inboxShell")) {
-  document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
-}
-document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => setGlobalStage("agent"));
 document.getElementById("btnWorldConnections")?.addEventListener("click", () => setGlobalStage("connections"));
-document.getElementById("btnSettingsOpenConnections")?.addEventListener("click", () => {
-  document.getElementById("settingsModal")?.classList.add("hidden");
-  setGlobalStage("connections");
-});
 document.getElementById("btnHubCustomize")?.addEventListener("click", () => setHubEditMode(true));
 document.getElementById("btnHubEditDone")?.addEventListener("click", () => setHubEditMode(false));
 document.getElementById("btnHubResetLayout")?.addEventListener("click", () => {

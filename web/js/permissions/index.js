@@ -15,8 +15,14 @@ let mounted = false;
 const apiUrl = (p) => (typeof globalThis.resolveHubAssetUrl === "function" ? globalThis.resolveHubAssetUrl(p) : p);
 const knownAgents = () => (Array.isArray(globalThis.cachedAgentsList) ? globalThis.cachedAgentsList : []);
 const isPanelVisible = () => {
+  const view = document.getElementById("settingsView");
+  const prefPanel = document.querySelector('[data-settings-panel="preferences"]');
   const el = document.getElementById("permissionsSettingsPanel");
-  return Boolean(el && !el.classList.contains("hidden"));
+  return Boolean(
+    view && !view.classList.contains("hidden")
+    && prefPanel && !prefPanel.classList.contains("hidden")
+    && el && !el.classList.contains("hidden")
+  );
 };
 
 async function apiJson(path, opts = {}) {
@@ -33,19 +39,24 @@ function setFeedback(text, isError = false) {
   el.className = !text ? "hidden" : (isError ? "perm-feedback is-error" : "perm-feedback is-ok");
 }
 
-function updateNavBadge() {
-  const navBtn = document.querySelector('[data-settings-tab="permissions"]');
-  if (!navBtn) return;
-  const label = formatPendingBadge(state.pending.length);
-  let badge = navBtn.querySelector("[data-perm-nav-badge]");
+function syncBadgeOn(el, label) {
+  if (!el) return;
+  let badge = el.querySelector("[data-perm-nav-badge]");
   if (!label) { badge?.remove(); return; }
   if (!badge) {
     badge = document.createElement("span");
     badge.dataset.permNavBadge = "1";
     badge.className = "perm-nav-badge";
-    navBtn.appendChild(badge);
+    el.appendChild(badge);
   }
   badge.textContent = label;
+}
+
+function updateNavBadge() {
+  const label = formatPendingBadge(state.pending.length);
+  syncBadgeOn(document.querySelector('[data-settings-section="permissions"]'), label);
+  syncBadgeOn(document.querySelector('[data-settings-tab="preferences"]'), label);
+  syncBadgeOn(document.getElementById("railSettingsBtn"), label);
 }
 
 function renderActionButtons(reqId) {
@@ -224,8 +235,7 @@ function handleActionClick(e) {
   const resolveBtn = e.target.closest("[data-perm-resolve]");
   if (resolveBtn) { resolveRequest(resolveBtn.dataset.permResolve, resolveBtn.dataset.permAction); return; }
   if (e.target.closest("[data-perm-open-tab]")) {
-    if (typeof globalThis.openSettingsModal === "function") globalThis.openSettingsModal("permissions");
-    else { document.getElementById("settingsModal")?.classList.remove("hidden"); document.querySelector('[data-settings-tab="permissions"]')?.click(); }
+    document.dispatchEvent(new CustomEvent("subcore:open-settings", { detail: { tab: "permissions" } }));
     return;
   }
   if (e.target.closest("[data-perm-toggle-add]")) { state.showAddForm = !state.showAddForm; renderPermissionsPanel(); return; }

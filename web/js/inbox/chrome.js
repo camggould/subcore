@@ -343,14 +343,18 @@ export function mountInboxChrome(actions) {
     closeFtPicker();
     if (manageModal && !manageModal.classList.contains("hidden")) closeManageModal();
     else if (roomModal && !roomModal.classList.contains("hidden")) closeRoomModal();
+    else if (document.body?.getAttribute("data-settings-open") === "true") return;
     else if (inboxState.contactCard.open) actions.closeContactCard();
   });
 
   function renderChrome(state) {
     const isRoom = state.activeThread.kind === "room";
     const isPeerDm = state.activeThread.kind === "peer_dm";
-    const isConn = state.connectionsOpen;
-    document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("is-active", b.dataset.setTheme === state.theme));
+    document.querySelectorAll("[data-set-theme]").forEach((b) => {
+      const active = b.dataset.setTheme === state.theme;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
 
     if (isRoom) {
       const room = getRoomSummary(state.activeThread.id);
@@ -376,9 +380,9 @@ export function mountInboxChrome(actions) {
       }
     }
 
-    ftBtn?.classList.toggle("hidden", isConn || isPeerDm || isRoom);
-    infoBtn?.classList.toggle("hidden", isConn || isPeerDm || isRoom);
-    infoBtn?.classList.toggle("is-active", state.contactCard.open && !isConn);
+    ftBtn?.classList.toggle("hidden", isPeerDm || isRoom);
+    infoBtn?.classList.toggle("hidden", isPeerDm || isRoom);
+    infoBtn?.classList.toggle("is-active", state.contactCard.open);
     if (infoBtn) infoBtn.title = state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)";
 
     const ccAgentId = state.contactCard.open && state.contactCard.agentId ? state.contactCard.agentId : (state.activeThread.kind === "dm" ? state.activeThread.id : null);
@@ -399,7 +403,7 @@ export function mountInboxChrome(actions) {
         ccAvatar.title = unseenStories > 0 ? `${unseenStories} new in ${dm.name}'s Story` : `View ${dm.name}'s Story`;
         ccAvatar.style.cursor = unseenStories > 0 ? "pointer" : "";
       }
-      const hdrTrigger = !isRoom && !isConn && dm.agent_id === state.activeThread.id ? document.getElementById("storyAvatarTrigger") : null;
+      const hdrTrigger = !isRoom && dm.agent_id === state.activeThread.id ? document.getElementById("storyAvatarTrigger") : null;
       if (hdrTrigger && unseenStories > 0 && !hdrTrigger.classList.contains("story-ring-unseen")) {
         hdrTrigger.classList.remove("story-ring-seen", "cursor-default");
         hdrTrigger.classList.add("story-ring-unseen", "cursor-pointer");

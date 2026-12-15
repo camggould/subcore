@@ -60,25 +60,7 @@
   --conn-card-shadow: var(--sc-shadow-card);
 }
 
-#connectionsStageView {
-  width: 100%; max-width: 760px; margin-inline: auto; padding: 22px 0 24px;
-}
-
-.conn-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding-bottom: 14px; border-bottom: 1px solid var(--sc-border); margin-bottom: 22px;
-}
-.conn-header-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.conn-title { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; color: var(--sc-fg); margin: 0; }
 .conn-summary { font-size: 12px; color: var(--sc-muted); font-variant-numeric: tabular-nums; }
-
-.conn-back-btn {
-  width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--sc-border);
-  background: var(--sc-surface); color: var(--sc-muted); display: inline-flex;
-  align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.conn-back-btn:hover { background: var(--sc-surface-hover); color: var(--sc-fg); }
 
 .conn-groups { display: flex; flex-direction: column; gap: 24px; }
 .conn-group { display: flex; flex-direction: column; gap: 8px; }
@@ -222,7 +204,6 @@
 }
 
 @media (max-width: 639px) {
-  #connectionsStageView { padding-top: 14px; }
   .conn-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
   .conn-controls { justify-content: space-between; padding-left: 46px; }
   .conn-action-slot { min-width: 30px; }

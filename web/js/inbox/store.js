@@ -34,7 +34,6 @@ export const inboxState = {
   activeThread: bootThread,
   railTab: bootThread.kind === "peer_dm" ? "peers" : "inbox",
   contactCard: { open: false, agentId: null },
-  connectionsOpen: false,
   searchQuery: "",
   mobilePane: "thread",
   sidebarCollapsed: loadSidebarCollapsed(),
@@ -113,9 +112,8 @@ export function markActiveThreadRead() {
 }
 
 export function hasUnreadPeerDms() {
-  const active = inboxState.connectionsOpen ? null : inboxState.activeThread;
   return inboxState.inbox.peer_dms.some((p) =>
-    isThreadUnread("peer_dm", p.thread_id, p.last_message_id, inboxState.readMap, active),
+    isThreadUnread("peer_dm", p.thread_id, p.last_message_id, inboxState.readMap, inboxState.activeThread),
   );
 }
 
