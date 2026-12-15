@@ -1157,7 +1157,7 @@ details > summary::-webkit-details-marker {
 }
 .bc-studio-strip {
   --flow-h: 206;
-  padding: 0 24px 4px;
+  padding: 0 24px 2px;
   border-bottom: 0;
   background: transparent;
 }
@@ -1165,7 +1165,7 @@ details > summary::-webkit-details-marker {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 0 6px;
+  padding: 0 0 4px;
   overflow-x: auto;
   scrollbar-width: none;
   pointer-events: auto;
@@ -1343,7 +1343,7 @@ details > summary::-webkit-details-marker {
 }
 @media (max-width: 639px) {
   .bc-studio-strip {
-    padding: 0 14px 4px;
+    padding: 0 14px 2px;
   }
   .bc-studio-card:not(.is-single) {
     flex: 0 0 244px;

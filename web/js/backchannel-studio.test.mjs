@@ -10,6 +10,7 @@ import {
   buildStudioStripItems,
   syncBackchannelTopChrome,
 } from "./backchannel-studio-strip.js";
+import { formatTasksTriggerSummary } from "./backchannel-tasks.js";
 
 test("resolveStudioTaskTitle prefers non-generic title and falls back cleanly", () => {
   assert.equal(
@@ -163,4 +164,37 @@ test("syncBackchannelTopChrome tracks active studio strip state, inset clearance
     scroll: scrollMid,
   });
   assert.equal(styles.has("--bc-top-inset"), false);
+});
+
+test("formatTasksTriggerSummary computes compact count, tone precedence, and tooltip summary", () => {
+  assert.deepEqual(formatTasksTriggerSummary([]), {
+    count: 0,
+    tone: "idle",
+    title: "Room tasks",
+  });
+
+  assert.deepEqual(
+    formatTasksTriggerSummary([
+      { id: 1, status: "done" },
+      { id: 2, status: "triage" },
+      { id: 3, status: "active", studio_live: true },
+    ]),
+    {
+      count: 2,
+      tone: "live",
+      title: "Tasks · 2 open · 1 live",
+    }
+  );
+
+  assert.deepEqual(
+    formatTasksTriggerSummary([
+      { id: 1, status: "active", studio_live: true },
+      { id: 2, status: "active", is_stale_claim: true },
+    ]),
+    {
+      count: 2,
+      tone: "stale",
+      title: "Tasks · 2 open · 1 live · 1 stale",
+    }
+  );
 });

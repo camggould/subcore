@@ -263,3 +263,29 @@ test("Backchannel top chrome + studio strip and Peer DM reuse .edge-blur-fade wi
   assert.match(inboxCss, /#backchannelStageView:has\(#bcStudioStrip:not\(\.hidden\)\)/);
   assert.match(inboxCss, /#backchannelStageView\[data-studio-strip-active="true"\]/);
 });
+
+test("Backchannel top bar stays decluttered: no git pill, unified 2-control right cluster, no duplicate mobile title", () => {
+  const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
+  const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
+  const lightCss = readFileSync(join(WEB_DIR, "theme-light.css"), "utf8");
+  const chromeJs = readFileSync(join(WEB_DIR, "js/inbox/chrome.js"), "utf8");
+
+  // Git status pill is removed from header and workspaces live inside the room menu on all viewports
+  assert.doesNotMatch(indexHtml, /id="bcWorkspacePillWrap"/);
+  assert.doesNotMatch(indexHtml, /id="btnBcWorkspacePill"/);
+  assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover/);
+  const wsSectionTag = indexHtml.match(/<div[^>]*id="bcRoomSettingsWorkspaces"[^>]*>/);
+  assert.ok(wsSectionTag, "bcRoomSettingsWorkspaces container must exist in room menu");
+  assert.doesNotMatch(wsSectionTag[0], /\bsm:hidden\b/);
+
+  // Right-side controls are unified on 32px tokens without colliding with #appHeader actions
+  assert.match(indexHtml, /id="btnBcTasksPill"[^>]*class="[^"]*\bbc-tasks-btn\b/);
+  assert.match(indexHtml, /id="btnBcRoomSettings"[^>]*class="[^"]*\binbox-icon-btn\b/);
+  assert.match(indexHtml, /id="btnBcRoomInfo"/);
+  assert.match(chromeJs, /ftBtn\?\.classList\.toggle\("hidden",\s*isConn\s*\|\|\s*isPeerDm\s*\|\|\s*isRoom\)/);
+  assert.match(chromeJs, /infoBtn\?\.classList\.toggle\("hidden",\s*isConn\s*\|\|\s*isPeerDm\s*\|\|\s*isRoom\)/);
+  assert.match(inboxCss, /\.bc-stage-head\s*\{\s*min-height:\s*var\(--sc-top-bar-h\);\s*padding:\s*8px 14px 8px 24px !important;/);
+
+  // Mobile hides the secondary #bcRoomTitle since #appHeader already shows the room title
+  assert.match(inboxCss, /@media \(max-width: 767px\)[\s\S]*#bcRoomTitle\s*\{\s*display:\s*none !important;/);
+});
