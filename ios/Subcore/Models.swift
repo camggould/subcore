@@ -116,7 +116,7 @@ struct MessageReaction: Codable, Equatable, Identifiable {
     var id: String { emoji }
 }
 
-struct ChatMessage: Codable, Identifiable {
+struct ChatMessage: Codable, Identifiable, Equatable {
     let id: Int?
     let timestamp: String
     let role: String
@@ -266,7 +266,7 @@ struct ThalamusSnapshot: Codable {
     }
 }
 
-struct ActuatorActionLog: Codable, Identifiable {
+struct ActuatorActionLog: Codable, Identifiable, Equatable {
     let id: Int?
     let timestamp: String
     let actuator: String
@@ -792,7 +792,7 @@ struct MonologueSnapshot: Codable {
     }
 }
 
-struct BrainActivationEvent: Codable, Identifiable {
+struct BrainActivationEvent: Codable, Identifiable, Equatable {
     let timestamp: String
     let organ: String
     let intensity: Double

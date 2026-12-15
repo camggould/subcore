@@ -4,6 +4,7 @@ struct VibeView: View {
     @EnvironmentObject var hub: HubClient
     @ObservedObject private var music = MusicController.shared
     @State private var showStoryViewer = false
+    @State private var isVibeVisible = true
     var onOpenChat: () -> Void = {}
     var onOpenBackchannel: () -> Void = {}
     var onOpenSettings: () -> Void = {}
@@ -159,6 +160,8 @@ struct VibeView: View {
                 .accessibilityLabel("Settings")
             }
         }
+        .onAppear { isVibeVisible = true }
+        .onDisappear { isVibeVisible = false }
         .task {
             await hub.refreshWorldSenses()
             await hub.refreshTotem()
@@ -191,7 +194,7 @@ struct VibeView: View {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onOpenChat()
         } label: {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isVibeVisible)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let spinDeg = (t * (activePulse ? 68 : 22)).truncatingRemainder(dividingBy: 360)
                 let breathe = 0.5 + 0.5 * sin(t * (activePulse ? 4.2 : 1.8))

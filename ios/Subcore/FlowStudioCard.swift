@@ -14,7 +14,7 @@ struct FlowStudioCard: View {
 
     private static let hueStops: [Double] = [206, 188, 258, 308, 16, 206]
 
-    private func sampleUnisonHue(at t: Double) -> Double {
+    static func sampleUnisonHue(at t: Double) -> Double {
         let cycle = 28.0
         let phase01 = (t.truncatingRemainder(dividingBy: cycle) + cycle).truncatingRemainder(dividingBy: cycle) / cycle
         let n = Double(Self.hueStops.count - 1)
@@ -31,15 +31,25 @@ struct FlowStudioCard: View {
         return out < 0 ? out + 360 : out
     }
 
-    private func hslColor(_ hueDeg: Double, s: Double, b: Double, a: Double = 1.0) -> Color {
+    static func hslColor(_ hueDeg: Double, s: Double, b: Double, a: Double = 1.0) -> Color {
         Color(hue: hueDeg / 360.0, saturation: s, brightness: b, opacity: a)
     }
 
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
     private func compactElapsed(since isoString: String?) -> String? {
         guard let isoString else { return nil }
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = fmt.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
+        let date = Self.isoFractional.date(from: isoString) ?? Self.isoPlain.date(from: isoString)
         guard let start = date else { return nil }
         let secs = max(0, Int(Date().timeIntervalSince(start)))
         let m = secs / 60
@@ -58,185 +68,193 @@ struct FlowStudioCard: View {
             : (studio.lastNote ?? "Working in studio…")
         let steps = studio.recentSteps ?? []
 
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let hue = sampleUnisonHue(at: t)
-            let accent = hslColor(hue, s: 0.86, b: 0.96)
-            let borderTop = hslColor(hue, s: 0.85, b: 0.92, a: 0.44)
-            let borderMid = hslColor(hue, s: 0.80, b: 0.72, a: 0.14)
-            let borderBot = hslColor(hue, s: 0.85, b: 0.92, a: 0.34)
+        let elapsedText = compactElapsed(since: studio.startedAt)
+        let staticHue = Self.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let accent = Self.hslColor(staticHue, s: 0.86, b: 0.96)
+        let borderTop = Self.hslColor(staticHue, s: 0.85, b: 0.92, a: 0.44)
+        let borderMid = Self.hslColor(staticHue, s: 0.80, b: 0.72, a: 0.14)
+        let borderBot = Self.hslColor(staticHue, s: 0.85, b: 0.92, a: 0.34)
 
-            // VStack drives the exact compact height (fits only the text + padding);
-            // the gradient, wave Canvas, and smoked-glass veil live in .background so they NEVER stretch height!
-            VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
-                HStack(alignment: .center, spacing: 10) {
-                    // Glass Flow Orb + the agent PFP badge (compact when peeking, full when expanded)
-                    ZStack(alignment: .bottomTrailing) {
-                        ZStack {
-                            Circle()
-                                .fill(
-                                    RadialGradient(
-                                        colors: [
-                                            Color.white.opacity(0.14),
-                                            Color(hex: 0x06070E, opacity: 0.96),
-                                        ],
-                                        center: UnitPoint(x: 0.32, y: 0.26),
-                                        startRadius: 1,
-                                        endRadius: expanded ? 22 : 14
-                                    )
+        // VStack drives the exact compact height (fits only the text + padding);
+        // TimelineView is isolated strictly inside the leaf orb/wave Canvas views so
+        // ScrollView safeAreaInset layout NEVER re-evaluates at 30 Hz.
+        VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
+            HStack(alignment: .center, spacing: 10) {
+                // Glass Flow Orb + the agent PFP badge (compact when peeking, full when expanded)
+                ZStack(alignment: .bottomTrailing) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color.white.opacity(0.14),
+                                        Color(hex: 0x06070E, opacity: 0.96),
+                                    ],
+                                    center: UnitPoint(x: 0.32, y: 0.26),
+                                    startRadius: 1,
+                                    endRadius: expanded ? 22 : 14
                                 )
-                            UnisonOrbCanvas(t: t, hue: hue)
-                        }
-                        .frame(width: expanded ? 40 : 28, height: expanded ? 40 : 28)
-                        .clipShape(Circle())
-                        .overlay(
-                            Circle()
-                                .stroke(hslColor(hue, s: 0.82, b: 0.94, a: 0.34), lineWidth: 1)
-                        )
-                        .shadow(color: hslColor(hue, s: 0.90, b: 0.86, a: 0.28), radius: 8)
-
-                        if expanded {
-                            AgentAvatarView(
-                                url: avatarURL,
-                                fallbackTint: accent,
-                                size: 16
                             )
-                            .overlay(Circle().stroke(Color(hex: 0x080910), lineWidth: 1.5))
-                            .offset(x: 2, y: 2)
+                        TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                            let t = timeline.date.timeIntervalSinceReferenceDate
+                            UnisonOrbCanvas(t: t, hue: Self.sampleUnisonHue(at: t))
                         }
                     }
+                    .frame(width: expanded ? 40 : 28, height: expanded ? 40 : 28)
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Self.hslColor(staticHue, s: 0.82, b: 0.94, a: 0.34), lineWidth: 1)
+                    )
+                    .shadow(color: Self.hslColor(staticHue, s: 0.90, b: 0.86, a: 0.28), radius: 8)
 
-                    VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
-                        HStack(spacing: 6) {
-                            Text(titleText)
-                                .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
-                                .foregroundStyle(Color(hex: 0xF7F8FC))
-                                .lineLimit(1)
-                            if let elapsed = compactElapsed(since: studio.startedAt) {
-                                Text(elapsed)
-                                    .font(.system(size: 11, weight: .regular))
-                                    .foregroundStyle(Color.white.opacity(0.50))
-                            }
-                        }
-
-                        if expanded {
-                            Text(phaseText)
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(Color(hex: 0xE8EEFC, opacity: 0.84))
-                                .lineLimit(6)
-                                .shadow(color: Color(hex: 0x05060C, opacity: 0.85), radius: 4, y: 1)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.72))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.06), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        expanded.toggle()
+                    if expanded {
+                        AgentAvatarView(
+                            url: avatarURL,
+                            fallbackTint: accent,
+                            size: 16
+                        )
+                        .overlay(Circle().stroke(Color(hex: 0x080910), lineWidth: 1.5))
+                        .offset(x: 2, y: 2)
                     }
                 }
 
-                if expanded {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.08))
-                            .frame(height: 0.5)
-
-                        if !steps.isEmpty {
-                            ForEach(Array(steps.suffix(5).enumerated()), id: \.element.id) { idx, entry in
-                                let isLatest = idx == min(steps.count, 5) - 1
-                                HStack(alignment: .center, spacing: 9) {
-                                    Circle()
-                                        .fill(hslColor(hue, s: 0.90, b: 0.96, a: isLatest ? 1.0 : 0.42))
-                                        .frame(width: isLatest ? 6.5 : 5, height: isLatest ? 6.5 : 5)
-                                        .shadow(
-                                            color: isLatest ? hslColor(hue, s: 0.95, b: 0.95, a: 0.85) : .clear,
-                                            radius: 5
-                                        )
-                                    Text(entry.phase)
-                                        .font(.system(size: 12, weight: isLatest ? .medium : .regular))
-                                        .foregroundStyle(isLatest ? Color(hex: 0xF8F9FC) : Color.white.opacity(0.66))
-                                        .lineLimit(2)
-                                }
-                            }
+                VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
+                    HStack(spacing: 6) {
+                        Text(titleText)
+                            .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xF7F8FC))
+                            .lineLimit(1)
+                        if let elapsed = elapsedText {
+                            Text(elapsed)
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.50))
                         }
-
-                        HStack {
-                            Spacer()
-                            Button {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                onPause()
-                            } label: {
-                                Text("Halt build")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Color(hex: 0xF8AFAF, opacity: 0.88))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.05), in: Capsule())
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.11), lineWidth: 1))
-                            }
-                        }
-                        .padding(.top, 2)
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+
+                    if expanded {
+                        Text(phaseText)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(Color(hex: 0xE8EEFC, opacity: 0.84))
+                            .lineLimit(6)
+                            .shadow(color: Color(hex: 0x05060C, opacity: 0.85), radius: 4, y: 1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.06), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    expanded.toggle()
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, expanded ? 11 : 8)
-            .padding(.bottom, 22)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack {
-                    RadialGradient(
-                        colors: [
-                            hslColor(hue, s: 0.72, b: 0.24, a: 0.75),
-                            Color(hex: 0x090A11),
-                            Color(hex: 0x07070B),
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.92),
-                        startRadius: 8,
-                        endRadius: 200
-                    )
 
-                    UnisonWaveCanvas(t: t, hue: hue)
-                        .blur(radius: 1.6)
-                        .opacity(0.92)
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 0.5)
 
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color(hex: 0x06070C, opacity: 0.68), location: 0.0),
-                            .init(color: Color(hex: 0x06070C, opacity: 0.50), location: 0.55),
-                            .init(color: Color(hex: 0x06070C, opacity: 0.30), location: 0.84),
-                            .init(color: Color(hex: 0x06070C, opacity: 0.52), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    if !steps.isEmpty {
+                        ForEach(Array(steps.suffix(5).enumerated()), id: \.element.id) { idx, entry in
+                            let isLatest = idx == min(steps.count, 5) - 1
+                            HStack(alignment: .center, spacing: 9) {
+                                Circle()
+                                    .fill(Self.hslColor(staticHue, s: 0.90, b: 0.96, a: isLatest ? 1.0 : 0.42))
+                                    .frame(width: isLatest ? 6.5 : 5, height: isLatest ? 6.5 : 5)
+                                    .shadow(
+                                        color: isLatest ? Self.hslColor(staticHue, s: 0.95, b: 0.95, a: 0.85) : .clear,
+                                        radius: 5
+                                    )
+                                Text(entry.phase)
+                                    .font(.system(size: 12, weight: isLatest ? .medium : .regular))
+                                    .foregroundStyle(isLatest ? Color(hex: 0xF8F9FC) : Color.white.opacity(0.66))
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Spacer()
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            onPause()
+                        } label: {
+                            Text("Halt build")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(hex: 0xF8AFAF, opacity: 0.88))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(Color.white.opacity(0.05), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.11), lineWidth: 1))
+                        }
+                    }
+                    .padding(.top, 2)
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
-            .overlay(
-                UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [borderTop, borderMid, borderBot],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .shadow(color: hslColor(hue, s: 0.92, b: 0.78, a: 0.14), radius: 12, y: -2)
         }
+        .padding(.horizontal, 12)
+        .padding(.top, expanded ? 11 : 8)
+        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let hue = Self.sampleUnisonHue(at: t)
+                    ZStack {
+                        RadialGradient(
+                            colors: [
+                                Self.hslColor(hue, s: 0.72, b: 0.24, a: 0.75),
+                                Color(hex: 0x090A11),
+                                Color(hex: 0x07070B),
+                            ],
+                            center: UnitPoint(x: 0.5, y: 0.92),
+                            startRadius: 8,
+                            endRadius: 200
+                        )
+
+                        UnisonWaveCanvas(t: t, hue: hue)
+                            .blur(radius: 1.6)
+                            .opacity(0.92)
+                    }
+                }
+
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(hex: 0x06070C, opacity: 0.68), location: 0.0),
+                        .init(color: Color(hex: 0x06070C, opacity: 0.50), location: 0.55),
+                        .init(color: Color(hex: 0x06070C, opacity: 0.30), location: 0.84),
+                        .init(color: Color(hex: 0x06070C, opacity: 0.52), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
+        .overlay(
+            UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [borderTop, borderMid, borderBot],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: Self.hslColor(staticHue, s: 0.92, b: 0.78, a: 0.14), radius: 12, y: -2)
     }
 }
 
@@ -249,8 +267,8 @@ private struct UnisonWaveCanvas: View {
         Canvas { ctx, size in
             let w = size.width
             let h = size.height
-            let cols = 64
-            let rows = 11
+            let cols = 36
+            let rows = 7
             let cy = h * 0.66
             let ampBase = h * 0.30
 

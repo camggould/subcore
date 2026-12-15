@@ -67,28 +67,39 @@ struct RootTabView: View {
                 }
             }
 
-            if let banner = hub.statusBanner {
-                Text(banner)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(SubcoreTheme.fg)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(SubcoreTheme.elevated, in: Capsule())
-                    .overlay(Capsule().stroke(SubcoreTheme.accent.opacity(0.45), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            Group {
+                if let banner = hub.statusBanner {
+                    Text(banner)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(SubcoreTheme.elevated, in: Capsule())
+                        .overlay(Capsule().stroke(SubcoreTheme.accent.opacity(0.45), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .animation(.spring(duration: 0.25), value: hub.statusBanner)
         }
-        .animation(.spring(duration: 0.25), value: hub.statusBanner)
         .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { _ in
             navPath = [.chat]
             Task { await hub.refreshSnapshot() }
         }
+        .onChange(of: navPath.last) { oldRoute, newRoute in
+            if oldRoute == .backchannel && newRoute != .backchannel && hub.isConfigured {
+                Task { await hub.refreshSnapshot() }
+            }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active && hub.isConfigured {
                 Task {
-                    await hub.refreshSnapshot()
+                    if navPath.last == .backchannel {
+                        await hub.refreshBackchannel()
+                    } else {
+                        await hub.refreshSnapshot()
+                    }
                     await PushNotificationManager.shared.syncTokenToHubIfPossible(force: false)
                     await MusicController.shared.syncNowPlayingToHub()
                 }
@@ -102,7 +113,7 @@ struct RootTabView: View {
             await hub.refreshAll()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                if hub.isConfigured && scenePhase == .active {
+                if hub.isConfigured && scenePhase == .active && navPath.last != .backchannel {
                     await hub.refreshSnapshot()
                 }
             }
