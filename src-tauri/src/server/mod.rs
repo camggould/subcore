@@ -26,6 +26,7 @@ mod hub_room_relay;
 mod local_build_api;
 mod mind_api;
 mod peer_dms_api;
+mod permissions_api;
 mod rooms_api;
 mod sandboxes;
 mod voice_api;
@@ -44,6 +45,7 @@ use hub::*;
 use local_build_api::*;
 use mind_api::*;
 use peer_dms_api::*;
+use permissions_api::*;
 use rooms_api::*;
 use sandboxes::*;
 use voice_api::*;
@@ -180,6 +182,11 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/connections", get(api_get_connections).post(api_set_connections))
         .route("/api/connections/{id}/configure", post(api_configure_connection))
         .route("/api/connections/{id}/test", post(api_test_connection))
+        .route("/api/permissions", get(api_get_permissions))
+        .route("/api/permissions/requests", get(api_list_permission_requests).post(api_create_permission_request))
+        .route("/api/permissions/requests/{id}/resolve", post(api_resolve_permission_request))
+        .route("/api/permissions/approvals", post(api_upsert_permission_approval))
+        .route("/api/permissions/approvals/{id}", delete(api_delete_permission_approval))
         .route("/api/config/test-cortex", post(api_test_cortex))
         .route("/api/vibe/correct", post(api_vibe_correct))
         .route("/api/curiosity", get(api_curiosity))
@@ -267,6 +274,11 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/app/local-build/ios", get(api_hub_ios_deploy_status))
         .route("/api/app/local-build/ios-devices", get(api_hub_ios_devices))
         .route("/api/app/local-build/deploy-ios", post(api_hub_ios_deploy))
+        .route("/api/permissions", get(api_hub_get_permissions))
+        .route("/api/permissions/requests", get(api_hub_list_permission_requests).post(api_hub_create_permission_request))
+        .route("/api/permissions/requests/{id}/resolve", post(api_hub_resolve_permission_request))
+        .route("/api/permissions/approvals", post(api_hub_upsert_permission_approval))
+        .route("/api/permissions/approvals/{id}", delete(api_hub_delete_permission_approval))
         .fallback(dispatch_to_agent)
         .layer(middleware::from_fn(tauri_cors_middleware))
         .with_state(hub)

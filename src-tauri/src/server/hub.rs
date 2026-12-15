@@ -65,7 +65,8 @@ impl AgentHub {
                 let agent_settings =
                     crate::config::Settings::for_agent_dir(&primary_state.settings, profile, &dir);
                 match AppState::new(agent_settings) {
-                    Ok(st) => {
+                    Ok(mut st) => {
+                        st.permission_requests = Arc::clone(&primary_state.permission_requests);
                         let arc_st = Arc::new(st);
                         let router = build_companion_router(Arc::clone(&arc_st));
                         entries.insert(

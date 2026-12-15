@@ -281,6 +281,7 @@ impl AppState {
         let studio_cancel_notify = Arc::clone(&self.studio_cancel_notify);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let studio_notes = Arc::clone(&self.studio_notes);
+        let permission_requests = Arc::clone(&self.permission_requests);
         let insula_arc = Arc::clone(&self.insula);
         let fabric_arc = Arc::clone(&self.fabric);
         let agency_wake = Arc::clone(&self.agency_wake);
@@ -847,15 +848,34 @@ impl AppState {
                 let after_priv =
                     extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);
                 let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
+                let (after_perm, perm_reqs) = crate::core::permissions::extract_permission_request_tags(&after_pl);
+                let mut perm_notes = Vec::new();
+                if !perm_reqs.is_empty() {
+                    let file_cfg = crate::config::load_file_config(&crate::core::permissions::host_permissions_config_path(&settings.config_path));
+                    if let Ok(mut q) = permission_requests.lock() {
+                        for req in perm_reqs {
+                            let outcome = q.process_request(
+                                &settings.agent_id, Some(&identity.name), req.scope, &req.target,
+                                &req.reason, Some("studio"), &file_cfg.permission_approvals,
+                            );
+                            if let crate::core::permissions::PermissionCheckOutcome::Queued(ref queued) = outcome {
+                                let _ = brain_tx.send(BrainActivationEvent {
+                                    timestamp: Utc::now(), organ: "permissions".into(), intensity: 0.85, valence: 0.0,
+                                    label: format!("Permission requested: {}", queued.scope.as_str()), detail: queued.target.clone(),
+                                });
+                            }
+                            perm_notes.push(crate::core::permissions::format_outcome_log_line(&req, &outcome));
+                        }
+                    }
+                }
                 let eff_now = settings.effective();
-                let sb_res = extract_and_apply_sandbox_tags_with_log(
-                    &after_pl,
-                    &settings.sandbox_dir,
-                    &settings.gallery_dir,
-                    &eff_now.sandboxes,
-                    &settings.agent_id,
-                )
-                .await;
+                let mut sb_res = extract_and_apply_sandbox_tags_with_log(
+                    &after_perm, &settings.sandbox_dir, &settings.gallery_dir, &eff_now.sandboxes, &settings.agent_id,
+                ).await;
+                if !perm_notes.is_empty() {
+                    let prefix = perm_notes.join("\n");
+                    sb_res.execution_log = if sb_res.execution_log.trim().is_empty() { prefix } else { format!("{prefix}\n{}", sb_res.execution_log) };
+                }
 
                 repeated_cmd_spin = false;
                 if !sb_res.wrote_files && !sb_res.executed_commands.is_empty() {
