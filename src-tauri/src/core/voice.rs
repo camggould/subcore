@@ -23,6 +23,8 @@ pub struct VoiceTurnRequest {
     pub voice: Option<String>,
     #[serde(default)]
     pub skip_tts: bool,
+    #[serde(default)]
+    pub include_live_frame: bool,
 }
 
 fn default_sample_rate() -> u32 {

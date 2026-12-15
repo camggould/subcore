@@ -15,6 +15,7 @@
 		6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED7CDD22903FFB845E486A /* SettingsView.swift */; };
 		803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */; };
 		80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8508B11E5784112A24CCCF76 /* KeychainHelper.swift */; };
+		C1A2B3C4D5E6F708192A3B4C /* LiveVisionCallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B3C4D5E6F708192A3B4C5D /* LiveVisionCallView.swift */; };
 		911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */; };
 		9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070A2BB04C4B7C93EFB95F65 /* Models.swift */; };
 		9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58F309612C4F19D91C098D52 /* HubClient.swift */; };
@@ -37,6 +38,7 @@
 		58F309612C4F19D91C098D52 /* HubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubClient.swift; sourceTree = "<group>"; };
 		61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxWebView.swift; sourceTree = "<group>"; };
 		8508B11E5784112A24CCCF76 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		D2B3C4D5E6F708192A3B4C5D /* LiveVisionCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveVisionCallView.swift; sourceTree = "<group>"; };
 		91E270047AAD27E079A402E7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9B1E4F00C3A24D11AA110001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActuatorsView.swift; sourceTree = "<group>"; };
@@ -69,6 +71,7 @@
 				4CDB1A92B6315747D5741AE8 /* Info.plist */,
 				A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */,
 				8508B11E5784112A24CCCF76 /* KeychainHelper.swift */,
+				D2B3C4D5E6F708192A3B4C5D /* LiveVisionCallView.swift */,
 				070A2BB04C4B7C93EFB95F65 /* Models.swift */,
 				3C98ABF2400C38EC47E43877 /* MusicController.swift */,
 				24DEFC8EE806360E064F443E /* PushManager.swift */,
@@ -168,6 +171,7 @@
 				9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */,
 				E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */,
 				80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */,
+				C1A2B3C4D5E6F708192A3B4C /* LiveVisionCallView.swift in Sources */,
 				9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */,
 				488AE576F07874ECB3FAC712 /* MusicController.swift in Sources */,
 				BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */,

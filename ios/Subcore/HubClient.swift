@@ -10,6 +10,9 @@ final class HubClient: ObservableObject {
     private static let chatTextScaleKey = "subcore.chatTextScale"
     private static let selectedVoiceKey = "subcore.selectedVoice"
     private static let activeAgentKey = "subcore.activeAgentId"
+    private static let liveVisionResolutionKey = "subcore.liveVisionResolution"
+    private static let liveVisionThermalFallbackKey = "subcore.liveVisionThermalFallback"
+    private static let liveVisionLocalOnlyKey = "subcore.liveVisionLocalOnly"
 
     @Published var hubBaseURL: String {
         didSet {
@@ -34,6 +37,10 @@ final class HubClient: ObservableObject {
             UserDefaults.standard.set(selectedVoice, forKey: Self.selectedVoiceKey)
         }
     }
+
+    @Published var liveVisionResolution: Int { didSet { UserDefaults.standard.set(liveVisionResolution, forKey: Self.liveVisionResolutionKey) } }
+    @Published var liveVisionThermalFallback: Bool { didSet { UserDefaults.standard.set(liveVisionThermalFallback, forKey: Self.liveVisionThermalFallbackKey) } }
+    @Published var liveVisionLocalOnlyLock: Bool { didSet { UserDefaults.standard.set(liveVisionLocalOnlyLock, forKey: Self.liveVisionLocalOnlyKey) } }
 
     var agentBubbleColor: Color {
         Color(hexString: agentBubbleColorHex)
@@ -102,6 +109,10 @@ final class HubClient: ObservableObject {
         let savedScale = UserDefaults.standard.double(forKey: Self.chatTextScaleKey)
         self.chatTextScale = savedScale >= 0.85 ? min(1.40, savedScale) : 1.06
         self.selectedVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey) ?? "am_michael"
+        let savedRes = UserDefaults.standard.integer(forKey: Self.liveVisionResolutionKey)
+        self.liveVisionResolution = [192, 256, 320].contains(savedRes) ? savedRes : 256
+        self.liveVisionThermalFallback = UserDefaults.standard.object(forKey: Self.liveVisionThermalFallbackKey) == nil ? true : UserDefaults.standard.bool(forKey: Self.liveVisionThermalFallbackKey)
+        self.liveVisionLocalOnlyLock = UserDefaults.standard.object(forKey: Self.liveVisionLocalOnlyKey) == nil ? true : UserDefaults.standard.bool(forKey: Self.liveVisionLocalOnlyKey)
         self.activeAgentId = UserDefaults.standard.string(forKey: Self.activeAgentKey) ?? "primary"
         self.iosIngestToken = KeychainHelper.load(account: Self.tokenAccount)
 
@@ -109,6 +120,16 @@ final class HubClient: ObservableObject {
         cfg.timeoutIntervalForRequest = 75
         cfg.timeoutIntervalForResource = 90
         self.session = URLSession(configuration: cfg)
+    }
+
+    var isHubLocalOrTailscale: Bool {
+        guard let host = normalizedBaseURL?.host?.lowercased(), !host.isEmpty else { return false }
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local") || host.hasSuffix(".ts.net")
+            || host.hasPrefix("127.") || host.hasPrefix("10.") || host.hasPrefix("192.168.") {
+            return true
+        }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        return octets.count == 4 && ((octets[0] == 172 && (16...31).contains(octets[1])) || (octets[0] == 100 && (64...127).contains(octets[1])))
     }
 
     var isConfigured: Bool {
@@ -752,7 +773,8 @@ final class HubClient: ObservableObject {
         pcm16Base64: String?,
         sampleRate: Int = 16000,
         speakerHint: String? = nil,
-        voice: String? = nil
+        voice: String? = nil,
+        includeLiveFrame: Bool = false
     ) async throws -> VoiceTurnResponse {
         var req = URLRequest(url: try endpoint("/api/voice/turn"))
         req.httpMethod = "POST"
@@ -768,6 +790,9 @@ final class HubClient: ObservableObject {
         if let hint = speakerHint, !hint.isEmpty {
             body["speaker_name_hint"] = hint
         }
+        if includeLiveFrame {
+            body["include_live_frame"] = true
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -780,6 +805,47 @@ final class HubClient: ObservableObject {
         }
         Task { await self.refreshSnapshot() }
         return decoded
+    }
+
+    func sendLiveVisionFrame(
+        jpegData: Data,
+        imuHeaderData: Data,
+        lumaGrid: [Float],
+        tier1Score: Float,
+        panning: Bool,
+        thermalMode: String
+    ) async throws -> LiveVisionFrameResponse {
+        if liveVisionLocalOnlyLock && !isHubLocalOrTailscale {
+            throw HubError.server("Live Vision is restricted to local Wi-Fi or Tailscale networks in Settings.")
+        }
+        var req = URLRequest(url: try endpoint("/api/vision/live-frame"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 35
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "jpeg_base64": jpegData.base64EncodedString(),
+            "imu_header_base64": imuHeaderData.base64EncodedString(),
+            "luma_grid": lumaGrid,
+            "tier1_score": tier1Score,
+            "panning": panning,
+            "thermal_mode": thermalMode,
+            "voice": selectedVoice,
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw HubError.server(decodeError(data, status: code))
+        }
+        return try JSONDecoder().decode(LiveVisionFrameResponse.self, from: data)
+    }
+
+    func clearLiveVisionBuffer() async {
+        guard let url = try? endpoint("/api/vision/live-frame") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        req.timeoutInterval = 5
+        _ = try? await session.data(for: req)
     }
 
     func isConnectionEnabled(_ key: String) -> Bool {

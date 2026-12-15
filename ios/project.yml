@@ -42,6 +42,11 @@ targets:
           UIColorName: LaunchBackground
         NSLocalNetworkUsageDescription: "Subcore connects to your Mac Hub over Tailscale or your local Wi-Fi network."
         NSAppleMusicUsageDescription: "Subcore reads what you are currently listening to on Apple Music and lets your companion queue or swap songs when Aux Access is enabled."
+        NSCameraUsageDescription: "Subcore uses your camera during Live Vision calls so your companion can see what you show in real time."
+        NSMicrophoneUsageDescription: "Subcore uses your microphone in Voice Mode and Live Vision calls to hold real-time local voice conversations and recognize familiar speakers."
+        NSMotionUsageDescription: "Subcore uses motion sensors during Live Vision calls to separate camera movement from scene changes."
+        NSSpeechRecognitionUsageDescription: "Subcore transcribes your speech on-device during Voice Mode."
+        NSPhotoLibraryAddUsageDescription: "Subcore saves shared images and artwork from your companion directly to your Photos library when you tap Save."
         UIBackgroundModes:
           - remote-notification
         NSAppTransportSecurity:

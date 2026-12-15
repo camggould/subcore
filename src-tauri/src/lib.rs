@@ -43,6 +43,7 @@ use crate::schemas::{
     AgentIdentity, BasalGangliaSnapshot, BrainActivationEvent, LocusCoeruleusSnapshot, ModulationPolicy, StateVector,
     StudioLoopStatus, TelemetryTick, ThalamusSnapshot,
 };
+use crate::sensors::live_vision::LiveVisionRingBuffer;
 use crate::sensors::soundscape::AmbientSoundscape;
 use crate::sensors::vision::AmbientVision;
 
@@ -112,6 +113,7 @@ pub struct AppState {
     pub bluesky: Mutex<BlueskyClient>,
     pub autonomic: Mutex<AutonomicMotorCortex>,
     pub vision: Mutex<AmbientVision>,
+    pub live_vision: Mutex<LiveVisionRingBuffer>,
     pub soundscape: Mutex<AmbientSoundscape>,
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
@@ -273,6 +275,7 @@ impl AppState {
             bluesky: Mutex::new(BlueskyClient::new()),
             autonomic: Mutex::new(autonomic),
             vision: Mutex::new(vision),
+            live_vision: Mutex::new(LiveVisionRingBuffer::default()),
             soundscape: Mutex::new(soundscape),
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
