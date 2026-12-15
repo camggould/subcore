@@ -113,13 +113,7 @@ struct RootTabView: View {
                     case .peerDm(let threadId):
                         PeerDmThreadView(threadId: threadId, onOpenDm: openDm)
                     case .vibe:
-                        VibeView(
-                            onOpenChat: { openDm(hub.activeAgentId) },
-                            onOpenBackchannel: { openRoom(hub.activeRoomId) },
-                            onOpenSettings: {
-                                if navPath.last != .settings { navPath.append(.settings) }
-                            }
-                        )
+                        VibeView()
                     case .settings:
                         SettingsView()
                     }
