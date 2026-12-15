@@ -209,17 +209,32 @@ fn git_binary() -> PathBuf {
     PathBuf::from("git")
 }
 
+fn clean_git_command(dir: &Path) -> Command {
+    let mut cmd = Command::new(git_binary());
+    cmd.current_dir(dir);
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
 fn resolve_worktree_start_ref(repo_dir: &Path) -> Option<String> {
-    let git = git_binary();
     for candidate in [
         "refs/remotes/origin/main",
         "refs/remotes/origin/master",
         "refs/remotes/origin/HEAD",
         "HEAD",
     ] {
-        let ok = Command::new(&git)
+        let ok = clean_git_command(repo_dir)
             .args(["rev-parse", "--verify", "--quiet", &format!("{candidate}^{{commit}}")])
-            .current_dir(repo_dir)
             .output()
             .ok()
             .map(|o| o.status.success())
@@ -274,17 +289,14 @@ fn ensure_single_repo_worktree(
             .map_err(|e| format!("failed creating worktree parent {}: {e}", parent.display()))?;
     }
 
-    let git = git_binary();
-    let _ = Command::new(&git)
+    let _ = clean_git_command(repo_dir)
         .args(["worktree", "prune"])
-        .current_dir(repo_dir)
         .output();
 
-    let out = Command::new(&git)
+    let out = clean_git_command(repo_dir)
         .args(["worktree", "add", "--detach"])
         .arg(wt_dir)
         .arg(&start_ref)
-        .current_dir(repo_dir)
         .output()
         .map_err(|e| format!("failed spawning git worktree add: {e}"))?;
 
@@ -489,9 +501,8 @@ mod tests {
     }
 
     fn run_git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new(git_binary())
+        let out = clean_git_command(dir)
             .args(args)
-            .current_dir(dir)
             .output()
             .expect("git command failed to spawn");
         assert!(

@@ -711,10 +711,7 @@ impl AppState {
                         {
                             Ok(res) => Ok(res),
                             Err(err) => {
-                                let is_timeout = err.contains("DEADLINE_EXCEEDED")
-                                    || err.contains("print_timeout")
-                                    || err.contains("timed out");
-                                if is_timeout {
+                                if is_studio_timeout_error(&err) {
                                     Err(err)
                                 } else {
                                     warn!(
@@ -792,15 +789,21 @@ impl AppState {
                         out
                     }
                     Err(err) => {
-                        let is_timeout = err.contains("DEADLINE_EXCEEDED")
-                            || err.contains("print_timeout")
-                            || err.contains("timed out");
+                        let is_timeout = is_studio_timeout_error(&err);
                         warn!("Creative studio step {step} failed (timeout={is_timeout}): {err}");
                         if is_timeout && consecutive_timeouts < 2 && step < max_steps {
                             consecutive_timeouts += 1;
+                            if let Some(cid) = studio_conv_id.take() {
+                                warn!(
+                                    "Resetting timed-out Creative studio agy session {cid} before retrying after step {step}"
+                                );
+                                cleanup_agy_conversation(&settings, &cid);
+                            }
+                            let brief_err: String = err.chars().take(180).collect();
                             history_log.push(format!(
-                                "=== STEP {step} TIMED OUT ({timeout_sec}s) ===\n\
-                                 That step tried to do too much in one turn. Break the next step into a smaller, faster single-file write or shell command and continue cleanly."
+                                "=== STEP {step} TIMED OUT ===\n\
+                                 Reason: {brief_err}\n\
+                                 That step hit the turn limit or stalled. Break the next step into a smaller, faster single-file edit or command and continue cleanly."
                             ));
                             next_note = format!("Retrying step {step} in smaller chunks…");
                             continue;
@@ -1491,9 +1494,50 @@ impl AppState {
     }
 }
 
+/// Recognizes timeout / idle-stall errors across CLI and API backends (including
+/// `agy`'s `[agy] print timeout after ... with turn in progress` exit status 3).
+fn is_studio_timeout_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("deadline_exceeded")
+        || lower.contains("print_timeout")
+        || lower.contains("print timeout")
+        || lower.contains("timed out")
+        || lower.contains("went idle for")
+        || (lower.contains("exceeded ") && lower.contains("total limit"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_agy_print_timeout_and_streaming_stall_errors() {
+        assert!(is_studio_timeout_error(
+            "agy exited with status exit status: 3: [agy] print timeout after 5m0s with turn in progress; returning partial output"
+        ));
+        assert!(is_studio_timeout_error(
+            "Request went idle for 300s with no output"
+        ));
+        assert!(is_studio_timeout_error(
+            "Request exceeded 600s total limit"
+        ));
+        assert!(is_studio_timeout_error(
+            "Codex CLI went idle for 180s with no output"
+        ));
+        assert!(is_studio_timeout_error(
+            "Claude Code CLI exceeded 600s total limit"
+        ));
+        assert!(is_studio_timeout_error("DEADLINE_EXCEEDED"));
+        assert!(is_studio_timeout_error("print_timeout"));
+        assert!(is_studio_timeout_error("Request timed out after 300s"));
+
+        assert!(!is_studio_timeout_error(
+            "agy exited with status exit status: 1: unknown flag --print-timeout"
+        ));
+        assert!(!is_studio_timeout_error(
+            "agy exited with status exit status: 1: conversation not found"
+        ));
+    }
 
     #[test]
     fn sanitizes_giant_code_blocks_and_raw_diffs_from_chat_summaries() {

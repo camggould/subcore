@@ -260,28 +260,41 @@ done
         let _ = fs::set_permissions(&pp_path, fs::Permissions::from_mode(0o755));
     }
 
+    let clean_git = || {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(repo_dir);
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_PREFIX",
+        ] {
+            cmd.env_remove(var);
+        }
+        cmd
+    };
+
     // Scope hooksPath ONLY to this worktree if `.git` is a worktree pointer file,
     // otherwise set local repo `core.hooksPath`.
     if git_entry.is_file() {
-        let _ = Command::new("git")
+        let _ = clean_git()
             .args(["config", "extensions.worktreeConfig", "true"])
-            .current_dir(repo_dir)
             .output();
-        let _ = Command::new("git")
+        let _ = clean_git()
             .args(["config", "--worktree", "core.hooksPath", ".subcore-hooks"])
-            .current_dir(repo_dir)
             .output();
     } else {
-        let _ = Command::new("git")
+        let _ = clean_git()
             .args(["config", "--local", "core.hooksPath", ".subcore-hooks"])
-            .current_dir(repo_dir)
             .output();
     }
 
     // Add `.subcore-hooks/` to the repo's local git exclude so `git status` stays clean
-    if let Ok(out) = Command::new("git")
+    if let Ok(out) = clean_git()
         .args(["rev-parse", "--git-path", "info/exclude"])
-        .current_dir(repo_dir)
         .output()
     {
         let raw_exc = String::from_utf8_lossy(&out.stdout).trim().to_string();

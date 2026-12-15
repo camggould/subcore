@@ -775,7 +775,277 @@ pub async fn generate_with_agy_custom(
     Ok(reply)
 }
 
+fn parse_agy_stream_json_event(
+    val: &Value,
+    captured_conv_id: &mut Option<String>,
+    accumulated: &mut String,
+    final_response: &mut Option<String>,
+) -> Option<AgentProgressEvent> {
+    if captured_conv_id.is_none() {
+        if let Some(cid) = val
+            .get("conversation_id")
+            .or_else(|| val.pointer("/result/conversation_id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            *captured_conv_id = Some(cid.to_string());
+        }
+    }
+
+    let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
+    match ev_type {
+        "step_update" => {
+            let su = val.get("step_update")?;
+            let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
+            let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
+
+            if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
+                accumulated.push_str(delta);
+                Some(AgentProgressEvent {
+                    kind: "delta".to_string(),
+                    label: "Writing reply…".to_string(),
+                })
+            } else if step_type != "user_input"
+                && step_type != "agent_response"
+                && !step_type.is_empty()
+            {
+                let tool_name = su
+                    .get("tool_name")
+                    .or_else(|| su.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(step_type);
+                let label = if state == "DONE" {
+                    format!("Finished {tool_name}")
+                } else {
+                    format!("Using {tool_name}…")
+                };
+                Some(AgentProgressEvent {
+                    kind: "tool".to_string(),
+                    label,
+                })
+            } else if step_type == "agent_response" && state == "ACTIVE" {
+                Some(AgentProgressEvent {
+                    kind: "thinking".to_string(),
+                    label: "Thinking…".to_string(),
+                })
+            } else {
+                None
+            }
+        }
+        "result" => {
+            if let Some(resp) = val
+                .get("result")
+                .and_then(|r| r.get("response"))
+                .and_then(|v| v.as_str())
+            {
+                *final_response = Some(resp.trim().to_string());
+            }
+            None
+        }
+        "" => {
+            if final_response.is_none() {
+                if let Some(resp) = val.get("response").and_then(|v| v.as_str()) {
+                    *final_response = Some(resp.trim().to_string());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_agy_cli_streaming<F>(
+    prompt: &str,
+    eff: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    timeout_sec: u64,
+    resume_conversation_id: Option<&str>,
+    auto_cleanup: bool,
+    fail_on_nonzero_status: bool,
+    mut on_progress: F,
+) -> Result<(String, Option<String>), String>
+where
+    F: FnMut(AgentProgressEvent),
+{
+    let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
+        "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
+    })?;
+
+    let (idle_timeout_sec, max_wall_sec) = compute_cli_timeouts(timeout_sec, allow_mcp_tools);
+    let (workdir, _) = resolve_cli_workspace_dirs(eff);
+
+    let mut cmd = Command::new(&agy_path);
+    apply_shared_build_cache_env(&mut cmd, eff);
+    cmd.arg("-p")
+        .arg(prompt)
+        .arg("--disable-slash-commands")
+        .arg("--output-format")
+        .arg("stream-json")
+        .arg("--print-timeout")
+        .arg(format!("{max_wall_sec}s"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(ref wd) = workdir {
+        cmd.current_dir(wd);
+    }
+
+    if let Some(cid) = resume_conversation_id
+        .map(str::trim)
+        .filter(|s| s.len() >= 16 && !s.contains(char::is_whitespace))
+    {
+        cmd.arg("--resume").arg(cid);
+    }
+
+    if !eff.agy_model.trim().is_empty() {
+        cmd.arg("--model").arg(eff.agy_model.trim());
+    }
+    let effort = effort_override
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| eff.agy_effort.trim());
+    if !effort.is_empty() {
+        cmd.arg("--effort").arg(effort);
+    }
+    if allow_mcp_tools {
+        cmd.arg("--dangerously-skip-permissions");
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture agy stdout".to_string())?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let mut accumulated = String::new();
+    let mut final_response: Option<String> = None;
+    let mut captured_conv_id: Option<String> = None;
+
+    on_progress(AgentProgressEvent {
+        kind: "thinking".to_string(),
+        label: "Thinking…".to_string(),
+    });
+
+    let stderr_handle = spawn_stderr_drain(child.stderr.take());
+    let started = Instant::now();
+    let max_wall = Duration::from_secs(max_wall_sec + 15);
+    let idle_dur = Duration::from_secs(idle_timeout_sec);
+    let cleanup_new_on_err = auto_cleanup || resume_conversation_id.is_none();
+
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= max_wall {
+            let _ = child.kill().await;
+            let _ = timeout(Duration::from_secs(5), child.wait()).await;
+            if cleanup_new_on_err {
+                if let Some(cid) = captured_conv_id.take() {
+                    spawn_cleanup_agy_conversation(agy_path, cid);
+                }
+            }
+            return Err(format!("Request exceeded {max_wall_sec}s total limit"));
+        }
+        let step_wait = idle_dur.min(max_wall.saturating_sub(elapsed));
+        let line = match timeout(step_wait, lines.next_line()).await {
+            Ok(Ok(Some(l))) => l,
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => break,
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = timeout(Duration::from_secs(5), child.wait()).await;
+                if cleanup_new_on_err {
+                    if let Some(cid) = captured_conv_id.take() {
+                        spawn_cleanup_agy_conversation(agy_path, cid);
+                    }
+                }
+                return Err(format!(
+                    "Request went idle for {idle_timeout_sec}s with no output"
+                ));
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(ev) = parse_agy_stream_json_event(
+            &val,
+            &mut captured_conv_id,
+            &mut accumulated,
+            &mut final_response,
+        ) {
+            on_progress(ev);
+        }
+    }
+
+    let status = match timeout(Duration::from_secs(15), child.wait()).await {
+        Ok(Ok(st)) => st,
+        Ok(Err(e)) => {
+            if cleanup_new_on_err {
+                if let Some(cid) = captured_conv_id.take() {
+                    spawn_cleanup_agy_conversation(agy_path, cid);
+                }
+            }
+            return Err(format!("Failed waiting for CLI backend: {e}"));
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = timeout(Duration::from_secs(5), child.wait()).await;
+            if cleanup_new_on_err {
+                if let Some(cid) = captured_conv_id.take() {
+                    spawn_cleanup_agy_conversation(agy_path, cid);
+                }
+            }
+            return Err("CLI backend did not exit cleanly (timed out waiting for exit)".to_string());
+        }
+    };
+    let stderr = timeout(Duration::from_secs(3), stderr_handle)
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default();
+
+    let text = final_response
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| accumulated.trim().to_string());
+
+    let should_fail = !status.success() && (fail_on_nonzero_status || text.is_empty());
+    if auto_cleanup || (should_fail && resume_conversation_id.is_none()) {
+        if let Some(ref cid) = captured_conv_id {
+            spawn_cleanup_agy_conversation(agy_path, cid.clone());
+        }
+    }
+
+    on_progress(AgentProgressEvent {
+        kind: "done".to_string(),
+        label: "Done".to_string(),
+    });
+
+    if should_fail {
+        let detail = if stderr.is_empty() { &text } else { &stderr };
+        return Err(if detail.is_empty() {
+            format!("agy exited with status {status}")
+        } else {
+            format!("agy exited with status {status}: {detail}")
+        });
+    }
+    if text.is_empty() {
+        return Err(format!("agy returned empty output (stderr={stderr:?})"));
+    }
+    Ok((text, captured_conv_id))
+}
+
 /// Multi-turn `agy` session helper:
+/// - Streams `agy --output-format stream-json` with activity-aware idle and wall-clock timeouts
+///   so active tool/build steps do not get cut off by a fixed 5m print timeout.
 /// - When `resume_conversation_id` is `Some(cid)`, resumes that live conversation with `--resume <cid>`
 ///   so the worker retains full working memory of files read, edits made, and commands run.
 /// - When `auto_cleanup` is `false`, keeps the conversation alive and returns `Some(conversation_id)`
@@ -815,87 +1085,18 @@ pub async fn generate_with_agy_session(
         _ => {}
     }
 
-    let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
-        "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
-    })?;
-
-    let _ = resolve_cli_workspace_dirs(&eff);
-    let mut cmd = Command::new(&agy_path);
-    cmd.kill_on_drop(true);
-    apply_shared_build_cache_env(&mut cmd, &eff);
-    cmd.arg("-p")
-        .arg(prompt)
-        .arg("--disable-slash-commands")
-        .arg("--output-format")
-        .arg("json")
-        .arg("--print-timeout")
-        .arg(format!("{timeout_sec}s"));
-
-    if let Some(cid) = resume_conversation_id
-        .map(str::trim)
-        .filter(|s| s.len() >= 16 && !s.contains(char::is_whitespace))
-    {
-        cmd.arg("--resume").arg(cid);
-    }
-
-    if !eff.agy_model.trim().is_empty() {
-        cmd.arg("--model").arg(eff.agy_model.trim());
-    }
-    let effort = effort_override
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| eff.agy_effort.trim());
-    if !effort.is_empty() {
-        cmd.arg("--effort").arg(effort);
-    }
-    if allow_mcp_tools {
-        cmd.arg("--dangerously-skip-permissions");
-    }
-
-    let output = timeout(
-        Duration::from_secs(timeout_sec + 15),
-        cmd.output(),
+    run_agy_cli_streaming(
+        prompt,
+        &eff,
+        allow_mcp_tools,
+        effort_override,
+        timeout_sec,
+        resume_conversation_id,
+        auto_cleanup,
+        true,
+        |_| {},
     )
     .await
-    .map_err(|_| format!("Request timed out after {timeout_sec}s"))?
-    .map_err(|e| format!("Failed to launch CLI backend: {e}"))?;
-
-    let raw_stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-
-    // Parse JSON payload so we extract both the clean reply AND the exact `conversation_id`
-    let (stdout, conv_id) = if let Ok(val) = serde_json::from_str::<Value>(&raw_stdout) {
-        let cid = val
-            .get("conversation_id")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        let resp = val
-            .get("response")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| raw_stdout.clone());
-        (resp, cid)
-    } else {
-        (raw_stdout, None)
-    };
-
-    if auto_cleanup {
-        if let Some(ref cid) = conv_id {
-            spawn_cleanup_agy_conversation(agy_path, cid.clone());
-        }
-    }
-
-    if !output.status.success() {
-        return Err(format!(
-            "agy exited with status {}: {}",
-            output.status,
-            if stderr.is_empty() { &stdout } else { &stderr }
-        ));
-    }
-    if stdout.is_empty() {
-        return Err(format!("agy returned empty output (stderr={stderr:?})"));
-    }
-    Ok((stdout, conv_id))
 }
 
 pub async fn generate_with_agy_streaming_custom<F>(
@@ -977,178 +1178,18 @@ where
         _ => {}
     }
 
-    let agy_path = resolve_agy_binary(&eff.agy_bin).ok_or_else(|| {
-        "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
-    })?;
-
-    let (idle_timeout_sec, max_wall_sec) = compute_cli_timeouts(timeout_sec, allow_mcp_tools);
-    let (workdir, _) = resolve_cli_workspace_dirs(&eff);
-
-    let mut cmd = Command::new(&agy_path);
-    cmd.kill_on_drop(true);
-    apply_shared_build_cache_env(&mut cmd, &eff);
-    cmd.arg("-p")
-        .arg(prompt)
-        .arg("--disable-slash-commands")
-        .arg("--output-format")
-        .arg("stream-json")
-        .arg("--print-timeout")
-        .arg(format!("{max_wall_sec}s"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if let Some(ref wd) = workdir {
-        cmd.current_dir(wd);
-    }
-
-    if !eff.agy_model.trim().is_empty() {
-        cmd.arg("--model").arg(eff.agy_model.trim());
-    }
-    let effort = effort_override
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| eff.agy_effort.trim());
-    if !effort.is_empty() {
-        cmd.arg("--effort").arg(effort);
-    }
-    if allow_mcp_tools {
-        cmd.arg("--dangerously-skip-permissions");
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to launch agy CLI: {e}"))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to capture agy stdout".to_string())?;
-    let mut lines = BufReader::new(stdout).lines();
-
-    let mut accumulated = String::new();
-    let mut final_response: Option<String> = None;
-    let mut captured_conv_id: Option<String> = None;
-
-    on_progress(AgentProgressEvent {
-        kind: "thinking".to_string(),
-        label: "Thinking…".to_string(),
-    });
-
-    let _stderr_drain = spawn_stderr_drain(child.stderr.take());
-    let started = Instant::now();
-    let max_wall = Duration::from_secs(max_wall_sec + 15);
-    let idle_dur = Duration::from_secs(idle_timeout_sec);
-
-    loop {
-        let elapsed = started.elapsed();
-        if elapsed >= max_wall {
-            let _ = child.kill().await;
-            return Err(format!("Request exceeded {max_wall_sec}s total limit"));
-        }
-        let step_wait = idle_dur.min(max_wall.saturating_sub(elapsed));
-        let line = match timeout(step_wait, lines.next_line()).await {
-            Ok(Ok(Some(l))) => l,
-            Ok(Ok(None)) => break,
-            Ok(Err(_)) => break,
-            Err(_) => {
-                let _ = child.kill().await;
-                return Err(format!(
-                    "Request went idle for {idle_timeout_sec}s with no output"
-                ));
-            }
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if captured_conv_id.is_none() {
-            if let Some(cid) = val
-                .get("conversation_id")
-                .or_else(|| val.pointer("/result/conversation_id"))
-                .and_then(|v| v.as_str())
-            {
-                captured_conv_id = Some(cid.to_string());
-            }
-        }
-        let ev_type = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
-        match ev_type {
-            "step_update" => {
-                if let Some(su) = val.get("step_update") {
-                    let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
-                    let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
-
-                    if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
-                        accumulated.push_str(delta);
-                        on_progress(AgentProgressEvent {
-                            kind: "delta".to_string(),
-                            label: "Writing reply…".to_string(),
-                        });
-                    } else if step_type != "user_input"
-                        && step_type != "agent_response"
-                        && !step_type.is_empty()
-                    {
-                        let tool_name = su
-                            .get("tool_name")
-                            .or_else(|| su.get("name"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(step_type);
-                        let label = if state == "DONE" {
-                            format!("Finished {tool_name}")
-                        } else {
-                            format!("Using {tool_name}…")
-                        };
-                        on_progress(AgentProgressEvent {
-                            kind: "tool".to_string(),
-                            label,
-                        });
-                    } else if step_type == "agent_response" && state == "ACTIVE" {
-                        on_progress(AgentProgressEvent {
-                            kind: "thinking".to_string(),
-                            label: "Thinking…".to_string(),
-                        });
-                    }
-                }
-            }
-            "result" => {
-                if let Some(resp) = val
-                    .get("result")
-                    .and_then(|r| r.get("response"))
-                    .and_then(|v| v.as_str())
-                {
-                    final_response = Some(resp.trim().to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("Failed waiting for CLI backend: {e}"))?;
-
-    if let Some(cid) = captured_conv_id {
-        spawn_cleanup_agy_conversation(agy_path, cid);
-    }
-
-    on_progress(AgentProgressEvent {
-        kind: "done".to_string(),
-        label: "Done".to_string(),
-    });
-
-    let text = final_response
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| accumulated.trim().to_string());
-
-    if !status.success() && text.is_empty() {
-        return Err(format!("CLI backend exited with status {status}"));
-    }
-    if text.is_empty() {
-        return Err("CLI backend returned empty output".to_string());
-    }
+    let (text, _) = run_agy_cli_streaming(
+        prompt,
+        &eff,
+        allow_mcp_tools,
+        effort_override,
+        timeout_sec,
+        None,
+        true,
+        false,
+        on_progress,
+    )
+    .await?;
     Ok(text)
 }
 
@@ -1161,7 +1202,49 @@ mod tests {
         assert_eq!(compute_cli_timeouts(25, true), (25, 25));
         assert_eq!(compute_cli_timeouts(60, true), (120, 600));
         assert_eq!(compute_cli_timeouts(180, true), (180, 600));
+        assert_eq!(compute_cli_timeouts(300, true), (300, 600));
         assert_eq!(compute_cli_timeouts(180, false), (180, 300));
+    }
+
+    #[test]
+    fn agy_stream_json_parser_extracts_conversation_id_progress_and_result() {
+        let mut conv_id = None;
+        let mut acc = String::new();
+        let mut final_resp = None;
+
+        let tool_ev = serde_json::json!({
+            "event": "step_update",
+            "conversation_id": "conv-1234567890abcdef",
+            "step_update": {
+                "step_type": "tool_call",
+                "tool_name": "run_command",
+                "state": "ACTIVE"
+            }
+        });
+        let p = parse_agy_stream_json_event(&tool_ev, &mut conv_id, &mut acc, &mut final_resp);
+        assert_eq!(conv_id.as_deref(), Some("conv-1234567890abcdef"));
+        assert_eq!(p.unwrap().label, "Using run_command…");
+
+        let delta_ev = serde_json::json!({
+            "event": "step_update",
+            "step_update": {
+                "step_type": "agent_response",
+                "text_delta": "Working on fix"
+            }
+        });
+        let p2 = parse_agy_stream_json_event(&delta_ev, &mut conv_id, &mut acc, &mut final_resp);
+        assert_eq!(p2.unwrap().kind, "delta");
+        assert_eq!(acc, "Working on fix");
+
+        let res_ev = serde_json::json!({
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-1234567890abcdef",
+                "response": "  Final verified output  "
+            }
+        });
+        assert!(parse_agy_stream_json_event(&res_ev, &mut conv_id, &mut acc, &mut final_resp).is_none());
+        assert_eq!(final_resp.as_deref(), Some("Final verified output"));
     }
 
     #[test]

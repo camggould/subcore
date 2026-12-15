@@ -1226,7 +1226,20 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
         let repo_dir = root.join("sandbox/contrib-app");
         std::fs::create_dir_all(&repo_dir).unwrap();
         let git = |args: &[&str]| {
-            assert!(std::process::Command::new("git").args(args).current_dir(&repo_dir).output().unwrap().status.success());
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(args).current_dir(&repo_dir);
+            for var in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_PREFIX",
+            ] {
+                cmd.env_remove(var);
+            }
+            assert!(cmd.output().unwrap().status.success());
         };
         git(&["init", "-b", "main"]);
         git(&["config", "user.name", "Test"]);
