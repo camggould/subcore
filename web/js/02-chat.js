@@ -1317,7 +1317,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     let belowChipsWrap = null;
     if (actionCards.length > 0) {
       const chipsWrap = document.createElement("div");
-      chipsWrap.className = "flex flex-wrap gap-1.5 pt-0.5";
+      chipsWrap.className = "flex flex-wrap gap-1.5 pt-0.5 w-full min-w-0";
       const chipOpts = sender?.id ? { ownerAgentId: sender.id } : {};
       for (const act of actionCards) {
         chipsWrap.appendChild(createActionChip(act, chipOpts));

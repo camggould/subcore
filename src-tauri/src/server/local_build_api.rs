@@ -61,39 +61,35 @@ impl AgentHub {
         );
 
         let hub_bg = Arc::clone(&self);
+        let target_sha_bg = target_sha.clone();
         tokio::spawn(async move {
             let who = req.triggered_by.clone();
+            let reason = req.reason.clone();
             let outcome =
                 crate::core::ios_deploy::run_ios_build_and_install(validated, who.clone()).await;
-            let report = match &outcome {
+            let (report, push_body) =
+                format_ios_deploy_chat_report(&outcome, &target_sha_bg, &who, &reason);
+            match &outcome {
                 Ok(res) if res.lan_installed => {
                     info!("iOS deploy succeeded onto device ({}, triggered_by={who})", res.sha);
-                    match res.ota_page_url.as_deref() {
-                        Some(url) => format!("iOS app updated to `{}` on your iPhone (OTA: {url}).", res.sha),
-                        None => format!("iOS app updated to `{}` on your iPhone.", res.sha),
-                    }
                 }
                 Ok(res) => {
                     info!("iOS build {} published via OTA (triggered_by={who})", res.sha);
-                    let msg = match res.ota_page_url.as_deref() {
-                        Some(url) => format!("iOS build `{}` ready over Tailscale OTA — install here: {url}", res.sha),
-                        None => format!("iOS build `{}` published over Tailscale OTA.", res.sha),
-                    };
-                    let _ = crate::actuators::push_apns::try_send_apns_push_with_kind(
-                        &hub_bg.primary_state.settings,
-                        &hub_bg.primary_state.db,
-                        "Subcore iOS Update",
-                        &msg,
-                        Some("ios_ota_update"),
-                    )
-                    .await;
-                    msg
+                    if let Some(ref body) = push_body {
+                        let _ = crate::actuators::push_apns::try_send_apns_push_with_kind(
+                            &hub_bg.primary_state.settings,
+                            &hub_bg.primary_state.db,
+                            "Subcore iOS Update",
+                            body,
+                            Some("ios_ota_update"),
+                        )
+                        .await;
+                    }
                 }
                 Err(err) => {
                     warn!("iOS deploy did not finish: {err}");
-                    format!("iOS deploy note: {err}")
                 }
-            };
+            }
 
             // Report back cleanly in Backchannel or DM when triggered by an agent or auto-rebuild.
             if req.channel == "backchannel" || req.channel == "dm" {
@@ -281,4 +277,95 @@ pub(super) async fn api_hub_ios_deploy(
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(res))
+}
+
+/// Build a rich `device_deploy` / `device_deploy_error` chat card plus an optional plain-text
+/// APNs push preview for an iOS build/install outcome.
+pub(crate) fn format_ios_deploy_chat_report(
+    outcome: &Result<crate::core::ios_deploy::IosDeployOutcome, String>,
+    target_sha: &str,
+    triggered_by: &str,
+    reason: &str,
+) -> (String, Option<String>) {
+    use crate::app::tags::{format_rich_action_card, ActionCardLink};
+    match outcome {
+        Ok(res) => {
+            let (title, subtitle, mode_line, link_label, link_primary, push) = if res.lan_installed {
+                ("iOS App Updated", format!("Installed build {} on device", res.sha), "Installed wirelessly on device", "OTA Release", false, None)
+            } else {
+                let push_msg = match res.ota_page_url.as_deref() {
+                    Some(url) => format!("iOS build {} ready to install: {url}", res.sha),
+                    None => format!("iOS build {} published over Tailscale OTA.", res.sha),
+                };
+                ("iOS Update Ready", format!("Build {} ready over Tailscale OTA", res.sha), "Published over Tailscale OTA", "Install Update", true, Some(push_msg))
+            };
+            let links: Vec<ActionCardLink> = res.ota_page_url.as_deref()
+                .map(|u| ActionCardLink { label: link_label.into(), url: u.into(), primary: link_primary })
+                .into_iter().collect();
+            let mut details = vec![format!("Build {}", res.sha), mode_line.to_string()];
+            if let Some(subj) = res.commit_subject.as_deref().filter(|s| !s.is_empty()) { details.push(subj.into()); }
+            for c in res.commits_summary.iter().take(4) {
+                if !details.iter().any(|d| d == c) { details.push(c.clone()); }
+            }
+            if !triggered_by.trim().is_empty() { details.push(format!("Triggered by {}", triggered_by.trim())); }
+            (format_rich_action_card("device_deploy", title, Some(&subtitle), res.ota_page_url.as_deref(), &links, &details), push)
+        }
+        Err(err) => {
+            let sub: String = err.lines().next().unwrap_or(err).trim().chars().take(120).collect();
+            let mut details = vec![format!("Target build {target_sha}")];
+            if !reason.trim().is_empty() { details.push(reason.trim().to_string()); }
+            details.extend(err.lines().map(str::trim).filter(|l| !l.is_empty()).take(5).map(str::to_string));
+            (format_rich_action_card("device_deploy_error", "iOS Deploy Paused", Some(&sub), None, &[], &details), None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ios_deploy::IosDeployOutcome;
+
+    fn parse_card(raw: &str) -> serde_json::Value {
+        assert!(raw.starts_with("[[action_card:") && raw.ends_with("]]"));
+        serde_json::from_str(&raw["[[action_card:".len()..raw.len() - 2]).expect("valid card json")
+    }
+
+    #[test]
+    fn formats_ota_lan_error_and_kickoff_ios_deploy_cards() {
+        let ota = Ok(IosDeployOutcome {
+            sha: "65fe00e".into(), lan_installed: false,
+            ota_page_url: Some("https://ota.example.test/releases/65fe00e".into()), ota_install_url: None,
+            commit_subject: Some("fix(ios): dynamic composer growth".into()),
+            commits_summary: vec!["65fe00e fix(ios): dynamic composer growth".into()],
+        });
+        let (card, push) = format_ios_deploy_chat_report(&ota, "65fe00e", "Agent", "Deploy iOS");
+        let v = parse_card(&card);
+        assert_eq!(v["kind"], "device_deploy");
+        assert_eq!(v["title"], "iOS Update Ready");
+        assert_eq!(v["links"][0]["label"], "Install Update");
+        assert_eq!(v["links"][0]["primary"], true);
+        assert_eq!(v["links"][0]["url"], "https://ota.example.test/releases/65fe00e");
+        assert!(v["details"].as_array().unwrap().iter().any(|d| d == "Build 65fe00e"));
+        let push_body = push.expect("ota push preview");
+        assert!(!push_body.contains("[[action_card:") && push_body.contains("https://ota.example.test/releases/65fe00e"));
+
+        let lan = Ok(IosDeployOutcome {
+            sha: "abc1234".into(), lan_installed: true, ota_page_url: None, ota_install_url: None,
+            commit_subject: Some("feat(ios): polish cards".into()), commits_summary: vec![],
+        });
+        let (lan_card, lan_push) = format_ios_deploy_chat_report(&lan, "abc1234", "Agent", "Deploy");
+        assert_eq!(parse_card(&lan_card)["title"], "iOS App Updated");
+        assert!(lan_push.is_none());
+
+        let (err_card, err_push) = format_ios_deploy_chat_report(&Err("Device is locked".into()), "abc1234", "Agent", "Deploy");
+        let ev = parse_card(&err_card);
+        assert_eq!(ev["kind"], "device_deploy_error");
+        assert_eq!(ev["subtitle"], "Device is locked");
+        assert!(err_push.is_none());
+
+        let kickoff = crate::app::tags::format_deploy_kickoff_card(true, &Ok("65fe00e".into()), "Push iOS fix");
+        let kv = parse_card(&kickoff);
+        assert_eq!(kv["kind"], "device_deploy");
+        assert_eq!(kv["title"], "Deploying iOS App");
+    }
 }

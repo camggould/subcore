@@ -250,6 +250,77 @@ pub(crate) fn extract_pr_urls(text: &str) -> Vec<String> {
     urls
 }
 
+fn extract_external_urls(text: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for token in text.split_whitespace() {
+        let clean = token.trim_matches(|c: char| "()[]<>,.\"'`".contains(c));
+        if (clean.starts_with("https://") || clean.starts_with("http://"))
+            && clean.len() > 10
+            && !urls.iter().any(|u| u == clean)
+        {
+            urls.push(clean.to_string());
+        }
+    }
+    urls
+}
+
+fn clean_step_detail_line(raw: &str) -> Option<String> {
+    let mut s = raw.trim().trim_start_matches('-').trim();
+    if let Some(idx) = s.rfind(" [").filter(|_| s.ends_with(']')) {
+        s = s[..idx].trim();
+    }
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    Some(format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+
+/// Build a generic rich `studio_complete` / `studio_halt` action card with named artifact links
+/// and collapsed-by-default step details.
+pub(crate) fn build_studio_completion_card(
+    input: &StudioHandoffInput,
+    handoff_body: Option<&str>,
+) -> String {
+    use super::super::tags::{format_rich_action_card, infer_artifact_link_label, ActionCardLink};
+
+    let kind = if input.halted_by_user { "studio_halt" } else { "studio_complete" };
+    let body_text = handoff_body.unwrap_or("");
+    let mut links: Vec<ActionCardLink> = Vec::new();
+    let mut push_link = |raw_url: &str| {
+        let url = raw_url.trim();
+        let valid = url.starts_with("https://")
+            || url.starts_with("http://")
+            || (url.starts_with('/') && !url.starts_with("//"));
+        if !valid || links.len() >= 4 || links.iter().any(|l| l.url == url) {
+            return;
+        }
+        if url.starts_with("/gallery/") && body_text.contains(&format!("[[image:{url}]]")) {
+            return;
+        }
+        links.push(ActionCardLink {
+            label: infer_artifact_link_label(url),
+            url: url.to_string(),
+            primary: links.is_empty(),
+        });
+    };
+
+    let sources = [Some(body_text), input.raw_final_message.as_deref()];
+    for src in sources.into_iter().flatten() {
+        for pr in extract_pr_urls(src) { push_link(&pr); }
+    }
+    if let Some(ref primary_art) = input.primary_artifact { push_link(primary_art); }
+    for art in &input.artifacts { push_link(art); }
+    for src in sources.into_iter().flatten() {
+        for ext in extract_external_urls(src) { push_link(&ext); }
+    }
+
+    let details: Vec<String> = input.recent_step_lines.iter().rev().take(6).rev()
+        .filter_map(|line| clean_step_detail_line(line))
+        .collect();
+    let fallback_url = links.first().map(|l| l.url.as_str()).or(input.primary_artifact.as_deref());
+
+    format_rich_action_card(kind, &input.finished_title, Some(&input.studio_sub), fallback_url, &links, &details)
+}
+
 /// Append captured screenshot paths to a bounded, deduplicated session list.
 pub(crate) fn record_session_screenshots(
     session_screenshots: &mut Vec<PathBuf>,

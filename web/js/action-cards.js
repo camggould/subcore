@@ -1,5 +1,13 @@
 // Native ES module for parsing and rendering inline action_card blocks
 // across both 1-on-1 DM chat and Backchannel group chat.
+import {
+  createRichActionCard,
+  extractLegacyDeployCards,
+  isRichCardAction,
+  normalizeActionDetails,
+  normalizeActionLinks,
+  resolveSafeCardUrl,
+} from "./rich-cards.js";
 
 const ACTION_CARD_PREFIX = "[[action_card:";
 const FENCED_ACTION_CARD_RE = /```[ \t]*action_card[ \t]*\r?\n([\s\S]*?)```/gi;
@@ -11,7 +19,18 @@ function normalizeActionCardPayload(obj) {
   const kind = typeof obj.kind === "string" && obj.kind.trim() ? obj.kind.trim() : "action";
   const subtitle = typeof obj.subtitle === "string" && obj.subtitle.trim() ? obj.subtitle.trim() : null;
   const url = typeof obj.url === "string" && obj.url.trim() ? obj.url.trim() : null;
-  return { kind, title, subtitle, url };
+  const rawLinks = Array.isArray(obj.links)
+    ? normalizeActionLinks(obj.links, null, null).map(({ label, url: linkUrl, primary }) => ({
+        label,
+        url: linkUrl,
+        ...(primary ? { primary: true } : {}),
+      }))
+    : [];
+  const details = normalizeActionDetails(obj.details);
+  const out = { kind, title, subtitle, url };
+  if (rawLinks.length > 0) out.links = rawLinks;
+  if (details.length > 0) out.details = details;
+  return out;
 }
 
 /**
@@ -108,18 +127,14 @@ export function extractActionCards(rawText) {
     return fullMatch;
   });
 
-  const cleaned = withoutFenced.replace(/\n{3,}/g, "\n\n").trim();
-  return { cleaned, actions };
+  const baseCleaned = withoutFenced.replace(/\n{3,}/g, "\n\n").trim();
+  const legacy = extractLegacyDeployCards(baseCleaned);
+  if (legacy.actions.length > 0) actions.push(...legacy.actions);
+  return { cleaned: legacy.cleaned, actions };
 }
 
 export function resolveSafeActionCardUrl(rawUrl, resolveUrlFn = null) {
-  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
-  if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return typeof resolveUrlFn === "function" ? resolveUrlFn(trimmed) : trimmed;
-  }
-  return null;
+  return resolveSafeCardUrl(rawUrl, resolveUrlFn);
 }
 
 function salvageTruncatedActionCardTitle(rawText) {
@@ -212,6 +227,20 @@ export function actionChipStyle(kind) {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>`,
         accent: "#a78bfa", bg: "rgba(167, 139, 250, 0.12)", border: "rgba(167, 139, 250, 0.32)",
       };
+    case "device_deploy":
+      return {
+        svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/><path d="M9.5 10.5 12 8l2.5 2.5"/><path d="M12 8v6"/></svg>`,
+        accent: "#38bdf8",
+        bg: "linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(59, 130, 246, 0.08))",
+        border: "rgba(56, 189, 248, 0.32)",
+      };
+    case "device_deploy_error":
+      return {
+        svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+        accent: "#fbbf24",
+        bg: "rgba(251, 191, 36, 0.12)",
+        border: "rgba(251, 191, 36, 0.34)",
+      };
     case "studio_complete":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
@@ -232,6 +261,9 @@ export function actionChipStyle(kind) {
 
 export function createActionChip(action, opts = {}) {
   const style = actionChipStyle(action.kind || "");
+  if (isRichCardAction(action)) {
+    return createRichActionCard(action, style, opts);
+  }
   const ownerAgentId = opts.ownerAgentId || null;
   const resolveUrlFn =
     typeof opts.resolveUrl === "function"
@@ -290,5 +322,6 @@ if (typeof window !== "undefined") {
     stripActionCardTokensForSnippet,
     actionChipStyle,
     createActionChip,
+    isRichCardAction,
   };
 }

@@ -28,15 +28,15 @@ use crate::{DMN_STATE_KV_KEY, STYLE_LEARNER_KV_KEY};
 
 use super::studio::sanitize_studio_chat_message;
 use super::tags::{
-    extract_and_apply_meme_tags, extract_and_apply_send_image_tags, format_action_card,
-    load_agent_identity,
+    extract_and_apply_meme_tags, extract_and_apply_send_image_tags, load_agent_identity,
 };
 
 pub(crate) use prompt::{
-    build_studio_handoff_prompt, collect_handoff_visuals, count_image_markers, extract_pr_urls,
-    format_push_preview, is_silent_token, load_recent_channel_context, record_session_screenshots,
-    rejoin_image_markers, resolve_studio_subtitle, should_run_handoff_llm, split_image_markers,
-    strip_speaker_prefix, StudioHandoffInput, StudioHandoffOutcome,
+    build_studio_completion_card, build_studio_handoff_prompt, collect_handoff_visuals,
+    count_image_markers, extract_pr_urls, format_push_preview, is_silent_token,
+    load_recent_channel_context, record_session_screenshots, rejoin_image_markers,
+    resolve_studio_subtitle, should_run_handoff_llm, split_image_markers, strip_speaker_prefix,
+    StudioHandoffInput, StudioHandoffOutcome,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -277,12 +277,7 @@ pub(crate) async fn deliver_studio_handoff(
     .await;
 
     let studio_card_kind = if input.halted_by_user { "studio_halt" } else { "studio_complete" };
-    let studio_card = format_action_card(
-        studio_card_kind,
-        &input.finished_title,
-        Some(&input.studio_sub),
-        input.primary_artifact.as_deref(),
-    );
+    let studio_card = build_studio_completion_card(&input, outcome.body.as_deref());
     let channel = if input.origin_backchannel.is_some() { "backchannel" } else { "dm" };
     let _ = db.insert_episodic_event(
         "studio_handoff",
@@ -297,10 +292,14 @@ pub(crate) async fn deliver_studio_handoff(
     );
 
     if let Some(ref bc_origin) = input.origin_backchannel {
-        let bc_body = outcome
+        let mut bc_body = outcome
             .body
             .clone()
             .unwrap_or_else(|| format!("{} — {}", input.finished_title, input.studio_sub));
+        if !bc_body.contains("[[action_card:") {
+            bc_body.push_str("\n\n");
+            bc_body.push_str(&studio_card);
+        }
         let _ = append_backchannel_message(
             &bc_origin.root_data_dir, &bc_origin.agent_id, &bc_origin.agent_name,
             &bc_origin.agent_accent, bc_origin.avatar_url.clone(), &bc_body, None,
@@ -571,5 +570,41 @@ mod tests {
         assert_eq!(list[0], PathBuf::from("/tmp/shot-2.png"));
         record_session_screenshots(&mut list, &[PathBuf::from("/tmp/shot-7.png")]);
         assert_eq!(list.len(), 6);
+    }
+
+    #[test]
+    fn builds_rich_studio_completion_card_with_named_links_and_clean_details() {
+        let mut input = sample_input(
+            Some("Opened https://github.com/org/repo/pull/63 and deployed https://demo.example.com"),
+            vec![],
+        );
+        input.artifacts = vec![
+            "/sandbox/preview/index.html".to_string(),
+            "/gallery/shot-1.png".to_string(),
+        ];
+        input.recent_step_lines = vec![
+            "- step 1: Built preview [Edited / wrote files]".to_string(),
+            "- step 2: Ran verification gate [Read-only inspection]".to_string(),
+        ];
+        let body = "[[image:/gallery/shot-1.png]]\n\nAll checks pass on https://github.com/org/repo/pull/63";
+        let card = build_studio_completion_card(&input, Some(body));
+        assert!(card.starts_with("[[action_card:"));
+        assert!(card.ends_with("]]"));
+        let json_str = &card["[[action_card:".len()..card.len() - 2];
+        let v: serde_json::Value = serde_json::from_str(json_str).expect("valid card json");
+        assert_eq!(v["kind"], "studio_complete");
+        assert_eq!(v["title"], "Voice Token Preview");
+        let links = v["links"].as_array().expect("links array");
+        assert_eq!(links.len(), 3);
+        assert_eq!(links[0]["label"], "PR #63");
+        assert_eq!(links[0]["primary"], true);
+        assert_eq!(links[1]["label"], "preview");
+        assert_eq!(links[2]["label"], "demo.example.com");
+        // Inline gallery image is skipped from duplicate card links.
+        assert!(!links.iter().any(|l| l["url"] == "/gallery/shot-1.png"));
+        let details = v["details"].as_array().expect("details array");
+        assert_eq!(details.len(), 2);
+        assert_eq!(details[0], "Step 1: Built preview");
+        assert_eq!(details[1], "Step 2: Ran verification gate");
     }
 }

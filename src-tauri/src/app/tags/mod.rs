@@ -71,19 +71,120 @@ pub fn save_agent_identity(db: &EpisodicDb, id: &AgentIdentity) {
 }
 
 
-pub(crate) fn format_action_card(
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ActionCardLink {
+    pub label: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+}
+
+fn sanitize_card_text(raw: &str) -> String { raw.trim().replace("]]", "] ]") }
+
+pub(crate) fn infer_artifact_link_label(raw_url: &str) -> String {
+    let s = raw_url.trim();
+    for (needle, prefix) in [("/pull/", "PR #"), ("/issues/", "Issue #")] {
+        if let Some(pos) = s.find(needle) {
+            let num: String = s[pos + needle.len()..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !num.is_empty() { return format!("{prefix}{num}"); }
+        }
+    }
+    if let Some(pos) = s.find("/commit/") {
+        let sha: String = s[pos + 8..].chars().take_while(|c| c.is_ascii_hexdigit()).take(7).collect();
+        if sha.len() >= 7 { return format!("Commit {sha}"); }
+    }
+    if let Some(rel) = s.strip_prefix("/sandbox/") {
+        let clean = rel.split(&['?', '#'][..]).next().unwrap_or(rel).trim_matches('/');
+        if let Some(dir) = clean.strip_suffix("/index.html") {
+            if let Some(name) = dir.rsplit('/').next().filter(|n| !n.is_empty()) {
+                return if name.to_ascii_lowercase().contains("preview") { name.into() } else { format!("{name} preview") };
+            }
+        }
+        let segs: Vec<&str> = clean.split('/').filter(|p| !p.is_empty()).collect();
+        return match segs.as_slice() { [.., a, b] => format!("{a}/{b}"), [only] => (*only).into(), [] => "Sandbox".into() };
+    }
+    if let Some(rel) = s.strip_prefix("/gallery/") {
+        let fname = rel.split(&['?', '#'][..]).next().unwrap_or(rel).trim_matches('/');
+        if !fname.is_empty() { return fname.into(); }
+    }
+    if let Some(rest) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) {
+        let host = rest.split('/').next().unwrap_or(rest).trim_start_matches("www.");
+        if !host.is_empty() { return host.into(); }
+    }
+    "Open".into()
+}
+
+pub(crate) fn format_action_card(kind: &str, title: &str, subtitle: Option<&str>, url: Option<&str>) -> String {
+    format_rich_action_card(kind, title, subtitle, url, &[], &[])
+}
+
+pub(crate) fn format_rich_action_card(
     kind: &str,
     title: &str,
     subtitle: Option<&str>,
     url: Option<&str>,
+    links: &[ActionCardLink],
+    details: &[String],
 ) -> String {
-    let payload = serde_json::json!({
-        "kind": kind,
-        "title": title,
-        "subtitle": subtitle,
-        "url": url,
-    });
-    format!("[[action_card:{}]]", payload)
+    #[derive(serde::Serialize)]
+    struct CardPayload {
+        kind: String,
+        title: String,
+        subtitle: Option<String>,
+        url: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        links: Vec<ActionCardLink>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        details: Vec<String>,
+    }
+
+    let mut clean_links: Vec<ActionCardLink> = Vec::new();
+    for link in links {
+        let u = link.url.trim();
+        if u.is_empty() || u.contains("]]") || clean_links.iter().any(|x| x.url == u) { continue; }
+        let lbl = sanitize_card_text(&link.label);
+        clean_links.push(ActionCardLink {
+            label: if lbl.is_empty() { infer_artifact_link_label(u) } else { lbl },
+            url: u.to_string(),
+            primary: link.primary,
+        });
+        if clean_links.len() >= 4 { break; }
+    }
+    let payload = CardPayload {
+        kind: sanitize_card_text(kind),
+        title: sanitize_card_text(title),
+        subtitle: subtitle.map(sanitize_card_text).filter(|s| !s.is_empty()),
+        url: url.map(str::trim).filter(|u| !u.is_empty() && !u.contains("]]")).map(str::to_string),
+        links: clean_links,
+        details: details.iter().map(|d| sanitize_card_text(d)).filter(|d| !d.is_empty()).take(8).collect(),
+    };
+    format!("[[action_card:{}]]", serde_json::json!(payload))
+}
+
+pub(crate) fn format_deploy_kickoff_card(
+    is_ios: bool,
+    outcome: &Result<String, String>,
+    reason: &str,
+) -> String {
+    match outcome {
+        Ok(sha) => {
+            let (title, sub) = if is_ios {
+                ("Deploying iOS App", format!("Building {sha} for paired device"))
+            } else {
+                ("Rebuilding App", format!("Pulling {sha}, testing & relaunching"))
+            };
+            let mut details = vec![format!("Target build {sha}")];
+            if !reason.trim().is_empty() { details.push(reason.trim().to_string()); }
+            format_rich_action_card("device_deploy", title, Some(&sub), None, &[], &details)
+        }
+        Err(err) => {
+            let title = if is_ios { "iOS Deploy Skipped" } else { "Rebuild Skipped" };
+            let sub: String = err.lines().next().unwrap_or(err).trim().chars().take(120).collect();
+            let details: Vec<String> = err.lines().map(str::trim).filter(|l| !l.is_empty()).take(4).map(str::to_string).collect();
+            let extra = if details.len() > 1 || err.len() > 120 { details } else { Vec::new() };
+            format_rich_action_card("device_deploy_error", title, Some(&sub), None, &[], &extra)
+        }
+    }
 }
 
 pub(crate) async fn extract_and_apply_playlist_tags(

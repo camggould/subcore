@@ -1101,33 +1101,17 @@ impl AppState {
         let turn_evidence = tag_out.execution_evidence(active_studio.active, cortex_ran_tools);
         let parsed_studio = tag_out.parsed_studio;
         let sandbox_res = tag_out.sandbox_res;
-        let mut reply_after_media = tag_out.cleaned_reply;
+        let reply_after_media = tag_out.cleaned_reply;
         let pre_broca_reply = reply_after_media.clone();
-        if let Some(reason) = tag_out.rebuild_reason.as_deref() {
-            let note = match self.try_dispatch_agent_rebuild(reason, "dm").await {
-                Ok(target_sha) => format!(
-                    "*(Pulling merged `main` `{target_sha}`, running tests, rebuilding & relaunching — I'll check back in once Subcore restarts.)*"
-                ),
-                Err(err) => format!("*(Rebuild skipped: {err})*"),
-            };
-            if reply_after_media.trim().is_empty() {
-                reply_after_media = note;
-            } else {
-                reply_after_media = format!("{}\n\n{note}", reply_after_media.trim_end());
-            }
+        let deploy_card: Option<String> = if let Some(reason) = tag_out.rebuild_reason.as_deref() {
+            let res = self.try_dispatch_agent_rebuild(reason, "dm").await;
+            Some(super::tags::format_deploy_kickoff_card(false, &res, reason))
         } else if let Some(reason) = tag_out.deploy_ios_reason.as_deref() {
-            let note = match self.try_dispatch_agent_ios_deploy(reason, "dm").await {
-                Ok(target_sha) => format!(
-                    "*(Building & installing merged `main` iOS `{target_sha}` onto your paired iPhone — I'll let you know when it lands.)*"
-                ),
-                Err(err) => format!("*(iOS deploy skipped: {err})*"),
-            };
-            if reply_after_media.trim().is_empty() {
-                reply_after_media = note;
-            } else {
-                reply_after_media = format!("{}\n\n{note}", reply_after_media.trim_end());
-            }
-        }
+            let res = self.try_dispatch_agent_ios_deploy(reason, "dm").await;
+            Some(super::tags::format_deploy_kickoff_card(true, &res, reason))
+        } else {
+            None
+        };
 
         // Broca's Area Local Voice Pass: catches higher-effort corporate LLM drift AFTER control tags
         // have already been executed and stripped (0 latency on clean turns, 0 cloud tokens).
@@ -1158,6 +1142,12 @@ impl AppState {
             .await;
         }
         let mut reply_text = broca_res.text;
+        if let Some(card) = deploy_card {
+            if !reply_text.trim().is_empty() {
+                reply_text.push_str("\n\n");
+            }
+            reply_text.push_str(&card);
+        }
         if let Some(cam_card) = live_camera_glance_card {
             if !reply_text.is_empty() {
                 reply_text.push_str("\n\n");
