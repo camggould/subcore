@@ -240,6 +240,7 @@ impl AppState {
             started_at: None,
             recent_steps: Vec::new(),
             artifacts: Vec::new(),
+            origin: None,
         };
 
         Ok(Self {

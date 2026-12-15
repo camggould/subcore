@@ -522,6 +522,8 @@ pub struct StudioLoopStatus {
     pub recent_steps: Vec<StudioStepLog>,
     #[serde(default)]
     pub artifacts: Vec<String>,
+    #[serde(default)]
+    pub origin: Option<crate::core::studio_origin::StudioOrigin>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

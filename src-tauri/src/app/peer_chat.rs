@@ -1220,15 +1220,6 @@ impl AppState {
             chat_effort,
         );
 
-        let mut bc_origin = super::studio::StudioBackchannelOrigin {
-            root_data_dir: root_data_dir.clone(),
-            agent_id: self.settings.agent_id.clone(),
-            agent_name: ident.name.clone(),
-            agent_accent: my_accent,
-            avatar_url: ident.avatar_url.clone(),
-            task_id: None,
-        };
-
         // Execute the exact same shared action-tag pipeline as 1-on-1 DM chat (including
         // `<dm to="user|UserName">` -> 1-on-1 DM delivery, `<dm to="Peer">`, sandbox, Studio,
         // music, Bluesky, lights, notes, intentions, and stories).
@@ -1271,7 +1262,6 @@ impl AppState {
         } else {
             None
         };
-        bc_origin.task_id = tag_out.claimed_task_id;
         let claimed_task = tag_out
             .claimed_task_id
             .zip(tag_out.claimed_task_title.clone());
@@ -1284,15 +1274,15 @@ impl AppState {
                 trigger_text,
                 tag_out.sandbox_res.execution_log,
                 tag_out.sandbox_res.playable_urls,
-                CommitmentChannel::Backchannel,
-                Some(room_id.to_string()),
+                crate::core::studio_origin::StudioOrigin::backchannel(room_id),
                 claimed_task,
-                Some(bc_origin),
             )
             .await;
         self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
             channel: CommitmentChannel::Backchannel,
             room_id: Some(room_id.to_string()),
+            peer_id: None,
+            peer_name: None,
             trigger_speaker: trigger_speaker_label.clone(),
             trigger_text: trigger_text.to_string(),
             reply_text: tag_out.cleaned_reply.clone(),
@@ -1479,6 +1469,11 @@ impl AppState {
             .zip(tag_out.claimed_task_title.clone());
         let had_studio_finish = tag_out.parsed_studio.finish.is_some();
         let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
+        let peer_origin = crate::core::studio_origin::StudioOrigin::peer_dm(
+            &self.settings.agent_id,
+            dm.from_id.clone(),
+            dm.from_name.clone(),
+        );
         let studio_committed = self
             .apply_studio_tags_lifecycle(
                 tag_out.parsed_studio,
@@ -1486,15 +1481,15 @@ impl AppState {
                 &dm.content,
                 tag_out.sandbox_res.execution_log,
                 tag_out.sandbox_res.playable_urls,
-                CommitmentChannel::PeerDm,
-                None,
+                peer_origin,
                 claimed_task,
-                None,
             )
             .await;
         self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
             channel: CommitmentChannel::PeerDm,
             room_id: None,
+            peer_id: Some(dm.from_id.clone()),
+            peer_name: Some(dm.from_name.clone()),
             trigger_speaker: dm.from_name.clone(),
             trigger_text: dm.content.clone(),
             reply_text: tag_out.cleaned_reply.clone(),

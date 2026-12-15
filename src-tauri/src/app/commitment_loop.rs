@@ -17,19 +17,20 @@ use crate::core::commitment::{
     revert_commitment_pending, save_commitments, select_next_dispatchable, CommitmentChannel,
     CommitmentSource, EnqueueCommitmentRequest, SubcortexTurnClassification, TurnClassifierInput,
 };
+use crate::core::studio_origin::StudioOrigin;
 use crate::core::task_trigger::TurnExecutionEvidence;
 use crate::cortex::small_model::SmallModel;
 use crate::db::EpisodicDb;
 use crate::schemas::BrainActivationEvent;
 use crate::{AppState, INSULA_STATE_KV_KEY};
 
-use super::studio::StudioBackchannelOrigin;
 use super::studio_tags::StudioTagParse;
-use super::tags::load_agent_identity;
 
 pub(crate) struct SubcortexClassifierJob {
     pub channel: CommitmentChannel,
     pub room_id: Option<String>,
+    pub peer_id: Option<String>,
+    pub peer_name: Option<String>,
     pub trigger_speaker: String,
     pub trigger_text: String,
     pub reply_text: String,
@@ -43,6 +44,7 @@ impl AppState {
     /// Shared Studio steer/spawn/queue lifecycle used across DM, Backchannel, and Peer DM.
     /// Launches Studio immediately when idle, or queues explicit `<studio_delegate>` / claimed
     /// `<task>` commitments into the persistent subcortex queue when Studio is busy.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn apply_studio_tags_lifecycle(
         &self,
         parsed_studio: StudioTagParse,
@@ -50,10 +52,8 @@ impl AppState {
         trigger_text: &str,
         execution_log: String,
         playable_urls: Vec<String>,
-        channel: CommitmentChannel,
-        room_id: Option<String>,
+        origin: StudioOrigin,
         claimed_task: Option<(u64, String)>,
-        origin_backchannel: Option<StudioBackchannelOrigin>,
     ) -> bool {
         if active_studio_running && parsed_studio.finish.is_some() {
             self.stop_creative_studio_loop().await;
@@ -64,6 +64,10 @@ impl AppState {
         if parsed_studio.finish.is_some() {
             return false;
         }
+        let channel = origin.channel();
+        let room_id = origin.room_id().map(str::to_string);
+        let peer_id = origin.peer_id().map(str::to_string);
+        let peer_name = origin.peer_name().map(str::to_string);
         let wants_spawn = parsed_studio.delegate.is_some()
             || parsed_studio.status_update.is_some()
             || parsed_studio.continue_note.is_some();
@@ -78,18 +82,19 @@ impl AppState {
                 .or(parsed_studio.continue_note)
                 .unwrap_or_else(|| "Working in studio…".to_string());
             let progress = parsed_studio.status_update.as_ref().and_then(|u| u.progress);
+            let explicit_task_id = claimed_task.as_ref().map(|(id, _)| *id);
             if !active_studio_running
                 && self.spawn_creative_studio_loop_with_origin(
-                    goal.clone(), title.clone(), phase.clone(), progress, execution_log, playable_urls, origin_backchannel,
+                    goal.clone(), title.clone(), phase.clone(), progress, execution_log, playable_urls, origin, explicit_task_id,
                 ).await
             {
                 return true;
             }
             let queued_title = title.unwrap_or_else(|| goal.chars().take(64).collect());
             self.enqueue_subcortex_commitment(EnqueueCommitmentRequest {
-                title: queued_title.clone(), goal, phase, channel, room_id,
+                title: queued_title.clone(), goal, phase, channel, room_id, peer_id, peer_name,
                 source: CommitmentSource::StudioDelegate,
-                linked_task_id: claimed_task.as_ref().map(|(id, _)| *id),
+                linked_task_id: explicit_task_id,
             });
             self.emit_activation("basal_ganglia", 0.82, 0.30, "Studio busy — commitment queued", queued_title).await;
             return true;
@@ -103,7 +108,7 @@ impl AppState {
                     ttitle.trim()
                 ),
                 phase: format!("Starting task #{tid}: {clean_title}"),
-                channel, room_id,
+                channel, room_id, peer_id, peer_name,
                 source: CommitmentSource::TaskClaim,
                 linked_task_id: Some(tid),
             });
@@ -162,27 +167,20 @@ impl AppState {
             save_commitments(&self.db, &q);
         }
 
-        let origin_backchannel = (cand.channel == CommitmentChannel::Backchannel).then(|| {
-            let ident = load_agent_identity(&self.db);
-            let reg = crate::config::load_agent_registry(&root_data_dir, &ident.name, ident.tagline.as_deref());
-            let accent = reg.agents.into_iter().find(|a| a.id == self.settings.agent_id)
-                .map(|a| a.accent).unwrap_or_else(|| "#38bdf8".to_string());
-            StudioBackchannelOrigin {
-                root_data_dir: root_data_dir.clone(),
-                agent_id: self.settings.agent_id.clone(),
-                agent_name: ident.name,
-                agent_accent: accent,
-                avatar_url: ident.avatar_url,
-                task_id: cand.task_id,
-            }
-        });
+        let origin = StudioOrigin::from_dispatch(
+            &self.settings.agent_id,
+            cand.channel,
+            cand.room_id.as_deref(),
+            cand.peer_id.as_deref(),
+            cand.peer_name.as_deref(),
+        );
         let goal = match cand.task_id {
             Some(tid) if !cand.goal.contains(&format!("#{tid}")) => format!("[Task #{tid}] {}", cand.goal),
             _ => cand.goal.clone(),
         };
 
         let spawned = self.spawn_creative_studio_loop_with_origin(
-            goal, Some(cand.title.clone()), cand.phase.clone(), Some(0.05), String::new(), Vec::new(), origin_backchannel,
+            goal, Some(cand.title.clone()), cand.phase.clone(), Some(0.05), String::new(), Vec::new(), origin, cand.task_id,
         ).await;
         if !spawned {
             if let Some(cid) = cand.commitment_id {
@@ -239,6 +237,7 @@ impl AppState {
                         EnqueueCommitmentRequest {
                             title: title.clone(), goal: goal.clone(), phase: format!("Starting: {title}"),
                             channel: job.channel, room_id: job.room_id.clone(),
+                            peer_id: job.peer_id.clone(), peer_name: job.peer_name.clone(),
                             source: CommitmentSource::SubcortexClassified, linked_task_id: None,
                         },
                         now_u,

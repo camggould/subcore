@@ -66,6 +66,7 @@ impl AgentHub {
                         step: studio.step,
                         max_steps: studio.max_steps,
                         last_note: studio.last_note.clone(),
+                        origin: studio.origin.clone(),
                     });
                     studio.phase = Some("Paused for clean rebuild…".to_string());
                 }
@@ -290,8 +291,12 @@ impl AgentHub {
                                 paused.max_steps
                             )
                         });
+                    let resume_origin = paused
+                        .origin
+                        .clone()
+                        .unwrap_or(crate::core::studio_origin::StudioOrigin::Dm);
                     if st
-                        .spawn_creative_studio_loop(
+                        .spawn_creative_studio_loop_with_origin(
                             resume_goal,
                             Some(paused.title.clone()),
                             format!("Recovered on {running_sha} — resuming…"),
@@ -301,6 +306,8 @@ impl AgentHub {
                                 handoff.from_sha, running_sha
                             ),
                             Vec::new(),
+                            resume_origin,
+                            None,
                         )
                         .await
                     {

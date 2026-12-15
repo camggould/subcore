@@ -12,6 +12,7 @@ use crate::core::insula::Insula;
 use crate::core::monologue::InternalMonologue;
 use crate::core::sandbox::exec_in_sandbox;
 use crate::core::self_model::HarnessSelfModel;
+use crate::core::studio_origin::StudioOrigin;
 use crate::cortex::agy::{
     cleanup_agy_conversation,
     generate_with_agy_session,
@@ -29,16 +30,6 @@ use crate::{
 
 use super::tags::*;
 use super::studio_tags::*;
-
-#[derive(Debug, Clone)]
-pub struct StudioBackchannelOrigin {
-    pub root_data_dir: std::path::PathBuf,
-    pub agent_id: String,
-    pub agent_name: String,
-    pub agent_accent: String,
-    pub avatar_url: Option<String>,
-    pub task_id: Option<u64>,
-}
 
 /// Strip/collapse giant raw code blocks, file dumps, or unified diffs from a Studio/Backchannel
 /// completion message so chat stays clean human prose instead of dumping entire files into DM.
@@ -185,11 +176,13 @@ impl AppState {
             initial_progress,
             initial_exec_log,
             initial_artifacts,
+            StudioOrigin::Dm,
             None,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn spawn_creative_studio_loop_with_origin(
         &self,
         goal: String,
@@ -198,7 +191,8 @@ impl AppState {
         initial_progress: Option<f32>,
         initial_exec_log: String,
         initial_artifacts: Vec<String>,
-        origin_backchannel: Option<StudioBackchannelOrigin>,
+        origin: StudioOrigin,
+        explicit_task_id: Option<u64>,
     ) -> bool {
         {
             let mut st = self.studio_status.lock().await;
@@ -227,6 +221,7 @@ impl AppState {
                     timestamp: Utc::now(),
                 }],
                 artifacts: initial_artifacts,
+                origin: Some(origin.clone()),
             };
         }
 
@@ -237,19 +232,12 @@ impl AppState {
         };
         crate::core::backchannel_tasks::register_live_studio(&self.settings.agent_id, true);
 
-        let bc_root_for_tasks = origin_backchannel
-            .as_ref()
-            .map(|o| o.root_data_dir.clone())
-            .unwrap_or_else(|| {
-                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path)
-            });
-        let task_agent_name = origin_backchannel
-            .as_ref()
-            .map(|o| o.agent_name.clone())
-            .unwrap_or_else(|| load_agent_identity(&self.db).name);
+        let bc_root_for_tasks =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let task_agent_name = load_agent_identity(&self.db).name;
         let linked_task_id = crate::core::backchannel_tasks::link_studio_run_to_task(
             &bc_root_for_tasks,
-            origin_backchannel.as_ref().and_then(|o| o.task_id),
+            explicit_task_id,
             &self.settings.agent_id,
             &task_agent_name,
             initial_title.as_deref(),
@@ -655,10 +643,12 @@ impl AppState {
                 };
 
                 let studio_user = settings.effective_user_name();
+                let origin_label = origin.describe_for_prompt(&studio_user);
                 let full_step_prompt = format!(
                     "{studio_self_block}\n\n\
                      {atelier_block}{fabric_mind_block}\n\n\
                      STEP: {step}/{max_steps} (effort={effort})\n\
+                     ORIGINATING CHANNEL: {origin_label} (`<studio_finish>` delivers back here)\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
                      {initial_chat_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
@@ -1518,7 +1508,7 @@ impl AppState {
 
             // Run the Studio wrap-up through a mindful voice/context handoff pass (supporting
             // inline screenshot/image attachments and falling back cleanly to the sanitized raw
-            // summary on error) before delivering into Backchannel or 1-on-1 DM chat.
+            // summary on error) before delivering back to the originating chat/channel.
             super::studio_handoff::deliver_studio_handoff(
                 super::studio_handoff::StudioHandoffInput {
                     finished_title,
@@ -1537,7 +1527,7 @@ impl AppState {
                     recent_step_lines: step_ledger,
                     last_touched_dir,
                     insula_snapshot: studio_insula_snap,
-                    origin_backchannel,
+                    origin,
                 },
                 &settings,
                 &db,

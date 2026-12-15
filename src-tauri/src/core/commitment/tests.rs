@@ -14,6 +14,8 @@ fn req(
         phase: "Starting".into(),
         channel,
         room_id: (channel == CommitmentChannel::Backchannel).then(|| "general".into()),
+        peer_id: (channel == CommitmentChannel::PeerDm).then(|| "beta".into()),
+        peer_name: (channel == CommitmentChannel::PeerDm).then(|| "Beta".into()),
         source,
         linked_task_id,
     }
@@ -181,4 +183,64 @@ fn external_active_assignment_notifies_task_wake_bus() {
     }).unwrap();
     assert_eq!(rx.try_recv().ok().as_deref(), Some("beta"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preserves_custom_room_id_and_peer_dm_target_through_queue_serialization() {
+    let (mut q, now) = (CommitmentQueueState::default(), Utc::now());
+    let id_room = enqueue_commitment(
+        &mut q,
+        EnqueueCommitmentRequest {
+            title: "Audit custom room".into(),
+            goal: "Inspect studio handoff for audio-lab".into(),
+            phase: "Starting".into(),
+            channel: CommitmentChannel::Backchannel,
+            room_id: Some("audio-lab".into()),
+            peer_id: None,
+            peer_name: None,
+            source: CommitmentSource::StudioDelegate,
+            linked_task_id: None,
+        },
+        now,
+    )
+    .expect("custom room commitment");
+    let id_peer = enqueue_commitment(
+        &mut q,
+        EnqueueCommitmentRequest {
+            title: "Verify peer flag".into(),
+            goal: "Check audio routing flag for Beta".into(),
+            phase: "Starting".into(),
+            channel: CommitmentChannel::PeerDm,
+            room_id: None,
+            peer_id: Some("beta".into()),
+            peer_name: Some("Beta".into()),
+            source: CommitmentSource::SubcortexClassified,
+            linked_task_id: None,
+        },
+        now,
+    )
+    .expect("peer dm commitment");
+
+    let json = serde_json::to_string(&q).unwrap();
+    let mut restored: CommitmentQueueState = serde_json::from_str(&json).unwrap();
+
+    let first = select_next_dispatchable(&restored, &[], "alpha", now).expect("first item");
+    assert_eq!(first.commitment_id, Some(id_room));
+    assert_eq!(first.channel, CommitmentChannel::Backchannel);
+    assert_eq!(first.room_id.as_deref(), Some("audio-lab"));
+    assert_eq!(first.peer_id, None);
+    mark_commitment_dispatched(&mut restored, id_room, None, now);
+
+    let second = select_next_dispatchable(&restored, &[], "alpha", now).expect("second item");
+    assert_eq!(second.commitment_id, Some(id_peer));
+    assert_eq!(second.channel, CommitmentChannel::PeerDm);
+    assert_eq!(second.peer_id.as_deref(), Some("beta"));
+    assert_eq!(second.peer_name.as_deref(), Some("Beta"));
+
+    // Custom room Backchannel task preserves its room_id when picked up directly.
+    let mut custom_task = sample_task(21, "Room scoped task", TaskStatus::Active, TaskPriority::High, Some("alpha"), None, None);
+    custom_task.room_id = Some("design-critique".into());
+    let task_cand = select_next_dispatchable(&CommitmentQueueState::default(), &[custom_task], "alpha", now).expect("task candidate");
+    assert_eq!(task_cand.channel, CommitmentChannel::Backchannel);
+    assert_eq!(task_cand.room_id.as_deref(), Some("design-critique"));
 }

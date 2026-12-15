@@ -71,6 +71,8 @@ pub struct InterruptedStudio {
     pub step: usize,
     pub max_steps: usize,
     pub last_note: Option<String>,
+    #[serde(default)]
+    pub origin: Option<crate::core::studio_origin::StudioOrigin>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -857,12 +859,15 @@ mod tests {
             commits_summary: vec!["bbbb222 fix thing".into()],
             interrupted_studios: vec![InterruptedStudio {
                 agent_id: "primary".into(),
-                agent_name: "Mote".into(),
+                agent_name: "Alpha".into(),
                 title: "UI polish".into(),
                 goal: "Tighten spacing".into(),
                 step: 2,
                 max_steps: 6,
                 last_note: Some("testing layout".into()),
+                origin: Some(crate::core::studio_origin::StudioOrigin::backchannel(
+                    "design-critique",
+                )),
             }],
             ios_changed: false,
             initiated_at: Utc::now().to_rfc3339(),
@@ -871,6 +876,12 @@ mod tests {
         let loaded = take_restart_handoff(&dir).expect("handoff should exist");
         assert_eq!(loaded.target_sha, "bbbb222");
         assert_eq!(loaded.interrupted_studios.len(), 1);
+        assert_eq!(
+            loaded.interrupted_studios[0].origin,
+            Some(crate::core::studio_origin::StudioOrigin::backchannel(
+                "design-critique"
+            ))
+        );
         assert!(take_restart_handoff(&dir).is_none(), "handoff must be single-use");
         assert!(agent_cooldown_remaining_secs(&dir) > 0, "cooldown must activate");
 
