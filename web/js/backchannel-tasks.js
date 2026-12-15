@@ -42,23 +42,64 @@ function formatPrLabel(url) {
   return m ? `PR #${m[1]}` : "PR";
 }
 
+function cleanLivePhase(phase, title) {
+  const clean = String(phase || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const t = String(title || "").replace(/\s+/g, " ").trim();
+  return t && clean.toLowerCase() === t.toLowerCase() ? "" : clean;
+}
+
+function formatStepLabel(step, maxSteps) {
+  const s = Number(step), m = Number(maxSteps);
+  return Number.isFinite(s) && Number.isFinite(m) && s > 0 && m > 0 ? `${s}/${m}` : "";
+}
+
+function unlinkedLiveWork() {
+  const shown = new Set();
+  for (const t of openTasks()) {
+    if (t.studio_live || t.execution_state === "running") {
+      const aid = String(t.live_work?.agent_id || t.execution?.agent_id || "").trim().toLowerCase();
+      if (aid) shown.add(aid);
+    }
+  }
+  const out = [];
+  for (const p of cachedParticipants) {
+    const id = String(p?.id || "").trim();
+    const studio = p?.studio;
+    if (!id || !studio?.active || shown.has(id.toLowerCase())) continue;
+    out.push({
+      agent_id: id,
+      agent_name: String(p?.name || id).trim(),
+      title: String(studio.title || "").trim(),
+      phase: cleanLivePhase(studio.phase || studio.last_note, studio.title),
+      step: Number(studio.step) || 0,
+      max_steps: Number(studio.max_steps) || 0,
+    });
+  }
+  return out;
+}
+
 function renderExecutionBadges(t) {
   const parts = [];
   if (t.studio_live || t.execution_state === "running") {
-    const title = t.execution?.studio_title ? ` title="${esc(t.execution.studio_title)}"` : "";
-    parts.push(`<span${title} class="px-1.5 py-0.5 rounded-md bg-sky-400/15 text-sky-300 border border-sky-400/25 text-[10px] font-medium">Studio</span>`);
+    const lw = t.live_work || null;
+    const stepLabel = formatStepLabel(lw?.step, lw?.max_steps);
+    const label = stepLabel ? `Studio ${stepLabel}` : "Studio";
+    const tooltip = [lw?.title || t.execution?.studio_title, lw?.phase].filter(Boolean).join(" — ");
+    const titleAttr = tooltip ? ` title="${esc(tooltip)}"` : "";
+    parts.push(`<span${titleAttr} class="px-1.5 py-0.5 rounded-md bg-sky-400/15 text-sky-300 border border-sky-400/25 text-[10px] font-medium shrink-0">${esc(label)}</span>`);
   } else if (t.is_stale_claim || t.execution_state === "stale_claim") {
     const mins = Number.isFinite(t.stale_minutes) ? `${t.stale_minutes}m` : "15m+";
-    parts.push(`<span title="Claimed without an active Studio run or linked PR" class="px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 border border-amber-400/30 text-[10px] font-medium">Stale · ${esc(mins)}</span>`);
+    parts.push(`<span title="Claimed without an active Studio run or linked PR" class="px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 border border-amber-400/30 text-[10px] font-medium shrink-0">Stale · ${esc(mins)}</span>`);
   } else if (t.execution_state === "checkpointed") {
-    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[#9ea3b2] border border-white/[0.08] text-[10px] font-medium">Paused</span>`);
+    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[#9ea3b2] border border-white/[0.08] text-[10px] font-medium shrink-0">Paused</span>`);
   } else if (t.execution_state === "halted") {
-    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-rose-400/12 text-rose-300 border border-rose-400/25 text-[10px] font-medium">Halted</span>`);
+    parts.push(`<span class="px-1.5 py-0.5 rounded-md bg-rose-400/12 text-rose-300 border border-rose-400/25 text-[10px] font-medium shrink-0">Halted</span>`);
   } else if (t.status === "active" && t.execution_state === "unstarted") {
-    parts.push(`<span class="text-[10px] text-[#7a7f90]">Unstarted</span>`);
+    parts.push(`<span class="text-[10px] text-[#7a7f90] shrink-0">Unstarted</span>`);
   }
   if (t.pr_url && /^https?:\/\//i.test(t.pr_url)) {
-    parts.push(`<a href="${esc(t.pr_url)}" target="_blank" rel="noopener noreferrer" class="px-1.5 py-0.5 rounded-md bg-emerald-400/12 text-emerald-300 hover:text-emerald-200 border border-emerald-400/25 text-[10px] font-medium">${esc(formatPrLabel(t.pr_url))}</a>`);
+    parts.push(`<a href="${esc(t.pr_url)}" target="_blank" rel="noopener noreferrer" class="px-1.5 py-0.5 rounded-md bg-emerald-400/12 text-emerald-300 hover:text-emerald-200 border border-emerald-400/25 text-[10px] font-medium shrink-0">${esc(formatPrLabel(t.pr_url))}</a>`);
   }
   return parts.join("");
 }
@@ -70,8 +111,12 @@ function renderTasksPill() {
   const open = openTasks();
   const n = open.length;
   const stale = open.filter((t) => t.is_stale_claim).length;
-  text.textContent = n > 0 ? (stale > 0 ? `Tasks · ${n} (${stale} stale)` : `Tasks · ${n}`) : "Tasks";
+  const running = open.filter((t) => t.studio_live || t.execution_state === "running").length;
+  text.textContent = n > 0
+    ? (stale > 0 ? `Tasks · ${n} (${stale} stale)` : running > 0 ? `Tasks · ${n} (${running} live)` : `Tasks · ${n}`)
+    : "Tasks";
   pill.classList.toggle("text-amber-300", stale > 0);
+  pill.classList.toggle("text-sky-300", stale === 0 && running > 0);
   pill.setAttribute("aria-expanded", modalOpen ? "true" : "false");
 }
 
@@ -117,18 +162,19 @@ function renderTasksModal() {
 
   const items = activeTab === "done" ? doneList : openList;
   const opts = assigneeOptions();
-  const sig = JSON.stringify({ activeTab, showAll, opts, items });
+  const liveUnlinked = activeTab === "open" ? unlinkedLiveWork() : [];
+  const sig = JSON.stringify({ activeTab, showAll, opts, items, liveUnlinked });
   if (sig === lastListSig) return;
   lastListSig = sig;
 
-  if (!items.length) {
+  if (!items.length && !liveUnlinked.length) {
     listEl.innerHTML = `<div class="py-6 text-center text-[12px] text-[#6d7182]">${activeTab === "done" ? "No completed tasks." : "No open tasks."}</div>`;
     return;
   }
 
   const visible = showAll ? items : items.slice(0, DEFAULT_VISIBLE_LIMIT);
   const remaining = items.length - visible.length;
-  listEl.innerHTML = visible.map((t) => {
+  const tasksHtml = visible.map((t) => {
     const meta = statusMeta(t.status);
     const isHigh = t.priority === "high";
     const isDone = t.status === "done";
@@ -137,8 +183,14 @@ function renderTasksModal() {
       opts.map((o) => `<option value="${esc(o.id)}"${o.id === aid ? " selected" : ""}>${esc(o.name)}</option>`).join("") +
       (aid && !opts.some((o) => o.id === aid) ? `<option value="${esc(aid)}" selected>${esc(t.assignee_name || aid)}</option>` : "");
     const badges = renderExecutionBadges(t);
-    const metaLine = (badges || t.note)
-      ? `<div class="flex items-center gap-1.5 flex-wrap mt-0.5">${badges}${t.note ? `<span class="text-[11px] text-[#7c8092] truncate">${esc(t.note)}</span>` : ""}</div>`
+    const livePhase = (t.studio_live || t.execution_state === "running")
+      ? cleanLivePhase(t.live_work?.phase, t.title)
+      : "";
+    const subText = livePhase
+      ? `<span class="text-[11px] text-sky-300/90 truncate" title="${esc(livePhase)}">${esc(livePhase)}</span>`
+      : (t.note ? `<span class="text-[11px] text-[#7c8092] truncate">${esc(t.note)}</span>` : "");
+    const metaLine = (badges || subText)
+      ? `<div class="flex items-center gap-1.5 min-w-0 mt-0.5">${badges}${subText}</div>`
       : "";
     return `<div class="group flex items-start gap-2.5 px-2 py-2 rounded-xl hover:bg-white/[0.04]" data-task-id="${t.id}">
       <button type="button" data-action="cycle" title="${esc(meta.title)}" class="mt-0.5 shrink-0 cursor-pointer ${meta.cls}">${meta.svg}</button>
@@ -153,6 +205,24 @@ function renderTasksModal() {
       </div>
     </div>`;
   }).join("") + (remaining > 0 ? `<button type="button" data-action="load-more" class="w-full py-1.5 text-[11.5px] text-[#8a8e9c] hover:text-[#f0f2f8] cursor-pointer">Load more (${remaining})</button>` : "");
+
+  const unlinkedHtml = liveUnlinked.length
+    ? `<div class="${items.length ? "mt-2 pt-2 border-t border-white/[0.06]" : ""} space-y-1">${liveUnlinked.map((w) => {
+        const stepLabel = formatStepLabel(w.step, w.max_steps);
+        const badge = stepLabel ? `Studio ${stepLabel}` : "Studio";
+        const detail = w.phase || w.title || "Working";
+        const tooltip = [w.title, w.phase].filter(Boolean).join(" — ");
+        return `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-white/[0.02]">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[11.5px] font-medium text-[#cfd3df] shrink-0">${esc(w.agent_name)}</span>
+            <span class="text-[11px] text-sky-300/90 truncate" title="${esc(tooltip)}">${esc(detail)}</span>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-md bg-sky-400/15 text-sky-300 border border-sky-400/25 text-[10px] font-medium shrink-0">${esc(badge)}</span>
+        </div>`;
+      }).join("")}</div>`
+    : "";
+
+  listEl.innerHTML = tasksHtml + unlinkedHtml;
 }
 
 async function mutateRequest(url, options, fallbackErr) {

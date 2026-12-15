@@ -603,6 +603,13 @@ pub fn format_backchannel_prompt_block(
             .collect();
         lines.push(format!("- Other agents here: {}", peer_desc.join(", ")));
     }
+    let live_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
+    if let Some(peer_work) = crate::core::backchannel_tasks::format_live_peer_work_summary(
+        &live_work,
+        Some(self_agent_id),
+    ) {
+        lines.push(format!("- Live peer work: {peer_work}"));
+    }
     if !recent.is_empty() {
         lines.push("- Recent backchannel messages:".to_string());
         for m in recent.into_iter().rev() {

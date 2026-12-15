@@ -1145,7 +1145,11 @@ impl AppState {
         };
 
         let shared_sandbox_block = self.build_shared_sandboxes_live_context();
-        let tasks_block = crate::core::backchannel_tasks::format_tasks_prompt_block(&root_data_dir);
+        let tasks_block = crate::core::backchannel_tasks::format_tasks_prompt_block_for_agent(
+            &root_data_dir,
+            room_id,
+            &self.settings.agent_id,
+        );
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\

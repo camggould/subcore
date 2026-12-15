@@ -1,9 +1,15 @@
 use super::*;
 
-static LIVE_STUDIO_AGENTS: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+static LIVE_STUDIO_WORK: OnceLock<RwLock<HashMap<String, LiveStudioWork>>> = OnceLock::new();
 
-fn live_studios() -> &'static RwLock<HashSet<String>> {
-    LIVE_STUDIO_AGENTS.get_or_init(|| RwLock::new(HashSet::new()))
+fn live_studios() -> &'static RwLock<HashMap<String, LiveStudioWork>> {
+    LIVE_STUDIO_WORK.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn clean_live_field(raw: Option<&str>, max_chars: usize) -> Option<String> {
+    raw.map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|s| s.chars().take(max_chars).collect::<String>())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn register_live_studio(agent_id: &str, active: bool) {
@@ -13,18 +19,107 @@ pub fn register_live_studio(agent_id: &str, active: bool) {
     }
     if let Ok(mut guard) = live_studios().write() {
         if active {
-            guard.insert(id.to_string());
+            guard.entry(id.to_string()).or_insert_with(|| LiveStudioWork {
+                agent_id: id.to_string(),
+                agent_name: None,
+                title: None,
+                phase: None,
+                step: 0,
+                max_steps: 0,
+                linked_task_id: None,
+                started_at: Some(Utc::now().to_rfc3339()),
+                updated_at: Some(Utc::now().to_rfc3339()),
+            });
         } else {
             guard.remove(id);
         }
     }
 }
 
+pub fn update_live_studio_work(mut work: LiveStudioWork) {
+    let id = work.agent_id.trim().to_string();
+    if id.is_empty() {
+        return;
+    }
+    work.agent_id = id.clone();
+    work.agent_name = clean_live_field(work.agent_name.as_deref(), 64);
+    work.title = clean_live_field(work.title.as_deref(), 120);
+    work.phase = clean_live_field(work.phase.as_deref(), 120);
+    if work.updated_at.is_none() {
+        work.updated_at = Some(Utc::now().to_rfc3339());
+    }
+    if let Ok(mut guard) = live_studios().write() {
+        if let Some(prev) = guard.get(&id) {
+            if work.linked_task_id.is_none() {
+                work.linked_task_id = prev.linked_task_id;
+            }
+            if work.agent_name.is_none() {
+                work.agent_name = prev.agent_name.clone();
+            }
+            if work.started_at.is_none() {
+                work.started_at = prev.started_at.clone();
+            }
+        }
+        guard.insert(id, work);
+    }
+}
+
+pub fn publish_studio_loop_status(
+    agent_id: &str,
+    agent_name: &str,
+    status: &crate::schemas::StudioLoopStatus,
+    linked_task_id: Option<u64>,
+) {
+    if !status.active {
+        register_live_studio(agent_id, false);
+        return;
+    }
+    update_live_studio_work(LiveStudioWork {
+        agent_id: agent_id.to_string(),
+        agent_name: clean_live_field(Some(agent_name), 64),
+        title: status.title.clone(),
+        phase: status.phase.clone().or_else(|| status.last_note.clone()),
+        step: status.step,
+        max_steps: status.max_steps,
+        linked_task_id,
+        started_at: status.started_at.map(|dt| dt.to_rfc3339()),
+        updated_at: Some(Utc::now().to_rfc3339()),
+    });
+}
+
 pub fn snapshot_live_studio_agents() -> HashSet<String> {
+    live_studios()
+        .read()
+        .map(|g| g.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub fn snapshot_live_studio_work() -> HashMap<String, LiveStudioWork> {
     live_studios()
         .read()
         .map(|g| g.clone())
         .unwrap_or_default()
+}
+
+pub(super) fn live_work_map_from_ids(ids: &HashSet<String>) -> HashMap<String, LiveStudioWork> {
+    ids.iter()
+        .map(|id| {
+            (
+                id.clone(),
+                LiveStudioWork {
+                    agent_id: id.clone(),
+                    agent_name: None,
+                    title: None,
+                    phase: None,
+                    step: 0,
+                    max_steps: 0,
+                    linked_task_id: None,
+                    started_at: None,
+                    updated_at: None,
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn normalize_pr_url(raw: &str) -> Option<String> {
@@ -74,6 +169,15 @@ pub fn evaluate_task_health(
     live_studio_agents: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> BackchannelTaskView {
+    let live_work = live_work_map_from_ids(live_studio_agents);
+    evaluate_task_health_with_work(task, &live_work, now)
+}
+
+pub fn evaluate_task_health_with_work(
+    task: &BackchannelTask,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    now: DateTime<Utc>,
+) -> BackchannelTaskView {
     match task.status {
         TaskStatus::Triage => BackchannelTaskView {
             task: task.clone(),
@@ -81,6 +185,7 @@ pub fn evaluate_task_health(
             is_stale_claim: false,
             stale_minutes: None,
             studio_live: false,
+            live_work: None,
         },
         TaskStatus::Done => BackchannelTaskView {
             task: task.clone(),
@@ -92,18 +197,41 @@ pub fn evaluate_task_health(
             is_stale_claim: false,
             stale_minutes: None,
             studio_live: false,
+            live_work: None,
         },
         TaskStatus::Active => {
-            let studio_live = task.execution.as_ref().is_some_and(|e| {
-                e.state == "running" && live_studio_agents.contains(&e.agent_id)
-            });
-            if studio_live {
+            let matched_live = task
+                .execution
+                .as_ref()
+                .filter(|e| e.state == "running")
+                .and_then(|e| live_studio_work.get(&e.agent_id))
+                .filter(|w| w.linked_task_id.is_none() || w.linked_task_id == Some(task.id))
+                .or_else(|| {
+                    live_studio_work
+                        .values()
+                        .find(|w| w.linked_task_id == Some(task.id))
+                });
+            if let Some(work) = matched_live {
+                let mut enriched = work.clone();
+                if enriched.title.is_none() {
+                    enriched.title = task
+                        .execution
+                        .as_ref()
+                        .and_then(|e| e.studio_title.clone());
+                }
+                if enriched.agent_name.is_none() {
+                    enriched.agent_name = task.assignee_name.clone();
+                }
+                if enriched.linked_task_id.is_none() {
+                    enriched.linked_task_id = Some(task.id);
+                }
                 return BackchannelTaskView {
                     task: task.clone(),
                     execution_state: "running".to_string(),
                     is_stale_claim: false,
                     stale_minutes: None,
                     studio_live: true,
+                    live_work: Some(enriched),
                 };
             }
             if task.pr_url.is_some() {
@@ -113,6 +241,7 @@ pub fn evaluate_task_health(
                     is_stale_claim: false,
                     stale_minutes: None,
                     studio_live: false,
+                    live_work: None,
                 };
             }
             let anchor = task
@@ -154,6 +283,7 @@ pub fn evaluate_task_health(
                 is_stale_claim,
                 stale_minutes: if is_stale_claim { elapsed_mins } else { None },
                 studio_live: false,
+                live_work: None,
             }
         }
     }
@@ -164,9 +294,18 @@ pub fn list_task_views(
     live_studio_agents: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> Vec<BackchannelTaskView> {
+    let live_work = live_work_map_from_ids(live_studio_agents);
+    list_task_views_with_work(root_data_dir, &live_work, now)
+}
+
+pub fn list_task_views_with_work(
+    root_data_dir: &Path,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    now: DateTime<Utc>,
+) -> Vec<BackchannelTaskView> {
     list_tasks(root_data_dir)
         .into_iter()
-        .map(|t| evaluate_task_health(&t, live_studio_agents, now))
+        .map(|t| evaluate_task_health_with_work(&t, live_studio_work, now))
         .collect()
 }
 
@@ -176,9 +315,19 @@ pub fn list_task_views_for_room(
     live_studio_agents: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> Vec<BackchannelTaskView> {
+    let live_work = live_work_map_from_ids(live_studio_agents);
+    list_task_views_for_room_with_work(root_data_dir, room_id, &live_work, now)
+}
+
+pub fn list_task_views_for_room_with_work(
+    root_data_dir: &Path,
+    room_id: &str,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    now: DateTime<Utc>,
+) -> Vec<BackchannelTaskView> {
     list_tasks_for_room(root_data_dir, room_id)
         .into_iter()
-        .map(|t| evaluate_task_health(&t, live_studio_agents, now))
+        .map(|t| evaluate_task_health_with_work(&t, live_studio_work, now))
         .collect()
 }
 

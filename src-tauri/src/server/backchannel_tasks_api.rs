@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path as AxumPath, State};
@@ -8,9 +8,10 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use crate::core::backchannel_tasks::{
-    clear_done_tasks, create_task, delete_task, evaluate_task_health, list_task_views,
-    snapshot_live_studio_agents, update_task_with_live, BackchannelTaskView, CreateTaskInput,
-    TaskActor, TaskPriority, TaskStatus, UpdateTaskInput,
+    clear_done_tasks, create_task, delete_task, evaluate_task_health_with_work,
+    list_task_views_with_work, snapshot_live_studio_work, update_task_with_live,
+    BackchannelTaskView, CreateTaskInput, LiveStudioWork, TaskActor, TaskPriority, TaskStatus,
+    UpdateTaskInput,
 };
 
 use super::hub::AgentHub;
@@ -68,28 +69,80 @@ fn resolve_assignee(hub: &AgentHub, raw_id: &str) -> Option<(String, String)> {
     Some((trimmed.to_string(), trimmed.to_string()))
 }
 
-async fn live_studio_agents_for_hub(hub: &AgentHub) -> HashSet<String> {
-    let mut live = snapshot_live_studio_agents();
-    let entries: Vec<(String, Arc<crate::AppState>)> = hub
+pub(super) fn merge_studio_loop_into_live_work(
+    live: &mut HashMap<String, LiveStudioWork>,
+    agent_id: &str,
+    agent_name: &str,
+    studio: &crate::schemas::StudioLoopStatus,
+) {
+    if !studio.active {
+        return;
+    }
+    let existing = live.get(agent_id);
+    let linked_task_id = existing.and_then(|e| e.linked_task_id);
+    let updated_at = existing
+        .and_then(|e| e.updated_at.clone())
+        .or_else(|| Some(Utc::now().to_rfc3339()));
+    let name = if agent_name.trim().is_empty() {
+        existing.and_then(|e| e.agent_name.clone())
+    } else {
+        Some(agent_name.trim().to_string())
+    };
+    live.insert(
+        agent_id.to_string(),
+        LiveStudioWork {
+            agent_id: agent_id.to_string(),
+            agent_name: name,
+            title: studio
+                .title
+                .clone()
+                .or_else(|| existing.and_then(|e| e.title.clone())),
+            phase: studio
+                .phase
+                .clone()
+                .or_else(|| studio.last_note.clone())
+                .or_else(|| existing.and_then(|e| e.phase.clone())),
+            step: studio.step,
+            max_steps: studio.max_steps,
+            linked_task_id,
+            started_at: studio
+                .started_at
+                .map(|dt| dt.to_rfc3339())
+                .or_else(|| existing.and_then(|e| e.started_at.clone())),
+            updated_at,
+        },
+    );
+}
+
+async fn live_studio_work_for_hub(hub: &AgentHub) -> HashMap<String, LiveStudioWork> {
+    let mut live = snapshot_live_studio_work();
+    let entries: Vec<(String, String, Arc<crate::AppState>)> = hub
         .entries
         .read()
         .map(|m| {
             m.values()
-                .map(|e| (e.profile.id.clone(), Arc::clone(&e.state)))
+                .map(|e| (e.profile.id.clone(), e.profile.name.clone(), Arc::clone(&e.state)))
                 .collect()
         })
         .unwrap_or_default();
-    for (agent_id, state) in entries {
-        if state.studio_status.lock().await.active {
-            live.insert(agent_id);
+    for (agent_id, fallback_name, state) in entries {
+        let studio = state.studio_status.lock().await.clone();
+        if studio.active {
+            let ident = crate::load_agent_identity(&state.db);
+            let name = if ident.name.trim().is_empty() {
+                fallback_name
+            } else {
+                ident.name
+            };
+            merge_studio_loop_into_live_work(&mut live, &agent_id, &name, &studio);
         }
     }
     live
 }
 
 async fn task_views_for_hub(hub: &AgentHub) -> Vec<BackchannelTaskView> {
-    let live = live_studio_agents_for_hub(hub).await;
-    list_task_views(&hub.root_data_dir, &live, Utc::now())
+    let live = live_studio_work_for_hub(hub).await;
+    list_task_views_with_work(&hub.root_data_dir, &live, Utc::now())
 }
 
 pub(super) async fn api_backchannel_tasks_list(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
@@ -113,10 +166,10 @@ pub(super) async fn api_backchannel_tasks_create(
         created_by: hub.primary_state.settings.effective_user_name(),
         actor: TaskActor::Human,
     }).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let live = live_studio_agents_for_hub(&hub).await;
+    let live = live_studio_work_for_hub(&hub).await;
     let now = Utc::now();
-    let task_view = evaluate_task_health(&task, &live, now);
-    let tasks = list_task_views(&hub.root_data_dir, &live, now);
+    let task_view = evaluate_task_health_with_work(&task, &live, now);
+    let tasks = list_task_views_with_work(&hub.root_data_dir, &live, now);
     Ok(Json(serde_json::json!({ "ok": true, "task": task_view, "tasks": tasks })))
 }
 
@@ -142,7 +195,8 @@ pub(super) async fn api_backchannel_tasks_update(
     } else {
         body.pr_url.map(Some)
     };
-    let live = live_studio_agents_for_hub(&hub).await;
+    let live = live_studio_work_for_hub(&hub).await;
+    let live_ids: std::collections::HashSet<String> = live.keys().cloned().collect();
     let now = Utc::now();
     let task = update_task_with_live(
         &hub.root_data_dir,
@@ -157,12 +211,12 @@ pub(super) async fn api_backchannel_tasks_update(
             pr_url,
             actor: TaskActor::Human,
         },
-        &live,
+        &live_ids,
         now,
     )
     .map_err(|e| (if e.contains("not found") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e))?;
-    let task_view = evaluate_task_health(&task, &live, now);
-    let tasks = list_task_views(&hub.root_data_dir, &live, now);
+    let task_view = evaluate_task_health_with_work(&task, &live, now);
+    let tasks = list_task_views_with_work(&hub.root_data_dir, &live, now);
     Ok(Json(serde_json::json!({ "ok": true, "task": task_view, "tasks": tasks })))
 }
 

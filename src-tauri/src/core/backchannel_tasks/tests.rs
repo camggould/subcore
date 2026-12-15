@@ -350,3 +350,145 @@ fn link_studio_run_handles_empty_tasks_and_multibyte_utf8_without_panicking() {
     assert_eq!(linked_utf8_hit, Some(t.id));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn exposes_live_work_in_task_views_and_prompt_without_duplicates() {
+    let dir = temp_dir("live_work_prompt");
+    let t1 = create_task(
+        &dir,
+        CreateTaskInput {
+            title: "Wire live status into task board".into(),
+            status: Some(TaskStatus::Active),
+            assignee_id: Some("alpha".into()),
+            assignee_name: Some("Alpha".into()),
+            created_by: "User".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let t2 = create_task(
+        &dir,
+        CreateTaskInput {
+            title: "Older active task".into(),
+            status: Some(TaskStatus::Active),
+            assignee_id: Some("alpha".into()),
+            assignee_name: Some("Alpha".into()),
+            created_by: "User".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Simulate older task t2 previously left running, then alpha linked a new Studio run to t1.
+    let _ = link_studio_run_to_task(&dir, Some(t2.id), "alpha", "Alpha", Some("Old Run"), "Old goal");
+    let linked = link_studio_run_to_task(
+        &dir,
+        Some(t1.id),
+        "alpha",
+        "Alpha",
+        Some("Live Task Status"),
+        "Expose live agent work status on the task board",
+    );
+    assert_eq!(linked, Some(t1.id));
+
+    let mut live_work = HashMap::new();
+    live_work.insert(
+        "alpha".to_string(),
+        LiveStudioWork {
+            agent_id: "alpha".to_string(),
+            agent_name: Some("Alpha".to_string()),
+            title: Some("Live Task Status".to_string()),
+            phase: Some("Updating Backchannel UI".to_string()),
+            step: 4,
+            max_steps: 20,
+            linked_task_id: Some(t1.id),
+            started_at: Some(Utc::now().to_rfc3339()),
+            updated_at: Some(Utc::now().to_rfc3339()),
+        },
+    );
+    live_work.insert(
+        "beta".to_string(),
+        LiveStudioWork {
+            agent_id: "beta".to_string(),
+            agent_name: Some("Beta".to_string()),
+            title: Some("Audio Pipeline Audit".to_string()),
+            phase: Some("Running unit tests".to_string()),
+            step: 2,
+            max_steps: 10,
+            linked_task_id: None,
+            started_at: Some(Utc::now().to_rfc3339()),
+            updated_at: Some(Utc::now().to_rfc3339()),
+        },
+    );
+
+    let now = Utc::now();
+    let views = list_task_views_with_work(&dir, &live_work, now);
+    let v1 = views.iter().find(|v| v.task.id == t1.id).unwrap();
+    let v2 = views.iter().find(|v| v.task.id == t2.id).unwrap();
+    assert!(v1.studio_live);
+    assert_eq!(
+        v1.live_work.as_ref().and_then(|w| w.phase.as_deref()),
+        Some("Updating Backchannel UI")
+    );
+    assert_eq!(v1.live_work.as_ref().map(|w| (w.step, w.max_steps)), Some((4, 20)));
+    // t2 must NOT steal alpha's live_work since alpha's linked_task_id is t1.
+    assert!(!v2.studio_live);
+    assert!(v2.live_work.is_none());
+
+    let room_activity = vec![
+        crate::core::backchannel::BackchannelAgentActivity {
+            agent_id: "gamma".to_string(),
+            name: "Gamma".to_string(),
+            accent: "#38bdf8".to_string(),
+            avatar_url: None,
+            kind: "tool".to_string(),
+            label: "Inspecting logs".to_string(),
+            steps: vec![],
+            started_at_ms: 1,
+            updated_at_ms: 1,
+        },
+        crate::core::backchannel::BackchannelAgentActivity {
+            agent_id: "beta".to_string(),
+            name: "Beta".to_string(),
+            accent: "#f59e0b".to_string(),
+            avatar_url: None,
+            kind: "typing".to_string(),
+            label: "Replying".to_string(),
+            steps: vec![],
+            started_at_ms: 1,
+            updated_at_ms: 1,
+        },
+        crate::core::backchannel::BackchannelAgentActivity {
+            agent_id: "delta".to_string(),
+            name: "Delta".to_string(),
+            accent: "#a78bfa".to_string(),
+            avatar_url: None,
+            kind: "typing".to_string(),
+            label: "Drafting reply".to_string(),
+            steps: vec![],
+            started_at_ms: 1,
+            updated_at_ms: 1,
+        },
+    ];
+
+    let prompt = format_tasks_prompt_block_with_live_work(
+        &dir,
+        &live_work,
+        &room_activity,
+        Some("delta"),
+        now,
+    );
+    assert!(prompt.contains("[studio live] (step 4/20 · Updating Backchannel UI)"));
+    assert!(prompt.contains("LIVE AGENT WORK:"));
+    assert!(prompt.contains("- @Beta: Studio \"Audio Pipeline Audit\" (step 2/10 · Running unit tests)"));
+    assert!(prompt.contains("- @Gamma: Inspecting logs"));
+    assert!(!prompt.contains("- @Alpha: Studio"));
+    assert!(!prompt.contains("- @Beta: Replying"));
+    assert!(!prompt.contains("@Delta"));
+
+    let summary = format_live_peer_work_summary(&live_work, Some("alpha")).unwrap();
+    assert!(!summary.contains("@Alpha"));
+    assert!(summary.contains("@Beta"));
+    assert!(summary.contains("step 2/10"));
+
+    let _ = fs::remove_dir_all(dir);
+}
