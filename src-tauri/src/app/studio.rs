@@ -523,7 +523,21 @@ impl AppState {
                     } else {
                         let mut blocks = Vec::new();
                         for sb in &eff_sandboxes {
-                            let sb_dir = sb.resolve_dir(&settings.sandbox_dir);
+                            let base_dir = sb.resolve_dir(&settings.sandbox_dir);
+                            let wt_info = if sb.is_contribution_mode() {
+                                crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+                                    sb,
+                                    &settings.sandbox_dir,
+                                    &settings.agent_id,
+                                )
+                                .ok()
+                            } else {
+                                None
+                            };
+                            let sb_dir = wt_info
+                                .as_ref()
+                                .map(|w| w.worktree_dir.clone())
+                                .unwrap_or_else(|| base_dir.clone());
                             let kv_key = format!("sandbox_telemetry_{}_v1", sb.id);
                             let tel_line = db
                                 .get_kv(&kv_key)
@@ -553,9 +567,25 @@ impl AppState {
                                 .as_deref()
                                 .map(|i| format!("\n - Protocol: {i}"))
                                 .unwrap_or_default();
-                            let path_label = match sb.shared_path.as_deref() {
-                                Some(sp) => format!("shared `{sp}` — full read/write co-working"),
-                                None => format!("`/workspace/{}` (host `{}`)", sb.dir, sb_dir.display()),
+                            let path_label = if let Some(ref wt) = wt_info {
+                                if wt.isolated {
+                                    format!(
+                                        "isolated worktree `{}` (shared base `{}`, shared build cache `{}`)",
+                                        wt.worktree_dir.display(),
+                                        wt.base_dir.display(),
+                                        wt.cache_dir.display()
+                                    )
+                                } else {
+                                    match sb.shared_path.as_deref() {
+                                        Some(sp) => format!("shared `{sp}` — full read/write co-working"),
+                                        None => format!("`/workspace/{}` (host `{}`)", sb.dir, sb_dir.display()),
+                                    }
+                                }
+                            } else {
+                                match sb.shared_path.as_deref() {
+                                    Some(sp) => format!("shared `{sp}` — full read/write co-working"),
+                                    None => format!("`/workspace/{}` (host `{}`)", sb.dir, sb_dir.display()),
+                                }
                             };
                             let contrib_note = if sb.is_contribution_mode() {
                                 format!(
@@ -798,6 +828,7 @@ impl AppState {
                     &settings.sandbox_dir,
                     &settings.gallery_dir,
                     &eff_now.sandboxes,
+                    &settings.agent_id,
                 )
                 .await;
 

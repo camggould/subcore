@@ -56,11 +56,23 @@ fn resolve_sandbox_image_path(settings: &Settings, rel: &str) -> Option<std::pat
             .strip_prefix(&format!("{}/", sb.dir))
             .or_else(|| clean_rel.strip_prefix(&format!("{}/", sb.id)));
         if let Some(sub) = matched_sub {
-            let root = sb.resolve_dir(&settings.sandbox_dir);
-            let joined = root.join(sub);
-            if let (Ok(b), Ok(f)) = (std::fs::canonicalize(&root), std::fs::canonicalize(&joined)) {
-                if f.starts_with(&b) && f.is_file() {
-                    return Some(f);
+            let mut roots = Vec::with_capacity(2);
+            if sb.is_contribution_mode() {
+                roots.push(crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                    sb,
+                    &settings.sandbox_dir,
+                    &settings.agent_id,
+                ));
+            }
+            roots.push(sb.resolve_dir(&settings.sandbox_dir));
+            for root in roots {
+                let joined = root.join(sub);
+                if let (Ok(b), Ok(f)) =
+                    (std::fs::canonicalize(&root), std::fs::canonicalize(&joined))
+                {
+                    if f.starts_with(&b) && f.is_file() {
+                        return Some(f);
+                    }
                 }
             }
         }
@@ -204,8 +216,19 @@ pub(crate) async fn extract_and_apply_send_image_tags(
                         let sb_match = p_canon.as_ref().is_some_and(|f| {
                             f.is_file()
                                 && settings.effective().sandboxes.iter().any(|sb| {
-                                    let root = sb.resolve_dir(&settings.sandbox_dir);
-                                    std::fs::canonicalize(&root)
+                                    let base = sb.resolve_dir(&settings.sandbox_dir);
+                                    let in_base = std::fs::canonicalize(&base)
+                                        .ok()
+                                        .is_some_and(|r| f.starts_with(&r));
+                                    if in_base || !sb.is_contribution_mode() {
+                                        return in_base;
+                                    }
+                                    let wt = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                                        sb,
+                                        &settings.sandbox_dir,
+                                        &settings.agent_id,
+                                    );
+                                    std::fs::canonicalize(&wt)
                                         .ok()
                                         .is_some_and(|r| f.starts_with(&r))
                                 })

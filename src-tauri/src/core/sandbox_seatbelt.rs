@@ -14,6 +14,9 @@ pub struct SeatbeltPolicy {
     /// Explicit contribution sandbox directories whose `.git` worktree pointers should be
     /// inspected when `contribution_mode` is true.
     pub contribution_dirs: Vec<PathBuf>,
+    /// Shared build cache roots (`.build-cache`) granted read/write access when
+    /// `contribution_mode` is true so sibling agent worktrees reuse Cargo/npm/pip/Xcode caches.
+    pub shared_cache_dirs: Vec<PathBuf>,
 }
 
 /// Host-resolved runtime and VCS metadata used to assemble a Seatbelt profile and clean env.
@@ -24,6 +27,8 @@ pub struct SeatbeltHostContext {
     /// Validated canonicalized `.git` metadata directories (`gitdir` / `commondir`) outside
     /// `abs_dir` that worktree repos need read/write access to.
     pub worktree_rw_dirs: Vec<PathBuf>,
+    /// Validated canonicalized shared build cache directories granted RW access in contribution mode.
+    pub shared_cache_rw_dirs: Vec<PathBuf>,
     /// Dedicated repo-scoped deploy key (`<data_dir>/sandbox-ssh/id_ed25519`), if present.
     pub deploy_key_path: Option<PathBuf>,
     /// GitHub token resolved strictly on the host for contribution mode (`GH_TOKEN` / `gh auth token`).
@@ -314,11 +319,24 @@ pub fn collect_host_context(abs_dir: &Path, policy: &SeatbeltPolicy) -> Seatbelt
     };
     ctx.worktree_rw_dirs = resolve_worktree_git_dirs(abs_dir, &roots);
 
+    for cache_dir in &policy.shared_cache_dirs {
+        let _ = crate::core::contrib_worktree::ensure_shared_cache_dirs(cache_dir);
+        let canon = fs::canonicalize(cache_dir).unwrap_or_else(|_| cache_dir.clone());
+        if canon.is_dir()
+            && canon.components().count() >= 4
+            && !ctx.shared_cache_rw_dirs.contains(&canon)
+        {
+            ctx.shared_cache_rw_dirs.push(canon);
+        }
+    }
+
     // Repo-scoped deploy key (`<data_dir>/sandbox-ssh/id_ed25519`), matching Docker mode.
-    if let Some(data_dir) = abs_dir.parent() {
-        let key_path = data_dir.join("sandbox-ssh").join("id_ed25519");
+    // Walk up to 4 ancestors so isolated worktrees under `data/sandbox/.worktrees/<agent>` find it.
+    for ancestor in abs_dir.ancestors().skip(1).take(4) {
+        let key_path = ancestor.join("sandbox-ssh").join("id_ed25519");
         if key_path.is_file() {
             ctx.deploy_key_path = Some(fs::canonicalize(&key_path).unwrap_or(key_path));
+            break;
         }
     }
 
@@ -367,6 +385,12 @@ pub fn build_seatbelt_spec(
                 escape_sbpl(&wt.to_string_lossy())
             ));
         }
+        for cache_dir in &ctx.shared_cache_rw_dirs {
+            worktree_rules.push_str(&format!(
+                " (subpath \"{}\")",
+                escape_sbpl(&cache_dir.to_string_lossy())
+            ));
+        }
         if let Some(ref key_path) = ctx.deploy_key_path {
             if let Some(key_dir) = key_path.parent() {
                 deploy_key_read_rule = format!(
@@ -404,6 +428,11 @@ pub fn build_seatbelt_spec(
     ];
 
     if policy.contribution_mode {
+        if let Some(cache_dir) = ctx.shared_cache_rw_dirs.first() {
+            env_vars.extend(crate::core::contrib_worktree::shared_build_cache_env(
+                cache_dir,
+            ));
+        }
         env_vars.push(("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()));
         env_vars.push(("GH_NO_UPDATE_NOTIFIER".to_string(), "1".to_string()));
         env_vars.push(("GH_PROMPT_DISABLED".to_string(), "1".to_string()));
@@ -465,6 +494,10 @@ pub struct ContributionSandboxRef<'a> {
     pub id: &'a str,
     pub dir: &'a str,
     pub shared_path: Option<&'a str>,
+    /// Isolated per-agent worktree directory when materialized (falls back to base path).
+    pub worktree_path: Option<PathBuf>,
+    /// Shared build cache root (`.build-cache`) for this sandbox's workspace root.
+    pub cache_dir: Option<PathBuf>,
     pub repos: Vec<&'a str>,
 }
 
@@ -482,19 +515,31 @@ pub fn resolve_seatbelt_policy(
     }
     let low = cmd.to_ascii_lowercase();
     let mut matched_dirs: Vec<PathBuf> = Vec::new();
+    let mut matched_caches: Vec<PathBuf> = Vec::new();
     let mut all_contrib_dirs: Vec<PathBuf> = Vec::new();
+    let mut all_caches: Vec<PathBuf> = Vec::new();
 
     for sb in contrib_sandboxes {
-        let sb_dir = if let Some(sp) = sb.shared_path {
+        let base_dir = if let Some(sp) = sb.shared_path {
             PathBuf::from(sp)
         } else {
             sandbox_dir.join(sb.dir)
         };
-        all_contrib_dirs.push(sb_dir.clone());
+        let effective_dir = sb.worktree_path.clone().unwrap_or_else(|| base_dir.clone());
+        let cache_dir = sb
+            .cache_dir
+            .clone()
+            .unwrap_or_else(|| crate::core::contrib_worktree::shared_cache_dir_for_base(&base_dir));
+
+        all_contrib_dirs.push(effective_dir.clone());
+        if !all_caches.contains(&cache_dir) {
+            all_caches.push(cache_dir.clone());
+        }
 
         let dir_low = sb.dir.to_ascii_lowercase();
         let id_low = sb.id.to_ascii_lowercase();
         let sp_low = sb.shared_path.unwrap_or("").to_ascii_lowercase();
+        let wt_low = effective_dir.to_string_lossy().to_ascii_lowercase();
         let repo_match = sb.repos.iter().any(|r| {
             let rl = r.trim().to_ascii_lowercase();
             if rl.is_empty() {
@@ -503,17 +548,24 @@ pub fn resolve_seatbelt_policy(
             let slug = rl.rsplit('/').next().unwrap_or(&rl).trim_end_matches(".git");
             low.contains(&rl) || (!slug.is_empty() && low.contains(slug))
         });
-        let root_match = exec_root == sb_dir
-            || exec_root.starts_with(&sb_dir)
-            || (sb_dir.starts_with(exec_root) && exec_root != sandbox_dir);
+        let root_match = exec_root == effective_dir
+            || exec_root.starts_with(&effective_dir)
+            || (effective_dir.starts_with(exec_root) && exec_root != sandbox_dir)
+            || exec_root == base_dir
+            || exec_root.starts_with(&base_dir)
+            || (base_dir.starts_with(exec_root) && exec_root != sandbox_dir);
 
         if (!dir_low.is_empty() && low.contains(&dir_low))
             || (!id_low.is_empty() && low.contains(&id_low))
             || (!sp_low.is_empty() && low.contains(&sp_low))
+            || (!wt_low.is_empty() && low.contains(&wt_low))
             || repo_match
             || root_match
         {
-            matched_dirs.push(sb_dir);
+            matched_dirs.push(effective_dir);
+            if !matched_caches.contains(&cache_dir) {
+                matched_caches.push(cache_dir);
+            }
         }
     }
 
@@ -521,6 +573,7 @@ pub fn resolve_seatbelt_policy(
         return SeatbeltPolicy {
             contribution_mode: true,
             contribution_dirs: matched_dirs,
+            shared_cache_dirs: matched_caches,
         };
     }
 
@@ -533,6 +586,7 @@ pub fn resolve_seatbelt_policy(
         return SeatbeltPolicy {
             contribution_mode: true,
             contribution_dirs: all_contrib_dirs,
+            shared_cache_dirs: all_caches,
         };
     }
 
@@ -559,6 +613,7 @@ mod tests {
             extra_bin_dirs: vec!["/opt/homebrew/Cellar/node/22/bin".to_string()],
             extra_read_prefixes: vec!["/opt/homebrew/Cellar/node/22".to_string()],
             worktree_rw_dirs: vec![root.join("should-be-ignored")],
+            shared_cache_rw_dirs: vec![root.join("ignored-cache")],
             deploy_key_path: Some(root.join("sandbox-ssh/id_ed25519")),
             gh_token: Some("test-token-value".to_string()),
             gh_bin: Some("/opt/homebrew/bin/gh".to_string()),
@@ -570,8 +625,10 @@ mod tests {
         assert!(spec.profile.contains("(deny network*)"));
         assert!(!spec.profile.contains("(allow network-outbound)"));
         assert!(!spec.profile.contains("should-be-ignored"));
+        assert!(!spec.profile.contains("ignored-cache"));
         assert!(!spec.profile.contains("sandbox-ssh"));
         assert!(!spec.env_vars.iter().any(|(k, _)| k == "GH_TOKEN"));
+        assert!(!spec.env_vars.iter().any(|(k, _)| k == "CARGO_TARGET_DIR"));
         assert!(!spec.env_vars.iter().any(|(k, _)| k == "GIT_CONFIG_COUNT"));
         assert!(!spec.env_vars.iter().any(|(k, _)| k == "GIT_SSH_COMMAND"));
         assert!(spec.env_vars.iter().any(|(k, _)| k == "TMPDIR"));
@@ -582,13 +639,16 @@ mod tests {
     fn contribution_profile_allows_outbound_worktree_and_gh_auth() {
         let root = make_temp_root("contrib");
         let fake_git_dir = root.join("parent-repo/.git");
+        let fake_cache_dir = root.join(".build-cache");
         let policy = SeatbeltPolicy {
             contribution_mode: true,
             contribution_dirs: vec![root.join("subcore-contrib")],
+            shared_cache_dirs: vec![fake_cache_dir.clone()],
         };
         let ctx = SeatbeltHostContext {
             extra_bin_dirs: vec!["/Library/Developer/CommandLineTools/usr/bin".to_string()],
             worktree_rw_dirs: vec![fake_git_dir.clone()],
+            shared_cache_rw_dirs: vec![fake_cache_dir.clone()],
             gh_token: Some("test-token-value".to_string()),
             gh_bin: Some("/opt/homebrew/bin/gh".to_string()),
             ..Default::default()
@@ -599,8 +659,14 @@ mod tests {
         assert!(!spec.profile.contains("network-inbound"));
         let git_rule = format!("(subpath \"{}\")", fake_git_dir.display());
         assert_eq!(spec.profile.matches(&git_rule).count(), 2);
+        let cache_rule = format!("(subpath \"{}\")", fake_cache_dir.display());
+        assert_eq!(spec.profile.matches(&cache_rule).count(), 2);
 
         let env_map: HashMap<_, _> = spec.env_vars.into_iter().collect();
+        assert_eq!(
+            env_map.get("CARGO_TARGET_DIR").map(String::as_str),
+            Some(fake_cache_dir.join("cargo-target").to_string_lossy().as_ref())
+        );
         assert_eq!(env_map.get("GH_TOKEN").map(String::as_str), Some("test-token-value"));
         assert_eq!(env_map.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"));
         assert_eq!(env_map.get("GIT_CONFIG_COUNT").map(String::as_str), Some("6"));
@@ -614,7 +680,7 @@ mod tests {
     fn contribution_profile_uses_deploy_key_without_ssh_rewrite() {
         let root = make_temp_root("deploykey");
         let key_path = root.join("sandbox-ssh/id_ed25519");
-        let policy = SeatbeltPolicy { contribution_mode: true, contribution_dirs: vec![] };
+        let policy = SeatbeltPolicy { contribution_mode: true, ..Default::default() };
         let ctx = SeatbeltHostContext {
             deploy_key_path: Some(key_path.clone()),
             gh_token: Some("test-token-value".to_string()),
@@ -676,7 +742,7 @@ mod tests {
         prepare_seatbelt_dirs(&base, &SeatbeltPolicy::default(), &ctx);
         assert!(!base.join(".tmp/home/.gitconfig").exists());
 
-        let policy = SeatbeltPolicy { contribution_mode: true, contribution_dirs: vec![] };
+        let policy = SeatbeltPolicy { contribution_mode: true, ..Default::default() };
         prepare_seatbelt_dirs(&base, &policy, &ctx);
         let cfg = fs::read_to_string(base.join(".tmp/home/.gitconfig")).unwrap();
         assert!(cfg.contains("name = Agent Author"));
@@ -691,6 +757,8 @@ mod tests {
             id: "subcore-contrib",
             dir: "subcore-contrib",
             shared_path: None,
+            worktree_path: None,
+            cache_dir: None,
             repos: vec!["org/subcore"],
         }];
 
@@ -710,19 +778,27 @@ mod tests {
                 id: "subcore-contrib",
                 dir: "subcore-contrib",
                 shared_path: None,
+                worktree_path: Some(sandbox_dir.join(".worktrees/alpha/subcore-contrib")),
+                cache_dir: Some(sandbox_dir.join(".build-cache")),
                 repos: vec!["org/subcore"],
             },
             ContributionSandboxRef {
                 id: "other-contrib",
                 dir: "other-contrib",
                 shared_path: None,
+                worktree_path: None,
+                cache_dir: None,
                 repos: vec!["org/other"],
             },
         ];
 
         let p = resolve_seatbelt_policy(sandbox_dir, sandbox_dir, &contrib, "cd subcore-contrib && git status");
         assert!(p.contribution_mode);
-        assert_eq!(p.contribution_dirs, vec![sandbox_dir.join("subcore-contrib")]);
+        assert_eq!(
+            p.contribution_dirs,
+            vec![sandbox_dir.join(".worktrees/alpha/subcore-contrib")]
+        );
+        assert_eq!(p.shared_cache_dirs, vec![sandbox_dir.join(".build-cache")]);
     }
 
     #[test]
@@ -732,6 +808,8 @@ mod tests {
             id: "subcore-contrib",
             dir: "subcore-contrib",
             shared_path: None,
+            worktree_path: None,
+            cache_dir: None,
             repos: vec!["org/subcore"],
         }];
 

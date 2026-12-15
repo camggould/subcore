@@ -176,6 +176,25 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
                 dt.to_rfc3339()
             });
 
+            let (worktree_path, shared_cache_dir) = if sb.is_contribution_mode() {
+                let wt = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                    sb,
+                    &state.settings.sandbox_dir,
+                    &state.settings.agent_id,
+                );
+                let wt_str = if wt != dir {
+                    Some(wt.display().to_string())
+                } else {
+                    None
+                };
+                let cache = crate::core::contrib_worktree::shared_cache_dir_for_base(&dir)
+                    .display()
+                    .to_string();
+                (wt_str, Some(cache))
+            } else {
+                (None, None)
+            };
+
             serde_json::json!({
                 "id": sb.id,
                 "name": sb.name,
@@ -184,6 +203,8 @@ pub(super) async fn api_sandboxes_list(State(state): State<Arc<AppState>>) -> Js
                 "repos": sb.all_repos(),
                 "dir": sb.dir,
                 "path": dir.display().to_string(),
+                "worktree_path": worktree_path,
+                "shared_cache_dir": shared_cache_dir,
                 "entry_url": sb.entry_url,
                 "bench_cmd": sb.bench_cmd,
                 "tick_cmd": sb.tick_cmd,
@@ -223,6 +244,11 @@ pub(super) async fn api_sandboxes_upsert(
     if saved.is_contribution_mode() {
         let dir = saved.resolve_dir(&state.settings.sandbox_dir);
         let _ = crate::core::contribution_guard::install_contribution_git_hooks(&dir, &saved);
+        let _ = crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+            &saved,
+            &state.settings.sandbox_dir,
+            &state.settings.agent_id,
+        );
     }
     Ok(Json(serde_json::json!({ "ok": true, "sandbox": saved })))
 }
@@ -661,6 +687,11 @@ pub(super) async fn api_hub_sandboxes_upsert(
     if saved.is_contribution_mode() {
         let dir = saved.resolve_dir(&owner_state.settings.sandbox_dir);
         let _ = crate::core::contribution_guard::install_contribution_git_hooks(&dir, &saved);
+        let _ = crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+            &saved,
+            &owner_state.settings.sandbox_dir,
+            &owner_state.settings.agent_id,
+        );
     }
 
     if !body.share_with.is_empty() {
@@ -692,8 +723,15 @@ pub(super) async fn api_hub_sandboxes_upsert(
                 let _ = crate::config::upsert_sandbox_config(
                     &target_st.settings.config_path,
                     &target_st.settings.sandbox_dir,
-                    shared_copy,
+                    shared_copy.clone(),
                 );
+                if shared_copy.is_contribution_mode() {
+                    let _ = crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+                        &shared_copy,
+                        &target_st.settings.sandbox_dir,
+                        &target_st.settings.agent_id,
+                    );
+                }
             }
         }
     }
@@ -771,8 +809,15 @@ pub(super) async fn api_hub_sandbox_share(
             let _ = crate::config::upsert_sandbox_config(
                 &peer_state.settings.config_path,
                 &peer_state.settings.sandbox_dir,
-                copy,
+                copy.clone(),
             );
+            if copy.is_contribution_mode() {
+                let _ = crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+                    &copy,
+                    &peer_state.settings.sandbox_dir,
+                    &peer_state.settings.agent_id,
+                );
+            }
             shared_with.push(peer_id);
         } else if let Some(ex) = existing_same {
             if ex.canonical_dir_key(&peer_state.settings.sandbox_dir) == canonical_path {

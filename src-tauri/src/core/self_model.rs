@@ -50,6 +50,12 @@ pub struct SelfModelSandboxStatus {
     pub deploy_url: Option<String>,
     #[serde(default)]
     pub sandboxes: Vec<crate::config::SandboxAppConfig>,
+    /// Materialized per-agent isolated worktree paths keyed by sandbox ID (read-only lookup).
+    #[serde(default)]
+    pub agent_worktrees: std::collections::HashMap<String, String>,
+    /// Shared build cache root (`.build-cache`) reused across contribution worktrees, if any.
+    #[serde(default)]
+    pub shared_build_cache_dir: Option<String>,
     pub deploy_screenshots_ready: bool,
     pub studio_active: bool,
     pub studio_title: Option<String>,
@@ -178,6 +184,25 @@ impl HarnessSelfModel {
         };
 
         let eff_settings = settings.effective();
+        let mut agent_worktrees = std::collections::HashMap::new();
+        let mut shared_build_cache_dir: Option<String> = None;
+        for sb in &eff_settings.sandboxes {
+            if sb.is_contribution_mode() {
+                let base_dir = sb.resolve_dir(&eff_settings.sandbox_dir);
+                if shared_build_cache_dir.is_none() {
+                    let cache = crate::core::contrib_worktree::shared_cache_dir_for_base(&base_dir);
+                    shared_build_cache_dir = Some(cache.to_string_lossy().to_string());
+                }
+                let wt = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                    sb,
+                    &eff_settings.sandbox_dir,
+                    &eff_settings.agent_id,
+                );
+                if wt != base_dir {
+                    agent_worktrees.insert(sb.id.clone(), wt.to_string_lossy().to_string());
+                }
+            }
+        }
         let sandbox = SelfModelSandboxStatus {
             container_name: "subcore-playground".to_string(),
             workspace_mount: "/workspace".to_string(),
@@ -185,6 +210,8 @@ impl HarnessSelfModel {
             github_repo: eff_settings.sandbox_github_repo.clone(),
             deploy_url: eff_settings.sandbox_deploy_url.clone(),
             sandboxes: eff_settings.sandboxes.clone(),
+            agent_worktrees,
+            shared_build_cache_dir,
             deploy_screenshots_ready: !eff_settings.mock_hardware,
             studio_active: studio.active,
             studio_title: studio.title.clone(),
@@ -539,7 +566,9 @@ impl HarnessSelfModel {
                 .iter()
                 .map(|sb| {
                     let mut meta = vec![
-                        if let Some(ref sp) = sb.shared_path {
+                        if let Some(wt) = self.sandbox.agent_worktrees.get(&sb.id) {
+                            format!("isolated worktree `{wt}`")
+                        } else if let Some(ref sp) = sb.shared_path {
                             format!("shared path `{sp}` (read/write co-working)")
                         } else {
                             format!("`/workspace/{}`", sb.dir)
@@ -573,6 +602,11 @@ impl HarnessSelfModel {
                 "Registered Sandboxes (live sensor feed `/api/sandbox/sensors`, per-sandbox state `/api/sandboxes/<id>/state`): {}",
                 items.join(" | ")
             ));
+            if let Some(ref cache_dir) = self.sandbox.shared_build_cache_dir {
+                parts.push(format!(
+                    "Shared build cache: `{cache_dir}` (auto-wired via `CARGO_TARGET_DIR`, `NPM_CONFIG_CACHE`, `PIP_CACHE_DIR`, `XDG_CACHE_HOME`, `SUBCORE_XCODE_DERIVED_DATA`)."
+                ));
+            }
         }
         match (&self.sandbox.github_repo, &self.sandbox.deploy_url) {
             (Some(repo), Some(url)) => parts.push(format!(

@@ -185,7 +185,20 @@ fn resolve_cli_workspace_dirs(settings: &Settings) -> (Option<PathBuf>, Vec<Path
     let eff = settings.effective();
     push_unique(eff.sandbox_dir.clone());
     for sb in &eff.sandboxes {
-        push_unique(sb.resolve_dir(&eff.sandbox_dir));
+        if sb.is_contribution_mode() {
+            if let Ok(paths) = crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+                sb,
+                &eff.sandbox_dir,
+                &eff.agent_id,
+            ) {
+                push_unique(paths.worktree_dir);
+                push_unique(paths.cache_dir);
+            } else {
+                push_unique(sb.resolve_dir(&eff.sandbox_dir));
+            }
+        } else {
+            push_unique(sb.resolve_dir(&eff.sandbox_dir));
+        }
         for repo in sb.all_repos() {
             let expanded = if let Some(rest) = repo.strip_prefix("~/") {
                 std::env::var("HOME")
@@ -203,6 +216,16 @@ fn resolve_cli_workspace_dirs(settings: &Settings) -> (Option<PathBuf>, Vec<Path
     }
 
     (workdir, add_dirs)
+}
+
+fn apply_shared_build_cache_env(cmd: &mut Command, settings: &Settings) {
+    let eff = settings.effective();
+    for (k, v) in crate::core::contrib_worktree::collect_shared_cache_env_for_sandboxes(
+        &eff.sandbox_dir,
+        &eff.sandboxes,
+    ) {
+        cmd.env(k, v);
+    }
 }
 
 fn spawn_stderr_drain(
@@ -336,6 +359,7 @@ where
     for dir in add_dirs.iter().take(12) {
         cmd.arg("--add-dir").arg(dir);
     }
+    apply_shared_build_cache_env(&mut cmd, settings);
     if let Some(m) = settings
         .cortex_model
         .as_deref()
@@ -510,6 +534,7 @@ where
     for dir in add_dirs.iter().take(12) {
         cmd.arg("--add-dir").arg(dir);
     }
+    apply_shared_build_cache_env(&mut cmd, settings);
     if let Some(m) = settings
         .cortex_model
         .as_deref()
@@ -794,8 +819,10 @@ pub async fn generate_with_agy_session(
         "No reasoning backend is configured or reachable on PATH. Open Settings → Setup to connect a CLI or API provider.".to_string()
     })?;
 
+    let _ = resolve_cli_workspace_dirs(&eff);
     let mut cmd = Command::new(&agy_path);
     cmd.kill_on_drop(true);
+    apply_shared_build_cache_env(&mut cmd, &eff);
     cmd.arg("-p")
         .arg(prompt)
         .arg("--disable-slash-commands")
@@ -959,6 +986,7 @@ where
 
     let mut cmd = Command::new(&agy_path);
     cmd.kill_on_drop(true);
+    apply_shared_build_cache_env(&mut cmd, &eff);
     cmd.arg("-p")
         .arg(prompt)
         .arg("--disable-slash-commands")

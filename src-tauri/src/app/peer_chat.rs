@@ -289,6 +289,7 @@ impl AppState {
                 &self.settings.sandbox_dir,
                 &self.settings.gallery_dir,
                 &eff_sb.sandboxes,
+                &self.settings.agent_id,
             )
             .await
         };
@@ -657,20 +658,38 @@ impl AppState {
         }
         let mut sections = Vec::new();
         for sb in &eff.sandboxes {
-            let dir = sb.resolve_dir(&eff.sandbox_dir);
+            let wt_info = if sb.is_contribution_mode() {
+                crate::core::contrib_worktree::ensure_agent_contrib_worktree(
+                    sb,
+                    &eff.sandbox_dir,
+                    &self.settings.agent_id,
+                )
+                .ok()
+            } else {
+                None
+            };
+            let dir = wt_info
+                .as_ref()
+                .map(|w| w.worktree_dir.clone())
+                .unwrap_or_else(|| sb.resolve_dir(&eff.sandbox_dir));
             let abs_str = dir
                 .canonicalize()
                 .unwrap_or_else(|_| dir.clone())
                 .display()
                 .to_string();
             let shared_note = match (sb.shared_path.is_some(), sb.is_contribution_mode()) {
-                (true, true) => "SHARED CONTRIBUTION SANDBOX (Draft PRs only · read/write co-working)",
-                (false, true) => "CONTRIBUTION SANDBOX (Draft PRs only)",
+                (true, true) => "SHARED CONTRIBUTION SANDBOX (Draft PRs only · isolated per-agent worktree)",
+                (false, true) => "CONTRIBUTION SANDBOX (Draft PRs only · isolated per-agent worktree)",
                 (true, false) => "SHARED CO-WORKING SANDBOX (read/write by all attached agents)",
                 (false, false) => "Agent sandbox",
             };
+            let cache_suffix = wt_info
+                .as_ref()
+                .filter(|w| w.isolated)
+                .map(|w| format!(" | Shared build cache: `{}`", w.cache_dir.display()))
+                .unwrap_or_default();
             let mut info_lines = vec![format!(
-                "- {} (`{}` · {shared_note})\n  Host path: `{abs_str}` | Container path: `/workspace/{}`",
+                "- {} (`{}` · {shared_note})\n  Host path: `{abs_str}` | Container path: `/workspace/{}`{cache_suffix}",
                 sb.name, sb.id, sb.dir
             )];
             if sb.is_contribution_mode() {
