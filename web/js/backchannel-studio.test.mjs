@@ -5,7 +5,11 @@ import {
   prioritizeParticipants,
   resolveStudioTaskTitle,
 } from "./backchannel-studio.js";
-import { buildStudioStripItems } from "./backchannel-studio-strip.js";
+import {
+  BC_TOP_CLEARANCE_GAP_PX,
+  buildStudioStripItems,
+  syncBackchannelTopChrome,
+} from "./backchannel-studio-strip.js";
 
 test("resolveStudioTaskTitle prefers non-generic title and falls back cleanly", () => {
   assert.equal(
@@ -115,4 +119,48 @@ test("buildPresenceLayout keeps header avatar strip free of expanded studio pill
   assert.equal(layout.liveCount, 1);
   assert.equal(layout.showExpandedStudioDesktop, false);
   assert.equal(layout.showExpandedStudioMobile, false);
+});
+
+test("syncBackchannelTopChrome tracks active studio strip state, inset clearance, and bottom scroll pin", () => {
+  const attrs = new Map();
+  const styles = new Map();
+  const stage = {
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => attrs.get(k) ?? null,
+    style: {
+      setProperty: (k, v) => styles.set(k, String(v)),
+      removeProperty: (k) => styles.delete(k),
+    },
+  };
+
+  // Active strip with measured top chrome height pins user at bottom and sets exact inset
+  const scrollAtBottom = { scrollHeight: 800, scrollTop: 390, clientHeight: 400 };
+  const activeRes = syncBackchannelTopChrome(true, {
+    stage,
+    topChrome: { getBoundingClientRect: () => ({ height: 94.4 }) },
+    scroll: scrollAtBottom,
+  });
+  assert.equal(attrs.get("data-studio-strip-active"), "true");
+  assert.equal(styles.get("--bc-top-inset"), `${94 + BC_TOP_CLEARANCE_GAP_PX}px`);
+  assert.equal(activeRes.appliedInset, `${94 + BC_TOP_CLEARANCE_GAP_PX}px`);
+  assert.equal(scrollAtBottom.scrollTop, 800);
+
+  // Scrolled up mid-thread must not yank scrollTop to bottom when strip collapses
+  const scrollMid = { scrollHeight: 1200, scrollTop: 220, clientHeight: 400 };
+  syncBackchannelTopChrome(false, {
+    stage,
+    topChrome: { offsetHeight: 48 },
+    scroll: scrollMid,
+  });
+  assert.equal(attrs.get("data-studio-strip-active"), "false");
+  assert.equal(styles.get("--bc-top-inset"), `${48 + BC_TOP_CLEARANCE_GAP_PX}px`);
+  assert.equal(scrollMid.scrollTop, 220);
+
+  // Hidden/unlaid-out stage clears inline override so pure CSS fallback applies
+  syncBackchannelTopChrome(true, {
+    stage,
+    topChrome: { getBoundingClientRect: () => ({ height: 0 }) },
+    scroll: scrollMid,
+  });
+  assert.equal(styles.has("--bc-top-inset"), false);
 });

@@ -309,6 +309,55 @@ function ensureStripAnimation() {
   }
 }
 
+export const BC_TOP_CLEARANCE_GAP_PX = 18;
+
+export function syncBackchannelTopChrome(active, deps = null) {
+  const stage =
+    deps?.stage ??
+    (typeof document !== "undefined" ? document.getElementById("backchannelStageView") : null);
+  if (!stage) return null;
+
+  const isActive = Boolean(active);
+  stage.setAttribute("data-studio-strip-active", isActive ? "true" : "false");
+
+  const topChrome =
+    deps?.topChrome ??
+    (typeof stage.querySelector === "function" ? stage.querySelector(".bc-top-chrome") : null);
+  const scroll =
+    deps?.scroll ??
+    (typeof document !== "undefined" ? document.getElementById("bcMessagesScroll") : null);
+
+  const wasAtBottom =
+    !!scroll &&
+    typeof scroll.scrollHeight === "number" &&
+    typeof scroll.scrollTop === "number" &&
+    typeof scroll.clientHeight === "number" &&
+    scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24;
+
+  let measuredHeight = 0;
+  if (topChrome) {
+    if (typeof topChrome.getBoundingClientRect === "function") {
+      measuredHeight = Math.round(topChrome.getBoundingClientRect().height || 0);
+    } else if (typeof topChrome.offsetHeight === "number") {
+      measuredHeight = Math.round(topChrome.offsetHeight || 0);
+    }
+  }
+
+  let appliedInset = null;
+  if (measuredHeight > 0) {
+    appliedInset = `${measuredHeight + BC_TOP_CLEARANCE_GAP_PX}px`;
+    stage.style?.setProperty("--bc-top-inset", appliedInset);
+  } else {
+    stage.style?.removeProperty("--bc-top-inset");
+  }
+
+  if (wasAtBottom && scroll) {
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  return { active: isActive, measuredHeight, appliedInset };
+}
+
 function wireVisibilityObservers() {
   if (observersWired || typeof document === "undefined") return;
   observersWired = true;
@@ -316,10 +365,17 @@ function wireVisibilityObservers() {
     if (document.hidden) stopStripAnimation();
     else ensureStripAnimation();
   });
+  const stage = document.getElementById("backchannelStageView");
+  const isActive = () => {
+    const strip = document.getElementById("bcStudioStrip");
+    return Boolean(strip && !strip.classList.contains("hidden"));
+  };
   if (typeof MutationObserver === "function") {
-    const stage = document.getElementById("backchannelStageView");
     if (stage) {
-      new MutationObserver(() => ensureStripAnimation()).observe(stage, {
+      new MutationObserver(() => {
+        ensureStripAnimation();
+        syncBackchannelTopChrome(isActive());
+      }).observe(stage, {
         attributes: true,
         attributeFilter: ["class"],
       });
@@ -336,6 +392,14 @@ function wireVisibilityObservers() {
       });
     }
   }
+  if (typeof ResizeObserver === "function" && stage) {
+    const topChrome = stage.querySelector(".bc-top-chrome");
+    if (topChrome) {
+      new ResizeObserver(() => {
+        syncBackchannelTopChrome(isActive());
+      }).observe(topChrome);
+    }
+  }
 }
 
 export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarRenderer) {
@@ -349,6 +413,7 @@ export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarR
     if (strip.innerHTML) strip.innerHTML = "";
     lastStructureSig = "";
     stopStripAnimation();
+    syncBackchannelTopChrome(false);
     return;
   }
 
@@ -435,5 +500,6 @@ export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarR
     }
   }
 
+  syncBackchannelTopChrome(true);
   ensureStripAnimation();
 }
