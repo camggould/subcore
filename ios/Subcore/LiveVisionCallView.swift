@@ -301,6 +301,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         streamTask?.cancel(); streamTask = nil
         audioQueue.removeAll(); streamFinished = true
         audioPlayer?.stop(); audioPlayer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         motionManager.stopDeviceMotionUpdates()
 
         captureQueue.async { [weak self] in
@@ -331,7 +332,12 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         captureQueue.async { [weak self] in
             guard let self else { return }
             self.captureSession.beginConfiguration()
-            if initialSetup { self.captureSession.sessionPreset = .vga640x480 }
+            if initialSetup {
+                // Keep video-only camera capture from hijacking AVAudioSession routing/volume.
+                self.captureSession.usesApplicationAudioSession = false
+                self.captureSession.automaticallyConfiguresApplicationAudioSession = false
+                self.captureSession.sessionPreset = .vga640x480
+            }
             for input in self.captureSession.inputs { self.captureSession.removeInput(input) }
 
             guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
@@ -409,17 +415,37 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         silenceTimer?.invalidate(); silenceTimer = nil
         if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.reset()
         recognitionRequest?.endAudio(); recognitionTask?.cancel()
         recognitionRequest = nil; recognitionTask = nil
+    }
+
+    private func configureAudioSessionForListening() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP]
+        )
+        try session.setActive(true)
+        if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+            try? session.overrideOutputAudioPort(.speaker)
+        }
+    }
+
+    private func configureAudioSessionForPlayback() throws {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback || session.mode != .default {
+            try session.setCategory(.playback, mode: .default, options: [])
+        }
+        try session.setActive(true)
     }
 
     private func beginMicCapture() {
         guard callActive, !isMuted, !isSpeakingOrThinking else { return }
         tearDownMicCapture()
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try configureAudioSessionForListening()
 
             pcmLock.lock(); pcmSamples.removeAll(keepingCapacity: true); pcmLock.unlock()
             liveTranscript = ""
@@ -481,6 +507,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         let pcmB64: String? = samples.count >= 4000 ? samples.withUnsafeBufferPointer { Data(buffer: $0).base64EncodedString() } : nil
 
         isSpeakingOrThinking = true
+        try? configureAudioSessionForPlayback()
         audioQueue.removeAll()
         streamFinished = false
         streamTask?.cancel()
@@ -531,11 +558,14 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         guard callActive else { return }
         tearDownMicCapture()
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
-            try session.setActive(true)
+            try configureAudioSessionForPlayback()
             let player = try AVAudioPlayer(data: audioData)
-            player.delegate = self; audioPlayer = player; isSpeakingOrThinking = true; player.play()
+            player.volume = 1.0
+            player.delegate = self
+            player.prepareToPlay()
+            audioPlayer = player
+            isSpeakingOrThinking = true
+            player.play()
         } catch {
             playNextQueuedAudio()
         }
