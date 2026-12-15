@@ -891,6 +891,82 @@ final class HubClient: ObservableObject {
         return decoded
     }
 
+    func streamVoiceTurn(
+        transcript: String,
+        pcm16Base64: String?,
+        sampleRate: Int = 16000,
+        voice: String? = nil,
+        includeLiveFrame: Bool = false,
+        agentId: String? = nil,
+        onAudioChunk: @escaping @MainActor (Data) -> Void
+    ) async throws {
+        var req = URLRequest(url: try endpoint("/api/voice/turn/stream", agentId: agentId))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        var body: [String: Any] = [
+            "transcript": transcript,
+            "sample_rate": sampleRate,
+            "voice": voice ?? selectedVoice,
+        ]
+        if let pcm = pcm16Base64, !pcm.isEmpty { body["pcm16_base64"] = pcm }
+        if includeLiveFrame { body["include_live_frame"] = true }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (bytes, resp) = try await session.bytes(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let res = try await sendVoiceTurn(
+                transcript: transcript, pcm16Base64: pcm16Base64, sampleRate: sampleRate,
+                voice: voice, includeLiveFrame: includeLiveFrame, agentId: agentId
+            )
+            if let b64 = res.audioBase64, let data = Data(base64Encoded: b64) { onAudioChunk(data) }
+            return
+        }
+
+        let decoder = JSONDecoder()
+        for try await rawLine in bytes.lines {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("data:") else { continue }
+            let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            guard !jsonStr.isEmpty, jsonStr != "keep-alive",
+                  let payload = jsonStr.data(using: .utf8),
+                  let frame = try? decoder.decode(VoiceStreamFrame.self, from: payload) else { continue }
+            if frame.type == "audio", let b64 = frame.audioBase64, let audioData = Data(base64Encoded: b64) {
+                onAudioChunk(audioData)
+            } else if frame.type == "done" {
+                if let acts = frame.activations, !acts.isEmpty {
+                    self.recentActivations = acts + self.recentActivations.prefix(20)
+                }
+                Task { await self.refreshSnapshot() }
+            }
+        }
+    }
+
+    func previewVoice(_ voiceId: String) async throws -> Data {
+        var req = URLRequest(url: try endpoint("/api/voice/preview"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["voice": voiceId])
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.server("Voice preview unavailable")
+        }
+        let decoded = try JSONDecoder().decode(VoicePreviewResponse.self, from: data)
+        guard let wav = Data(base64Encoded: decoded.audioBase64) else {
+            throw HubError.server("Invalid preview audio")
+        }
+        return wav
+    }
+
+    func saveVoiceSetting(_ voiceId: String) async {
+        guard let url = try? endpoint("/api/config") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["tts_voice": voiceId])
+        _ = try? await session.data(for: req)
+    }
+
     func sendLiveVisionFrame(
         jpegData: Data,
         imuHeaderData: Data,

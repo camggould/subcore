@@ -35,6 +35,8 @@ pub(super) struct ConfigUpdatePayload {
     #[serde(default)]
     agy_effort: Option<String>,
     #[serde(default)]
+    tts_voice: Option<String>,
+    #[serde(default)]
     small_llm_url: Option<String>,
     #[serde(default)]
     small_llm_model: Option<String>,
@@ -145,6 +147,7 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         "agy_bin": eff.agy_bin,
         "agy_model": eff.agy_model,
         "agy_effort": eff.agy_effort,
+        "tts_voice": eff.tts_voice,
         "small_llm_url": eff.small_llm_url,
         "small_llm_model": eff.small_llm_model,
         "has_small_llm_api_key": eff.small_llm_api_key.as_deref().is_some_and(|s| !s.is_empty()),
@@ -259,6 +262,12 @@ pub(super) async fn api_set_config(
         let t = v.trim().to_string();
         if !t.is_empty() {
             cfg.agy_effort = Some(t);
+        }
+    }
+    if let Some(v) = body.tts_voice {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            cfg.tts_voice = Some(t);
         }
     }
     if let Some(v) = body.small_llm_url {

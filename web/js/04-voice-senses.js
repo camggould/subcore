@@ -254,6 +254,7 @@ function startContinuousVoiceSession() {
 
 function endContinuousVoiceSession() {
   voiceSessionActive = false;
+  import("./js/voice-stream.js").then((m) => m.cancelActiveVoiceStream()).catch(() => {});
   stopVoiceCaptureResources();
   try { voicePlayer.pause(); } catch {}
   setVoicePhase("idle", "Voice session ended");
@@ -331,32 +332,50 @@ async function stopVoiceCaptureAndSend(transcript) {
   try {
     const voiceSel = document.getElementById("voiceModelSelect");
     const selectedVoice = voiceSel ? voiceSel.value : "am_michael";
-    const r = await fetch(resolveHubAssetUrl("/api/voice/turn"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        transcript: cleanTx,
-        pcm16_base64: pcmB64,
-        sample_rate: 16000,
-        voice: selectedVoice,
-      }),
+    const payload = {
+      transcript: cleanTx,
+      pcm16_base64: pcmB64,
+      sample_rate: 16000,
+      voice: selectedVoice,
+    };
+    const { runStreamingVoiceTurn } = await import("./js/voice-stream.js");
+    const replayBtn = document.getElementById("btnVoiceReplay");
+    await runStreamingVoiceTurn({
+      payload,
+      player: voicePlayer,
+      isSessionActive: () => voiceSessionActive,
+      onSpeaker: (speaker) => {
+        if (!speakerEl) return;
+        const tag = speaker.is_novel ? "New voice" : `${Math.round(speaker.similarity * 100)}% match`;
+        speakerEl.textContent = `${speaker.label} (${tag})`;
+      },
+      onChunkText: (text) => {
+        if (statusEl) statusEl.textContent = text;
+      },
+      onStartSpeaking: (firstUrl) => {
+        voiceBlobUrl = firstUrl;
+        if (replayBtn) replayBtn.classList.remove("hidden");
+        setVoicePhase("speaking");
+      },
+      onDone: (done) => {
+        if (statusEl && done.reply_text) statusEl.textContent = done.reply_text;
+      },
+      onPlaybackFinished: (lastUrl) => {
+        if (lastUrl) voiceBlobUrl = lastUrl;
+        if (voiceSessionActive) setTimeout(() => beginVoiceListenTurn(), 220);
+      },
+      onAutoplayBlocked: (url) => {
+        voiceBlobUrl = url;
+        if (replayBtn) replayBtn.classList.remove("hidden");
+        if (statusEl) statusEl.textContent = `Tap Replay to hear — ${statusEl.textContent}`;
+        if (voiceSessionActive) setVoicePhase("paused");
+      },
     });
-    if (!r.ok) throw new Error(await r.text());
-    const data = await r.json();
-    if (data.speaker && speakerEl) {
-      const tag = data.speaker.is_novel ? "New voice" : `${Math.round(data.speaker.similarity * 100)}% match`;
-      speakerEl.textContent = `${data.speaker.label} (${tag})`;
-    }
-    if (statusEl) statusEl.textContent = data.reply_text;
-    if (data.audio_base64 && voiceSessionActive) {
-      const blobUrl = base64ToBlobUrl(data.audio_base64, data.audio_mime || "audio/wav");
-      playVoiceBlobUrl(blobUrl, statusEl);
-    } else if (voiceSessionActive) {
-      setTimeout(() => beginVoiceListenTurn(), 400);
-    }
     refreshSnapshot();
   } catch (err) {
-    setVoicePhase("paused", `Voice error: ${err}`);
+    if (err?.name !== "AbortError") {
+      setVoicePhase("paused", `Voice error: ${err}`);
+    }
   }
 }
 
@@ -374,6 +393,7 @@ document.getElementById("btnVoiceHold")?.addEventListener("click", () => {
     return;
   }
   if (voiceModePhase === "speaking") {
+    import("./js/voice-stream.js").then((m) => m.cancelActiveVoiceStream()).catch(() => {});
     try { voicePlayer.pause(); } catch {}
     beginVoiceListenTurn();
   } else if (voiceModePhase === "listening") {

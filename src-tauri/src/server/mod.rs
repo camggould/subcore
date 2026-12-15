@@ -22,6 +22,7 @@ mod local_build_api;
 mod mind_api;
 mod rooms_api;
 mod sandboxes;
+mod voice_api;
 mod world_api;
 
 pub use hub::AgentHub;
@@ -36,6 +37,7 @@ use local_build_api::*;
 use mind_api::*;
 use rooms_api::*;
 use sandboxes::*;
+use voice_api::*;
 use world_api::*;
 
 async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Response {
@@ -138,6 +140,9 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/soundscape/toggle", post(api_soundscape_toggle))
         .route("/api/soundscape/sample", post(api_soundscape_sample))
         .route("/api/voice/turn", post(api_voice_turn))
+        .route("/api/voice/turn/stream", post(api_voice_turn_stream))
+        .route("/api/voice/voices", get(api_voice_voices))
+        .route("/api/voice/preview", post(api_voice_preview))
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))

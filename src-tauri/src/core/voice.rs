@@ -117,6 +117,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "follow_pull",
         "next",
         "silent",
+        "search_chat",
         "task",
     ];
 
@@ -326,6 +327,30 @@ pub fn insula_kokoro_speed(insula: &InsulaSnapshot) -> f64 {
         - (insula.endocrine.quiet - 0.14) * 0.09)
         .clamp(-0.08, 0.08);
     (((1.02 + excitement * 0.10 + endo_delta).clamp(0.88, 1.16)) * 100.0).round() / 100.0
+}
+
+/// Quick local reachability probe for the warm Kokoro-82M HTTP daemon.
+pub async fn is_kokoro_reachable() -> bool {
+    let base = std::env::var("SUBCORE_KOKORO_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8089/synthesize".to_string());
+    let health_url = base
+        .strip_suffix("/synthesize")
+        .map(|prefix| format!("{prefix}/health"))
+        .unwrap_or_else(|| "http://127.0.0.1:8089/health".to_string());
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(350))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(health_url)
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
 }
 
 /// Try local **Kokoro-82M** neural TTS first (warm daemon on `127.0.0.1:8089`, or one-shot

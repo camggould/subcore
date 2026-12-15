@@ -23,9 +23,6 @@ use crate::core::memory::retrieve_selective_context;
 use crate::core::monologue::InternalMonologue;
 use crate::core::style_learner::StyleLearner;
 use crate::core::vibe_learner::VibeLearner;
-use crate::core::voice::{
-    decode_pcm16_base64, synthesize_local_speech_m4a, VoiceTurnRequest, VoiceTurnResponse,
-};
 use crate::cortex::agy::{
     generate_with_agy, generate_with_agy_custom, generate_with_agy_streaming_custom,
 };
@@ -49,7 +46,7 @@ impl AppState {
         text: &str,
         app: Option<tauri::AppHandle>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, None, None)
+        self.process_message_internal(text, app, None, None, false, None, None, None)
             .await
     }
 
@@ -59,178 +56,12 @@ impl AppState {
         app: Option<tauri::AppHandle>,
         reply_to_id: Option<i64>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, reply_to_id, None)
+        self.process_message_internal(text, app, None, None, false, reply_to_id, None, None)
             .await
     }
 
-    /// 100% Local Voice Mode turn:
-    /// 1. Extracts a pure-Rust 64-D acoustic voiceprint from `pcm16_base64` (if provided) and
-    ///    identifies returning speakers vs. novel unfamiliar voices in <5ms.
-    /// 2. Runs the full living brain (Working Memory, Associative pattern completion, Insula,
-    ///    Amygdala, DMN, HarnessSelfModel) in concise spoken-voice mode.
-    /// 3. Synthesizes natural local macOS audio (`say` -> `afconvert` M4A, cadence modulated by
-    ///    Insula) with ZERO cloud audio billing.
-    pub async fn process_voice_turn(
-        &self,
-        req: VoiceTurnRequest,
-    ) -> Result<VoiceTurnResponse, String> {
-        let transcript = req.transcript.trim().to_string();
-        if transcript.is_empty() {
-            return Err("Voice transcript cannot be empty".to_string());
-        }
-        let mut turn_activations: Vec<BrainActivationEvent> = Vec::new();
-        let now_utc = Utc::now();
-
-        // 1. Acoustic Voiceprint Speaker Identification (pure Rust, <5ms, 0 cloud cost)
-        let speaker_match = if let Some(ref b64) = req.pcm16_base64 {
-            if !b64.trim().is_empty() {
-                match decode_pcm16_base64(b64)
-                    .and_then(|pcm| AssociativeMemory::extract_voiceprint_from_pcm16(&pcm, req.sample_rate))
-                    .and_then(|vp| {
-                        AssociativeMemory::identify_or_enroll_speaker(
-                            &self.db,
-                            &vp,
-                            req.speaker_name_hint.as_deref(),
-                            now_utc,
-                        )
-                    }) {
-                    Ok(matched) => {
-                        let ev = if matched.is_novel {
-                            {
-                                let mut ins = self.insula.lock().await;
-                                ins.on_emotional_stimulus("awe", 0.55, 0.55);
-                                if let Ok(json) = serde_json::to_string(&ins.state) {
-                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-                                }
-                            }
-                            self.emit_activation(
-                                "voiceprint",
-                                0.94,
-                                0.40,
-                                format!("Novel voice detected: {}", matched.label),
-                                format!("New speaker cluster {} enrolled (curiosity/attention spike)", matched.key),
-                            )
-                            .await
-                        } else {
-                            {
-                                let mut ins = self.insula.lock().await;
-                                ins.on_comfort_ritual(0.65, now_utc);
-                                ins.on_emotional_stimulus("warmth", 0.65, 0.55);
-                                if let Ok(json) = serde_json::to_string(&ins.state) {
-                                    let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-                                }
-                            }
-                            self.emit_activation(
-                                "voiceprint",
-                                (0.65 + matched.similarity * 0.35).clamp(0.65, 1.0),
-                                matched.valence,
-                                format!("Familiar voice: {}", matched.label),
-                                format!(
-                                    "sim {:.0}% · seen {}x · trust {:.0}%",
-                                    matched.similarity * 100.0,
-                                    matched.familiarity_count,
-                                    matched.trust * 100.0
-                                ),
-                            )
-                            .await
-                        };
-                        turn_activations.push(ev);
-                        Some(matched)
-                    }
-                    Err(err) => {
-                        warn!("Voiceprint skipped: {err}");
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let spk_key = speaker_match.as_ref().map(|m| m.key.as_str());
-        let spk_label = speaker_match
-            .as_ref()
-            .map(|m| m.label.as_str())
-            .or(req.speaker_name_hint.as_deref());
-
-        let _ephemeral_live_frame = if req.include_live_frame {
-            let now = Instant::now();
-            let mut ring = self.live_vision.lock().await;
-            ring.note_user_speech(now);
-            ring.latest_jpeg_bytes(std::time::Duration::from_secs(6), now)
-                .and_then(|bytes| crate::sensors::live_vision::VolatileTempFrameGuard::write_ephemeral(&bytes).ok())
-        } else {
-            None
-        };
-
-        let reply = self
-            .process_message_internal(
-                &transcript,
-                None,
-                spk_key,
-                spk_label,
-                true,
-                None,
-                _ephemeral_live_frame.as_ref().map(|g| g.path()),
-            )
-            .await?;
-
-        let reply_text = if reply.text.trim().is_empty() {
-            "Got it.".to_string()
-        } else {
-            reply.text.clone()
-        };
-
-        // 3. Local macOS Speech Synthesis modulated by Insula (0 cloud billing)
-        let insula_snap = self.insula.lock().await.snapshot(Utc::now());
-        let has_spoken_words = !crate::core::voice::clean_for_speech(&reply_text).is_empty();
-        let (audio_base64, audio_mime, voice_name, speech_rate_wpm) = if req.skip_tts || !has_spoken_words {
-            (
-                None,
-                None,
-                "local-silent".to_string(),
-                crate::core::voice::insula_speech_rate_wpm(&insula_snap),
-            )
-        } else {
-            match synthesize_local_speech_m4a(&reply_text, &insula_snap, req.voice.as_deref()).await {
-                Ok((b64, mime, voice, rate)) => (Some(b64), Some(mime), voice, rate),
-                Err(err) => {
-                    warn!("Local TTS failed (returning text only): {err}");
-                    (
-                        None,
-                        None,
-                        "unavailable".to_string(),
-                        crate::core::voice::insula_speech_rate_wpm(&insula_snap),
-                    )
-                }
-            }
-        };
-
-        // Include recent activations from this turn
-        let recent = self.get_recent_activations(6).await;
-        for ev in recent {
-            if !turn_activations
-                .iter()
-                .any(|x| x.organ == ev.organ && x.label == ev.label)
-            {
-                turn_activations.push(ev);
-            }
-        }
-
-        Ok(VoiceTurnResponse {
-            reply_text,
-            audio_base64,
-            audio_mime,
-            voice_name,
-            speech_rate_wpm,
-            speaker: speaker_match,
-            activations: turn_activations,
-        })
-    }
-
-    async fn process_message_internal(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn process_message_internal(
         &self,
         text: &str,
         app: Option<tauri::AppHandle>,
@@ -239,6 +70,7 @@ impl AppState {
         voice_mode: bool,
         reply_to_id: Option<i64>,
         ephemeral_live_frame: Option<&std::path::Path>,
+        delta_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<ChatReply, String> {
         let user_text = text.trim();
         if user_text.is_empty() {
@@ -1162,6 +994,9 @@ impl AppState {
                 |ev| {
                     if ev.kind == "tool" {
                         cortex_ran_tools = true;
+                    }
+                    if let (Some(ref tx), Some(ref delta)) = (&delta_tx, &ev.delta_text) {
+                        let _ = tx.send(delta.clone());
                     }
                     if let Some(handle) = &app {
                         let _ = handle.emit("agent-progress", &ev);

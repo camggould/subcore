@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct SettingsView: View {
@@ -218,6 +219,8 @@ private struct HubConnectionSettingsView: View {
 
 private struct AppearanceSettingsView: View {
     @EnvironmentObject var hub: HubClient
+    @State private var isPreviewingVoice = false
+    @State private var previewPlayer: AVAudioPlayer?
 
     var body: some View {
         let previewName = hub.snapshot?.identity?.name ?? "Subcore"
@@ -307,9 +310,35 @@ private struct AppearanceSettingsView: View {
             Section("Voice") {
                 Picker("\(hub.snapshot?.identity?.name ?? "Companion")'s voice", selection: $hub.selectedVoice) {
                     ForEach(KokoroVoiceOption.all) { opt in
-                        Text(opt.label).tag(opt.id)
+                        Text("\(opt.label) · \(opt.accent)").tag(opt.id)
                     }
                 }
+                .onChange(of: hub.selectedVoice) { _, newVoice in
+                    Task { await hub.saveVoiceSetting(newVoice) }
+                }
+
+                Button {
+                    guard !isPreviewingVoice else { return }
+                    isPreviewingVoice = true
+                    Task {
+                        defer { isPreviewingVoice = false }
+                        if let wav = try? await hub.previewVoice(hub.selectedVoice) {
+                            let session = AVAudioSession.sharedInstance()
+                            try? session.setCategory(.playback, mode: .default)
+                            try? session.setActive(true)
+                            if let p = try? AVAudioPlayer(data: wav) {
+                                previewPlayer = p
+                                p.play()
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isPreviewingVoice ? "waveform" : "play.circle.fill")
+                        Text(isPreviewingVoice ? "Playing preview…" : "Preview voice")
+                    }
+                }
+                .disabled(isPreviewingVoice)
             }
 
             Section("Your Bubble Color") {
