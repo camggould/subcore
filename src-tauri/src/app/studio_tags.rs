@@ -638,6 +638,7 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
 fn resolve_sandbox_write_root_and_rel(
     sandbox_dir: &std::path::Path,
     sandboxes: &[crate::config::SandboxAppConfig],
+    agent_id: &str,
     raw_filename: &str,
 ) -> (std::path::PathBuf, String) {
     let trimmed = raw_filename
@@ -646,10 +647,14 @@ fn resolve_sandbox_write_root_and_rel(
         .trim_start_matches("./");
     if let Some((first, rest)) = trimmed.split_once('/') {
         for sb in sandboxes {
-            if sb.shared_path.is_some()
+            if (sb.shared_path.is_some() || sb.is_contribution_mode())
                 && (first.eq_ignore_ascii_case(&sb.dir) || first.eq_ignore_ascii_case(&sb.id))
             {
-                let target_dir = sb.resolve_dir(sandbox_dir);
+                let target_dir = crate::core::contrib_worktree::resolve_effective_sandbox_dir(
+                    sb,
+                    sandbox_dir,
+                    agent_id,
+                );
                 return (target_dir, rest.to_string());
             }
         }
@@ -657,86 +662,105 @@ fn resolve_sandbox_write_root_and_rel(
     (sandbox_dir.to_path_buf(), trimmed.to_string())
 }
 
-/// Resolve the best workspace root for `<sandbox_exec>` / `<sandbox_run>` / `<sandbox_bg>` when a
-/// command references a shared sandbox whose canonical `shared_path` lives outside this agent's
-/// private `sandbox_dir` (so `/workspace/<sb.dir>` maps directly to the shared folder!).
-
 fn resolve_seatbelt_policy(
     sandbox_dir: &std::path::Path,
     exec_root: &std::path::Path,
     sandboxes: &[crate::config::SandboxAppConfig],
+    agent_id: &str,
     cmd: &str,
 ) -> crate::core::sandbox_seatbelt::SeatbeltPolicy {
     let refs: Vec<crate::core::sandbox_seatbelt::ContributionSandboxRef<'_>> = sandboxes
         .iter()
         .filter(|s| s.is_contribution_mode())
-        .map(|s| crate::core::sandbox_seatbelt::ContributionSandboxRef {
-            id: s.id.as_str(),
-            dir: s.dir.as_str(),
-            shared_path: s.shared_path.as_deref(),
-            repos: s
-                .repo
-                .iter()
-                .chain(s.repos.iter())
-                .map(String::as_str)
-                .collect(),
+        .map(|s| {
+            let base_dir = s.resolve_dir(sandbox_dir);
+            let wt_dir = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                s,
+                sandbox_dir,
+                agent_id,
+            );
+            let cache_dir = crate::core::contrib_worktree::shared_cache_dir_for_base(&base_dir);
+            crate::core::sandbox_seatbelt::ContributionSandboxRef {
+                id: s.id.as_str(),
+                dir: s.dir.as_str(),
+                shared_path: s.shared_path.as_deref(),
+                worktree_path: Some(wt_dir),
+                cache_dir: Some(cache_dir),
+                repos: s
+                    .repo
+                    .iter()
+                    .chain(s.repos.iter())
+                    .map(String::as_str)
+                    .collect(),
+            }
         })
         .collect();
     crate::core::sandbox_seatbelt::resolve_seatbelt_policy(sandbox_dir, exec_root, &refs, cmd)
 }
 
+fn parent_if_matching_leaf(path: &std::path::Path, dir_name: &str) -> std::path::PathBuf {
+    if let Some(parent) = path.parent() {
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case(dir_name))
+            .unwrap_or(false)
+        {
+            return parent.to_path_buf();
+        }
+    }
+    path.to_path_buf()
+}
+
 fn resolve_sandbox_exec_root(
     sandbox_dir: &std::path::Path,
     sandboxes: &[crate::config::SandboxAppConfig],
+    agent_id: &str,
     cmd_or_hint: &str,
 ) -> std::path::PathBuf {
     let low = cmd_or_hint.to_ascii_lowercase();
     for sb in sandboxes {
-        let Some(ref sp) = sb.shared_path else {
+        if sb.shared_path.is_none() && !sb.is_contribution_mode() {
             continue;
-        };
-        let sp_path = std::path::PathBuf::from(sp);
+        }
+        let base_dir = sb.resolve_dir(sandbox_dir);
         let dir_low = sb.dir.to_ascii_lowercase();
         let id_low = sb.id.to_ascii_lowercase();
-        let sp_low = sp.to_ascii_lowercase();
+        let sp_low = sb.shared_path.as_deref().unwrap_or("").to_ascii_lowercase();
+        let wt_hint_low = if sb.is_contribution_mode() {
+            crate::core::contrib_worktree::expected_worktree_dir(&base_dir, sb, agent_id)
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        } else {
+            String::new()
+        };
         if (!dir_low.is_empty() && low.contains(&dir_low))
             || (!id_low.is_empty() && low.contains(&id_low))
             || (!sp_low.is_empty() && low.contains(&sp_low))
+            || (!wt_hint_low.is_empty() && low.contains(&wt_hint_low))
         {
-            if let Some(parent) = sp_path.parent() {
-                if sp_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.eq_ignore_ascii_case(&sb.dir))
-                    .unwrap_or(false)
-                {
-                    return parent.to_path_buf();
-                }
-            }
-            return sp_path;
+            let eff_dir = crate::core::contrib_worktree::resolve_effective_sandbox_dir(
+                sb,
+                sandbox_dir,
+                agent_id,
+            );
+            return parent_if_matching_leaf(&eff_dir, &sb.dir);
         }
     }
-    // If this agent's private sandbox_dir is empty of projects and it has exactly one shared
-    // sandbox, default workspace root to that shared sandbox's parent so `/workspace/<dir>` works!
+    // If this agent has exactly one shared/contrib sandbox, default workspace root to its
+    // isolated worktree parent (or shared parent) so `/workspace/<dir>` works directly.
     let shared_sbs: Vec<&crate::config::SandboxAppConfig> = sandboxes
         .iter()
-        .filter(|sb| sb.shared_path.is_some())
+        .filter(|sb| sb.shared_path.is_some() || sb.is_contribution_mode())
         .collect();
     if shared_sbs.len() == 1 {
         let sb = shared_sbs[0];
-        if let Some(ref sp) = sb.shared_path {
-            let sp_path = std::path::PathBuf::from(sp);
-            if let Some(parent) = sp_path.parent() {
-                if sp_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.eq_ignore_ascii_case(&sb.dir))
-                    .unwrap_or(false)
-                {
-                    return parent.to_path_buf();
-                }
-            }
-        }
+        let eff_dir = crate::core::contrib_worktree::resolve_effective_sandbox_dir(
+            sb,
+            sandbox_dir,
+            agent_id,
+        );
+        return parent_if_matching_leaf(&eff_dir, &sb.dir);
     }
     sandbox_dir.to_path_buf()
 }
@@ -746,6 +770,7 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     sandbox_dir: &std::path::Path,
     gallery_dir: &std::path::Path,
     sandboxes: &[crate::config::SandboxAppConfig],
+    agent_id: &str,
 ) -> SandboxTagResult {
     let mut current = reply.to_string();
     let mut exec_logs: Vec<String> = Vec::new();
@@ -796,7 +821,7 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
                 had_actions = true;
                 wrote_files = true;
                 let (write_root, write_rel) =
-                    resolve_sandbox_write_root_and_rel(sandbox_dir, sandboxes, &fname);
+                    resolve_sandbox_write_root_and_rel(sandbox_dir, sandboxes, agent_id, &fname);
                 match write_sandbox_file(&write_root, &write_rel, &body) {
                     Ok(art) => {
                         if art.is_playable && !playable_urls.contains(&art.preview_url) {
@@ -857,7 +882,12 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
             had_actions = true;
             ran_scripts = true;
             executed_commands.push(format!("run:{lang}:{fname}"));
-            let run_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &format!("{fname} {body}"));
+            let run_root = resolve_sandbox_exec_root(
+                sandbox_dir,
+                sandboxes,
+                agent_id,
+                &format!("{fname} {body}"),
+            );
             match run_sandbox_script(&run_root, &lang, &fname, &body).await {
                 Ok(run) => {
                     exec_logs.push(format!(
@@ -941,9 +971,9 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
                 exec_logs.push(format!("EXEC BLOCKED (`{shell_cmd}`): {blocked}"));
                 continue;
             }
-            let exec_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &shell_cmd);
+            let exec_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, agent_id, &shell_cmd);
             let seatbelt_policy =
-                resolve_seatbelt_policy(sandbox_dir, &exec_root, sandboxes, &shell_cmd);
+                resolve_seatbelt_policy(sandbox_dir, &exec_root, sandboxes, agent_id, &shell_cmd);
             match exec_in_sandbox_with_policy(
                 &exec_root,
                 &shell_cmd,
@@ -1001,7 +1031,7 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
                 exec_logs.push(format!("BG DAEMON BLOCKED: {blocked}"));
                 continue;
             }
-            let bg_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, &bg_cmd);
+            let bg_root = resolve_sandbox_exec_root(sandbox_dir, sandboxes, agent_id, &bg_cmd);
             match exec_bg_in_sandbox(&bg_root, &bg_cmd).await {
                 Ok(run) => {
                     exec_logs.push(format!(
@@ -1178,6 +1208,7 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
         let (root, rel) = resolve_sandbox_write_root_and_rel(
             std::path::Path::new("/tmp/agent2/sandbox"),
             &sbs,
+            "agent2",
             "lab/src/engine.js",
         );
         assert_eq!(root, std::path::PathBuf::from("/tmp/primary/sandbox/lab"));
@@ -1186,6 +1217,45 @@ NEXT: Audit <main> tablet breakpoint and ship updated SVG.</studio_checkpoint>"#
         let (cleaned, reacts) = extract_react_tags("lol fair <react emoji=\"💀\" /> <react to=\"42\" emoji=\"🔥\" />");
         assert_eq!(cleaned, "lol fair");
         assert_eq!(reacts, vec![(None, "💀".to_string()), (Some(42), "🔥".to_string())]);
+    }
+
+    #[test]
+    fn resolves_isolated_per_agent_worktree_for_contrib_sandbox_tags() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("subcore-tags-contrib-{nanos}"));
+        let repo_dir = root.join("sandbox/contrib-app");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&repo_dir).output().unwrap().status.success());
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        std::fs::write(repo_dir.join("README.md"), "hi\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-m", "init"]);
+
+        let sbs = vec![crate::config::SandboxAppConfig {
+            id: "contrib-app".into(), name: "Contrib App".into(), description: None, repo: None,
+            repos: Vec::new(), dir: "contrib-app".into(), entry_url: String::new(),
+            bench_cmd: None, tick_cmd: None, instructions: None,
+            shared_path: Some(repo_dir.to_string_lossy().into()),
+            contribution_mode: Some(true), pr_policy: Some("draft_pr".into()),
+            branch_prefix: Some("agent/".into()), protected_branches: vec!["main".into()],
+            max_open_prs: Some(2),
+        }];
+        let (root_a, rel_a) = resolve_sandbox_write_root_and_rel(&root.join("a/sb"), &sbs, "alpha", "contrib-app/src/main.rs");
+        let (root_b, rel_b) = resolve_sandbox_write_root_and_rel(&root.join("b/sb"), &sbs, "beta", "contrib-app/src/main.rs");
+        assert_eq!((rel_a.as_str(), rel_b.as_str()), ("src/main.rs", "src/main.rs"));
+        assert_ne!(root_a, root_b);
+        assert_ne!(root_a, std::fs::canonicalize(&repo_dir).unwrap());
+        assert!(root_a.join(".git").is_file() && root_b.join(".git").is_file());
+
+        let exec_a = resolve_sandbox_exec_root(&root.join("a/sb"), &sbs, "alpha", "cd contrib-app && git status");
+        assert_eq!(exec_a, root_a.parent().unwrap());
+        let policy_a = resolve_seatbelt_policy(&root.join("a/sb"), &exec_a, &sbs, "alpha", "cd contrib-app && cargo test");
+        assert!(policy_a.contribution_mode && policy_a.contribution_dirs == vec![root_a] && !policy_a.shared_cache_dirs.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

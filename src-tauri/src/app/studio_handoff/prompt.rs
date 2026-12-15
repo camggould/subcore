@@ -69,16 +69,24 @@ pub(crate) fn collect_handoff_visuals(
 
     let gallery_canon = std::fs::canonicalize(&settings.gallery_dir).ok();
     let sandbox_canon = std::fs::canonicalize(&settings.sandbox_dir).ok();
-    let registered_roots: Vec<(String, PathBuf)> = settings
-        .effective()
-        .sandboxes
-        .iter()
-        .filter_map(|sb| {
-            std::fs::canonicalize(sb.resolve_dir(&settings.sandbox_dir))
-                .ok()
-                .map(|canon| (sb.id.clone(), canon))
-        })
-        .collect();
+    let mut registered_roots: Vec<(String, PathBuf)> = Vec::new();
+    for sb in &settings.effective().sandboxes {
+        if let Ok(canon) = std::fs::canonicalize(sb.resolve_dir(&settings.sandbox_dir)) {
+            registered_roots.push((sb.id.clone(), canon));
+        }
+        if sb.is_contribution_mode() {
+            let wt = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                sb,
+                &settings.sandbox_dir,
+                &settings.agent_id,
+            );
+            if let Ok(canon) = std::fs::canonicalize(wt) {
+                if !registered_roots.iter().any(|(_, existing)| existing == &canon) {
+                    registered_roots.push((sb.id.clone(), canon));
+                }
+            }
+        }
+    }
 
     for shot in &input.captured_screenshots {
         if !shot.is_file() {
