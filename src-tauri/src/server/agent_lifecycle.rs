@@ -25,6 +25,8 @@ pub(super) struct CreateAgentPayload {
     pub(super) tagline: Option<String>,
     pub(super) accent: Option<String>,
     pub(super) preset: Option<String>,
+    #[serde(default)]
+    pub(super) tts_voice: Option<String>,
     #[serde(default = "default_true_flag")]
     pub(super) activate: bool,
 }
@@ -37,6 +39,8 @@ pub(super) struct UpdateAgentPayload {
     pub(super) tagline: Option<Option<String>>,
     #[serde(default)]
     pub(super) accent: Option<String>,
+    #[serde(default)]
+    pub(super) tts_voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +131,7 @@ pub(super) async fn api_agents_list(State(hub): State<Arc<AgentHub>>) -> Json<se
             "is_primary": prof.is_primary,
             "active": prof.id == active_id,
             "avatar_url": ident.avatar_url,
+            "tts_voice": eff.tts_voice,
             "cells_count": cells_count,
             "sandboxes_count": eff.sandboxes.len(),
             "connections": eff.connections,
@@ -164,6 +169,12 @@ pub(super) async fn api_agents_create(
     file_cfg.user_name = Some(hub.primary_state.settings.effective_user_name());
     file_cfg.agent_name = Some(profile.name.clone());
     file_cfg.agent_tagline = tagline.clone();
+    file_cfg.tts_voice = body
+        .tts_voice
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     file_cfg.connections = crate::config::ConnectionsConfig::for_preset(preset);
     file_cfg.mock_hardware = Some(hub.primary_state.settings.effective().mock_hardware);
     crate::config::save_file_config(&cfg_path, &file_cfg)
@@ -241,11 +252,18 @@ pub(super) async fn api_agents_update(
     let mut cfg = crate::config::load_file_config(&cfg_path);
     cfg.agent_name = Some(updated_profile.name.clone());
     cfg.agent_tagline = updated_profile.tagline.clone();
+    if let Some(ref raw_voice) = body.tts_voice {
+        let trimmed = raw_voice.trim();
+        if !trimmed.is_empty() {
+            cfg.tts_voice = Some(trimmed.to_string());
+        }
+    }
     let _ = crate::config::save_file_config(&cfg_path, &cfg);
     crate::config::set_runtime_config_for_path(&cfg_path, cfg);
 
+    let effective_voice = state.settings.effective().tts_voice;
     let _ = hub.persist_registry();
-    Ok(Json(serde_json::json!({ "ok": true, "agent": updated_profile })))
+    Ok(Json(serde_json::json!({ "ok": true, "agent": updated_profile, "tts_voice": effective_voice })))
 }
 
 pub(super) async fn api_agents_activate(
@@ -418,7 +436,8 @@ mod tests {
 
         let created = api_agents_create(State(Arc::clone(&hub)), Json(CreateAgentPayload {
             name: "Atlas".into(), tagline: Some("systems researcher".into()),
-            accent: Some("#34d399".into()), preset: Some("researcher".into()), activate: true,
+            accent: Some("#34d399".into()), preset: Some("researcher".into()),
+            tts_voice: Some("am_puck".into()), activate: true,
         })).await.expect("create failed").0;
         let agent_id = created["agent"]["id"].as_str().unwrap().to_string();
         assert_eq!(agent_id, "atlas");
@@ -426,12 +445,21 @@ mod tests {
         let agent_dir = root.join("agents").join(&agent_id);
         assert!(agent_dir.join("subcortical.db").exists());
 
+        let list_before = api_agents_list(State(Arc::clone(&hub))).await.0;
+        let atlas_before = list_before["agents"].as_array().unwrap().iter().find(|a| a["id"] == "atlas").unwrap();
+        let primary_before = list_before["agents"].as_array().unwrap().iter().find(|a| a["id"] == "primary").unwrap();
+        assert_eq!(atlas_before["tts_voice"].as_str(), Some("am_puck"));
+        assert_ne!(primary_before["tts_voice"].as_str(), Some("am_puck"));
+
         let updated = api_agents_update(State(Arc::clone(&hub)), AxumPath(agent_id.clone()), Json(UpdateAgentPayload {
-            name: Some("Atlas Prime".into()), tagline: Some(Some("distributed systems".into())), accent: Some("#f59e0b".into()),
+            name: Some("Atlas Prime".into()), tagline: Some(Some("distributed systems".into())),
+            accent: Some("#f59e0b".into()), tts_voice: Some("bf_emma".into()),
         })).await.expect("update failed").0;
         assert_eq!(updated["agent"]["name"].as_str(), Some("Atlas Prime"));
         assert_eq!(updated["agent"]["tagline"].as_str(), Some("distributed systems"));
         assert_eq!(updated["agent"]["accent"].as_str(), Some("#f59e0b"));
+        assert_eq!(updated["tts_voice"].as_str(), Some("bf_emma"));
+        assert_ne!(hub.primary_state.settings.effective().tts_voice, "bf_emma");
 
         let shared_room = create_room(&root, "Pair Room", vec!["primary".into(), agent_id.clone()]).unwrap();
         let solo_room = create_room(&root, "Solo Atlas", vec![agent_id.clone()]).unwrap();
@@ -491,7 +519,7 @@ mod tests {
         let root = temp_root("keep-data");
         let hub = boot_test_hub(&root, vec![]);
         let first = api_agents_create(State(Arc::clone(&hub)), Json(CreateAgentPayload {
-            name: "Nova".into(), tagline: None, accent: None, preset: None, activate: false,
+            name: "Nova".into(), tagline: None, accent: None, preset: None, tts_voice: None, activate: false,
         })).await.unwrap().0;
         assert_eq!(first["agent"]["id"].as_str(), Some("nova"));
         let first_dir = root.join("agents").join("nova");
@@ -504,7 +532,7 @@ mod tests {
         assert!(first_dir.is_dir());
 
         let second = api_agents_create(State(Arc::clone(&hub)), Json(CreateAgentPayload {
-            name: "Nova".into(), tagline: None, accent: None, preset: None, activate: false,
+            name: "Nova".into(), tagline: None, accent: None, preset: None, tts_voice: None, activate: false,
         })).await.unwrap().0;
         assert_eq!(second["agent"]["id"].as_str(), Some("nova-2"));
         let _ = fs::remove_dir_all(&root);

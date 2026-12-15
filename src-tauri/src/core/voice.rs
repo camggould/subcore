@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
@@ -353,9 +355,124 @@ pub async fn is_kokoro_reachable() -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KokoroCliPaths {
+    pub python: PathBuf,
+    pub model: PathBuf,
+    pub voices: PathBuf,
+    pub script: Option<PathBuf>,
+}
+
+const INLINE_KOKORO_SYNTH_PY: &str = r#"
+import sys, soundfile as sf
+from kokoro_onnx import Kokoro
+model, voices, text, voice, speed, out = sys.argv[1:7]
+lang = "en-gb" if voice.startswith(("bf_", "bm_")) else "en-us"
+k = Kokoro(model, voices)
+samples, sr = k.create(text, voice=voice, speed=float(speed), lang=lang)
+sf.write(out, samples, sr, format="WAV", subtype="PCM_16")
+"#;
+
+pub(crate) fn resolve_kokoro_cli_paths_in(
+    data_roots: &[PathBuf],
+    script_candidates: &[PathBuf],
+) -> Option<KokoroCliPaths> {
+    let env_py = std::env::var("SUBCORE_KOKORO_PYTHON")
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| p.is_file());
+    let mut python = env_py;
+    let mut model = None;
+    let mut voices = None;
+
+    for root in data_roots {
+        if python.is_none() {
+            let cand_py = root.join("tts-venv/bin/python");
+            if cand_py.is_file() {
+                python = Some(cand_py);
+            }
+        }
+        if model.is_none() || voices.is_none() {
+            let cand_model = root.join("tts-models/kokoro-v1.0.onnx");
+            let cand_voices = root.join("tts-models/voices-v1.0.bin");
+            if cand_model.is_file() && cand_voices.is_file() {
+                model = Some(cand_model);
+                voices = Some(cand_voices);
+            }
+        }
+        if python.is_some() && model.is_some() && voices.is_some() {
+            break;
+        }
+    }
+
+    let (python, model, voices) = (python?, model?, voices?);
+    let script = script_candidates.iter().find(|p| p.is_file()).cloned();
+    Some(KokoroCliPaths { python, model, voices, script })
+}
+
+fn resolve_kokoro_cli_paths() -> Option<KokoroCliPaths> {
+    let mut data_roots = vec![PathBuf::from("./data"), crate::config::default_data_dir()];
+    let mut script_candidates = vec![
+        PathBuf::from("./scripts/kokoro_tts.py"),
+        crate::config::default_data_dir().join("scripts/kokoro_tts.py"),
+    ];
+    if let Some(repo) = crate::config::current_runtime_config()
+        .local_repo_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let repo_path = Path::new(repo);
+        data_roots.push(repo_path.join("data"));
+        script_candidates.push(repo_path.join("scripts/kokoro_tts.py"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            script_candidates.push(dir.join("../Resources/scripts/kokoro_tts.py"));
+            script_candidates.push(dir.join("../Resources/_up_/scripts/kokoro_tts.py"));
+        }
+    }
+    resolve_kokoro_cli_paths_in(&data_roots, &script_candidates)
+}
+
+/// Map a Kokoro voice ID (or direct macOS voice name) to a distinct built-in macOS `say` voice
+/// so previews and calls still reflect accent/gender selection when Kokoro is not installed.
+pub fn map_kokoro_voice_to_macos_say(requested: Option<&str>) -> String {
+    let trimmed = requested.map(str::trim).filter(|s| !s.is_empty());
+    match trimmed {
+        Some("am_puck") => "Eddy (English (US))".to_string(),
+        Some("am_liam") => "Reed (English (US))".to_string(),
+        Some("am_eric") => "Rocko (English (US))".to_string(),
+        Some("am_echo") => "Fred".to_string(),
+        Some("am_michael") => "Ralph".to_string(),
+        Some("am_fenrir") => "Albert".to_string(),
+        Some("af_heart") => "Samantha".to_string(),
+        Some("af_bella") => "Flo (English (US))".to_string(),
+        Some("af_nova") => "Shelley (English (US))".to_string(),
+        Some("af_sarah") => "Sandy (English (US))".to_string(),
+        Some("af_sky") => "Kathy".to_string(),
+        Some("bm_fable") => "Daniel".to_string(),
+        Some("bm_daniel") => "Reed (English (UK))".to_string(),
+        Some("bm_george") => "Eddy (English (UK))".to_string(),
+        Some("bf_emma") => "Shelley (English (UK))".to_string(),
+        Some("bf_alice") => "Flo (English (UK))".to_string(),
+        Some("bf_lily") => "Sandy (English (UK))".to_string(),
+        Some(other) if other.starts_with("bm_") => "Daniel".to_string(),
+        Some(other) if other.starts_with("bf_") => "Shelley (English (UK))".to_string(),
+        Some(other) if other.starts_with("am_") => "Reed (English (US))".to_string(),
+        Some(other) if other.starts_with("af_") => "Samantha".to_string(),
+        Some(direct) => direct.to_string(),
+        None => std::env::var("SUBCORE_LOCAL_VOICE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Samantha".to_string()),
+    }
+}
+
 /// Try local **Kokoro-82M** neural TTS first (warm daemon on `127.0.0.1:8089`, or one-shot
-/// `./data/tts-venv/bin/python scripts/kokoro_tts.py`), converting the 24kHz WAV to compact
-/// AAC M4A for Safari/iOS. Falls back to macOS `say` only if Kokoro isn't installed.
+/// local Kokoro CLI), converting 24kHz WAV to compact AAC M4A when needed for Safari/iOS.
+/// Falls back to macOS `say` (mapped to the requested voice) only if Kokoro isn't installed.
 pub async fn synthesize_local_speech_m4a(
     text: &str,
     insula: &InsulaSnapshot,
@@ -407,28 +524,39 @@ pub async fn synthesize_local_speech_m4a(
         None
     };
 
-    // 2. Fallback: one-shot local Kokoro-82M CLI if venv + weights exist locally
+    // 2. Fallback: one-shot local Kokoro-82M CLI if venv + weights exist in ./data, App Support, or repo
     let wav_bytes_opt = match wav_bytes_opt {
         Some(b) if b.len() > 100 => Some(b),
         _ => {
-            let py = std::path::Path::new("./data/tts-venv/bin/python");
-            let script = std::path::Path::new("./scripts/kokoro_tts.py");
-            let model = std::path::Path::new("./data/tts-models/kokoro-v1.0.onnx");
-            if py.is_file() && script.is_file() && model.is_file() {
+            if let Some(paths) = resolve_kokoro_cli_paths() {
                 let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
                 let wav_tmp = std::env::temp_dir().join(format!("subcore_kokoro_{stamp}.wav"));
-                let out = Command::new(py)
-                    .arg(script)
-                    .arg("--text")
-                    .arg(&spoken)
-                    .arg("--voice")
-                    .arg(&kokoro_voice)
-                    .arg("--speed")
-                    .arg(format!("{kokoro_speed:.2}"))
-                    .arg("--out")
-                    .arg(&wav_tmp)
-                    .output()
-                    .await;
+                let mut cmd = Command::new(&paths.python);
+                if let Some(ref script) = paths.script {
+                    cmd.arg(script)
+                        .arg("--model")
+                        .arg(&paths.model)
+                        .arg("--voices")
+                        .arg(&paths.voices)
+                        .arg("--text")
+                        .arg(&spoken)
+                        .arg("--voice")
+                        .arg(&kokoro_voice)
+                        .arg("--speed")
+                        .arg(format!("{kokoro_speed:.2}"))
+                        .arg("--out")
+                        .arg(&wav_tmp);
+                } else {
+                    cmd.arg("-c")
+                        .arg(INLINE_KOKORO_SYNTH_PY)
+                        .arg(&paths.model)
+                        .arg(&paths.voices)
+                        .arg(&spoken)
+                        .arg(&kokoro_voice)
+                        .arg(format!("{kokoro_speed:.2}"))
+                        .arg(&wav_tmp);
+                }
+                let out = cmd.output().await;
                 if matches!(out, Ok(ref o) if o.status.success()) {
                     let bytes = tokio::fs::read(&wav_tmp).await.ok();
                     let _ = tokio::fs::remove_file(&wav_tmp).await;
@@ -499,12 +627,8 @@ pub async fn synthesize_local_speech_m4a(
         ));
     }
 
-    // 3. Last-resort fallback: macOS `say` -> `afconvert` M4A
-    let voice = std::env::var("SUBCORE_LOCAL_VOICE")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Samantha".to_string());
+    // 3. Last-resort fallback: macOS `say` -> `afconvert` M4A (honoring the requested voice)
+    let voice = map_kokoro_voice_to_macos_say(Some(&kokoro_voice));
 
     let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let aiff_path = std::env::temp_dir().join(format!("subcore_tts_{stamp}.aiff"));
@@ -611,5 +735,46 @@ Check out [my synth](https://subcore-art.vercel.app) or https://example.com/raw
         assert!(!spoken.contains("hue"));
         assert!(!spoken.contains("action_card"));
         assert!(!spoken.contains("https://"));
+    }
+
+    #[test]
+    fn maps_curated_kokoro_voices_to_distinct_macos_say_fallbacks() {
+        assert_ne!(
+            map_kokoro_voice_to_macos_say(Some("am_michael")),
+            map_kokoro_voice_to_macos_say(Some("af_heart"))
+        );
+        assert_ne!(
+            map_kokoro_voice_to_macos_say(Some("am_puck")),
+            map_kokoro_voice_to_macos_say(Some("bm_fable"))
+        );
+        assert_eq!(map_kokoro_voice_to_macos_say(Some("bm_fable")), "Daniel");
+        assert_eq!(map_kokoro_voice_to_macos_say(Some("bf_emma")), "Shelley (English (UK))");
+        assert_eq!(map_kokoro_voice_to_macos_say(Some("Karen")), "Karen");
+    }
+
+    #[test]
+    fn resolves_kokoro_cli_paths_from_non_cwd_data_root() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("subcore_kokoro_paths_{nanos}"));
+        let py = root.join("tts-venv/bin/python");
+        let model = root.join("tts-models/kokoro-v1.0.onnx");
+        let voices = root.join("tts-models/voices-v1.0.bin");
+        std::fs::create_dir_all(py.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&py, "").unwrap();
+        std::fs::write(&model, "").unwrap();
+        std::fs::write(&voices, "").unwrap();
+
+        let missing = root.join("missing");
+        let resolved = resolve_kokoro_cli_paths_in(&[missing, root.clone()], &[]).expect("resolved");
+        assert_eq!(resolved.python, py);
+        assert_eq!(resolved.model, model);
+        assert_eq!(resolved.voices, voices);
+        assert!(resolved.script.is_none());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

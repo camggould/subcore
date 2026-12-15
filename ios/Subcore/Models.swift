@@ -450,7 +450,7 @@ struct TotemDevice: Codable, Identifiable {
     }
 }
 
-struct KokoroVoiceOption: Identifiable, Hashable {
+struct KokoroVoiceOption: Identifiable, Hashable, Codable {
     let id: String
     let label: String
     let accent: String
@@ -875,6 +875,20 @@ struct VoicePreviewResponse: Codable {
         case audioBase64 = "audio_base64"
         case audioMime = "audio_mime"
         case voiceName = "voice_name"
+    }
+}
+
+struct VoiceCatalogResponse: Codable {
+    let agentId: String?
+    let selectedVoice: String
+    let kokoroReachable: Bool
+    let voices: [KokoroVoiceOption]
+
+    enum CodingKeys: String, CodingKey {
+        case voices
+        case agentId = "agent_id"
+        case selectedVoice = "selected_voice"
+        case kokoroReachable = "kokoro_reachable"
     }
 }
 
@@ -1670,12 +1684,14 @@ struct AgentProfileItem: Codable, Identifiable, Equatable {
     let tagline: String?
     let accent: String?
     let avatarUrl: String?
+    let ttsVoice: String?
     let isPrimary: Bool?
     let active: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name, tagline, accent, active
         case avatarUrl = "avatar_url"
+        case ttsVoice = "tts_voice"
         case isPrimary = "is_primary"
     }
 }

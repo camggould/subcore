@@ -1506,18 +1506,6 @@
               <button type="button" data-set-theme="light" class="theme-choice-btn">Light</button>
             </div>
           </div>
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
-            <div>
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Voice</div>
-              <div class="text-[12px] text-[#8a8a94]">Local Kokoro voice for live calls.</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
-                <option value="am_michael">Michael</option>
-              </select>
-              <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
-            </div>
-          </div>
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
@@ -1670,6 +1658,19 @@
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">Companion Name</span>
               <input id="cfgAgentName" type="text" placeholder="Subcore" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
             </label>
+          </div>
+
+          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[13px] font-semibold text-[#f0f0f2]">Companion Voice</div>
+              <div class="text-[11.5px] text-[#8a8a94]">Voice used by this companion on live calls.</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
+                <option value="am_michael">Michael</option>
+              </select>
+              <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
+            </div>
           </div>
 
           <div class="pt-4 border-t border-white/[0.07] space-y-3">
@@ -2408,6 +2409,15 @@
           <span class="text-[11.5px] font-medium text-[#b8bcc8]">Focus / Role</span>
           <input id="manageAgentTagline" type="text" maxlength="80" placeholder="Optional" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
         </label>
+        <div class="space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Voice</span>
+          <div class="flex items-center gap-2">
+            <select id="manageAgentVoice" aria-label="Companion voice" class="flex-1 min-w-0 bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] cursor-pointer focus:outline-none focus:border-sky-400">
+              <option value="am_michael">Michael</option>
+            </select>
+            <button id="btnPreviewManageVoice" type="button" class="ui-btn shrink-0">Preview</button>
+          </div>
+        </div>
         <div class="flex items-center justify-between pt-1">
           <div class="flex items-center gap-2" id="manageAgentAccentRow">
             <button type="button" data-manage-accent="#38bdf8" class="manage-accent-dot w-5 h-5 rounded-full bg-[#38bdf8] opacity-70 cursor-pointer"></button>

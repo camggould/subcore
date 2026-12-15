@@ -38,6 +38,17 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
+                        VoiceSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "waveform",
+                            tint: Color(hex: 0x38BDF8),
+                            title: "Voice",
+                            value: KokoroVoiceOption.label(for: hub.selectedVoice)
+                        )
+                    }
+
+                    NavigationLink {
                         MusicAuxSettingsView()
                     } label: {
                         settingsRow(
@@ -219,8 +230,6 @@ private struct HubConnectionSettingsView: View {
 
 private struct AppearanceSettingsView: View {
     @EnvironmentObject var hub: HubClient
-    @State private var isPreviewingVoice = false
-    @State private var previewPlayer: AVAudioPlayer?
 
     var body: some View {
         let previewName = hub.snapshot?.identity?.name ?? "Subcore"
@@ -307,40 +316,6 @@ private struct AppearanceSettingsView: View {
                 }
             }
 
-            Section("Voice") {
-                Picker("\(hub.snapshot?.identity?.name ?? "Companion")'s voice", selection: $hub.selectedVoice) {
-                    ForEach(KokoroVoiceOption.all) { opt in
-                        Text("\(opt.label) · \(opt.accent)").tag(opt.id)
-                    }
-                }
-                .onChange(of: hub.selectedVoice) { _, newVoice in
-                    Task { await hub.saveVoiceSetting(newVoice) }
-                }
-
-                Button {
-                    guard !isPreviewingVoice else { return }
-                    isPreviewingVoice = true
-                    Task {
-                        defer { isPreviewingVoice = false }
-                        if let wav = try? await hub.previewVoice(hub.selectedVoice) {
-                            let session = AVAudioSession.sharedInstance()
-                            try? session.setCategory(.playback, mode: .default)
-                            try? session.setActive(true)
-                            if let p = try? AVAudioPlayer(data: wav) {
-                                previewPlayer = p
-                                p.play()
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isPreviewingVoice ? "waveform" : "play.circle.fill")
-                        Text(isPreviewingVoice ? "Playing preview…" : "Preview voice")
-                    }
-                }
-                .disabled(isPreviewingVoice)
-            }
-
             Section("Your Bubble Color") {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
@@ -383,6 +358,181 @@ private struct AppearanceSettingsView: View {
         .background(SubcoreTheme.canvas)
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-screen: Voice
+
+@MainActor
+private final class VoicePreviewPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published var loadingAgentId: String?
+    @Published var playingAgentId: String?
+    @Published var errorMessage: String?
+
+    private var player: AVAudioPlayer?
+    private var fetchTask: Task<Void, Never>?
+
+    func stop() {
+        fetchTask?.cancel()
+        fetchTask = nil
+        player?.stop()
+        player = nil
+        loadingAgentId = nil
+        playingAgentId = nil
+    }
+
+    func togglePreview(hub: HubClient, agentId: String, voiceId: String) {
+        if playingAgentId == agentId || loadingAgentId == agentId {
+            stop()
+            return
+        }
+        stop()
+        errorMessage = nil
+        loadingAgentId = agentId
+        fetchTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let audioData = try await hub.previewVoice(voiceId, agentId: agentId)
+                guard !Task.isCancelled else { return }
+                let session = AVAudioSession.sharedInstance()
+                try? session.setCategory(.playback, mode: .default, options: [.defaultToSpeaker])
+                try? session.setActive(true)
+                let avPlayer = try AVAudioPlayer(data: audioData)
+                avPlayer.delegate = self
+                avPlayer.prepareToPlay()
+                self.player = avPlayer
+                self.loadingAgentId = nil
+                self.playingAgentId = agentId
+                avPlayer.play()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.loadingAgentId = nil
+                self.playingAgentId = nil
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.player = nil
+            self.playingAgentId = nil
+        }
+    }
+}
+
+private struct VoiceSettingsView: View {
+    @EnvironmentObject var hub: HubClient
+    @StateObject private var previewer = VoicePreviewPlayer()
+
+    private struct VoiceAgentRow: Identifiable {
+        let id: String
+        let name: String
+        let accent: String
+        let avatarPath: String?
+    }
+
+    private var companionRows: [VoiceAgentRow] {
+        if !hub.agents.isEmpty {
+            return hub.agents.map {
+                VoiceAgentRow(
+                    id: $0.id,
+                    name: $0.name.isEmpty ? $0.id : $0.name,
+                    accent: $0.accent ?? "#38bdf8",
+                    avatarPath: $0.avatarUrl
+                )
+            }
+        }
+        if !hub.inboxDms.isEmpty {
+            return hub.inboxDms.map {
+                VoiceAgentRow(
+                    id: $0.agentId,
+                    name: $0.name.isEmpty ? $0.agentId : $0.name,
+                    accent: $0.accent,
+                    avatarPath: $0.avatarUrl
+                )
+            }
+        }
+        return [
+            VoiceAgentRow(
+                id: hub.activeAgentId,
+                name: hub.snapshot?.identity?.name ?? "Companion",
+                accent: "#38bdf8",
+                avatarPath: hub.snapshot?.identity?.avatarUrl
+            )
+        ]
+    }
+
+    var body: some View {
+        Form {
+            ForEach(companionRows) { agent in
+                let selectedVoice = hub.voice(for: agent.id)
+                let isLoading = previewer.loadingAgentId == agent.id
+                let isPlaying = previewer.playingAgentId == agent.id
+
+                Section {
+                    HStack(spacing: 10) {
+                        AgentAvatarView(
+                            url: agent.avatarPath.flatMap { hub.resolvedAssetURL($0, ownerAgentId: agent.id) },
+                            fallbackTint: Color(hexString: agent.accent),
+                            size: 28
+                        )
+                        Text(agent.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SubcoreTheme.fg)
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { hub.voice(for: agent.id) },
+                            set: { newVoice in
+                                previewer.stop()
+                                Task { await hub.saveVoiceSetting(newVoice, for: agent.id) }
+                            }
+                        )) {
+                            ForEach(KokoroVoiceOption.all) { opt in
+                                Text("\(opt.label) · \(opt.accent)").tag(opt.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        previewer.togglePreview(hub: hub, agentId: agent.id, voiceId: selectedVoice)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isLoading {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                            }
+                            Text(isLoading ? "Generating preview…" : (isPlaying ? "Stop preview" : "Preview \(KokoroVoiceOption.label(for: selectedVoice))"))
+                        }
+                    }
+                    .disabled(!hub.isConnected)
+                }
+            }
+
+            if let err = previewer.errorMessage {
+                Section {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(SubcoreTheme.canvas)
+        .navigationTitle("Voice")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await hub.refreshAgents()
+            await hub.refreshVoiceSetting()
+        }
+        .onDisappear {
+            previewer.stop()
+        }
     }
 }
 

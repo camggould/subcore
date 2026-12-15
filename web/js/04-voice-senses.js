@@ -16,15 +16,6 @@ voicePlayer.playsInline = true;
 const isIOSWebKit = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const SILENT_WAV_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
-const voiceModelSelectEl = document.getElementById("voiceModelSelect");
-if (voiceModelSelectEl) {
-  const savedV = localStorage.getItem("subcore_voice_model");
-  if (savedV) voiceModelSelectEl.value = savedV;
-  voiceModelSelectEl.addEventListener("change", () => {
-    localStorage.setItem("subcore_voice_model", voiceModelSelectEl.value);
-  });
-}
-
 function setVoicePhase(phase, statusText) {
   voiceModePhase = phase;
   const titleEl = document.getElementById("voiceStateTitle");

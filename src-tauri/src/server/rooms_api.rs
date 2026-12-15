@@ -38,6 +38,7 @@ pub struct DmThreadSummary {
     pub accent: String,
     pub avatar_url: Option<String>,
     pub tagline: Option<String>,
+    pub tts_voice: String,
     pub mood: String,
     pub energy_state: String,
     pub studio_active: bool,
@@ -205,6 +206,7 @@ pub(super) async fn api_inbox(State(hub): State<Arc<AgentHub>>) -> Json<serde_js
             accent: prof.accent,
             avatar_url: chip.avatar_url.clone(),
             tagline: prof.tagline.or(ident.tagline),
+            tts_voice: st.settings.effective().tts_voice,
             mood: insula.felt_texture,
             energy_state: insula.energy_state,
             studio_active,
@@ -435,7 +437,7 @@ mod tests {
     fn dm(id: &str, name: &str, last_at: Option<&str>) -> DmThreadSummary {
         DmThreadSummary {
             agent_id: id.into(), is_primary: id == "primary", name: name.into(), accent: "#38bdf8".into(), avatar_url: None,
-            tagline: None, mood: "calm".into(), energy_state: "charged".into(), studio_active: false,
+            tagline: None, tts_voice: crate::core::voice_stream::DEFAULT_TTS_VOICE.into(), mood: "calm".into(), energy_state: "charged".into(), studio_active: false,
             chat_in_flight: false, last_message_id: last_at.map(|_| 1), last_snippet: None,
             last_role: None, last_at: last_at.map(str::to_string), unseen_stories: 0,
         }

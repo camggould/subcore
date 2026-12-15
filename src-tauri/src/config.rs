@@ -1331,13 +1331,19 @@ impl Settings {
         s.sandbox_dir = data_dir.join("sandbox");
         s.gallery_dir = data_dir.join("gallery");
         s.default_agent_name = clean_opt(&file_cfg.agent_name).unwrap_or_else(|| profile.name.clone());
-        // Secondary agents NEVER inherit the primary agent's personal Bluesky or sandboxes!
+        // Secondary agents NEVER inherit the primary agent's personal Bluesky, sandboxes, or custom voice!
         if !s.is_primary_agent {
+            s.tts_voice = crate::core::voice_stream::resolve_tts_voice(
+                file_cfg.tts_voice.as_deref(),
+                None,
+            );
             s.bsky_handle = clean_opt(&file_cfg.bsky_handle);
             s.bsky_app_password = clean_opt(&file_cfg.bsky_app_password);
             s.bsky_enabled = file_cfg.bsky_enabled.unwrap_or(false);
             s.sandbox_github_repo = clean_opt(&file_cfg.sandbox_github_repo);
             s.sandbox_deploy_url = clean_opt(&file_cfg.sandbox_deploy_url);
+        } else if let Some(v) = clean_opt(&file_cfg.tts_voice) {
+            s.tts_voice = v;
         }
         s.sandboxes = file_cfg.sandboxes;
         s.connections = file_cfg.connections;
@@ -1558,10 +1564,12 @@ mod tests {
 
         let mut base = Settings::default();
         base.config_path = primary_cfg.clone();
+        base.tts_voice = "bm_fable".to_string();
         base.bsky_handle = Some("primary.bsky.social".to_string());
         base.bsky_app_password = Some("secret-pass".to_string());
         let mut p_file = SubcoreFileConfig::default();
         p_file.agent_name = Some("Primary".to_string());
+        p_file.tts_voice = Some("bm_fable".to_string());
         p_file.connections.bluesky = ConnectionPolicy::new(true, AutonomyPermission::Autonomous);
         save_file_config(&primary_cfg, &p_file).expect("save primary");
 
@@ -1575,16 +1583,30 @@ mod tests {
         };
         let mut a_file = SubcoreFileConfig::default();
         a_file.agent_name = Some("Atlas".to_string());
+        a_file.tts_voice = Some("af_nova".to_string());
         a_file.connections = ConnectionsConfig::for_preset("researcher");
         save_file_config(&agent_dir.join("subcore.config.json"), &a_file).expect("save atlas");
 
         let atlas_settings = Settings::for_agent_dir(&base, &profile, &agent_dir);
+        let default_profile = AgentProfile {
+            id: "echo".to_string(),
+            name: "Echo".to_string(),
+            tagline: None,
+            accent: "#34d399".to_string(),
+            is_primary: false,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let echo_settings = Settings::for_agent_dir(&base, &default_profile, &root.join("agents").join("echo"));
         let p_eff = base.effective();
         let a_eff = atlas_settings.effective();
+        let e_eff = echo_settings.effective();
 
         assert_eq!(p_eff.default_agent_name, "Primary");
+        assert_eq!(p_eff.tts_voice, "bm_fable");
         assert!(base.bluesky_can_write_autonomous());
         assert_eq!(a_eff.default_agent_name, "Atlas");
+        assert_eq!(a_eff.tts_voice, "af_nova");
+        assert_eq!(e_eff.tts_voice, crate::core::voice_stream::DEFAULT_TTS_VOICE);
         assert!(!atlas_settings.bluesky_configured());
         assert!(!a_eff.connections.creative_builds.can_write_autonomous());
         assert!(a_eff.connections.web_discovery.can_write_autonomous());

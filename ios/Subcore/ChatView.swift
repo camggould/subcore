@@ -2073,6 +2073,7 @@ struct LocalVoiceSheetView: View {
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 hub.selectedVoice = opt.id
+                                Task { await hub.saveVoiceSetting(opt.id) }
                             } label: {
                                 if hub.selectedVoice == opt.id {
                                     Label(opt.label, systemImage: "checkmark")

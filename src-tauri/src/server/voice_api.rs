@@ -47,6 +47,7 @@ pub(super) async fn api_voice_voices(
     let eff = state.settings.effective();
     let kokoro_reachable = is_kokoro_reachable().await;
     Json(VoiceCatalogResponse {
+        agent_id: state.settings.agent_id.clone(),
         selected_voice: eff.tts_voice,
         kokoro_reachable,
         voices: CURATED_KOKORO_VOICES,
