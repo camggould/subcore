@@ -550,6 +550,41 @@ pub(crate) async fn run_cmd_checked(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Merge every top-level key from `overlay_plist` (e.g. `src-tauri/Info.plist`) into
+/// `bundle_plist` (`Subcore.app/Contents/Info.plist`), adding missing keys and updating
+/// existing ones while preserving unrelated bundle metadata (`CFBundle*`, etc.).
+pub(crate) async fn sync_bundle_info_plist(
+    overlay_plist: &Path,
+    bundle_plist: &Path,
+) -> Result<(), String> {
+    if !overlay_plist.is_file() || !bundle_plist.is_file() {
+        return Ok(());
+    }
+    let overlay_s = overlay_plist.to_string_lossy().to_string();
+    let bundle_s = bundle_plist.to_string_lossy().to_string();
+    let json_raw = run_cmd_checked(
+        "plutil",
+        &["-convert", "json", "-o", "-", &overlay_s],
+        None,
+        "Read overlay Info.plist",
+    )
+    .await?;
+    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&json_raw)
+        .map_err(|e| format!("Failed parsing overlay Info.plist JSON: {e}"))?;
+    for (key, value) in map {
+        let val_json = serde_json::to_string(&value)
+            .map_err(|e| format!("Failed serializing Info.plist key {key}: {e}"))?;
+        run_cmd_checked(
+            "plutil",
+            &["-replace", &key, "-json", &val_json, &bundle_s],
+            None,
+            &format!("Sync Info.plist key {key}"),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 fn read_cargo_pkg_version(repo_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(repo_dir.join("src-tauri/Cargo.toml")).ok()?;
     for line in raw.lines() {
@@ -682,10 +717,12 @@ pub async fn build_and_stage_local_app(
         run_cmd_checked("rsync", &["-a", "--delete", &src_arg, &dst_arg], None, "Sync web assets").await?;
     }
 
+    let staged_plist = staged_app.join("Contents/Info.plist");
+    sync_bundle_info_plist(&repo.join("src-tauri/Info.plist"), &staged_plist).await?;
+
     if let Some(new_ver) = read_cargo_pkg_version(&repo) {
-        let plist = staged_app.join("Contents/Info.plist");
-        if plist.is_file() {
-            let plist_s = plist.to_string_lossy().to_string();
+        if staged_plist.is_file() {
+            let plist_s = staged_plist.to_string_lossy().to_string();
             let _ = run_cmd_checked(
                 "/usr/libexec/PlistBuddy",
                 &["-c", &format!("Set :CFBundleShortVersionString {new_ver}"), &plist_s],
@@ -884,6 +921,58 @@ mod tests {
         );
         assert!(take_restart_handoff(&dir).is_none(), "handoff must be single-use");
         assert!(agent_cooldown_remaining_secs(&dir) > 0, "cooldown must activate");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sync_bundle_info_plist_adds_updates_and_preserves_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "subcore-plist-sync-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bundle_plist = dir.join("BundleInfo.plist");
+        let overlay_plist = dir.join("OverlayInfo.plist");
+
+        std::fs::write(
+            &bundle_plist,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.subcore.desktop</string>
+  <key>NSMicrophoneUsageDescription</key><string>Old mic copy</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &overlay_plist,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSMicrophoneUsageDescription</key><string>Updated mic copy</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>On-device speech copy</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+
+        sync_bundle_info_plist(&overlay_plist, &bundle_plist)
+            .await
+            .expect("plist sync should succeed");
+
+        let merged_json = run_cmd_checked(
+            "plutil",
+            &["-convert", "json", "-o", "-", &bundle_plist.to_string_lossy()],
+            None,
+            "Read merged plist",
+        )
+        .await
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&merged_json).unwrap();
+        assert_eq!(v["CFBundleIdentifier"], "com.subcore.desktop");
+        assert_eq!(v["NSMicrophoneUsageDescription"], "Updated mic copy");
+        assert_eq!(v["NSSpeechRecognitionUsageDescription"], "On-device speech copy");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

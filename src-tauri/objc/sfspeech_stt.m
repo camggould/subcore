@@ -222,7 +222,7 @@ int32_t subcore_stt_probe(const char *locale_utf8, char *out_json, size_t out_ca
         else if (!avail) reason = @"On-device speech recognizer is temporarily unavailable.";
 
         NSMutableDictionary *d = [@{
-            @"supported": @YES, @"on_device_available": @(onDev && avail),
+            @"supported": @YES, @"on_device_available": @((BOOL)(onDev && avail)),
             @"locale": resolved ?: @"en-US",
             @"mic_permission": [NSString stringWithUTF8String:mic],
             @"speech_permission": [NSString stringWithUTF8String:sp],

@@ -278,7 +278,16 @@ mod tests {
         let ctrl = SttController::new();
         let avail = ctrl.availability(Some("en-US"));
         assert!(!avail.locale.is_empty() && !avail.mic_permission.is_empty() && !avail.speech_permission.is_empty());
-        if cfg!(target_os = "macos") { assert!(avail.supported); }
+        if cfg!(target_os = "macos") {
+            assert!(avail.supported);
+            assert_ne!(avail.mic_permission, "unknown", "native probe JSON must deserialize cleanly");
+            assert_ne!(avail.speech_permission, "unknown", "native probe JSON must deserialize cleanly");
+            assert_ne!(
+                avail.reason.as_deref(),
+                Some("Could not query macOS speech recognizer."),
+                "native probe must not fall back to generic error"
+            );
+        }
         assert_eq!(ctrl.active_session_id(), None);
         ctrl.stop(None, true);
     }
