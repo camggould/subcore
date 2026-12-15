@@ -480,7 +480,6 @@ let cachedConnectionsState = null;
 let cachedConnectionItems = [];
 let cachedHubLayout = TAB_GRID_SPECS.overview.defaultLayout.map((p) => ({ ...p }));
 const cachedTabLayouts = {};
-let activeSetupConnId = null;
 let newAgentPreset = "researcher";
 let newAgentAccent = "#38bdf8";
 
@@ -999,178 +998,18 @@ function renderWidgetGallery() {
   list.querySelectorAll("[data-gal-setup]").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("widgetGalleryModal")?.classList.add("hidden");
-      openConnectionSetupModal(btn.dataset.galSetup);
+      import("./connections/index.js").then((m) => m.openConnectionSetup(btn.dataset.galSetup));
     });
   });
 }
 
-function renderConnectionsDirectory() {
-  const agGrid = document.getElementById("connectionsAgentGrid");
-  const hostGrid = document.getElementById("connectionsHostGrid");
-  const sub = document.getElementById("connectionsStageSub");
+function syncConnectionsDirectoryView() {
   const activeAg = cachedAgentsList.find((a) => a.id === activeAgentId);
-  if (sub) {
-    sub.textContent = activeAg
-      ? `Configuring connections & autonomy permissions for ${activeAg.name}.`
-      : "Configure integrations and set autonomy permissions.";
-  }
-  const statusBadge = (st) => {
-    if (st === "connected") return `<span class="text-[11px] font-medium text-emerald-300">Connected</span>`;
-    if (st === "unconfigured") return `<span class="text-[11px] font-medium text-amber-300">Not set up</span>`;
-    if (st === "offline") return `<span class="text-[11px] font-medium text-[#9aa0b4]">Offline</span>`;
-    return `<span class="text-[11px] font-medium text-[#6e7280]">Off</span>`;
-  };
-  const makeCard = (it) => {
-    const opts = it.supports_autonomous
-      ? [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]]
-      : [["off", "Off"], ["read_only", "Read only"]];
-    return `
-      <div class="rounded-2xl bg-[#121217] border border-white/[0.07] p-4 flex flex-col justify-between gap-3.5">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <h4 class="text-[14px] font-semibold text-[#f0f0f2] truncate">${escapeHtml(it.name)}</h4>
-              ${statusBadge(it.status)}
-            </div>
-            <p class="text-[12px] text-[#8a8e9c] mt-0.5 leading-snug">${escapeHtml(it.status_detail || it.summary)}</p>
-          </div>
-          <button type="button" data-open-conn-setup="${escapeHtml(it.id)}" class="ui-btn text-[11.5px] py-1 px-2.5 shrink-0">Configure</button>
-        </div>
-        <div class="flex items-center justify-between gap-3 pt-2.5 border-t border-white/[0.06]">
-          <span class="text-[11px] text-[#7c8090] truncate">${escapeHtml(it.summary)}</span>
-          <select data-dir-conn-perm="${escapeHtml(it.id)}" class="bg-[#0b0b11] border border-white/[0.10] rounded-lg px-2 py-1 text-[11px] text-[#d8dce8] cursor-pointer shrink-0">
-            ${opts.map(([v, lbl]) => `<option value="${v}" ${(it.enabled ? it.permission : "off") === v ? "selected" : ""}>${lbl}</option>`).join("")}
-          </select>
-        </div>
-      </div>`;
-  };
-
-  const agentItems = cachedConnectionItems.filter((it) => it.category === "agent");
-  const hostItems = cachedConnectionItems.filter((it) => it.category === "host");
-  if (agGrid) agGrid.innerHTML = agentItems.map(makeCard).join("");
-  if (hostGrid) hostGrid.innerHTML = hostItems.map(makeCard).join("");
-
-  [agGrid, hostGrid].forEach((container) => {
-    if (!container) return;
-    container.querySelectorAll("[data-open-conn-setup]").forEach((btn) => {
-      btn.addEventListener("click", () => openConnectionSetupModal(btn.dataset.openConnSetup));
-    });
-    container.querySelectorAll("[data-dir-conn-perm]").forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        const cid = sel.dataset.dirConnPerm;
-        const perm = sel.value;
-        const enabled = perm !== "off";
-        try {
-          const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(cid)}/configure`), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled, permission: perm }),
-          });
-          if (r.ok) applyConnectionsResponse(await r.json());
-        } catch {}
-      });
-    });
-  });
+  const agentName = activeAg?.name || "";
+  import("./connections/index.js").then((m) => m.syncConnectionsData(cachedConnectionItems, { agentName }));
 }
 
-function openConnectionSetupModal(connId) {
-  const it = cachedConnectionItems.find((x) => x.id === connId);
-  if (!it) return;
-  activeSetupConnId = connId;
-  document.getElementById("connSetupTitle").textContent = it.name;
-  document.getElementById("connSetupSub").textContent = it.summary || "";
-  const banner = document.getElementById("connSetupTestBanner");
-  if (banner) banner.classList.add("hidden");
-
-  const f = it.fields || {};
-  const opts = it.supports_autonomous
-    ? [["off", "Off"], ["read_only", "Read only"], ["ask", "Ask"], ["autonomous", "Autonomous"]]
-    : [["off", "Off"], ["read_only", "Read only"]];
-  let html = `
-    <div class="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.06]">
-      <span class="text-[12.5px] text-[#d4d8e4]">Autonomy permission</span>
-      <select id="csPermission" class="bg-[#0a0a10] border border-white/[0.10] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f0f2] cursor-pointer">
-        ${opts.map(([v, lbl]) => `<option value="${v}" ${(it.enabled ? it.permission : "off") === v ? "selected" : ""}>${lbl}</option>`).join("")}
-      </select>
-    </div>`;
-
-  if (connId === "bluesky") {
-    html += `
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">Handle</span>
-        <input id="csBskyHandle" type="text" value="${escapeHtml(f.bsky_handle || "")}" placeholder="companion.bsky.social" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">App Password</span>
-        <input id="csBskyPass" type="password" autocomplete="off" placeholder="${f.has_app_password ? "Saved — leave blank to keep" : "xxxx-xxxx-xxxx-xxxx"}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">PDS URL</span>
-        <input id="csBskyPds" type="text" value="${escapeHtml(f.bsky_pds_url || "https://bsky.social")}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>`;
-  } else if (connId === "room_lights") {
-    html += `
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">Smart Home Bridge URL (Totem)</span>
-        <input id="csTotemUrl" type="text" value="${escapeHtml(f.totem_url || "")}" placeholder="http://127.0.0.1:7700 (optional)" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">Bridge Token</span>
-        <input id="csTotemToken" type="password" autocomplete="off" placeholder="${f.has_totem_token ? "Saved — leave blank to keep" : "Optional bearer token"}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">WiZ Bulb IPs (comma-separated)</span>
-        <input id="csWizIps" type="text" value="${escapeHtml(f.wiz_bulb_ips || "")}" placeholder="192.168.1.40, 192.168.1.41" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>`;
-  } else if (connId === "ambient_vision") {
-    html += `
-      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
-        <span class="text-[12.5px] text-[#d4d8e4]">Enable camera glances</span>
-        <input id="csVisEnabled" type="checkbox" ${f.camera_enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 cursor-pointer" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-[11.5px] text-[#9aa0b4]">Glance cadence (seconds, 0 = on-demand)</span>
-        <input id="csVisInterval" type="number" min="0" step="60" value="${Number(f.interval_sec ?? 300)}" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
-      </label>`;
-  } else if (connId === "ambient_soundscape") {
-    html += `
-      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
-        <span class="text-[12.5px] text-[#d4d8e4]">Enable room acoustic sensing</span>
-        <input id="csSsEnabled" type="checkbox" ${f.mic_enabled ? "checked" : ""} class="accent-sky-400 w-4 h-4 cursor-pointer" />
-      </label>`;
-  } else {
-    html += `<p class="text-[12px] text-[#8a8e9c] leading-relaxed">${escapeHtml(it.status_detail || "Ready to use.")}</p>`;
-  }
-
-  document.getElementById("connSetupFields").innerHTML = html;
-  document.getElementById("connectionSetupModal")?.classList.remove("hidden");
-}
-
-async function runConnectionTest(connId) {
-  const banner = document.getElementById("connSetupTestBanner");
-  if (banner) {
-    banner.className = "rounded-xl px-3.5 py-2 text-[12px] border border-white/10 bg-white/[0.04] text-[#c8ccd8]";
-    banner.textContent = "Testing connection…";
-    banner.classList.remove("hidden");
-  }
-  try {
-    const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(connId)}/test`), { method: "POST" });
-    const res = await r.json();
-    if (banner) {
-      banner.className = res.ok
-        ? "rounded-xl px-3.5 py-2 text-[12px] border border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
-        : "rounded-xl px-3.5 py-2 text-[12px] border border-amber-400/30 bg-amber-500/10 text-amber-200";
-      banner.textContent = res.detail || (res.ok ? "Connected" : "Check settings");
-    }
-  } catch (e) {
-    if (banner) {
-      banner.className = "rounded-xl px-3.5 py-2 text-[12px] border border-rose-400/30 bg-rose-500/10 text-rose-300";
-      banner.textContent = String(e.message || e);
-    }
-  }
-}
-
-function applyConnectionsResponse(data) {
+function applyConnectionsResponse(data, { fromConnectionsModule = false } = {}) {
   if (!data) return;
   cachedConnectionsState = data.connections || cachedConnectionsState;
   if (Array.isArray(data.items)) cachedConnectionItems = data.items;
@@ -1181,8 +1020,18 @@ function applyConnectionsResponse(data) {
   }
   applyConnectionsAndWidgets();
   renderWidgetGallery();
-  renderConnectionsDirectory();
+  if (!fromConnectionsModule) syncConnectionsDirectoryView();
 }
+
+document.addEventListener("subcore:connections-updated", (e) => {
+  const detail = e?.detail || {};
+  if (detail.data) applyConnectionsResponse(detail.data, { fromConnectionsModule: true });
+  if (detail.triggerSensesRefresh) {
+    refreshWorldSenses(true);
+    fetchSoundscapeState();
+    loadHubTotemDevices();
+  }
+});
 
 async function loadConnectionsAndWidgets() {
   try {
@@ -1233,53 +1082,6 @@ document.getElementById("widgetGalleryCloseBtn")?.addEventListener("click", () =
 document.getElementById("widgetGalleryModal")?.addEventListener("click", (e) => {
   if (e.target.id === "widgetGalleryModal") e.target.classList.add("hidden");
 });
-document.getElementById("connSetupCloseBtn")?.addEventListener("click", () => {
-  document.getElementById("connectionSetupModal")?.classList.add("hidden");
-});
-document.getElementById("connectionSetupModal")?.addEventListener("click", (e) => {
-  if (e.target.id === "connectionSetupModal") e.target.classList.add("hidden");
-});
-document.getElementById("btnConnSetupTest")?.addEventListener("click", () => {
-  if (activeSetupConnId) runConnectionTest(activeSetupConnId);
-});
-document.getElementById("connSetupForm")?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!activeSetupConnId) return;
-  const perm = document.getElementById("csPermission")?.value || "read_only";
-  const payload = { enabled: perm !== "off", permission: perm };
-  if (activeSetupConnId === "bluesky") {
-    payload.bsky_handle = document.getElementById("csBskyHandle")?.value || "";
-    payload.bsky_app_password = document.getElementById("csBskyPass")?.value || "";
-    payload.bsky_pds_url = document.getElementById("csBskyPds")?.value || "";
-  } else if (activeSetupConnId === "room_lights") {
-    payload.totem_url = document.getElementById("csTotemUrl")?.value || "";
-    payload.totem_token = document.getElementById("csTotemToken")?.value || "";
-    payload.wiz_bulb_ips = document.getElementById("csWizIps")?.value || "";
-  } else if (activeSetupConnId === "ambient_vision") {
-    payload.enabled = Boolean(document.getElementById("csVisEnabled")?.checked);
-    payload.interval_sec = Number(document.getElementById("csVisInterval")?.value || 300);
-  } else if (activeSetupConnId === "ambient_soundscape") {
-    payload.enabled = Boolean(document.getElementById("csSsEnabled")?.checked);
-  }
-  const btn = document.getElementById("btnConnSetupSave");
-  if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
-  try {
-    const r = await fetch(resolveHubAssetUrl(`/api/connections/${encodeURIComponent(activeSetupConnId)}/configure`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (r.ok) {
-      applyConnectionsResponse(await r.json());
-      await runConnectionTest(activeSetupConnId);
-      refreshWorldSenses(true);
-      fetchSoundscapeState();
-      loadHubTotemDevices();
-    }
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Save & Connect"; }
-  }
-});
 
 function renderAgentRail() {
   const rail = document.getElementById("agentRailList");
@@ -1318,6 +1120,7 @@ async function loadAgentsRegistry() {
       localStorage.setItem("subcore_active_agent", activeAgentId);
     }
     renderAgentRail();
+    syncConnectionsDirectoryView();
   } catch {}
 }
 

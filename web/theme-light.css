@@ -318,7 +318,7 @@
 :root[data-theme="light"] :is(.bg-\[\#101016\], .bg-\[\#101017\], .bg-\[\#101118\], .bg-\[\#111116\], .bg-\[\#111118\], .bg-\[\#111218\]\/95, .bg-\[\#111219\], .bg-\[\#11121a\], .bg-\[\#121217\], .bg-\[\#121218\], .bg-\[\#12121b\], .bg-\[\#14141a\], .bg-\[\#14141b\], .bg-\[\#14141c\], .bg-\[\#14141c\]\/95, .bg-\[\#14141d\], .bg-\[\#14151f\], .bg-\[\#15151b\], .bg-\[\#15151c\], .bg-\[\#15151d\], .bg-\[\#151622\], .bg-\[\#16161c\], .bg-\[\#16161d\], .bg-\[\#16161e\], .bg-\[\#16161f\], .bg-\[\#171720\], .bg-\[\#171722\], .bg-\[\#181822\], .bg-\[\#181824\], .bg-\[\#1a1a22\], .bg-\[\#1a1a24\], .bg-\[\#1b1b24\], .bg-\[\#1b1b26\], .bg-\[\#1b1d2b\], .bg-\[\#1c1c25\], .bg-\[\#1d1d27\], .bg-\[\#1e1e28\], .bg-\[\#1f2230\]) {
   background-color: var(--sc-card);
 }
-:root[data-theme="light"] :is([data-grid-widget], #connectionsStageView .rounded-2xl) { box-shadow: var(--sc-shadow-card); }
+:root[data-theme="light"] [data-grid-widget] { box-shadow: var(--sc-shadow-card); }
 :root[data-theme="light"] :is(#settingsModal, #sensesSettingsModal, #smartHomeModal, #onboardingModal, #bcTasksModal, #bcStudioModal) :is(.bg-\[\#16161d\], .bg-\[\#15151d\]) {
   background-color: #f6f7fb;
 }
