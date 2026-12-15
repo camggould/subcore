@@ -1,11 +1,28 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::{load_agent_registry, Settings};
-use crate::core::backchannel::load_backchannel;
+use crate::core::backchannel::resolve_root_data_dir;
+use crate::core::peer_dms::load_peer_dm_recent;
+use crate::core::rooms::{get_room_meta, load_room_log, RoomMeta, DEFAULT_ROOM_ID};
+use crate::core::studio_origin::StudioOrigin;
 use crate::db::EpisodicDb;
 use crate::schemas::{InsulaSnapshot, StylePolicySnapshot, VoiceAnchor};
 
-use super::super::studio::StudioBackchannelOrigin;
+#[derive(Debug, Clone)]
+pub(crate) enum ChannelPromptContext {
+    Dm {
+        transcript: String,
+    },
+    Backchannel {
+        room_name: Option<String>,
+        peers: String,
+        transcript: String,
+    },
+    PeerDm {
+        peer_name: String,
+        transcript: String,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct StudioHandoffInput {
@@ -25,7 +42,7 @@ pub(crate) struct StudioHandoffInput {
     pub recent_step_lines: Vec<String>,
     pub last_touched_dir: Option<String>,
     pub insula_snapshot: InsulaSnapshot,
-    pub origin_backchannel: Option<StudioBackchannelOrigin>,
+    pub origin: StudioOrigin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +167,7 @@ pub(crate) fn should_run_handoff_llm(input: &StudioHandoffInput) -> bool {
         .as_deref()
         .map(str::trim)
         .is_some_and(|s| !s.is_empty());
-    !(input.origin_backchannel.is_none()
+    !(input.origin.is_dm()
         && !has_raw_msg
         && (input.halted_by_user || input.checkpointed_cleanly))
 }
@@ -359,69 +376,141 @@ pub(crate) fn resolve_studio_subtitle(
         })
 }
 
+pub(crate) fn resolve_effective_backchannel_room(
+    root_data_dir: &Path,
+    requested_room_id: &str,
+) -> (String, Option<RoomMeta>) {
+    let trimmed = requested_room_id.trim();
+    if !trimmed.is_empty() {
+        if let Some(meta) = get_room_meta(root_data_dir, trimmed) {
+            return (meta.id.clone(), Some(meta));
+        }
+    }
+    let fallback = get_room_meta(root_data_dir, DEFAULT_ROOM_ID);
+    (DEFAULT_ROOM_ID.to_string(), fallback)
+}
+
 pub(crate) fn load_recent_channel_context(
     input: &StudioHandoffInput,
     settings: &Settings,
     db: &EpisodicDb,
     agent_name: &str,
     agent_tagline: Option<&str>,
-) -> (String, Option<String>, Vec<String>) {
+) -> (ChannelPromptContext, Vec<String>) {
     let mut recent_self_msgs = db.get_recent_assistant_messages(10);
-    if let Some(ref bc_origin) = input.origin_backchannel {
-        let bc_state = load_backchannel(&bc_origin.root_data_dir);
-        recent_self_msgs.extend(
-            bc_state
-                .messages
+    match &input.origin {
+        StudioOrigin::Backchannel { room_id } => {
+            let root_data_dir = resolve_root_data_dir(&settings.config_path);
+            let (effective_room_id, room_meta) =
+                resolve_effective_backchannel_room(&root_data_dir, room_id);
+            let room_log = load_room_log(&root_data_dir, &effective_room_id);
+            recent_self_msgs.extend(
+                room_log
+                    .messages
+                    .iter()
+                    .filter(|m| m.sender_id == settings.agent_id)
+                    .rev()
+                    .take(5)
+                    .map(|m| m.content.clone()),
+            );
+            let reg = load_agent_registry(&root_data_dir, agent_name, agent_tagline);
+            let peers: Vec<String> = reg
+                .agents
                 .iter()
-                .filter(|m| m.sender_id == bc_origin.agent_id)
-                .rev()
-                .take(5)
-                .map(|m| m.content.clone()),
-        );
-        let reg = load_agent_registry(&bc_origin.root_data_dir, agent_name, agent_tagline);
-        let peers: Vec<String> = reg
-            .agents
-            .iter()
-            .filter(|a| a.id != bc_origin.agent_id)
-            .map(|a| a.name.clone())
-            .collect();
-        let peers_line = if peers.is_empty() { "none".to_string() } else { peers.join(", ") };
-        let transcript = if bc_state.messages.is_empty() {
-            "(Backchannel is quiet.)".to_string()
-        } else {
-            bc_state
-                .messages
-                .iter()
-                .rev()
-                .take(8)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .map(|m| {
-                    let body: String = m.content.replace('\n', " ").chars().take(240).collect();
-                    format!("[{}] {}", m.sender_name, body)
+                .filter(|a| {
+                    a.id != settings.agent_id
+                        && room_meta.as_ref().is_none_or(|rm| rm.includes_agent(&a.id))
                 })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        (transcript, Some(peers_line), recent_self_msgs)
-    } else {
-        let uname = settings.effective_user_name();
-        let recent = db.get_recent_messages(8).unwrap_or_default();
-        let transcript = if recent.is_empty() {
-            "(No recent messages.)".to_string()
-        } else {
-            recent
+                .map(|a| a.name.clone())
+                .collect();
+            let peers_line = if peers.is_empty() { "none".to_string() } else { peers.join(", ") };
+            let transcript = if room_log.messages.is_empty() {
+                "(Backchannel is quiet.)".to_string()
+            } else {
+                room_log
+                    .messages
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .map(|m| {
+                        let body: String = m.content.replace('\n', " ").chars().take(240).collect();
+                        format!("[{}] {}", m.sender_name, body)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let room_name = room_meta
+                .filter(|m| m.id != DEFAULT_ROOM_ID)
+                .map(|m| m.name);
+            (
+                ChannelPromptContext::Backchannel {
+                    room_name,
+                    peers: peers_line,
+                    transcript,
+                },
+                recent_self_msgs,
+            )
+        }
+        StudioOrigin::PeerDm { peer_id, peer_name, .. } => {
+            let root_data_dir = resolve_root_data_dir(&settings.config_path);
+            let reg = load_agent_registry(&root_data_dir, agent_name, agent_tagline);
+            let resolved_peer_name = reg
+                .agents
                 .iter()
-                .map(|m| {
-                    let who = if m.role == "user" { uname.as_str() } else { "You" };
-                    let body: String = m.content.replace('\n', " ").chars().take(240).collect();
-                    format!("- {who}: {body}")
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        (transcript, None, recent_self_msgs)
+                .find(|a| a.id.eq_ignore_ascii_case(peer_id))
+                .map(|a| a.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| peer_name.clone());
+            let recent = load_peer_dm_recent(&root_data_dir, &settings.agent_id, peer_id, 8);
+            recent_self_msgs.extend(
+                recent
+                    .iter()
+                    .filter(|m| m.from_id == settings.agent_id)
+                    .rev()
+                    .take(5)
+                    .map(|m| m.content.clone()),
+            );
+            let transcript = if recent.is_empty() {
+                "(No prior peer DM messages.)".to_string()
+            } else {
+                recent
+                    .iter()
+                    .map(|m| {
+                        let body: String = m.content.replace('\n', " ").chars().take(240).collect();
+                        format!("[{}] {}", m.from_name, body)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (
+                ChannelPromptContext::PeerDm {
+                    peer_name: resolved_peer_name,
+                    transcript,
+                },
+                recent_self_msgs,
+            )
+        }
+        StudioOrigin::Dm => {
+            let uname = settings.effective_user_name();
+            let recent = db.get_recent_messages(8).unwrap_or_default();
+            let transcript = if recent.is_empty() {
+                "(No recent messages.)".to_string()
+            } else {
+                recent
+                    .iter()
+                    .map(|m| {
+                        let who = if m.role == "user" { uname.as_str() } else { "You" };
+                        let body: String = m.content.replace('\n', " ").chars().take(240).collect();
+                        format!("- {who}: {body}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (ChannelPromptContext::Dm { transcript }, recent_self_msgs)
+        }
     }
 }
 
@@ -437,8 +526,7 @@ pub(crate) fn build_studio_handoff_prompt(
     fabric_mind_block: &str,
     voice_anchors: &[VoiceAnchor],
     recent_own_lines: &[String],
-    channel_transcript: &str,
-    backchannel_peers: Option<&str>,
+    channel_ctx: &ChannelPromptContext,
 ) -> String {
     let mut cadence_cues = Vec::new();
     if style_policy.lowercase_ratio >= 0.55 {
@@ -500,13 +588,22 @@ pub(crate) fn build_studio_handoff_prompt(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&input.studio_sub);
-    let channel_section = match backchannel_peers {
-        Some(peers) => format!(
-            "=== TARGET CHANNEL: SHARED BACKCHANNEL GROUP CHAT ===\n\
-             Human in room: {user_name}. Other agents: {peers}.\nRecent room transcript:\n{channel_transcript}"
+    let channel_section = match channel_ctx {
+        ChannelPromptContext::Backchannel { room_name, peers, transcript } => {
+            let header = match room_name.as_deref() {
+                Some(name) => format!("=== TARGET CHANNEL: SHARED BACKCHANNEL GROUP CHAT ({name}) ==="),
+                None => "=== TARGET CHANNEL: SHARED BACKCHANNEL GROUP CHAT ===".to_string(),
+            };
+            format!(
+                "{header}\nHuman in room: {user_name}. Other agents: {peers}.\nRecent room transcript:\n{transcript}"
+            )
+        }
+        ChannelPromptContext::PeerDm { peer_name, transcript } => format!(
+            "=== TARGET CHANNEL: DIRECT PEER DM WITH {peer_name} ===\n\
+             Human observer: {user_name}. Sibling agent: {peer_name}.\nRecent peer DM thread:\n{transcript}"
         ),
-        None => format!(
-            "=== TARGET CHANNEL: 1-ON-1 CHAT WITH {} ===\nRecent conversation:\n{channel_transcript}",
+        ChannelPromptContext::Dm { transcript } => format!(
+            "=== TARGET CHANNEL: 1-ON-1 CHAT WITH {} ===\nRecent conversation:\n{transcript}",
             user_name.to_ascii_uppercase()
         ),
     };

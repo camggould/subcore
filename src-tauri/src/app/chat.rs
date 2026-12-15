@@ -1166,10 +1166,8 @@ impl AppState {
                 user_text,
                 sandbox_res.execution_log,
                 sandbox_res.playable_urls,
-                crate::core::commitment::CommitmentChannel::Dm,
-                None,
+                crate::core::studio_origin::StudioOrigin::Dm,
                 claimed_task,
-                None,
             )
             .await;
 
@@ -1177,6 +1175,8 @@ impl AppState {
         self.spawn_subcortex_turn_classifier(super::commitment_loop::SubcortexClassifierJob {
             channel: crate::core::commitment::CommitmentChannel::Dm,
             room_id: None,
+            peer_id: None,
+            peer_name: None,
             trigger_speaker: self.settings.effective_user_name(),
             trigger_text: user_text.to_string(),
             reply_text: pre_broca_reply,

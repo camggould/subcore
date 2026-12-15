@@ -1,6 +1,9 @@
 mod prompt;
+#[cfg(test)]
+mod routing_tests;
 
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,16 +12,21 @@ use tokio::sync::{broadcast, Mutex};
 use tracing::warn;
 
 use crate::actuators::{has_iphone_push_channel, ActuatorRequest, MotorCortex};
-use crate::config::Settings;
+use crate::config::{load_agent_registry, Settings};
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::backchannel::{
-    append_backchannel_message, start_backchannel_agent_activity,
-    update_backchannel_agent_progress_for_run,
+    resolve_root_data_dir, start_room_agent_activity, update_room_agent_progress_for_run,
+    BackchannelActivityGuard,
 };
 use crate::core::broca::Broca;
 use crate::core::dmn::{DefaultModeNetwork, DmnState};
 use crate::core::energy::EnergyMeter;
 use crate::core::fabric::PatternFabric;
+use crate::core::peer_dms::{
+    append_peer_dm_message, peer_thread_id, start_peer_dm_activity, PeerDmActivityGuard,
+};
+use crate::core::rooms::{append_room_message, DEFAULT_ROOM_ID};
+use crate::core::studio_origin::StudioOrigin;
 use crate::core::style_learner::{StyleLearner, StyleLearnerState};
 use crate::cortex::agy::generate_with_agy_custom;
 use crate::db::EpisodicDb;
@@ -35,9 +43,89 @@ pub(crate) use prompt::{
     build_studio_completion_card, build_studio_handoff_prompt, collect_handoff_visuals,
     count_image_markers, extract_pr_urls, format_push_preview, is_silent_token,
     load_recent_channel_context, record_session_screenshots, rejoin_image_markers,
-    resolve_studio_subtitle, should_run_handoff_llm, split_image_markers, strip_speaker_prefix,
-    StudioHandoffInput, StudioHandoffOutcome,
+    resolve_effective_backchannel_room, resolve_studio_subtitle, should_run_handoff_llm,
+    split_image_markers, strip_speaker_prefix, StudioHandoffInput, StudioHandoffOutcome,
 };
+
+#[allow(dead_code)]
+enum HandoffActivityGuard {
+    Backchannel(BackchannelActivityGuard),
+    PeerDm(PeerDmActivityGuard),
+}
+
+fn resolve_agent_accent(
+    root_data_dir: &Path,
+    agent_id: &str,
+    agent_name: &str,
+    agent_tagline: Option<&str>,
+) -> String {
+    load_agent_registry(root_data_dir, agent_name, agent_tagline)
+        .agents
+        .into_iter()
+        .find(|a| a.id.eq_ignore_ascii_case(agent_id))
+        .map(|a| a.accent)
+        .unwrap_or_else(|| "#38bdf8".to_string())
+}
+
+fn resolve_peer_display_name(
+    root_data_dir: &Path,
+    peer_id: &str,
+    fallback_name: &str,
+    self_name: &str,
+    self_tagline: Option<&str>,
+) -> String {
+    load_agent_registry(root_data_dir, self_name, self_tagline)
+        .agents
+        .into_iter()
+        .find(|a| a.id.eq_ignore_ascii_case(peer_id))
+        .map(|a| a.name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| {
+            if fallback_name.trim().is_empty() {
+                peer_id.to_string()
+            } else {
+                fallback_name.to_string()
+            }
+        })
+}
+
+async fn deliver_dm_handoff(
+    body: Option<&str>,
+    studio_card: &str,
+    settings: &Settings,
+    db: &EpisodicDb,
+) {
+    if let Some(msg) = body {
+        let parsed = StyleLearner::split_chat_bubbles(msg);
+        let mut bubbles = if parsed.is_empty() { vec![msg.to_string()] } else { parsed };
+        if let Some(last) = bubbles.last_mut() {
+            last.push_str("\n\n");
+            last.push_str(studio_card);
+        } else {
+            bubbles.push(studio_card.to_string());
+        }
+        for b in &bubbles {
+            let _ = db.insert_chat_message("assistant", b, Some("Creative Studio"), true);
+        }
+        if has_iphone_push_channel(settings, db) {
+            let agent_name = load_agent_identity(db).name;
+            let _ = MotorCortex::execute(
+                ActuatorRequest::PushNotify {
+                    title: format!("{agent_name} · Studio"),
+                    body: format_push_preview(msg),
+                    priority: 3,
+                    tags: vec!["art".to_string()],
+                    reason: "creative studio completed".to_string(),
+                },
+                settings,
+                db,
+            )
+            .await;
+        }
+    } else {
+        let _ = db.insert_chat_message("assistant", studio_card, Some("Creative Studio"), true);
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 async fn finalize_handoff_candidate(
@@ -153,7 +241,7 @@ where
         .and_then(|raw| serde_json::from_str(&raw).ok());
     let dmn_snap = DefaultModeNetwork::new(persisted_dmn).snapshot(db);
     let voice_anchors = db.get_decayed_voice_anchors(3, false).unwrap_or_default();
-    let (channel_transcript, backchannel_peers, recent_self_msgs) = load_recent_channel_context(
+    let (channel_ctx, recent_self_msgs) = load_recent_channel_context(
         input,
         settings,
         db,
@@ -169,20 +257,20 @@ where
         .take(4)
         .map(|s| s.replace('\n', " ").chars().take(180).collect::<String>())
         .collect();
-    let speaker_key = if input.origin_backchannel.is_some() {
-        "peer:backchannel"
-    } else {
-        "source:primary_user"
+    let speaker_key = match &input.origin {
+        StudioOrigin::Backchannel { .. } => "peer:backchannel".to_string(),
+        StudioOrigin::PeerDm { peer_id, .. } => format!("peer:{peer_id}"),
+        StudioOrigin::Dm => "source:primary_user".to_string(),
     };
     let fabric_mind_block = fabric_arc
         .lock()
         .await
-        .build_unified_mind_context(Some(speaker_key), true);
+        .build_unified_mind_context(Some(&speaker_key), true);
     let visuals = collect_handoff_visuals(input, settings);
     let prompt = build_studio_handoff_prompt(
         &ident.name, ident.tagline.as_deref().unwrap_or("companion agent"), &user_name,
         input, &visuals, &style_policy, &broca_block, &fabric_mind_block,
-        &voice_anchors, &recent_own_lines, &channel_transcript, backchannel_peers.as_deref(),
+        &voice_anchors, &recent_own_lines, &channel_ctx,
     );
 
     let prompt_len = prompt.len();
@@ -241,7 +329,8 @@ where
     }
 }
 
-/// Run the mindful handoff pass and deliver the completed Studio message into Backchannel or DM.
+/// Run the mindful handoff pass and deliver the completed Studio message back to its originating
+/// chat/channel (Backchannel room, Peer DM thread, or 1-on-1 user DM).
 pub(crate) async fn deliver_studio_handoff(
     input: StudioHandoffInput,
     settings: &Settings,
@@ -249,21 +338,51 @@ pub(crate) async fn deliver_studio_handoff(
     fabric_arc: &Arc<Mutex<PatternFabric>>,
     brain_tx: &broadcast::Sender<BrainActivationEvent>,
 ) -> StudioHandoffOutcome {
-    let bc_activity_guard = input.origin_backchannel.as_ref().map(|bc| {
-        let guard = start_backchannel_agent_activity(
-            bc.agent_id.clone(),
-            bc.agent_name.clone(),
-            bc.agent_accent.clone(),
-            bc.avatar_url.clone(),
-        );
-        update_backchannel_agent_progress_for_run(
-            &bc.agent_id,
-            guard.run_id(),
-            "thinking",
-            "Wrapping up Studio summary…",
-        );
-        guard
-    });
+    let root_data_dir = resolve_root_data_dir(&settings.config_path);
+    let ident = load_agent_identity(db);
+    let agent_accent = resolve_agent_accent(
+        &root_data_dir,
+        &settings.agent_id,
+        &ident.name,
+        ident.tagline.as_deref(),
+    );
+
+    let activity_guard: Option<HandoffActivityGuard> = match &input.origin {
+        StudioOrigin::Backchannel { room_id } => {
+            let (effective_room, _) = resolve_effective_backchannel_room(&root_data_dir, room_id);
+            let guard = start_room_agent_activity(
+                effective_room.clone(),
+                settings.agent_id.clone(),
+                ident.name.clone(),
+                agent_accent.clone(),
+                ident.avatar_url.clone(),
+            );
+            update_room_agent_progress_for_run(
+                &effective_room,
+                &settings.agent_id,
+                guard.run_id(),
+                "thinking",
+                "Wrapping up Studio summary…",
+            );
+            Some(HandoffActivityGuard::Backchannel(guard))
+        }
+        StudioOrigin::PeerDm { peer_id, thread_id, .. } => {
+            let resolved_tid = peer_thread_id(&settings.agent_id, peer_id)
+                .ok()
+                .map(|(tid, _)| tid)
+                .or_else(|| thread_id.clone());
+            resolved_tid.map(|tid| {
+                HandoffActivityGuard::PeerDm(start_peer_dm_activity(
+                    tid,
+                    settings.agent_id.clone(),
+                    ident.name.clone(),
+                    agent_accent.clone(),
+                    ident.avatar_url.clone(),
+                ))
+            })
+        }
+        StudioOrigin::Dm => None,
+    };
 
     let outcome = compose_studio_handoff_with_fn(
         &input,
@@ -278,11 +397,12 @@ pub(crate) async fn deliver_studio_handoff(
 
     let studio_card_kind = if input.halted_by_user { "studio_halt" } else { "studio_complete" };
     let studio_card = build_studio_completion_card(&input, outcome.body.as_deref());
-    let channel = if input.origin_backchannel.is_some() { "backchannel" } else { "dm" };
     let _ = db.insert_episodic_event(
         "studio_handoff",
         &serde_json::json!({
-            "channel": channel,
+            "channel": input.origin.channel_str(),
+            "room_id": input.origin.room_id(),
+            "peer_id": input.origin.peer_id(),
             "title": input.finished_title,
             "used_llm": outcome.used_llm,
             "fallback_reason": outcome.fallback_reason,
@@ -291,67 +411,132 @@ pub(crate) async fn deliver_studio_handoff(
         .to_string(),
     );
 
-    if let Some(ref bc_origin) = input.origin_backchannel {
-        let mut bc_body = outcome
-            .body
-            .clone()
-            .unwrap_or_else(|| format!("{} — {}", input.finished_title, input.studio_sub));
-        if !bc_body.contains("[[action_card:") {
-            bc_body.push_str("\n\n");
-            bc_body.push_str(&studio_card);
-        }
-        let _ = append_backchannel_message(
-            &bc_origin.root_data_dir, &bc_origin.agent_id, &bc_origin.agent_name,
-            &bc_origin.agent_accent, bc_origin.avatar_url.clone(), &bc_body, None,
-        );
-        drop(bc_activity_guard);
-        let valence = if input.fatigue_aborted || input.halted_by_user { -0.10 } else { 0.25 };
-        let reply_ctx = SensoryContextInput {
-            text: bc_body.clone(),
-            speaker_key: Some(format!("self:{}", bc_origin.agent_id)),
-            speaker_label: Some(bc_origin.agent_name.clone()),
-            insula: Some(input.insula_snapshot.clone()),
-            valence,
-            arousal: 0.45,
-            ..Default::default()
-        };
-        let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, Local::now());
-        let mut fab = fabric_arc.lock().await;
-        fab.observe_turn_gist(&bc_origin.agent_name, &bc_body);
-        fab.mitosis_or_fold(
-            &reply_vec, &bc_body, "backchannel", Some("peer:backchannel"),
-            valence as f32, 0.45, None, None, None, Utc::now(), false,
-        );
-        fab.save(db);
-    } else if let Some(ref msg) = outcome.body {
-        let parsed = StyleLearner::split_chat_bubbles(msg);
-        let mut bubbles = if parsed.is_empty() { vec![msg.clone()] } else { parsed };
-        if let Some(last) = bubbles.last_mut() {
-            last.push_str("\n\n");
-            last.push_str(&studio_card);
-        } else {
-            bubbles.push(studio_card.clone());
-        }
-        for b in &bubbles {
-            let _ = db.insert_chat_message("assistant", b, Some("Creative Studio"), true);
-        }
-        if has_iphone_push_channel(settings, db) {
-            let agent_name = load_agent_identity(db).name;
-            let _ = MotorCortex::execute(
-                ActuatorRequest::PushNotify {
-                    title: format!("{agent_name} · Studio"),
-                    body: format_push_preview(msg),
-                    priority: 3,
-                    tags: vec!["art".to_string()],
-                    reason: "creative studio completed".to_string(),
-                },
-                settings,
-                db,
+    match &input.origin {
+        StudioOrigin::Backchannel { room_id } => {
+            let (effective_room, _) = resolve_effective_backchannel_room(&root_data_dir, room_id);
+            let mut bc_body = outcome
+                .body
+                .clone()
+                .unwrap_or_else(|| format!("{} — {}", input.finished_title, input.studio_sub));
+            if !bc_body.contains("[[action_card:") {
+                bc_body.push_str("\n\n");
+                bc_body.push_str(&studio_card);
+            }
+            if append_room_message(
+                &root_data_dir,
+                &effective_room,
+                &settings.agent_id,
+                &ident.name,
+                &agent_accent,
+                ident.avatar_url.clone(),
+                &bc_body,
+                None,
             )
-            .await;
+            .is_err()
+                && effective_room != DEFAULT_ROOM_ID
+            {
+                let _ = append_room_message(
+                    &root_data_dir,
+                    DEFAULT_ROOM_ID,
+                    &settings.agent_id,
+                    &ident.name,
+                    &agent_accent,
+                    ident.avatar_url.clone(),
+                    &bc_body,
+                    None,
+                );
+            }
+            drop(activity_guard);
+            let valence = if input.fatigue_aborted || input.halted_by_user { -0.10 } else { 0.25 };
+            let reply_ctx = SensoryContextInput {
+                text: bc_body.clone(),
+                speaker_key: Some(format!("self:{}", settings.agent_id)),
+                speaker_label: Some(ident.name.clone()),
+                insula: Some(input.insula_snapshot.clone()),
+                valence,
+                arousal: 0.45,
+                ..Default::default()
+            };
+            let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, Local::now());
+            let mut fab = fabric_arc.lock().await;
+            fab.observe_turn_gist(&ident.name, &bc_body);
+            fab.mitosis_or_fold(
+                &reply_vec, &bc_body, "backchannel", Some("peer:backchannel"),
+                valence as f32, 0.45, None, None, None, Utc::now(), false,
+            );
+            fab.save(db);
         }
-    } else {
-        let _ = db.insert_chat_message("assistant", &studio_card, Some("Creative Studio"), true);
+        StudioOrigin::PeerDm { peer_id, peer_name, .. } => {
+            let mut peer_body = outcome
+                .body
+                .clone()
+                .unwrap_or_else(|| format!("{} — {}", input.finished_title, input.studio_sub));
+            if !peer_body.contains("[[action_card:") {
+                peer_body.push_str("\n\n");
+                peer_body.push_str(&studio_card);
+            }
+            let resolved_peer_name = resolve_peer_display_name(
+                &root_data_dir,
+                peer_id,
+                peer_name,
+                &ident.name,
+                ident.tagline.as_deref(),
+            );
+            let delivery = append_peer_dm_message(
+                &root_data_dir,
+                &settings.agent_id,
+                &ident.name,
+                &agent_accent,
+                ident.avatar_url.clone(),
+                peer_id,
+                &resolved_peer_name,
+                &peer_body,
+                0,
+            );
+            drop(activity_guard);
+            match delivery {
+                Ok(_) => {
+                    let valence =
+                        if input.fatigue_aborted || input.halted_by_user { -0.10 } else { 0.25 };
+                    let speaker_key = format!("peer:{peer_id}");
+                    let reply_ctx = SensoryContextInput {
+                        text: peer_body.clone(),
+                        speaker_key: Some(format!("self:{}", settings.agent_id)),
+                        speaker_label: Some(ident.name.clone()),
+                        insula: Some(input.insula_snapshot.clone()),
+                        valence,
+                        arousal: 0.45,
+                        ..Default::default()
+                    };
+                    let reply_vec =
+                        AssociativeMemory::encode_sensory_context(&reply_ctx, Local::now());
+                    let mut fab = fabric_arc.lock().await;
+                    fab.observe_turn_gist(&ident.name, &peer_body);
+                    fab.mitosis_or_fold(
+                        &reply_vec,
+                        &peer_body,
+                        "peer_dm",
+                        Some(&speaker_key),
+                        valence as f32,
+                        0.45,
+                        None,
+                        None,
+                        None,
+                        Utc::now(),
+                        false,
+                    );
+                    fab.save(db);
+                }
+                Err(err) => {
+                    warn!("Peer DM Studio handoff delivery failed ({err}); falling back to 1-on-1 DM");
+                    deliver_dm_handoff(outcome.body.as_deref(), &studio_card, settings, db).await;
+                }
+            }
+        }
+        StudioOrigin::Dm => {
+            drop(activity_guard);
+            deliver_dm_handoff(outcome.body.as_deref(), &studio_card, settings, db).await;
+        }
     }
 
     let _ = brain_tx.send(BrainActivationEvent {
@@ -368,7 +553,7 @@ pub(crate) async fn deliver_studio_handoff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::studio::StudioBackchannelOrigin;
+    use crate::core::backchannel::append_backchannel_message;
     use crate::core::insula::Insula;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -408,7 +593,7 @@ mod tests {
             recent_step_lines: vec!["- step 1: Built preview [Edited / wrote files]".to_string()],
             last_touched_dir: Some("/workspace/preview".to_string()),
             insula_snapshot: Insula::new(None).snapshot(Utc::now()),
-            origin_backchannel: None,
+            origin: StudioOrigin::Dm,
         }
     }
 
@@ -525,14 +710,7 @@ mod tests {
             Some("Checked mobile overflow and adjusted padding."),
             vec![shot_path],
         );
-        input.origin_backchannel = Some(StudioBackchannelOrigin {
-            root_data_dir: dir.clone(),
-            agent_id: "helper".to_string(),
-            agent_name: "Helper".to_string(),
-            agent_accent: "#38bdf8".to_string(),
-            avatar_url: None,
-            task_id: None,
-        });
+        input.origin = StudioOrigin::backchannel(DEFAULT_ROOM_ID);
 
         let mut seen_prompt = String::new();
         let outcome = compose_studio_handoff_with_fn(&input, &settings, &db, &fabric, |p| {

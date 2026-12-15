@@ -177,6 +177,7 @@ impl AppState {
                     started_at: None,
                     recent_steps: Vec::new(),
                     artifacts: Vec::new(),
+                    origin: None,
                 },
                 Some(&insula_snap_for_music),
                 None,

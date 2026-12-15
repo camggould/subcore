@@ -47,6 +47,8 @@ pub struct SubcortexCommitment {
     pub phase: String,
     pub channel: CommitmentChannel,
     #[serde(default)] pub room_id: Option<String>,
+    #[serde(default)] pub peer_id: Option<String>,
+    #[serde(default)] pub peer_name: Option<String>,
     pub source: CommitmentSource,
     #[serde(default)] pub linked_task_id: Option<u64>,
     pub status: CommitmentStatus,
@@ -68,6 +70,7 @@ impl Default for CommitmentQueueState {
 pub struct EnqueueCommitmentRequest {
     pub title: String, pub goal: String, pub phase: String,
     pub channel: CommitmentChannel, pub room_id: Option<String>,
+    pub peer_id: Option<String>, pub peer_name: Option<String>,
     pub source: CommitmentSource, pub linked_task_id: Option<u64>,
 }
 
@@ -75,7 +78,9 @@ pub struct EnqueueCommitmentRequest {
 pub struct DispatchCandidate {
     pub commitment_id: Option<u64>, pub task_id: Option<u64>,
     pub title: String, pub goal: String, pub phase: String,
-    pub channel: CommitmentChannel, pub room_id: Option<String>, pub source: CommitmentSource,
+    pub channel: CommitmentChannel, pub room_id: Option<String>,
+    pub peer_id: Option<String>, pub peer_name: Option<String>,
+    pub source: CommitmentSource,
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +186,9 @@ pub fn enqueue_commitment(
         p => p,
     };
 
+    let clean_peer_id = req.peer_id.map(|p| clean_text(&p, 64)).filter(|s| !s.is_empty());
+    let clean_peer_name = req.peer_name.map(|p| clean_text(&p, 64)).filter(|s| !s.is_empty());
+
     let candidate_sig = format!("{eff_title} {eff_goal}");
     for existing in &mut state.items {
         if !matches!(existing.status, CommitmentStatus::Pending | CommitmentStatus::Dispatched) { continue; }
@@ -189,6 +197,11 @@ pub fn enqueue_commitment(
         if same_task || token_jaccard(&candidate_sig, &existing_sig) >= 0.60 || existing.title.eq_ignore_ascii_case(&eff_title) {
             if existing.linked_task_id.is_none() && req.linked_task_id.is_some() {
                 existing.linked_task_id = req.linked_task_id;
+                existing.updated_at = now;
+            }
+            if existing.channel == req.channel && existing.peer_id.is_none() && clean_peer_id.is_some() {
+                existing.peer_id = clean_peer_id;
+                existing.peer_name = clean_peer_name;
                 existing.updated_at = now;
             }
             return None;
@@ -200,6 +213,8 @@ pub fn enqueue_commitment(
     state.items.push(SubcortexCommitment {
         id, title: eff_title, goal: eff_goal, phase: eff_phase, channel: req.channel,
         room_id: req.room_id.map(|r| clean_text(&r, 64)).filter(|s| !s.is_empty()),
+        peer_id: clean_peer_id,
+        peer_name: clean_peer_name,
         source: req.source, linked_task_id: req.linked_task_id, status: CommitmentStatus::Pending,
         attempts: 0, created_at: now, updated_at: now, last_attempt_at: None, note: None,
     });
@@ -247,7 +262,9 @@ pub fn select_next_dispatchable(
         return Some(DispatchCandidate {
             commitment_id: Some(item.id), task_id: item.linked_task_id,
             title: item.title.clone(), goal: item.goal.clone(), phase: item.phase.clone(),
-            channel: item.channel, room_id: item.room_id.clone(), source: item.source,
+            channel: item.channel, room_id: item.room_id.clone(),
+            peer_id: item.peer_id.clone(), peer_name: item.peer_name.clone(),
+            source: item.source,
         });
     }
 
@@ -271,6 +288,8 @@ pub fn select_next_dispatchable(
             phase: format!("Starting task #{}: {}", task.id, clean_text(&task.title, 56)),
             channel: CommitmentChannel::Backchannel,
             room_id: Some(task.effective_room_id().to_string()),
+            peer_id: None,
+            peer_name: None,
             source: CommitmentSource::TaskClaim,
         }
     })

@@ -803,6 +803,7 @@ mod tests {
             started_at: None,
             recent_steps: Vec::new(),
             artifacts: Vec::new(),
+            origin: None,
         };
         let identity = AgentIdentity {
             name: "Nova".to_string(),
