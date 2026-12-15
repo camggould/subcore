@@ -100,13 +100,14 @@ final class ComposerTextBridge {
             return SubmitPreparation(liveText: nil, hadDictationOrMarkedText: false)
         }
         let hadDictationOrMarked = tv.isDictationOrMarkedTextActive
-        let liveText = tv.commitPendingInputAndSnapshot()
+        let liveText = tv.snapshotTextForSubmit()
         return SubmitPreparation(liveText: liveText, hadDictationOrMarkedText: hadDictationOrMarked)
     }
 
     func clearAfterSend(hadDictationOrMarkedText: Bool, ensureDraftCleared: @escaping () -> Void) {
         textView?.clearAfterSend(
             hadDictationOrMarkedText: hadDictationOrMarkedText,
+            deferResign: false,
             onResurrectedTextCleared: ensureDraftCleared
         )
     }
@@ -154,14 +155,18 @@ struct GrowingComposerTextView: UIViewRepresentable {
 
         var didResignForClear = false
         if text.isEmpty {
-            if !(uiView.text ?? "").isEmpty || uiView.markedTextRange != nil {
+            let hasVisibleUserText = !uiView.sanitizedText.isEmpty
+            let hasStaleMarkedText = uiView.markedTextRange != nil && !uiView.isDictating && !context.coordinator.lastSyncedText.isEmpty
+            if hasVisibleUserText || hasStaleMarkedText {
                 let hadDictationOrMarked = uiView.isDictationOrMarkedTextActive
                 uiView.clearAfterSend(
                     hadDictationOrMarkedText: hadDictationOrMarked,
+                    deferResign: true,
                     onResurrectedTextCleared: { [weak coordinator = context.coordinator] in
                         coordinator?.clearDraftBindingIfNeeded()
                     }
                 )
+                context.coordinator.lastSyncedText = ""
                 if hadDictationOrMarked {
                     didResignForClear = true
                     if isFocused {
@@ -173,8 +178,9 @@ struct GrowingComposerTextView: UIViewRepresentable {
                     }
                 }
             }
-        } else if uiView.text != text && uiView.markedTextRange == nil && !uiView.isProgrammaticClear {
+        } else if uiView.sanitizedText != text && uiView.markedTextRange == nil && !uiView.isProgrammaticClear {
             uiView.setProgrammaticText(text)
+            context.coordinator.lastSyncedText = text
         }
 
         if !didResignForClear && context.coordinator.pendingFocusFromUIKit == nil {
@@ -213,14 +219,20 @@ struct GrowingComposerTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: GrowingComposerTextView
         var pendingFocusFromUIKit: Bool?
+        var lastSyncedText: String = ""
 
-        init(parent: GrowingComposerTextView) { self.parent = parent }
+        init(parent: GrowingComposerTextView) {
+            self.parent = parent
+            self.lastSyncedText = parent.text
+        }
 
         func syncTextFromUIKit(_ newText: String) {
+            lastSyncedText = newText
             if parent.text != newText { parent.text = newText }
         }
 
         func clearDraftBindingIfNeeded() {
+            lastSyncedText = ""
             if !parent.text.isEmpty { parent.text = "" }
         }
 
@@ -229,18 +241,23 @@ struct GrowingComposerTextView: UIViewRepresentable {
             if !parent.isFocused {
                 pendingFocusFromUIKit = true
                 DispatchQueue.main.async {
-                    self.parent.isFocused = true
-                    self.pendingFocusFromUIKit = nil
+                    if self.pendingFocusFromUIKit == true {
+                        self.parent.isFocused = true
+                        self.pendingFocusFromUIKit = nil
+                    }
                 }
             }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            if (textView as? ComposerUITextView)?.isResigningForClear == true { return }
             if parent.isFocused {
                 pendingFocusFromUIKit = false
                 DispatchQueue.main.async {
-                    self.parent.isFocused = false
-                    self.pendingFocusFromUIKit = nil
+                    if self.pendingFocusFromUIKit == false {
+                        self.parent.isFocused = false
+                        self.pendingFocusFromUIKit = nil
+                    }
                 }
             }
         }
@@ -251,20 +268,21 @@ struct GrowingComposerTextView: UIViewRepresentable {
             replacementText text: String
         ) -> Bool {
             guard let composer = textView as? ComposerUITextView else { return true }
-            if composer.shouldSuppressIncomingMutation() { return false }
+            if composer.isResigningForClear { return true }
+            if composer.shouldSuppressUnfocusedMutation() { return false }
             composer.noteManualUserEdit()
             return true
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard let composer = textView as? ComposerUITextView else { return }
-            if composer.isProgrammaticClear { return }
-            if composer.shouldSuppressIncomingMutation() {
+            if composer.isProgrammaticClear || composer.isResigningForClear { return }
+            if composer.shouldSuppressUnfocusedMutation() {
                 composer.forceEmptySilently()
                 clearDraftBindingIfNeeded()
                 return
             }
-            syncTextFromUIKit(composer.text ?? "")
+            syncTextFromUIKit(composer.sanitizedText)
             composer.handleContentSizeChange()
         }
     }
@@ -282,17 +300,21 @@ final class ComposerUITextView: UITextView {
     var onCommandReturn: (() -> Void)?
 
     private(set) var isProgrammaticClear: Bool = false
-    private var isResigningForClear: Bool = false
+    private(set) var isResigningForClear: Bool = false
+    private(set) var isDictating: Bool = false
 
-    private var isDictating: Bool = false
     private var lastDictationEventTime: CFTimeInterval = 0
-    private var suppressDictationUntil: CFTimeInterval = 0
     private var suppressUnfocusedUntil: CFTimeInterval = 0
     private var clearEpoch: UInt64 = 0
     private var lastLayoutWidth: CGFloat = 0
 
     private let placeholderLabel = UILabel()
     private var inputModeObserver: NSObjectProtocol?
+
+    /// Plain user text with UIKit's transient dictation placeholder character (`\u{FFFC}`) stripped.
+    var sanitizedText: String {
+        (text ?? "").replacingOccurrences(of: "\u{FFFC}", with: "")
+    }
 
     var placeholderText: String {
         get { placeholderLabel.text ?? "" }
@@ -304,6 +326,7 @@ final class ComposerUITextView: UITextView {
 
     var isDictationOrMarkedTextActive: Bool {
         if markedTextRange != nil || isDictating { return true }
+        if (text ?? "").contains("\u{FFFC}") { return true }
         if textInputMode?.primaryLanguage == "dictation" { return true }
         let now = CACurrentMediaTime()
         return lastDictationEventTime > 0 && (now - lastDictationEventTime) < 2.5
@@ -358,7 +381,6 @@ final class ComposerUITextView: UITextView {
             guard let self else { return }
             if self.textInputMode?.primaryLanguage == "dictation" {
                 self.isDictating = true
-                self.suppressDictationUntil = 0
                 self.lastDictationEventTime = CACurrentMediaTime()
             } else if self.isDictating {
                 self.isDictating = false
@@ -486,35 +508,41 @@ final class ComposerUITextView: UITextView {
         handleContentSizeChange()
     }
 
-    func commitPendingInputAndSnapshot() -> String {
-        if markedTextRange != nil { unmarkText() }
-        return text ?? ""
+    func snapshotTextForSubmit() -> String {
+        sanitizedText
     }
 
     func clearAfterSend(
         hadDictationOrMarkedText: Bool,
+        deferResign: Bool = false,
         onResurrectedTextCleared: (() -> Void)? = nil
     ) {
         clearEpoch &+= 1
         let epoch = clearEpoch
         let now = CACurrentMediaTime()
 
-        suppressDictationUntil = now + 0.85
-        suppressUnfocusedUntil = hadDictationOrMarkedText ? (now + 0.85) : 0
+        suppressUnfocusedUntil = hadDictationOrMarkedText ? (now + 1.0) : 0
         isDictating = false
         lastDictationEventTime = 0
 
-        forceEmptySilently()
-
-        if hadDictationOrMarkedText && isFirstResponder {
-            // Terminates active iOS live dictation (`UIDictationController`) and any pending IME session.
-            // Guard synchronous teardown callbacks fired while `isFirstResponder` is still transitioning.
-            isResigningForClear = true
-            resignFirstResponder()
-            isResigningForClear = false
-            if !(text ?? "").isEmpty || markedTextRange != nil {
-                forceEmptySilently()
+        let performResignAndClear: () -> Void = { [weak self] in
+            guard let self, self.clearEpoch == epoch else { return }
+            if hadDictationOrMarkedText && self.isFirstResponder {
+                // Resign FIRST while textStorage is still intact so UIDictationController
+                // can cleanly remove its placeholder / finalize against valid TextKit ranges.
+                // `isResigningForClear` keeps teardown mutations out of SwiftUI's draft binding.
+                self.isResigningForClear = true
+                self.resignFirstResponder()
+                self.isResigningForClear = false
             }
+            self.forceEmptySilently()
+            onResurrectedTextCleared?()
+        }
+
+        if hadDictationOrMarkedText && isFirstResponder && deferResign {
+            DispatchQueue.main.async(execute: performResignAndClear)
+        } else {
+            performResignAndClear()
         }
 
         let verifyClear: () -> Void = { [weak self] in
@@ -527,13 +555,14 @@ final class ComposerUITextView: UITextView {
         }
         DispatchQueue.main.async(execute: verifyClear)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: verifyClear)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: verifyClear)
     }
 
     func forceEmptySilently() {
         isProgrammaticClear = true
-        unmarkText()
+        if markedTextRange != nil { unmarkText() }
         text = ""
-        unmarkText()
+        if markedTextRange != nil { unmarkText() }
         selectedRange = NSRange(location: 0, length: 0)
         isScrollEnabled = false
         setContentOffset(.zero, animated: false)
@@ -544,7 +573,6 @@ final class ComposerUITextView: UITextView {
 
     func handleUserBeginEditing() {
         clearEpoch &+= 1
-        suppressDictationUntil = 0
         suppressUnfocusedUntil = 0
     }
 
@@ -556,11 +584,19 @@ final class ComposerUITextView: UITextView {
         }
     }
 
-    func shouldSuppressIncomingMutation() -> Bool {
-        isResigningForClear || (!isFirstResponder && CACurrentMediaTime() < suppressUnfocusedUntil)
+    func shouldSuppressUnfocusedMutation() -> Bool {
+        !isFirstResponder && !isResigningForClear && CACurrentMediaTime() < suppressUnfocusedUntil
     }
 
     // MARK: - UITextInput Dictation & Marked-Text Overrides
+    //
+    // IMPORTANT: `UITextView` does NOT implement `@optional` `UITextInput` selectors
+    // `insertDictationResult:`, `dictationRecordingDidEnd`, or `dictationRecognitionFailed`
+    // at runtime (`UITextView.instancesRespond(to:) == false`).
+    // - We intentionally do NOT override `insertDictationResult:` so UIKit delivers
+    //   dictation via `UITextView`'s real `insertText:` / `setMarkedText:` / `replace:` path.
+    // - For `dictationRecordingDidEnd` and `dictationRecognitionFailed`, only forward to
+    //   `super` if `UITextView` actually implements the selector at runtime.
 
     override var insertDictationResultPlaceholder: Any {
         isDictating = true
@@ -573,45 +609,37 @@ final class ComposerUITextView: UITextView {
         super.removeDictationResultPlaceholder(placeholder, willInsertResult: willInsertResult)
     }
 
-    override func insertDictationResult(_ dictationResult: [UIDictationPhrase]) {
-        let now = CACurrentMediaTime()
-        if isResigningForClear || now < suppressDictationUntil { return }
-        isDictating = true
-        lastDictationEventTime = now
-        super.insertDictationResult(dictationResult)
-        if !isProgrammaticClear {
-            onLiveTextMutation?(text ?? "")
-            handleContentSizeChange()
-        }
-    }
-
     override func dictationRecordingDidEnd() {
         isDictating = false
         lastDictationEventTime = CACurrentMediaTime()
-        super.dictationRecordingDidEnd()
+        if UITextView.instancesRespond(to: #selector(UITextInput.dictationRecordingDidEnd)) {
+            super.dictationRecordingDidEnd()
+        }
     }
 
     override func dictationRecognitionFailed() {
         isDictating = false
-        super.dictationRecognitionFailed()
+        if UITextView.instancesRespond(to: #selector(UITextInput.dictationRecognitionFailed)) {
+            super.dictationRecognitionFailed()
+        }
     }
 
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        if shouldSuppressIncomingMutation() { return }
+        if shouldSuppressUnfocusedMutation() { return }
         super.setMarkedText(markedText, selectedRange: selectedRange)
-        if !isProgrammaticClear {
-            onLiveTextMutation?(text ?? "")
+        if !isProgrammaticClear && !isResigningForClear {
+            onLiveTextMutation?(sanitizedText)
             handleContentSizeChange()
         }
     }
 
     override func insertText(_ text: String) {
-        if shouldSuppressIncomingMutation() { return }
+        if shouldSuppressUnfocusedMutation() { return }
         super.insertText(text)
     }
 
     override func replace(_ range: UITextRange, withText text: String) {
-        if shouldSuppressIncomingMutation() { return }
+        if shouldSuppressUnfocusedMutation() { return }
         super.replace(range, withText: text)
     }
 }
