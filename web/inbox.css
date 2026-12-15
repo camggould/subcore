@@ -292,7 +292,8 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   z-index: 0;
 }
 .bc-room-title-btn {
-  display: inline-flex; align-items: center; padding: 4px 8px; margin-left: -8px;
+  display: inline-block; height: 32px; line-height: 32px; padding: 0 7px; margin-left: -7px;
+  max-width: min(240px, 42vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   border: 0; border-radius: 9px; background: transparent; color: var(--sc-fg);
   cursor: pointer; transition: background 140ms ease;
 }
@@ -487,7 +488,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   #leftSidebar.inbox-dm-stage #chatScroll { padding-top: 52px; }
 
   .bc-stage-head {
-    min-height: var(--sc-top-bar-h); padding: 8px 14px 8px 24px !important;
+    min-height: var(--sc-top-bar-h); padding: 8px 24px !important;
   }
   #inboxShell[data-sidebar-ready="true"] .bc-stage-head,
   #inboxShell[data-sidebar-ready="true"] .peer-dm-stage-head {

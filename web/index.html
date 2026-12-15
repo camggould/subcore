@@ -1083,13 +1083,13 @@
         <section id="backchannelStageView" class="hidden relative h-full w-full min-w-0 overflow-x-hidden flex flex-col">
           <div class="bc-top-chrome">
             <div class="edge-blur-fade edge-blur-fade-top bc-top-fade" aria-hidden="true"></div>
-            <div data-tauri-drag-region class="bc-stage-head relative flex items-center justify-between gap-2 px-6 max-sm:px-3.5 py-2 shrink-0 min-w-0">
-            <div data-tauri-drag-region class="flex items-center gap-2.5 max-sm:gap-1.5 min-w-0 flex-1">
+            <div data-tauri-drag-region class="bc-stage-head relative flex items-center justify-between gap-3 px-6 max-sm:px-3.5 py-2 shrink-0 min-w-0">
+            <div data-tauri-drag-region class="flex items-center gap-1.5 min-w-0 flex-1">
               <button
                 id="bcRoomTitle"
                 type="button"
                 title="Room Info (⌘I)"
-                class="bc-room-title-btn max-md:hidden text-[15.5px] font-semibold tracking-tight truncate shrink-0"
+                class="bc-room-title-btn max-md:hidden text-[15.5px] font-semibold tracking-tight min-w-0"
               >General</button>
               <div id="bcParticipantsWrap" class="sm:relative flex items-center min-w-0">
                 <div id="bcParticipantsRow" class="flex items-center gap-1.5 max-sm:gap-1 flex-nowrap min-w-0"></div>
@@ -1102,7 +1102,7 @@
               </div>
             </div>
 
-            <div class="bc-stage-actions flex items-center gap-1.5 shrink-0">
+            <div class="bc-stage-actions flex items-center shrink-0">
               <button
                 id="btnBcTasksPill"
                 type="button"
@@ -1117,55 +1117,6 @@
                 <span id="bcTasksPillText">Tasks</span>
                 <span id="bcTasksPillCount" class="hidden bc-tasks-count tabular"></span>
               </button>
-
-              <div id="bcRoomSettingsWrap" class="relative flex items-center shrink-0">
-                <button
-                  id="btnBcRoomSettings"
-                  type="button"
-                  aria-expanded="false"
-                  aria-controls="bcRoomSettingsPopover"
-                  aria-label="Room menu"
-                  title="Room menu"
-                  class="inbox-icon-btn"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/>
-                  </svg>
-                </button>
-                <div
-                  id="bcRoomSettingsPopover"
-                  role="menu"
-                  aria-label="Room menu"
-                  class="hidden absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-1.75rem)] rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-40 space-y-0.5"
-                >
-                  <button id="btnBcAutoToggle" type="button" role="menuitemcheckbox" aria-checked="true" title="Allow agents to reply to each other automatically" class="bc-settings-item justify-between">
-                    <span class="inline-flex items-center gap-2 min-w-0">
-                      <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="opacity-75 shrink-0" aria-hidden="true">
-                        <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
-                      </svg>
-                      <span class="truncate">Auto-reply</span>
-                    </span>
-                    <span id="bcAutoToggleState" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0">On</span>
-                  </button>
-                  <button id="btnBcSpark" type="button" role="menuitem" title="Prompt an agent to share a thought in the room" class="bc-settings-item justify-between">
-                    <span class="inline-flex items-center gap-2 min-w-0">
-                      <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="text-sky-300 shrink-0" aria-hidden="true">
-                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                      </svg>
-                      <span id="bcSparkLabel" class="truncate">Spark</span>
-                    </span>
-                    <span class="text-[11px] text-[#7c8090] shrink-0">Prompt peer</span>
-                  </button>
-                  <div id="bcRoomSettingsWorkspaces" class="hidden pt-1.5 mt-1 border-t border-white/[0.07] space-y-1.5"></div>
-                  <div class="my-1 border-t border-white/[0.07]"></div>
-                  <button id="btnBcClear" type="button" role="menuitem" title="Clear room history" class="bc-settings-item bc-settings-item-danger">
-                    <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="opacity-80 shrink-0" aria-hidden="true">
-                      <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-                    </svg>
-                    <span class="truncate">Clear history</span>
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -2461,9 +2412,12 @@
           <input id="roomModalAutoToggle" type="checkbox" class="cursor-pointer" />
         </label>
         <div id="roomModalError" class="hidden text-[12px] text-rose-300"></div>
-        <div class="flex items-center justify-between pt-1">
-          <button id="btnRoomModalDelete" type="button" class="hidden px-3 py-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 text-rose-300 text-[12px] font-medium cursor-pointer">Delete Room</button>
-          <button id="btnRoomModalSubmit" type="submit" class="ui-btn ui-btn-accent px-4 ml-auto">Create Room</button>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="btnRoomModalClear" type="button" class="hidden px-3 py-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15 text-[12px] font-medium cursor-pointer transition-colors">Clear history</button>
+            <button id="btnRoomModalDelete" type="button" class="hidden px-3 py-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15 text-[12px] font-medium cursor-pointer transition-colors">Delete Room</button>
+          </div>
+          <button id="btnRoomModalSubmit" type="submit" class="ui-btn ui-btn-accent px-4 ml-auto shrink-0">Create Room</button>
         </div>
       </form>
     </div>

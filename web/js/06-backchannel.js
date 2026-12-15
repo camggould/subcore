@@ -6,8 +6,6 @@ let bcPopoverIndex = 0;
 let bcMentionQueryRange = null; // { start, end } in bcInput
 let bcPendingReply = null;
 let bcPendingImagePayload = null;
-let bcWorkspacesCache = [];
-let bcSettingsPopoverOpen = false;
 let bcActiveAgentsMap = new Map();
 let bcLoadSeq = 0;
 const bcStudioModulePromise = import("./backchannel-studio.js");
@@ -38,7 +36,6 @@ function setActiveRoomId(nextId) {
   bcPendingReply = null;
   renderBcComposerChips();
   clearBcReplyTarget();
-  document.getElementById("btnBcClear")?.classList.toggle("hidden", activeRoomId !== "general");
 }
 
 function setBcReplyTarget(target) {
@@ -256,113 +253,16 @@ function scrollBackchannelToBottom() {
   });
 }
 
-function closeBcSettingsPopover() {
-  bcSettingsPopoverOpen = false;
-  document.getElementById("bcRoomSettingsPopover")?.classList.add("hidden");
-  document.getElementById("btnBcRoomSettings")?.setAttribute("aria-expanded", "false");
-}
-
-function renderBcSettingsPopover() {
-  const pop = document.getElementById("bcRoomSettingsPopover");
-  const btn = document.getElementById("btnBcRoomSettings");
-  if (!pop || !btn) return;
-  pop.classList.toggle("hidden", !bcSettingsPopoverOpen);
-  btn.setAttribute("aria-expanded", bcSettingsPopoverOpen ? "true" : "false");
-}
-
-function renderBcSettingsWorkspaces() {
-  const wsBox = document.getElementById("bcRoomSettingsWorkspaces");
-  if (!wsBox) return;
-
-  if (!bcWorkspacesCache.length) {
-    wsBox.classList.add("hidden");
-    wsBox.innerHTML = "";
-    return;
-  }
-
-  const popSig = bcWorkspacesCache
-    .slice(0, 5)
-    .map((w) => `${w.id}|${w.branch}|${w.dirty_count}|${w.commit_hash || ""}|${w.commit_at || ""}`)
-    .join(";");
-  const wsCardsHtml =
-    `<div class="px-2 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6e7282]">Workspaces</div>` +
-    bcWorkspacesCache.slice(0, 5).map((w) => {
-      const statusText = w.dirty_count > 0 ? `${w.dirty_count} edited` : "Clean";
-      const relTime = w.commit_at ? formatRelativeTime(w.commit_at) : "";
-      const commitLine = w.commit_subject
-        ? `<div class="text-[11px] text-[#cfd3df] truncate">${escapeHtml(w.commit_subject)}${relTime ? `<span class="text-[#7c8090]"> · ${escapeHtml(relTime)}</span>` : ""}</div>`
-        : "";
-      return `
-      <div class="rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1.5 space-y-0.5">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[12px] font-medium text-[#f0f2f8] truncate">${escapeHtml(w.name || w.id)}</span>
-          <span class="text-[10.5px] text-[#9ea3b2] shrink-0">${escapeHtml(statusText)}</span>
-        </div>
-        <div class="text-[11px] text-[#8a8e9c] truncate">${escapeHtml(w.branch || "")}</div>
-        ${commitLine}
-      </div>`;
-    }).join("");
-
-  wsBox.classList.remove("hidden");
-  if (!isSameDomSig(wsBox, `mws:${popSig}`)) {
-    wsBox.innerHTML = wsCardsHtml;
-  }
-}
-
 document.getElementById("bcRoomTitle")?.addEventListener("click", () => {
-  closeBcSettingsPopover();
   document.dispatchEvent(new Event("subcore:open-room-info"));
 });
-document.getElementById("btnBcRoomSettings")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  bcSettingsPopoverOpen = !bcSettingsPopoverOpen;
-  if (bcSettingsPopoverOpen) {
-    document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "settings" } }));
-  }
-  renderBcSettingsPopover();
-});
 document.getElementById("btnBcTasksPill")?.addEventListener("click", () => {
-  closeBcSettingsPopover();
   document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "tasks" } }));
-});
-document.addEventListener("subcore:bc-popover-open", (e) => {
-  const src = e.detail?.source;
-  if (src !== "settings" && bcSettingsPopoverOpen) closeBcSettingsPopover();
-});
-document.addEventListener("click", (e) => {
-  if (bcSettingsPopoverOpen) {
-    const wrap = document.getElementById("bcRoomSettingsWrap");
-    if (wrap && !wrap.contains(e.target)) {
-      closeBcSettingsPopover();
-    }
-  }
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && bcSettingsPopoverOpen) {
-    closeBcSettingsPopover();
-  }
 });
 
 function renderBackchannelView(scrollBottom = false) {
-  const partRow = document.getElementById("bcParticipantsRow");
   const mentionBar = document.getElementById("bcMentionBar");
   const list = document.getElementById("bcMessagesList");
-  const autoBtn = document.getElementById("btnBcAutoToggle");
-
-  renderBcSettingsWorkspaces();
-
-  if (autoBtn) {
-    autoBtn.setAttribute("aria-checked", bcAutoReply ? "true" : "false");
-    const stateEl = document.getElementById("bcAutoToggleState");
-    if (stateEl) {
-      stateEl.textContent = bcAutoReply ? "On" : "Paused";
-      stateEl.className = bcAutoReply
-        ? "text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0"
-        : "text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/[0.06] text-[#8a8e9c] border border-white/[0.08] shrink-0";
-    } else {
-      autoBtn.textContent = bcAutoReply ? "Auto: On" : "Auto: Paused";
-    }
-  }
 
   const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
   const activeAgentsList = Array.from(bcActiveAgentsMap.values());
@@ -394,7 +294,7 @@ function renderBackchannelView(scrollBottom = false) {
     if (!bcMessagesCache.length) {
       const hint = bcParticipantsCache.length < 2
         ? "Add another agent with + in the left rail to watch them cross-communicate, or drop a message below."
-        : "The room is quiet. Drop a message below or click Spark to let an agent open a thread.";
+        : "The room is quiet. Drop a message below to start a thread.";
       const empty = document.createElement("div");
       empty.className = "rounded-2xl bg-[#111116] border border-white/[0.07] p-8 text-center text-[13px] text-[#8a8e9c]";
       empty.textContent = hint;
@@ -600,7 +500,6 @@ async function loadBackchannel(scrollIfNew = false) {
     bcMentionsModulePromise
       .then((m) => m.setMentionContext({ roomParticipants: bcParticipantsCache }))
       .catch(() => {});
-    bcWorkspacesCache = Array.isArray(data.workspaces) ? data.workspaces : [];
     const tasksList = Array.isArray(data.tasks) ? data.tasks : [];
     bcTasksModulePromise.then((m) => m.syncBackchannelTasks(tasksList, bcParticipantsCache, () => loadBackchannel(false))).catch(() => {});
     syncBcActiveAgents(data.active_agents);
@@ -662,52 +561,6 @@ bcFormEl?.addEventListener("submit", async (e) => {
       await loadBackchannel(true);
       document.dispatchEvent(new Event("subcore:inbox-refresh"));
     }
-  } catch {}
-});
-
-document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  const labelEl = document.getElementById("bcSparkLabel");
-  btn.disabled = true;
-  if (labelEl) labelEl.textContent = "Sparking…";
-  else btn.textContent = "Sparking…";
-  try {
-    await fetch(resolveHubAssetUrl(roomApiPath("/spark")), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    await loadBackchannel(true);
-    document.dispatchEvent(new Event("subcore:inbox-refresh"));
-    closeBcSettingsPopover();
-  } catch {}
-  btn.disabled = false;
-  if (labelEl) labelEl.textContent = "Spark";
-  else btn.textContent = "Spark";
-});
-
-document.getElementById("btnBcAutoToggle")?.addEventListener("click", async () => {
-  try {
-    const r = await fetch(resolveHubAssetUrl(roomApiPath("")), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ auto_reply: !bcAutoReply }),
-    });
-    if (r.ok) {
-      await loadBackchannel(false);
-      document.dispatchEvent(new Event("subcore:inbox-refresh"));
-    }
-  } catch {}
-});
-
-document.getElementById("btnBcClear")?.addEventListener("click", async () => {
-  closeBcSettingsPopover();
-  if (!confirm("Clear Backchannel messages?")) return;
-  try {
-    await fetch(resolveHubAssetUrl("/api/backchannel/clear"), { method: "POST" });
-    bcLastSeenId = 0;
-    localStorage.setItem("subcore_bc_seen_id", "0");
-    await loadBackchannel(true);
   } catch {}
 });
 
