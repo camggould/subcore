@@ -123,6 +123,8 @@ pub struct AppState {
     pub agency_wake: Arc<tokio::sync::Notify>,
     pub agency_loop_active: Arc<AtomicBool>,
     pub followup_generation: Arc<std::sync::atomic::AtomicU64>,
+    pub shutdown: Arc<AtomicBool>,
+    pub shutdown_notify: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -286,7 +288,24 @@ impl AppState {
             agency_wake: Arc::new(tokio::sync::Notify::new()),
             agency_loop_active: Arc::new(AtomicBool::new(false)),
             followup_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            shutdown: Arc::new(AtomicBool::new(false)),
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
         })
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutdown.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Cooperatively stop all background loops, active Studio runs, and pending followups
+    /// owned by this agent instance (used during agent deletion and clean teardown).
+    pub fn request_shutdown(&self) {
+        self.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shutdown_notify.notify_waiters();
+        self.studio_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.studio_cancel_notify.notify_waiters();
+        self.followup_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        crate::core::backchannel_tasks::register_live_studio(&self.settings.agent_id, false);
     }
 
     /// Broadcast a real-time organ activation pulse to `/api/brain/stream` SSE subscribers
@@ -343,13 +362,16 @@ pub struct ChatReply {
 pub fn spawn_agent_background_loops(
     bg_state: Arc<AppState>,
     host_state: Option<Arc<AppState>>,
-) {
+) -> Vec<tokio::task::JoinHandle<()>> {
     let agency_state = Arc::clone(&bg_state);
-    tokio::spawn(async move {
+    let agency_handle = tokio::spawn(async move {
         agency_state.run_agency_feedback_daemon().await;
     });
 
-    tokio::spawn(async move {
+    let sensor_handle = tokio::spawn(async move {
+        if bg_state.is_shutting_down() {
+            return;
+        }
         let is_primary = host_state.is_none() && bg_state.settings.is_primary_agent;
         // Immediate Mac + baseline tick
         bg_state.run_sensor_tick(false).await;
@@ -358,7 +380,9 @@ pub fn spawn_agent_background_loops(
         if is_primary && bg_state.settings.effective().connections.physiology.can_read() {
             let coros_init_state = Arc::clone(&bg_state);
             tokio::spawn(async move {
-                coros_init_state.run_sensor_tick(true).await;
+                if !coros_init_state.is_shutting_down() {
+                    coros_init_state.run_sensor_tick(true).await;
+                }
             });
         }
 
@@ -367,8 +391,17 @@ pub fn spawn_agent_background_loops(
         let mut elapsed_since_sandbox_ticks: u64 = 0;
 
         loop {
+            if bg_state.is_shutting_down() {
+                break;
+            }
             let sleep_secs = bg_state.current_lc.lock().await.recommended_poll_sec.max(10);
-            tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+            tokio::select! {
+                _ = bg_state.shutdown_notify.notified() => break,
+                _ = tokio::time::sleep(Duration::from_secs(sleep_secs)) => {}
+            }
+            if bg_state.is_shutting_down() {
+                break;
+            }
             elapsed_since_coros += sleep_secs;
             elapsed_since_sandbox_ticks += sleep_secs;
 
@@ -482,6 +515,8 @@ pub fn spawn_agent_background_loops(
             }
         }
     });
+
+    vec![agency_handle, sensor_handle]
 }
 
 pub fn run() {

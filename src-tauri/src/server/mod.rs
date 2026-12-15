@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, delete, get, patch, post};
 use axum::Router;
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
@@ -12,6 +12,7 @@ use tracing::{info, warn};
 use crate::core::sandbox::ensure_dir;
 use crate::AppState;
 
+mod agent_lifecycle;
 mod backchannel_api;
 mod backchannel_tasks_api;
 mod chat_api;
@@ -25,6 +26,7 @@ mod world_api;
 
 pub use hub::AgentHub;
 
+use agent_lifecycle::*;
 use backchannel_api::*;
 use backchannel_tasks_api::*;
 use chat_api::*;
@@ -211,7 +213,10 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/agents", get(api_agents_list).post(api_agents_create))
         .route("/api/agents/dm", post(api_agents_dm))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
-        .route("/api/agents/{id}", delete(api_agents_delete))
+        .route(
+            "/api/agents/{id}",
+            patch(api_agents_update).delete(api_agents_delete),
+        )
         .route("/api/inbox", get(api_inbox))
         .route("/api/rooms", get(api_rooms_list).post(api_rooms_create))
         .route(

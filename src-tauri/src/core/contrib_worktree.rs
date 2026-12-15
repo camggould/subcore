@@ -484,6 +484,83 @@ pub fn resolve_effective_sandbox_dir(
     }
 }
 
+fn remove_single_repo_worktree(repo_dir: &Path, wt_dir: &Path) -> bool {
+    if !wt_dir.exists() {
+        return false;
+    }
+    if has_git_entry(repo_dir) {
+        let _ = clean_git_command(repo_dir)
+            .args(["worktree", "remove", "--force"])
+            .arg(wt_dir)
+            .output();
+        let _ = clean_git_command(repo_dir)
+            .args(["worktree", "prune"])
+            .output();
+    }
+    if wt_dir.exists() {
+        let _ = fs::remove_dir_all(wt_dir);
+    }
+    !wt_dir.exists()
+}
+
+/// Remove all isolated per-agent contribution git worktrees owned by `agent_id` across
+/// `sandboxes` and prune git's worktree metadata. Never touches any shared base repo or cache.
+pub fn remove_agent_contrib_worktrees(
+    sandboxes: &[SandboxAppConfig],
+    default_sandbox_dir: &Path,
+    agent_id: &str,
+) -> usize {
+    let mut removed = 0usize;
+    let mut agent_wt_parents: Vec<PathBuf> = Vec::new();
+    for sb in sandboxes {
+        if !sb.is_contribution_mode() {
+            continue;
+        }
+        let raw_base = sb.resolve_dir(default_sandbox_dir);
+        let base_dir = fs::canonicalize(&raw_base).unwrap_or(raw_base);
+        let wt_dir = expected_worktree_dir(&base_dir, sb, agent_id);
+        if let Some(parent) = wt_dir.parent() {
+            if !agent_wt_parents.iter().any(|p| p == parent) {
+                agent_wt_parents.push(parent.to_path_buf());
+            }
+        }
+        if !wt_dir.exists() {
+            continue;
+        }
+        if has_git_entry(&base_dir) {
+            if remove_single_repo_worktree(&base_dir, &wt_dir) {
+                removed += 1;
+            }
+            continue;
+        }
+        // Multi-repo worktree container: remove each child repo worktree first.
+        let mut child_removed = 0usize;
+        if let Ok(entries) = fs::read_dir(&wt_dir) {
+            for entry in entries.flatten() {
+                let child_wt = entry.path();
+                if !child_wt.is_dir() {
+                    continue;
+                }
+                let child_base = base_dir.join(entry.file_name());
+                if remove_single_repo_worktree(&child_base, &child_wt) {
+                    child_removed += 1;
+                }
+            }
+        }
+        if wt_dir.exists() {
+            let _ = fs::remove_dir_all(&wt_dir);
+        }
+        if !wt_dir.exists() {
+            removed += child_removed.max(1);
+        }
+    }
+    // Remove empty `.worktrees/<agent_slug>` parent directories (never removes non-empty dirs).
+    for parent in agent_wt_parents {
+        let _ = fs::remove_dir(&parent);
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +764,33 @@ mod tests {
         let res2 = ensure_agent_contrib_worktree(&sb, &sandbox_root, "alpha").unwrap();
         assert!(!res2.isolated);
         assert_eq!(res2.worktree_dir, plain_dir);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_agent_contrib_worktrees_cleans_only_deleted_agent_and_prunes_git() {
+        let root = make_temp_root("remove-wt");
+        let sandbox_root = root.join("sandbox");
+        let repo_dir = sandbox_root.join("my-contrib");
+        init_repo_with_commit(&repo_dir);
+
+        let sb = make_contrib_cfg("my-contrib", "my-contrib", Some(repo_dir.clone()));
+        let wt_alpha = ensure_agent_contrib_worktree(&sb, &sandbox_root, "alpha").unwrap();
+        let wt_beta = ensure_agent_contrib_worktree(&sb, &sandbox_root, "beta").unwrap();
+        assert!(wt_alpha.worktree_dir.is_dir());
+        assert!(wt_beta.worktree_dir.is_dir());
+
+        let cleaned = remove_agent_contrib_worktrees(&[sb.clone()], &sandbox_root, "alpha");
+        assert_eq!(cleaned, 1);
+        assert!(!wt_alpha.worktree_dir.exists());
+        assert!(!wt_alpha.worktree_dir.parent().unwrap().exists());
+        assert!(wt_beta.worktree_dir.is_dir());
+        assert!(repo_dir.join("README.md").is_file());
+
+        let wt_list = run_git(&repo_dir, &["worktree", "list"]);
+        assert!(!wt_list.contains("alpha"));
+        assert!(wt_list.contains("beta"));
 
         let _ = fs::remove_dir_all(&root);
     }

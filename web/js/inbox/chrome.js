@@ -1,5 +1,5 @@
 // Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
-import { createRoom, deleteRoom, updateRoom } from "./api.js";
+import { createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
 import { applyTheme, getDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
 
@@ -23,6 +23,7 @@ export function mountInboxChrome(actions) {
 
   const activeContactId = () => inboxState.contactCard.agentId || inboxState.activeThread.id;
   document.getElementById("btnContactCardClose")?.addEventListener("click", () => actions.closeContactCard());
+  document.getElementById("btnContactCardEdit")?.addEventListener("click", () => openManageAgentModal(activeContactId()));
   document.getElementById("btnCcMessage")?.addEventListener("click", () => actions.selectDm(activeContactId(), { focusComposer: true }));
   document.getElementById("btnCcFaceTime")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
   document.getElementById("btnCcVoice")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
@@ -157,6 +158,96 @@ export function mountInboxChrome(actions) {
     }
   });
 
+  const manageModal = document.getElementById("manageAgentModal");
+  const manageTitle = document.getElementById("manageAgentTitle");
+  const manageForm = document.getElementById("manageAgentForm");
+  const manageNameInput = document.getElementById("manageAgentName");
+  const manageTaglineInput = document.getElementById("manageAgentTagline");
+  const manageDangerZone = document.getElementById("manageAgentDangerZone");
+  const managePurgeToggle = document.getElementById("manageAgentPurgeData");
+  const manageDeleteBtn = document.getElementById("btnManageAgentDelete");
+  const manageSaveBtn = document.getElementById("btnManageAgentSave");
+  const manageError = document.getElementById("manageAgentError");
+  let manageTargetId = null;
+  let manageAccent = "#38bdf8";
+
+  const closeManageModal = () => manageModal?.classList.add("hidden");
+  const syncManageAccentDots = (accent) => {
+    manageAccent = accent || "#38bdf8";
+    document.querySelectorAll(".manage-accent-dot").forEach((dot) => {
+      const act = dot.dataset.manageAccent === manageAccent;
+      dot.classList.toggle("ring-2", act);
+      dot.classList.toggle("ring-white", act);
+      dot.classList.toggle("opacity-70", !act);
+    });
+  };
+  document.querySelectorAll(".manage-accent-dot").forEach((dot) => {
+    dot.addEventListener("click", () => syncManageAccentDots(dot.dataset.manageAccent));
+  });
+
+  function openManageAgentModal(agentId) {
+    const dm = agentId ? getDmSummary(agentId) : null;
+    if (!dm) return;
+    manageTargetId = dm.agent_id;
+    manageError?.classList.add("hidden");
+    if (manageTitle) manageTitle.textContent = dm.name ? `Edit ${dm.name}` : "Edit Agent";
+    if (manageNameInput) manageNameInput.value = dm.name || "";
+    if (manageTaglineInput) manageTaglineInput.value = dm.tagline || "";
+    syncManageAccentDots(dm.accent || "#38bdf8");
+    const isPrimary = dm.is_primary === true || dm.agent_id === "primary";
+    manageDangerZone?.classList.toggle("hidden", isPrimary);
+    if (managePurgeToggle) managePurgeToggle.checked = true;
+    manageModal?.classList.remove("hidden");
+    setTimeout(() => manageNameInput?.focus(), 40);
+  }
+
+  document.getElementById("manageAgentCloseBtn")?.addEventListener("click", closeManageModal);
+  manageModal?.addEventListener("click", (e) => { if (e.target === manageModal) closeManageModal(); });
+
+  manageForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!manageTargetId) return;
+    const name = (manageNameInput?.value || "").trim();
+    if (!name) return;
+    const tagline = (manageTaglineInput?.value || "").trim() || null;
+    if (manageSaveBtn) manageSaveBtn.disabled = true;
+    manageError?.classList.add("hidden");
+    try {
+      await updateAgent(manageTargetId, { name, tagline, accent: manageAccent });
+      closeManageModal();
+      await Promise.all([refreshInbox(), globalThis.loadAgentsRegistry?.(), globalThis.refreshSnapshot?.()]);
+    } catch (err) {
+      if (manageError) { manageError.textContent = String(err.message || err); manageError.classList.remove("hidden"); }
+    } finally {
+      if (manageSaveBtn) manageSaveBtn.disabled = false;
+    }
+  });
+
+  manageDeleteBtn?.addEventListener("click", async () => {
+    if (!manageTargetId || manageTargetId === "primary") return;
+    const dm = getDmSummary(manageTargetId);
+    const label = dm?.name || manageTargetId;
+    const purgeData = managePurgeToggle ? Boolean(managePurgeToggle.checked) : true;
+    const promptMsg = purgeData
+      ? `Delete "${label}"? This stops its background loops, cleans up its rooms/tasks/worktrees, and removes its local data folder.`
+      : `Remove "${label}"? This stops its background loops and cleans up its rooms/tasks/worktrees while keeping its local data folder on disk.`;
+    if (!confirm(promptMsg)) return;
+    manageDeleteBtn.disabled = true;
+    manageError?.classList.add("hidden");
+    try {
+      const targetId = manageTargetId;
+      const res = await deleteAgent(targetId, { purgeData });
+      closeManageModal();
+      document.dispatchEvent(new CustomEvent("subcore:agent-deleted", {
+        detail: { agentId: targetId, activeId: res?.active_id || "primary" },
+      }));
+    } catch (err) {
+      if (manageError) { manageError.textContent = String(err.message || err); manageError.classList.remove("hidden"); }
+    } finally {
+      manageDeleteBtn.disabled = false;
+    }
+  });
+
   document.querySelectorAll("[data-set-theme]").forEach((btn) => {
     btn.addEventListener("click", () => applyTheme(btn.dataset.setTheme));
   });
@@ -166,7 +257,8 @@ export function mountInboxChrome(actions) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     closeFtPicker();
-    if (roomModal && !roomModal.classList.contains("hidden")) closeRoomModal();
+    if (manageModal && !manageModal.classList.contains("hidden")) closeManageModal();
+    else if (roomModal && !roomModal.classList.contains("hidden")) closeRoomModal();
     else if (inboxState.contactCard.open) actions.closeContactCard();
   });
 
@@ -229,5 +321,5 @@ export function mountInboxChrome(actions) {
     }
   }
 
-  return { renderChrome, openRoomModal };
+  return { renderChrome, openRoomModal, openManageAgentModal };
 }

@@ -8,15 +8,17 @@ struct InboxParticipantChip: Codable, Identifiable, Equatable, Hashable {
 
 struct DmThreadSummary: Codable, Identifiable, Equatable {
     let agentId, name, accent, mood, energyState: String
+    let isPrimary: Bool?
     let avatarUrl, tagline, lastSnippet, lastRole, lastAt: String?
     let studioActive, chatInFlight: Bool
     let lastMessageId: Int?
     let unseenStories: Int
     var id: String { agentId }
+    var isPrimaryAgent: Bool { isPrimary ?? (agentId == "primary") }
 
     enum CodingKeys: String, CodingKey {
         case name, accent, tagline, mood
-        case agentId = "agent_id", avatarUrl = "avatar_url", energyState = "energy_state"
+        case agentId = "agent_id", isPrimary = "is_primary", avatarUrl = "avatar_url", energyState = "energy_state"
         case studioActive = "studio_active", chatInFlight = "chat_in_flight"
         case lastMessageId = "last_message_id", lastSnippet = "last_snippet"
         case lastRole = "last_role", lastAt = "last_at", unseenStories = "unseen_stories"
@@ -62,6 +64,16 @@ struct RoomMetaItem: Codable, Identifiable, Equatable {
 
 struct RoomMutationResponse: Codable { let ok: Bool?; let room: RoomMetaItem? }
 struct AgentCreateResponse: Codable { let ok: Bool?; let agent: AgentProfileItem? }
+struct AgentDeleteResponse: Codable {
+    let ok: Bool?
+    let removed: String?
+    let activeId: String?
+    let purgedData: Bool?
+    enum CodingKeys: String, CodingKey {
+        case ok, removed
+        case activeId = "active_id", purgedData = "purged_data"
+    }
+}
 
 enum InboxThread: Identifiable, Equatable {
     case dm(DmThreadSummary)

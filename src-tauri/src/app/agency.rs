@@ -175,7 +175,16 @@ impl AppState {
     /// - **Naturally trails off into `rest`** once fulfilled, satiated, bored, or tired.
     pub async fn run_agency_feedback_daemon(self: Arc<Self>) {
         loop {
-            self.agency_wake.notified().await;
+            if self.is_shutting_down() {
+                break;
+            }
+            tokio::select! {
+                _ = self.shutdown_notify.notified() => break,
+                _ = self.agency_wake.notified() => {}
+            }
+            if self.is_shutting_down() {
+                break;
+            }
             if self.settings.effective().mock_hardware {
                 continue;
             }
@@ -196,6 +205,9 @@ impl AppState {
             const MAX_BURST_CYCLES: usize = 10;
 
             while steps_taken < MAX_BURST_CYCLES {
+                if self.is_shutting_down() {
+                    break;
+                }
                 // Never starve live user chat turns
                 if self.chat_in_flight.load(Ordering::SeqCst) {
                     tokio::time::sleep(Duration::from_secs(3)).await;

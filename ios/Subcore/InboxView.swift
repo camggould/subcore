@@ -8,6 +8,8 @@ struct InboxView: View {
 
     @State private var query = ""
     @State private var showComposeSheet = false
+    @State private var pendingDeleteAgent: DmThreadSummary?
+    @State private var isDeletingAgent = false
 
     private var threads: [InboxThread] { InboxThread.unified(dms: hub.inboxDms, rooms: hub.inboxRooms, query: query) }
 
@@ -41,6 +43,15 @@ struct InboxView: View {
                         } label: { inboxRow(thread) }
                         .listRowBackground(SubcoreTheme.canvas)
                         .listRowSeparatorTint(SubcoreTheme.hairline)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if case .dm(let dm) = thread, !dm.isPrimaryAgent {
+                                Button(role: .destructive) {
+                                    pendingDeleteAgent = dm
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
@@ -73,6 +84,26 @@ struct InboxView: View {
             .environmentObject(hub)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+        }
+        .alert(
+            "Delete \(pendingDeleteAgent?.name ?? "Companion")?",
+            isPresented: Binding(
+                get: { pendingDeleteAgent != nil },
+                set: { if !$0 { pendingDeleteAgent = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) { pendingDeleteAgent = nil }
+            Button("Delete", role: .destructive) {
+                guard let target = pendingDeleteAgent, !isDeletingAgent else { return }
+                isDeletingAgent = true
+                Task {
+                    defer { isDeletingAgent = false }
+                    _ = await hub.deleteAgent(id: target.agentId, purgeData: true)
+                    pendingDeleteAgent = nil
+                }
+            }
+        } message: {
+            Text("Stops its loops, cleans up its rooms, tasks, and worktrees, and deletes its local data.")
         }
     }
 

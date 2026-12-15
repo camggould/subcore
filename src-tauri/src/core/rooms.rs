@@ -259,6 +259,46 @@ pub fn delete_room(root: &Path, room_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoomAgentCleanup {
+    pub rooms_updated: usize,
+    pub rooms_archived: usize,
+}
+
+/// Remove a deleted agent from every custom room's explicit `member_ids`.
+/// If a non-default room had the deleted agent as its sole explicit member, archive it
+/// rather than letting an empty `member_ids` silently turn it into an all-agents room.
+pub fn remove_agent_from_rooms(root: &Path, agent_id: &str) -> Result<RoomAgentCleanup, String> {
+    let target = agent_id.trim();
+    if target.is_empty() {
+        return Ok(RoomAgentCleanup::default());
+    }
+    let _g = lock_rooms();
+    if !rooms_index_path(root).exists() {
+        return Ok(RoomAgentCleanup::default());
+    }
+    let mut index = ensure_index_unlocked(root);
+    let mut report = RoomAgentCleanup::default();
+    for room in &mut index.rooms {
+        if room.archived || room.member_ids.is_empty() {
+            continue;
+        }
+        let before = room.member_ids.len();
+        room.member_ids.retain(|id| id != target);
+        if room.member_ids.len() != before {
+            report.rooms_updated += 1;
+            if room.id != DEFAULT_ROOM_ID && room.member_ids.is_empty() {
+                room.archived = true;
+                report.rooms_archived += 1;
+            }
+        }
+    }
+    if report.rooms_updated > 0 {
+        write_json_file(&rooms_index_path(root), &index)?;
+    }
+    Ok(report)
+}
+
 pub fn clear_room_messages(root: &Path, room_id: &str) -> Result<(), String> {
     let _g = lock_rooms();
     let index = ensure_index_unlocked(root);
@@ -449,6 +489,27 @@ mod tests {
         assert!(delete_room(&dir, DEFAULT_ROOM_ID).is_err());
         delete_room(&dir, &r1.id).unwrap();
         assert!(get_room_meta(&dir, &r1.id).is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remove_agent_from_rooms_prunes_membership_and_archives_solo_rooms() {
+        let dir = temp_dir("remove-agent");
+        let shared = create_room(&dir, "Pair Room", vec!["alpha".into(), "beta".into()]).unwrap();
+        let solo = create_room(&dir, "Solo Room", vec!["alpha".into()]).unwrap();
+
+        let report = remove_agent_from_rooms(&dir, "alpha").unwrap();
+        assert_eq!(report, RoomAgentCleanup { rooms_updated: 2, rooms_archived: 1 });
+
+        let shared_after = get_room_meta(&dir, &shared.id).unwrap();
+        assert_eq!(shared_after.member_ids, vec!["beta".to_string()]);
+        assert!(!shared_after.archived);
+
+        // Solo room is archived instead of mutating into an all-agents broadcast room.
+        assert!(get_room_meta(&dir, &solo.id).is_none());
+        // Default general room stays active and untouched.
+        assert!(get_room_meta(&dir, DEFAULT_ROOM_ID).is_some());
+
         let _ = fs::remove_dir_all(dir);
     }
 }

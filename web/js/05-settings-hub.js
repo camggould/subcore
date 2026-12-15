@@ -1429,20 +1429,9 @@ document.getElementById("createAgentForm")?.addEventListener("submit", async (e)
     if (subBtn) { subBtn.disabled = false; subBtn.textContent = "Create"; }
   }
 });
-document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click", async () => {
+document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click", () => {
   if (activeAgentId === "primary") return;
-  if (!confirm("Remove this agent from the sidebar? (Its local data folder stays on disk.)")) return;
-  try {
-    const r = await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(activeAgentId)}`), {
-      method: "DELETE",
-    });
-    if (r.ok) {
-      setHubEditMode(false);
-      await loadAgentsRegistry();
-      await switchActiveAgent("primary");
-      document.dispatchEvent(new Event("subcore:inbox-refresh"));
-    }
-  } catch {}
+  document.dispatchEvent(new CustomEvent("subcore:open-manage-agent", { detail: { agentId: activeAgentId } }));
 });
 
 let latestUpdateDownloadUrl = null;

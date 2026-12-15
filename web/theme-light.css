@@ -301,7 +301,7 @@
 :root[data-theme="light"] #vibePhysiologyCard circle[stroke="rgba(255,255,255,0.08)"] { stroke: rgba(15, 23, 42, 0.1); }
 
 /* Soft Modal Backdrops (excluding dark full-screen media viewers) */
-:root[data-theme="light"] :is(#fileDrawer, #settingsModal, #sensesSettingsModal, #sandboxManageModal, #sandboxShareModal, #smartHomeModal, #onboardingModal, #widgetGalleryModal, #connectionSetupModal, #bcTasksModal, #bcStudioModal, #roomModal, #createAgentModal) {
+:root[data-theme="light"] :is(#fileDrawer, #settingsModal, #sensesSettingsModal, #sandboxManageModal, #sandboxShareModal, #smartHomeModal, #onboardingModal, #widgetGalleryModal, #connectionSetupModal, #bcTasksModal, #bcStudioModal, #roomModal, #createAgentModal, #manageAgentModal) {
   background-color: rgba(15, 23, 42, 0.36) !important;
 }
 :root[data-theme="light"] #onboardingModal > div {

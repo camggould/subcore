@@ -33,6 +33,10 @@ export const updateRoom = (roomId, patch) =>
   apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "PATCH", json: patch });
 export const deleteRoom = (roomId) =>
   apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" });
+export const updateAgent = (agentId, patch) =>
+  apiFetch(`/api/agents/${encodeURIComponent(agentId)}`, { method: "PATCH", json: patch });
+export const deleteAgent = (agentId, { purgeData = true } = {}) =>
+  apiFetch(`/api/agents/${encodeURIComponent(agentId)}?purge_data=${purgeData ? "true" : "false"}`, { method: "DELETE" });
 
 export const threadKey = (kind, id) => `${kind}:${id}`;
 
