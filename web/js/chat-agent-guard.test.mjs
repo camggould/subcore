@@ -269,6 +269,7 @@ test("Backchannel top bar stays decluttered: no git pill, unified 2-control righ
   const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
   const lightCss = readFileSync(join(WEB_DIR, "theme-light.css"), "utf8");
   const chromeJs = readFileSync(join(WEB_DIR, "js/inbox/chrome.js"), "utf8");
+  const bcJs = readFileSync(join(WEB_DIR, "js/06-backchannel.js"), "utf8");
 
   // Git status pill is removed from header and workspaces live inside the room menu on all viewports
   assert.doesNotMatch(indexHtml, /id="bcWorkspacePillWrap"/);
@@ -281,7 +282,9 @@ test("Backchannel top bar stays decluttered: no git pill, unified 2-control righ
   // Right-side controls are unified on 32px tokens without colliding with #appHeader actions
   assert.match(indexHtml, /id="btnBcTasksPill"[^>]*class="[^"]*\bbc-tasks-btn\b/);
   assert.match(indexHtml, /id="btnBcRoomSettings"[^>]*class="[^"]*\binbox-icon-btn\b/);
-  assert.match(indexHtml, /id="btnBcRoomInfo"/);
+  assert.doesNotMatch(indexHtml, /id="btnBcRoomInfo"/);
+  assert.doesNotMatch(bcJs, /btnBcRoomInfo/);
+  assert.match(indexHtml, /id="bcRoomTitle"[\s\S]*?title="Room Info \(⌘I\)"/);
   assert.match(chromeJs, /ftBtn\?\.classList\.toggle\("hidden",\s*isPeerDm\s*\|\|\s*isRoom\)/);
   assert.match(chromeJs, /infoBtn\?\.classList\.toggle\("hidden",\s*isPeerDm\s*\|\|\s*isRoom\)/);
   assert.match(inboxCss, /\.bc-stage-head\s*\{\s*min-height:\s*var\(--sc-top-bar-h\);\s*padding:\s*8px 14px 8px 24px !important;/);

@@ -313,10 +313,6 @@ document.getElementById("bcRoomTitle")?.addEventListener("click", () => {
   closeBcSettingsPopover();
   document.dispatchEvent(new Event("subcore:open-room-info"));
 });
-document.getElementById("btnBcRoomInfo")?.addEventListener("click", () => {
-  closeBcSettingsPopover();
-  document.dispatchEvent(new Event("subcore:open-room-info"));
-});
 document.getElementById("btnBcRoomSettings")?.addEventListener("click", (e) => {
   e.stopPropagation();
   bcSettingsPopoverOpen = !bcSettingsPopoverOpen;
