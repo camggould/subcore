@@ -25,6 +25,7 @@ pub mod predictive;
 pub mod rooms;
 pub mod sandbox;
 pub mod sandbox_seatbelt;
+pub mod screenshot;
 pub mod self_model;
 pub mod social_rhythm;
 pub mod style_learner;

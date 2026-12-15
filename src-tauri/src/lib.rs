@@ -531,7 +531,10 @@ pub fn run() {
         .expect("error while building Subcore desktop app")
         .run(|_app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                tauri::async_runtime::block_on(actuators::totem::stop_managed_totemd());
+                tauri::async_runtime::block_on(async {
+                    actuators::totem::stop_managed_totemd().await;
+                    core::screenshot::shutdown_screenshot_browser().await;
+                });
             }
         });
 }
