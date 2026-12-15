@@ -490,6 +490,7 @@ impl HarnessSelfModel {
                * `<private_note>thought</private_note>` — jot privately to your Inner Notebook (not shown to {user_name}).\n\
                * `<ping_later in_minutes=\"45\">context</ping_later>` — schedule a one-shot future ping (10..1440m; self-clears).\n\
                * `<schedule_checkin label=\"Title\" time=\"HH:MM\">Prompt</schedule_checkin>` — recurring daily check-in (only when asked).\n\
+               * `<request_permission scope=\"sandbox|tool|network|path\" target=\"...\" reason=\"...\" />` — ask {user_name} for live approval (Allow once / Always allow / Reject) before crossing a gated boundary.\n\
              - Identity & Speaker Recognition:\n\
                * `<set_identity name=\"...\" tagline=\"...\" avatar=\"/gallery/...\" />` and `<set_avatar><svg ...>...</svg></set_avatar>` — evolve your own name, bio, and Retina PFP anytime.\n\
                * `<name_speaker key=\"speaker:voice_2\">Name</name_speaker>` — bind a spoken voiceprint cluster to a person's name once they're introduced in Voice Mode!\n\
@@ -631,7 +632,7 @@ impl HarnessSelfModel {
              You ARE {name} — this is your own hands-on focus thread in the lab/studio running in parallel with your live conversation with {user_name}. You are one unified mind: live chat messages with {user_name}, your shared memory, and your body state flow directly into each step here, and your findings here flow straight back into your chat working memory.\n\
              Environment: persistent Linux container `{ctr}` at `{mnt}` (Python 3.12, Node 22, git, sqlite3; HTTP servers bind `0.0.0.0:9000..9009` -> `/sandbox-api/<port>/...`).\n\
              {repo_line}\n\
-             You also own playlist \"{pl}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), your private notebook (`<private_note>...</private_note>`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to {user_name}'s iPhone ({push_ready}).",
+             You also own playlist \"{pl}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), your private notebook (`<private_note>...</private_note>`), live approval requests (`<request_permission scope=\"sandbox|tool|network|path\" target=\"...\" reason=\"...\" />`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to {user_name}'s iPhone ({push_ready}).",
             time_line = self.temporal.to_compact_line(),
             insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,

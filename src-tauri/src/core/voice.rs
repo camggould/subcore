@@ -106,6 +106,7 @@ pub fn strip_internal_tool_tags(text: &str) -> String {
         "run_skill",
         "rebuild_app",
         "deploy_ios",
+        "request_permission",
         "arc_create",
         "arc_update",
         "arc_complete",

@@ -22,6 +22,7 @@ pub mod locus_coeruleus;
 pub mod memory;
 pub mod monologue;
 pub mod peer_dms;
+pub mod permissions;
 pub mod plasticity;
 pub mod predictive;
 pub mod rooms;

@@ -646,6 +646,9 @@ pub struct SubcoreFileConfig {
     /// When true, automatically build & wirelessly install iOS onto `ios_device_id` after a rebuild when `ios/` changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_deploy_ios_on_rebuild: Option<bool>,
+    /// Saved allow/ask/deny permission rules managed via live approval prompts and Preferences -> Permissions.
+    #[serde(default)]
+    pub permission_approvals: Vec<crate::core::permissions::PermissionApproval>,
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();

@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="./theme-light.css" />
   <link rel="stylesheet" href="./connections.css" />
   <link rel="stylesheet" href="./shortcuts.css" />
+  <link rel="stylesheet" href="./permissions.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
@@ -1509,6 +1510,7 @@
           <div class="px-2 md:px-2.5 md:pb-2 text-[14px] font-semibold text-[#f4f4f6]">Preferences</div>
           <div class="flex flex-wrap md:flex-col gap-1">
             <button type="button" data-settings-tab="setup" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Setup &amp; Config</button>
+            <button type="button" data-settings-tab="permissions" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Permissions</button>
             <button type="button" data-settings-tab="appearance" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap bg-[#1a1a24] text-[#f4f4f6] cursor-pointer">Appearance</button>
             <button type="button" data-settings-tab="checkins" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">Check-ins</button>
             <button type="button" data-settings-tab="shortcuts" class="settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer">iPhone &amp; Shortcuts</button>
@@ -1525,6 +1527,8 @@
             ✕
           </button>
         </div>
+
+        <div data-settings-panel="permissions" id="permissionsSettingsPanel" class="hidden flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6"></div>
 
         <div data-settings-panel="appearance" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-5">
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex flex-wrap items-center justify-between gap-4">
@@ -2478,6 +2482,7 @@
   <script defer src="./js/06-backchannel.js"></script>
   <script type="module" src="./js/inbox/index.js"></script>
   <script type="module" src="./js/ios-deploy.js"></script>
+  <script type="module" src="./js/permissions/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
 </body>
 </html>

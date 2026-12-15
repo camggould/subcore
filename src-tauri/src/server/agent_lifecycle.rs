@@ -182,7 +182,9 @@ pub(super) async fn api_agents_create(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let agent_settings = crate::config::Settings::for_agent_dir(&hub.primary_state.settings, &profile, &dir);
-    let st = Arc::new(AppState::new(agent_settings).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?);
+    let mut raw_st = AppState::new(agent_settings).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    raw_st.permission_requests = Arc::clone(&hub.primary_state.permission_requests);
+    let st = Arc::new(raw_st);
     {
         let mut ident = crate::load_agent_identity(&st.db);
         ident.name = profile.name.clone();

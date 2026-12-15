@@ -591,6 +591,10 @@ export function connectBrainStream() {
           refreshSnapshot();
           return;
         }
+        if (ev && ev.organ === "permissions") {
+          document.dispatchEvent(new CustomEvent("subcore:permissions-changed", { detail: ev }));
+          return;
+        }
         if (ev && ev.organ === "fabric") {
           fetchFabricSnapshot();
         }
