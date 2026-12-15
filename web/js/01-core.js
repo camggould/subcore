@@ -162,7 +162,6 @@ async function invoke(cmd, args = {}) {
 
 const hubWorkspace = document.getElementById("hubWorkspace");
 const leftSidebar = document.getElementById("leftSidebar");
-const sidebarToggleBtn = document.getElementById("sidebarToggleBtn");
 const railSettingsBtn = document.getElementById("railSettingsBtn");
 
 let activeHubTab = "overview";
@@ -856,14 +855,6 @@ document.querySelectorAll("[data-jump-world]").forEach((btn) => {
   });
 });
 
-function syncSidebarToggleStyle() {
-  if (!sidebarToggleBtn) return;
-  const open = !leftSidebar.classList.contains("hidden");
-  sidebarToggleBtn.className = open
-    ? "w-8 h-8 rounded-lg bg-[#171722] hover:bg-[#222232] border border-[#3b76ff]/35 text-[#93c5fd] flex items-center justify-center transition-colors cursor-pointer"
-    : "w-8 h-8 rounded-lg bg-[#14141a] hover:bg-[#1c1c25] border border-white/[0.07] text-[#8a8a94] hover:text-[#f4f4f6] flex items-center justify-center transition-colors cursor-pointer";
-}
-
 // Responsive behavior: on mobile (<768px) toggle between Hub and Chat; on desktop toggle Chat rail
 const isNarrowViewport = () => window.innerWidth < 768;
 if (isNarrowViewport() && !document.getElementById("inboxShell")) {
@@ -881,10 +872,7 @@ const toggleSidebar = () => {
   } else {
     leftSidebar.classList.toggle("hidden");
   }
-  syncSidebarToggleStyle();
 };
-sidebarToggleBtn?.addEventListener("click", toggleSidebar);
-syncSidebarToggleStyle();
 
 function openSettingsModal(initialTab = "appearance") {
   settingsModal.classList.remove("hidden");

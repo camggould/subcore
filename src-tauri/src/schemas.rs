@@ -244,17 +244,6 @@ pub struct IosIngestResponse {
     pub triggered_actions: Vec<ActuatorActionLog>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthResponse {
-    pub status: String,
-    pub runtime: String,
-    pub llm_backend: String,
-    pub mock_hardware: bool,
-    pub coros_status: String,
-    pub wiz_bulbs_configured: usize,
-    pub timestamp: String,
-}
-
 /// Structured semantic belief with real numeric confidence, reinforcement count, and optional TTL.
 /// Decayed and pruned nightly by pure-Rust Synaptic Homeostasis (0 LLM tokens).
 #[derive(Debug, Clone, Serialize, Deserialize)]

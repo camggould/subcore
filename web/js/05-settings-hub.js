@@ -2,7 +2,6 @@
 let cachedHubConfig = null;
 let obStepIndex = 0;
 let obSelectedProvider = "auto";
-let obMockVal = false;
 let cfgMockVal = false;
 let cfgAllowAgentRebuildVal = false;
 const OB_SUBTITLES = [
@@ -126,9 +125,6 @@ function populateConfigFields(cfg) {
   setVal("obCortexKey", "");
   setVal("obLat", cfg.latitude != null ? String(cfg.latitude) : "");
   setVal("obLon", cfg.longitude != null ? String(cfg.longitude) : "");
-  obMockVal = !!cfg.mock_hardware;
-  const omt = document.getElementById("obMockToggle");
-  if (omt) omt.setAttribute("aria-checked", obMockVal ? "true" : "false");
   const agyHint = document.getElementById("obAgyDetectHint");
   if (agyHint && cfg.diagnostics) {
     agyHint.textContent = cfg.diagnostics.agy_installed ? "Detected on this Mac" : "Install agy CLI";
@@ -259,10 +255,6 @@ document.querySelectorAll("[data-ob-preset]").forEach((btn) => {
       if (model) model.value = "qwen2.5:7b";
     }
   });
-});
-document.getElementById("obMockToggle")?.addEventListener("click", () => {
-  obMockVal = !obMockVal;
-  document.getElementById("obMockToggle")?.setAttribute("aria-checked", obMockVal ? "true" : "false");
 });
 document.getElementById("cfgMockHardwareToggle")?.addEventListener("click", () => {
   cfgMockVal = !cfgMockVal;
@@ -529,9 +521,7 @@ function setGlobalStage(stage) {
       rightRail.classList.toggle("hidden", Boolean(bcRailWasHidden));
       bcRailWasHidden = null;
     }
-    syncSidebarToggleStyle();
   }
-  document.getElementById("sidebarToggleBtn")?.classList.toggle("hidden", isBc);
 
   const connBtn = document.getElementById("railConnectionsBtn");
   if (connBtn) {
@@ -539,13 +529,6 @@ function setGlobalStage(stage) {
       ? "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
       : "w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
   }
-  const bcBtn = document.getElementById("railBackchannelBtn");
-  if (bcBtn) {
-    bcBtn.className = globalStage === "backchannel"
-      ? "relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 bg-[#1b1b26] text-[#f4f4f6] cursor-pointer transition-colors"
-      : "relative w-full py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[#7a7a85] hover:text-[#e4e4e7] hover:bg-white/[0.05] cursor-pointer transition-colors";
-  }
-  renderAgentRail();
   if (globalStage === "connections") {
     setHubEditMode(false);
     loadConnectionsAndWidgets();
@@ -1057,7 +1040,6 @@ async function saveConnectionsAndWidgets(patch) {
   } catch {}
 }
 
-document.getElementById("railBackchannelBtn")?.addEventListener("click", () => setGlobalStage("backchannel"));
 if (!document.getElementById("inboxShell")) {
   document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
 }
@@ -1087,32 +1069,6 @@ document.getElementById("widgetGalleryModal")?.addEventListener("click", (e) => 
   if (e.target.id === "widgetGalleryModal") e.target.classList.add("hidden");
 });
 
-function renderAgentRail() {
-  const rail = document.getElementById("agentRailList");
-  if (!rail) return;
-  rail.innerHTML = cachedAgentsList.map((ag) => {
-    const active = ag.id === activeAgentId && globalStage === "agent";
-    const initial = (ag.name || "S").trim().charAt(0).toUpperCase();
-    const accent = ag.accent || "#38bdf8";
-    const tip = ag.tagline ? `${ag.name} — ${ag.tagline}` : ag.name;
-    const avHtml = ag.avatar_url
-      ? `<img src="${escapeHtml(resolveHubAssetUrl(ag.avatar_url, ag.id))}" alt="" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling?.classList.remove('hidden');" /><span class="hidden text-[12.5px] font-semibold text-white">${escapeHtml(initial)}</span>`
-      : `<span class="text-[12.5px] font-semibold text-white">${escapeHtml(initial)}</span>`;
-    return `
-      <button type="button" data-select-agent="${escapeHtml(ag.id)}" title="${escapeHtml(tip)}" class="relative w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shrink-0 cursor-pointer transition-all ${active ? "ring-2 ring-white/85 scale-[1.03]" : "opacity-65 hover:opacity-100 ring-1 ring-white/10"}" style="background:${escapeHtml(accent)}26">
-        ${active ? `<span class="absolute -left-[1px] top-1.5 bottom-1.5 w-[3px] rounded-r-full" style="background:${escapeHtml(accent)}"></span>` : ""}
-        ${avHtml}
-      </button>`;
-  }).join("");
-  rail.querySelectorAll("[data-select-agent]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.selectAgent;
-      setGlobalStage("agent");
-      if (id !== activeAgentId) switchActiveAgent(id);
-    });
-  });
-}
-
 async function loadAgentsRegistry() {
   try {
     const r = await fetch(resolveHubAssetUrl("/api/agents"), { cache: "no-store" });
@@ -1123,7 +1079,6 @@ async function loadAgentsRegistry() {
       activeAgentId = data.active_id;
       localStorage.setItem("subcore_active_agent", activeAgentId);
     }
-    renderAgentRail();
     syncConnectionsDirectoryView();
   } catch {}
 }
@@ -1133,7 +1088,6 @@ async function switchActiveAgent(nextId) {
   activeAgentId = nextId;
   localStorage.setItem("subcore_active_agent", activeAgentId);
   setHubEditMode(false);
-  renderAgentRail();
   try {
     await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(nextId)}/activate`), { method: "POST" });
   } catch {}
@@ -1165,12 +1119,6 @@ async function switchActiveAgent(nextId) {
   fetchFabricSnapshot();
 }
 
-document.getElementById("btnAddAgentRail")?.addEventListener("click", () => {
-  document.getElementById("createAgentError")?.classList.add("hidden");
-  document.getElementById("createAgentForm")?.reset();
-  document.getElementById("createAgentModal")?.classList.remove("hidden");
-  setTimeout(() => document.getElementById("newAgentName")?.focus(), 40);
-});
 document.getElementById("createAgentCloseBtn")?.addEventListener("click", () => {
   document.getElementById("createAgentModal")?.classList.add("hidden");
 });

@@ -380,10 +380,6 @@ pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::
     resolve_safe_local_path_with_sandboxes(raw_path, allow_dirs, &[])
 }
 
-pub fn resolve_safe_workspace_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
-    resolve_safe_local_path(raw_path, false)
-}
-
 pub fn read_workspace_file_with_sandboxes(
     path: &str,
     roots: &[SandboxLookupRoot],
@@ -469,10 +465,6 @@ pub async fn open_local_path_with_sandboxes(
         .spawn()
         .map_err(|e| format!("Failed to open path: {e}"))?;
     Ok(())
-}
-
-pub async fn open_local_path_in_os(path: &str) -> Result<(), String> {
-    open_local_path_with_sandboxes(path, &[]).await
 }
 
 pub async fn open_external_url_in_os(url: &str) -> Result<(), String> {

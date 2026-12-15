@@ -52,6 +52,8 @@ impl EpisodicDb {
         conn.execute_batch(
             "
             PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS telemetry_ticks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,
@@ -287,6 +289,17 @@ impl EpisodicDb {
                 replied INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_agent_stories_expires ON agent_stories(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_energy_ledger_timestamp ON energy_ledger(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_timestamp ON chat_messages(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_role_id ON chat_messages(role, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_episodic_events_processed ON episodic_events(processed_in_sleep, id);
+            CREATE INDEX IF NOT EXISTS idx_episodic_events_timestamp ON episodic_events(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_agent_experiences_created_at ON agent_experiences(created_at);
+            CREATE INDEX IF NOT EXISTS idx_agent_experiences_url ON agent_experiences(url);
+            CREATE INDEX IF NOT EXISTS idx_actuator_actions_timestamp ON actuator_actions(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_inner_monologue_timestamp ON inner_monologue(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_ios_signals_event_type ON ios_signals(event_type, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_beliefs_topic_slug ON beliefs(topic_slug);
             ",
         )
         .map_err(|e| format!("schema init failed: {e}"))?;
@@ -455,6 +468,29 @@ mod tests {
             );
         }
 
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn hot_path_sqlite_indexes_eliminate_energy_ledger_table_scan() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_idx_test_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        let conn = db.conn.lock().unwrap();
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(local_joules), 0.0) FROM energy_ledger WHERE timestamp >= '2026-01-01T00:00:00Z'",
+                [],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_energy_ledger_timestamp"),
+            "expected index search on energy_ledger(timestamp), got: {plan}"
+        );
+        drop(conn);
         let _ = std::fs::remove_file(path);
     }
 }

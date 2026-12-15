@@ -938,20 +938,6 @@ impl AppState {
         }))
     }
 
-    /// Run a single Bluesky scroll batch via HTTP/API or one-shot trigger.
-    pub async fn run_bluesky_scroll_session(
-        &self,
-        topic: Option<&str>,
-    ) -> Result<serde_json::Value, String> {
-        let mut seen = std::collections::HashSet::new();
-        let mut hc = None;
-        let mut tc = None;
-        let mut sc = None;
-        self.run_bluesky_scroll_batch(topic, &mut seen, &mut hc, &mut tc, &mut sc)
-            .await
-    }
-
-
     /// Run one independent Bluesky (ATProto) world pulse:
     /// 1. Ingest all incoming Bluesky notifications as live sensory inputs via `poll_bluesky_sensory_signals`.
     /// 2. Browse live external posts (timeline or broad open-world search) so the agent breathes real

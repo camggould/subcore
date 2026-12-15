@@ -1,12 +1,49 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
+
+const WORKSPACE_ACTIVITY_CACHE_TTL: Duration = Duration::from_secs(15);
+
+type WorkspaceCacheKey = Vec<(String, String, PathBuf, bool)>;
+
+struct WorkspaceActivityCache {
+    fetched_at: Instant,
+    key: WorkspaceCacheKey,
+    items: Vec<WorkspaceActivity>,
+}
+
+fn workspace_activity_cache() -> &'static Mutex<Option<WorkspaceActivityCache>> {
+    static CACHE: OnceLock<Mutex<Option<WorkspaceActivityCache>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn read_cached_workspaces(key: &WorkspaceCacheKey, now: Instant) -> Option<Vec<WorkspaceActivity>> {
+    let guard = workspace_activity_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|entry| {
+            entry.key == *key
+                && now.saturating_duration_since(entry.fetched_at) < WORKSPACE_ACTIVITY_CACHE_TTL
+        })
+        .map(|entry| entry.items.clone())
+}
+
+fn write_cached_workspaces(key: WorkspaceCacheKey, items: Vec<WorkspaceActivity>, now: Instant) {
+    if let Ok(mut guard) = workspace_activity_cache().lock() {
+        *guard = Some(WorkspaceActivityCache {
+            fetched_at: now,
+            key,
+            items,
+        });
+    }
+}
 
 use crate::core::rooms::{clear_room_messages, get_room_meta, update_room, RoomPatch, DEFAULT_ROOM_ID};
 use super::hub::AgentHub;
@@ -164,7 +201,7 @@ pub(super) async fn collect_hub_workspaces(hub: &AgentHub) -> Vec<WorkspaceActiv
         }
     }
 
-    let candidates: Vec<(String, String, PathBuf, bool)> = unique
+    let mut candidates: WorkspaceCacheKey = unique
         .into_values()
         .map(|(id, name, dir, count, has_shared_path)| (id, name, dir, count > 1 || has_shared_path))
         .collect();
@@ -172,8 +209,14 @@ pub(super) async fn collect_hub_workspaces(hub: &AgentHub) -> Vec<WorkspaceActiv
     if candidates.is_empty() {
         return Vec::new();
     }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
 
-    tokio::task::spawn_blocking(move || {
+    if let Some(cached) = read_cached_workspaces(&candidates, Instant::now()) {
+        return cached;
+    }
+
+    let cache_key = candidates.clone();
+    let items = tokio::task::spawn_blocking(move || {
         let mut items: Vec<WorkspaceActivity> = candidates
             .into_iter()
             .filter_map(|(id, name, dir, is_shared)| {
@@ -190,7 +233,10 @@ pub(super) async fn collect_hub_workspaces(hub: &AgentHub) -> Vec<WorkspaceActiv
         items
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_default();
+
+    write_cached_workspaces(cache_key, items.clone(), Instant::now());
+    items
 }
 
 
@@ -348,6 +394,29 @@ mod tests {
         let res = inspect_git_workspace("demo".into(), "Demo".into(), &tmp, true);
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(res.is_none());
+    }
+
+    #[test]
+    fn workspace_activity_cache_reuses_within_ttl_and_misses_on_key_change() {
+        let t0 = Instant::now();
+        let key_a = vec![("sb1".to_string(), "One".to_string(), PathBuf::from("/tmp/a"), false)];
+        let key_b = vec![("sb2".to_string(), "Two".to_string(), PathBuf::from("/tmp/b"), false)];
+        let sample = vec![WorkspaceActivity {
+            id: "sb1".to_string(),
+            name: "One".to_string(),
+            branch: "main".to_string(),
+            short_branch: "main".to_string(),
+            dirty_count: 0,
+            commit_hash: Some("abc1234".to_string()),
+            commit_subject: Some("init".to_string()),
+            commit_at: None,
+            commit_ts: 1,
+            is_shared: false,
+        }];
+        write_cached_workspaces(key_a.clone(), sample.clone(), t0);
+        assert_eq!(read_cached_workspaces(&key_a, t0 + Duration::from_secs(5)), Some(sample));
+        assert!(read_cached_workspaces(&key_b, t0 + Duration::from_secs(5)).is_none());
+        assert!(read_cached_workspaces(&key_a, t0 + WORKSPACE_ACTIVITY_CACHE_TTL + Duration::from_secs(1)).is_none());
     }
 }
 

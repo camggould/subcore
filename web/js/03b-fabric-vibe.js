@@ -415,18 +415,6 @@ window.openFabricCellModal = function(cellId) {
   modal.classList.remove("hidden");
 };
 
-document.getElementById("btnFabricProject")?.addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  btn.textContent = "…";
-  try {
-    await fetch(resolveHubAssetUrl("/api/fabric/project"), { method: "POST" });
-    await fetchFabricSnapshot();
-  } catch {}
-  btn.disabled = false;
-  btn.textContent = "Project";
-});
-
 document.getElementById("btnFabricRem")?.addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -458,7 +446,6 @@ document.getElementById("brainConstellationCanvas")?.addEventListener("click", (
   if (best) window.openFabricCellModal(best.id);
 });
 
-const settingsBtn = document.getElementById("settingsBtn");
 const settingsModal = document.getElementById("settingsModal");
 const settingsCloseBtn = document.getElementById("settingsCloseBtn");
 const checkinsList = document.getElementById("checkinsList");
@@ -942,17 +929,6 @@ window.restartTotemHub = async function(btn) {
   await loadTotemStatus();
 };
 
-document.getElementById("btnDmnDrift")?.addEventListener("click", async () => {
-  const btn = document.getElementById("btnDmnDrift");
-  if (btn) btn.textContent = "…";
-  try {
-    await fetch(resolveHubAssetUrl("/api/dmn/wander"), { method: "POST" });
-    await refreshSnapshot();
-  } catch (_) {}
-  if (btn) btn.textContent = "Drift";
-});
-
-settingsBtn?.addEventListener("click", () => openSettingsModal("appearance"));
 settingsCloseBtn?.addEventListener("click", () => settingsModal.classList.add("hidden"));
 settingsModal?.addEventListener("click", (e) => {
   if (e.target === settingsModal) settingsModal.classList.add("hidden");
