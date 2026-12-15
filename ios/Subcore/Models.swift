@@ -1717,11 +1717,23 @@ struct BackchannelTaskExecution: Codable, Equatable {
     }
 }
 
+struct BackchannelLiveWork: Codable, Equatable {
+    let agentId: String
+    let agentName, title, phase, startedAt, updatedAt: String?
+    let step, maxSteps, linkedTaskId: Int?
+    enum CodingKeys: String, CodingKey {
+        case title, phase, step
+        case agentId = "agent_id", agentName = "agent_name", maxSteps = "max_steps"
+        case linkedTaskId = "linked_task_id", startedAt = "started_at", updatedAt = "updated_at"
+    }
+}
+
 struct BackchannelTaskItem: Codable, Identifiable, Equatable {
     let id: Int
     let title, status, priority: String
     let assigneeId, assigneeName, note, roomId, prUrl, executionState: String?
     let execution: BackchannelTaskExecution?
+    let liveWork: BackchannelLiveWork?
     let isStaleClaim, studioLive: Bool?
     let staleMinutes: Int?
 
@@ -1734,6 +1746,7 @@ struct BackchannelTaskItem: Codable, Identifiable, Equatable {
         case id, title, status, priority, note, execution
         case assigneeId = "assignee_id", assigneeName = "assignee_name", roomId = "room_id", prUrl = "pr_url"
         case executionState = "execution_state", isStaleClaim = "is_stale_claim", staleMinutes = "stale_minutes", studioLive = "studio_live"
+        case liveWork = "live_work"
     }
 }
 

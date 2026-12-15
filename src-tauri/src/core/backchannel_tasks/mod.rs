@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -158,6 +158,27 @@ pub struct BackchannelTask {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveStudioWork {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub step: usize,
+    #[serde(default)]
+    pub max_steps: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_task_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct BackchannelTaskView {
     #[serde(flatten)]
@@ -166,6 +187,8 @@ pub struct BackchannelTaskView {
     pub is_stale_claim: bool,
     pub stale_minutes: Option<i64>,
     pub studio_live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_work: Option<LiveStudioWork>,
 }
 
 impl BackchannelTask {

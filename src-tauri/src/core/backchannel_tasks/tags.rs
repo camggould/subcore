@@ -210,10 +210,97 @@ pub fn apply_task_tags(
     outcomes
 }
 
+fn clip_chars(raw: &str, max_chars: usize) -> String {
+    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= max_chars {
+        clean
+    } else if max_chars > 1 {
+        format!("{}…", clean.chars().take(max_chars - 1).collect::<String>())
+    } else {
+        clean.chars().take(max_chars).collect()
+    }
+}
+
+pub(crate) fn format_live_work_detail(
+    work: &LiveStudioWork,
+    redundant_title: Option<&str>,
+) -> Option<String> {
+    let mut parts = Vec::with_capacity(2);
+    if work.step > 0 && work.max_steps > 0 {
+        parts.push(format!("step {}/{}", work.step, work.max_steps));
+    }
+    if let Some(phase) = work.phase.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let same_as_title = redundant_title
+            .map(str::trim)
+            .is_some_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(phase));
+        if !same_as_title {
+            parts.push(clip_chars(phase, 72));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Concise single-line summary of peer Studio runs for cross-channel context (e.g., DM prompt).
+pub fn format_live_peer_work_summary(
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    exclude_agent_id: Option<&str>,
+) -> Option<String> {
+    let mut works: Vec<&LiveStudioWork> = live_studio_work
+        .values()
+        .filter(|w| {
+            exclude_agent_id
+                .map(|ex| !w.agent_id.eq_ignore_ascii_case(ex))
+                .unwrap_or(true)
+        })
+        .collect();
+    if works.is_empty() {
+        return None;
+    }
+    works.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+    let items: Vec<String> = works
+        .into_iter()
+        .map(|w| {
+            let name = w.agent_name.as_deref().unwrap_or(&w.agent_id);
+            let mut bits = Vec::new();
+            if let Some(tid) = w.linked_task_id {
+                bits.push(format!("#{tid}"));
+            } else if let Some(title) = w.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                bits.push(clip_chars(title, 40));
+            }
+            if let Some(detail) = format_live_work_detail(w, w.title.as_deref()) {
+                bits.push(detail);
+            }
+            if bits.is_empty() {
+                format!("@{name} (Studio)")
+            } else {
+                format!("@{name} ({})", bits.join(" · "))
+            }
+        })
+        .collect();
+    Some(items.join(", "))
+}
+
 /// Concise shared task block for Backchannel prompts (up to 8 open/active tasks).
 pub fn format_tasks_prompt_block(root_data_dir: &Path) -> String {
-    let live = snapshot_live_studio_agents();
-    format_tasks_prompt_block_at(root_data_dir, &live, Utc::now())
+    let live = snapshot_live_studio_work();
+    format_tasks_prompt_block_with_live_work(root_data_dir, &live, &[], None, Utc::now())
+}
+
+/// Room- and agent-aware shared task block exposing both open tasks and live peer work.
+pub fn format_tasks_prompt_block_for_agent(
+    root_data_dir: &Path,
+    room_id: &str,
+    self_agent_id: &str,
+) -> String {
+    let live = snapshot_live_studio_work();
+    let room_activity = crate::core::backchannel::snapshot_room_activity(room_id);
+    format_tasks_prompt_block_with_live_work(
+        root_data_dir,
+        &live,
+        &room_activity,
+        Some(self_agent_id),
+        Utc::now(),
+    )
 }
 
 pub fn format_tasks_prompt_block_at(
@@ -221,65 +308,148 @@ pub fn format_tasks_prompt_block_at(
     live_studio_agents: &HashSet<String>,
     now: DateTime<Utc>,
 ) -> String {
-    let views = list_task_views(root_data_dir, live_studio_agents, now);
+    let live_work = lifecycle::live_work_map_from_ids(live_studio_agents);
+    format_tasks_prompt_block_with_live_work(root_data_dir, &live_work, &[], None, now)
+}
+
+pub fn format_tasks_prompt_block_with_live_work(
+    root_data_dir: &Path,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    room_activity: &[crate::core::backchannel::BackchannelAgentActivity],
+    self_agent_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> String {
+    let views = list_task_views_with_work(root_data_dir, live_studio_work, now);
     let open: Vec<&BackchannelTaskView> = views
         .iter()
         .filter(|v| v.task.status != TaskStatus::Done)
         .take(8)
         .collect();
-    if open.is_empty() {
-        return "SHARED TASK TRIAGE: (no open tasks). Track or claim room work with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" pr=\"https://...\" note=\"...\" />`.".to_string();
-    }
-    let mut lines = Vec::with_capacity(open.len() + 3);
-    lines.push("SHARED TASK TRIAGE (live room queue):".to_string());
+
+    let mut shown_studio_agents: HashSet<String> = HashSet::new();
+    let mut lines = Vec::with_capacity(open.len() + 6);
     let mut stale_ids = Vec::new();
-    for v in &open {
-        let t = &v.task;
-        let owner = t
-            .assignee_name
-            .as_deref()
-            .map(|n| format!("@{n}"))
-            .unwrap_or_else(|| "unassigned".to_string());
-        let prio = if t.priority == TaskPriority::High {
-            " · high"
+
+    if open.is_empty() {
+        lines.push(
+            "SHARED TASK TRIAGE: (no open tasks). Track or claim room work with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" pr=\"https://...\" note=\"...\" />`."
+                .to_string(),
+        );
+    } else {
+        lines.push("SHARED TASK TRIAGE (live room queue):".to_string());
+        for v in &open {
+            let t = &v.task;
+            let owner = t
+                .assignee_name
+                .as_deref()
+                .map(|n| format!("@{n}"))
+                .unwrap_or_else(|| "unassigned".to_string());
+            let prio = if t.priority == TaskPriority::High {
+                " · high"
+            } else {
+                ""
+            };
+            let exec_tag = match v.execution_state.as_str() {
+                "running" => {
+                    if let Some(ref work) = v.live_work {
+                        shown_studio_agents.insert(work.agent_id.to_ascii_lowercase());
+                        match format_live_work_detail(work, Some(&t.title)) {
+                            Some(detail) => format!(" [studio live] ({detail})"),
+                            None => " [studio live]".to_string(),
+                        }
+                    } else {
+                        " [studio live]".to_string()
+                    }
+                }
+                "stale_claim" => {
+                    stale_ids.push(format!("#{}", t.id));
+                    format!(
+                        " [STALE {}m unstarted]",
+                        v.stale_minutes.unwrap_or(STALE_CLAIM_THRESHOLD_MINS)
+                    )
+                }
+                "pr_linked" => t
+                    .pr_url
+                    .as_deref()
+                    .map(|u| format!(" [{}]", format_pr_label(u)))
+                    .unwrap_or_else(|| " [PR]".to_string()),
+                "checkpointed" => " [checkpointed]".to_string(),
+                "halted" => " [halted]".to_string(),
+                "unstarted" if t.status == TaskStatus::Active => " [unstarted]".to_string(),
+                _ => String::new(),
+            };
+            let note = t
+                .note
+                .as_deref()
+                .map(|n| format!(" — {n}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "- #{} [{} · {}{}] {}{}{}",
+                t.id,
+                t.status.as_str(),
+                owner,
+                prio,
+                t.title,
+                exec_tag,
+                note
+            ));
+        }
+    }
+
+    let mut live_work_lines = Vec::new();
+    let mut unshown_studios: Vec<&LiveStudioWork> = live_studio_work
+        .values()
+        .filter(|w| !shown_studio_agents.contains(&w.agent_id.to_ascii_lowercase()))
+        .collect();
+    unshown_studios.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+    for work in unshown_studios {
+        let who = work.agent_name.as_deref().unwrap_or(&work.agent_id);
+        let self_tag = if self_agent_id.is_some_and(|s| s.eq_ignore_ascii_case(&work.agent_id)) {
+            " (you)"
         } else {
             ""
         };
-        let exec_tag = match v.execution_state.as_str() {
-            "running" => " [studio live]".to_string(),
-            "stale_claim" => {
-                stale_ids.push(format!("#{}", t.id));
-                format!(
-                    " [STALE {}m unstarted]",
-                    v.stale_minutes.unwrap_or(STALE_CLAIM_THRESHOLD_MINS)
-                )
-            }
-            "pr_linked" => t
-                .pr_url
-                .as_deref()
-                .map(|u| format!(" [{}]", format_pr_label(u)))
-                .unwrap_or_else(|| " [PR]".to_string()),
-            "checkpointed" => " [checkpointed]".to_string(),
-            "halted" => " [halted]".to_string(),
-            "unstarted" if t.status == TaskStatus::Active => " [unstarted]".to_string(),
-            _ => String::new(),
-        };
-        let note = t
-            .note
-            .as_deref()
-            .map(|n| format!(" — {n}"))
+        let task_ref = work
+            .linked_task_id
+            .map(|id| format!(" on #{id}"))
             .unwrap_or_default();
-        lines.push(format!(
-            "- #{} [{} · {}{}] {}{}{}",
-            t.id,
-            t.status.as_str(),
-            owner,
-            prio,
-            t.title,
-            exec_tag,
-            note
+        let title_part = work
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| format!(" \"{}\"", clip_chars(t, 48)))
+            .unwrap_or_default();
+        let detail_part = format_live_work_detail(work, work.title.as_deref())
+            .map(|d| format!(" ({d})"))
+            .unwrap_or_default();
+        live_work_lines.push(format!(
+            "- @{who}{self_tag}: Studio{task_ref}{title_part}{detail_part}"
         ));
     }
+
+    for act in room_activity {
+        if self_agent_id.is_some_and(|s| s.eq_ignore_ascii_case(&act.agent_id)) {
+            continue;
+        }
+        if live_studio_work
+            .keys()
+            .any(|id| id.eq_ignore_ascii_case(&act.agent_id))
+        {
+            continue;
+        }
+        let label = clip_chars(&act.label, 72);
+        if label.is_empty() {
+            continue;
+        }
+        live_work_lines.push(format!("- @{}: {label}", act.name));
+    }
+
+    if !live_work_lines.is_empty() {
+        lines.push("LIVE AGENT WORK:".to_string());
+        lines.extend(live_work_lines);
+    }
+
     if !stale_ids.is_empty() {
         lines.push(format!(
             "STALE CLAIMS ({}): claimed >={}m ago with no Studio run or PR — start work, attach `pr=\"...\"`, reopen to triage, or reclaim.",
@@ -287,6 +457,8 @@ pub fn format_tasks_prompt_block_at(
             STALE_CLAIM_THRESHOLD_MINS
         ));
     }
-    lines.push("Manage tasks with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" owner=\"...\" pr=\"https://...\" note=\"...\" />`. Closing a task requires a PR link, completed Studio run, or verification note.".to_string());
+    if !open.is_empty() {
+        lines.push("Manage tasks with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" owner=\"...\" pr=\"https://...\" note=\"...\" />`. Closing a task requires a PR link, completed Studio run, or verification note.".to_string());
+    }
     lines.join("\n")
 }

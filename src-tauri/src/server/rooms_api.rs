@@ -253,17 +253,27 @@ pub(super) async fn api_rooms_delete(
 pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> serde_json::Value {
     let log = load_room_log(&hub.root_data_dir, &room.id);
     let mut participants = Vec::new();
-    let mut live_studio_agents = crate::core::backchannel_tasks::snapshot_live_studio_agents();
+    let mut live_studio_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
     for (profile, state) in ordered_agent_entries(hub) {
         if !room.includes_agent(&profile.id) { continue; }
         let ident = crate::load_agent_identity(&state.db);
+        let display_name = if ident.name.trim().is_empty() {
+            profile.name.clone()
+        } else {
+            ident.name.clone()
+        };
         let studio = state.studio_status.lock().await.clone();
         if studio.active {
-            live_studio_agents.insert(profile.id.clone());
+            super::backchannel_tasks_api::merge_studio_loop_into_live_work(
+                &mut live_studio_work,
+                &profile.id,
+                &display_name,
+                &studio,
+            );
         }
         participants.push(serde_json::json!({
             "id": profile.id,
-            "name": if ident.name.trim().is_empty() { profile.name } else { ident.name },
+            "name": display_name,
             "tagline": profile.tagline.or(ident.tagline),
             "accent": profile.accent,
             "avatar_url": ident.avatar_url,
@@ -277,10 +287,10 @@ pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> s
         "participants": participants,
         "workspaces": collect_hub_workspaces(hub).await,
         "active_agents": snapshot_room_activity(&room.id),
-        "tasks": crate::core::backchannel_tasks::list_task_views_for_room(
+        "tasks": crate::core::backchannel_tasks::list_task_views_for_room_with_work(
             &hub.root_data_dir,
             &room.id,
-            &live_studio_agents,
+            &live_studio_work,
             chrono::Utc::now(),
         ),
     })

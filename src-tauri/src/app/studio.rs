@@ -156,6 +156,12 @@ impl AppState {
             self.studio_cancel_notify.notify_waiters();
             st.phase = Some("Stopping studio…".to_string());
             st.last_note = Some("Stopping studio…".to_string());
+            crate::core::backchannel_tasks::publish_studio_loop_status(
+                &self.settings.agent_id,
+                "",
+                &st,
+                None,
+            );
         }
         was_active
     }
@@ -249,6 +255,15 @@ impl AppState {
             initial_title.as_deref(),
             &goal,
         );
+        {
+            let st_snap = self.studio_status.lock().await.clone();
+            crate::core::backchannel_tasks::publish_studio_loop_status(
+                &self.settings.agent_id,
+                &task_agent_name,
+                &st_snap,
+                linked_task_id,
+            );
+        }
 
         // Immediately record persisted creation start & relieve initial maker tension
         // so hub restarts never cause back-to-back autonomous coding runs.
@@ -406,6 +421,12 @@ impl AppState {
 
                 let identity = load_agent_identity(&db);
                 let studio_snap = studio_status.lock().await.clone();
+                crate::core::backchannel_tasks::publish_studio_loop_status(
+                    &settings.agent_id,
+                    &identity.name,
+                    &studio_snap,
+                    linked_task_id,
+                );
                 // Each heavy Studio step burns domain-scaled energy (gets easier as studio muscle strengthens!)
                 let (insula_snap, energy_after_step) = {
                     let mut ins = insula_arc.lock().await;
@@ -988,6 +1009,12 @@ impl AppState {
                         summary: step_action_kind.to_string(),
                         timestamp: Utc::now(),
                     });
+                    crate::core::backchannel_tasks::publish_studio_loop_status(
+                        &settings.agent_id,
+                        &identity.name,
+                        &st,
+                        linked_task_id,
+                    );
                     if st.recent_steps.len() > 8 {
                         let excess = st.recent_steps.len() - 8;
                         st.recent_steps.drain(0..excess);

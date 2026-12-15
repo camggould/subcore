@@ -18,6 +18,18 @@ struct BackchannelTasksSheet: View {
     private var doneTasks: [BackchannelTaskItem] { hub.backchannelTasks.filter(\.isDone) }
     private var currentItems: [BackchannelTaskItem] { tab == 0 ? openTasks : doneTasks }
 
+    private var unlinkedLiveParticipants: [BackchannelParticipant] {
+        guard tab == 0 else { return [] }
+        let shownIds = Set(openTasks.compactMap { task -> String? in
+            guard task.studioLive == true || task.executionState == "running" else { return nil }
+            let id = (task.liveWork?.agentId ?? task.execution?.agentId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return id.isEmpty ? nil : id.lowercased()
+        })
+        return hub.backchannelParticipants.filter { p in
+            p.studio?.active == true && !shownIds.contains(p.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+    }
+
     private var assigneeChoices: [(id: String, name: String)] {
         var seen = Set<String>()
         var out: [(String, String)] = []
@@ -44,7 +56,7 @@ struct BackchannelTasksSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
                 }
 
-                if currentItems.isEmpty {
+                if currentItems.isEmpty && unlinkedLiveParticipants.isEmpty {
                     ContentUnavailableView(tab == 0 ? "No open tasks" : "No completed tasks", systemImage: tab == 0 ? "checklist" : "checkmark.circle")
                 } else {
                     let visible = showAll ? currentItems : Array(currentItems.prefix(Self.defaultVisibleLimit))
@@ -64,6 +76,11 @@ struct BackchannelTasksSheet: View {
                             Button("Load more (\(remaining))") { showAll = true }
                                 .font(.subheadline.weight(.medium)).foregroundStyle(SubcoreTheme.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center).listRowBackground(SubcoreTheme.canvas)
+                        }
+                        ForEach(unlinkedLiveParticipants) { participant in
+                            unlinkedLiveRow(participant)
+                                .listRowBackground(SubcoreTheme.canvas)
+                                .listRowSeparatorTint(SubcoreTheme.hairline)
                         }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
@@ -144,7 +161,9 @@ struct BackchannelTasksSheet: View {
                 Text(task.title).font(.subheadline.weight(.medium)).foregroundStyle(task.isDone ? SubcoreTheme.faint : SubcoreTheme.fg).strikethrough(task.isDone)
                 HStack(spacing: 6) {
                     if task.isHighPriority { badge("High", tint: Color(hex: 0xF59E0B)) }
-                    if task.studioLive == true || task.executionState == "running" { badge("Studio", tint: Color(hex: 0x38BDF8)) }
+                    if task.studioLive == true || task.executionState == "running" {
+                        badge(liveStudioBadgeLabel(task), tint: Color(hex: 0x38BDF8))
+                    }
                     else if task.isStaleClaim == true || task.executionState == "stale_claim" { badge("Stale · \(task.staleMinutes.map { "\($0)m" } ?? "15m+")", tint: Color(hex: 0xF59E0B)) }
                     else if task.executionState == "checkpointed" { badge("Paused", tint: SubcoreTheme.secondary) }
                     else if task.executionState == "halted" { badge("Halted", tint: Color(hex: 0xFB7185)) }
@@ -153,7 +172,9 @@ struct BackchannelTasksSheet: View {
                             .padding(.horizontal, 6).padding(.vertical, 2).background(Color(hex: 0x34D399).opacity(0.14), in: Capsule())
                     }
                 }
-                if let note = task.note, !note.isEmpty {
+                if let phase = livePhaseLine(task) {
+                    Text(phase).font(.caption).foregroundStyle(Color(hex: 0x38BDF8)).lineLimit(1)
+                } else if let note = task.note, !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(SubcoreTheme.secondary).lineLimit(2)
                 }
             }
@@ -197,6 +218,35 @@ struct BackchannelTasksSheet: View {
     private func badge(_ text: String, tint: Color) -> some View {
         Text(text).font(.caption2.weight(.semibold)).foregroundStyle(tint)
             .padding(.horizontal, 6).padding(.vertical, 2).background(tint.opacity(0.14), in: Capsule())
+    }
+
+    private func unlinkedLiveRow(_ participant: BackchannelParticipant) -> some View {
+        let studio = participant.studio
+        let stepLabel = (studio.map { $0.step > 0 && $0.maxSteps > 0 ? "Studio \($0.step)/\($0.maxSteps)" : "Studio" }) ?? "Studio"
+        let detail = [studio?.phase, studio?.lastNote, studio?.title]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? "Working"
+        return HStack(spacing: 8) {
+            Text(participant.name).font(.subheadline.weight(.medium)).foregroundStyle(SubcoreTheme.fg).lineLimit(1)
+            Text(detail).font(.caption).foregroundStyle(Color(hex: 0x38BDF8)).lineLimit(1)
+            Spacer(minLength: 4)
+            badge(stepLabel, tint: Color(hex: 0x38BDF8))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func liveStudioBadgeLabel(_ task: BackchannelTaskItem) -> String {
+        if let step = task.liveWork?.step, let maxSteps = task.liveWork?.maxSteps, step > 0, maxSteps > 0 {
+            return "Studio \(step)/\(maxSteps)"
+        }
+        return "Studio"
+    }
+
+    private func livePhaseLine(_ task: BackchannelTaskItem) -> String? {
+        guard task.studioLive == true || task.executionState == "running" else { return nil }
+        guard let raw = task.liveWork?.phase?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if raw.caseInsensitiveCompare(task.title.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame { return nil }
+        return raw
     }
 
     private func statusIcon(_ s: String) -> String { s == "active" ? "record.circle" : (s == "done" ? "checkmark.circle.fill" : "circle.dashed") }
