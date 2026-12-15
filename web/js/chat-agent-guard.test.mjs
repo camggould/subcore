@@ -289,3 +289,30 @@ test("Backchannel top bar stays decluttered: no git pill, unified 2-control righ
   // Mobile hides the secondary #bcRoomTitle since #appHeader already shows the room title
   assert.match(inboxCss, /@media \(max-width: 767px\)[\s\S]*#bcRoomTitle\s*\{\s*display:\s*none !important;/);
 });
+
+test("docked Studio activity banner adapts cleanly to desktop light mode while preserving dark mode", () => {
+  const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
+  const appCss = readFileSync(join(WEB_DIR, "app.css"), "utf8");
+  const lightCss = readFileSync(join(WEB_DIR, "theme-light.css"), "utf8");
+
+  // #liveStudioCard must not be pinned to forced dark-canvas white text overrides in light mode
+  assert.doesNotMatch(lightCss, /#liveStudioCard\b/);
+
+  // #studioCardPhase should not hardcode dark text-shadow inline so light mode can override cleanly
+  const phaseTag = indexHtml.match(/<div[^>]*id="studioCardPhase"[^>]*>/);
+  assert.ok(phaseTag, "studioCardPhase element must exist");
+  assert.doesNotMatch(phaseTag[0], /text-shadow/);
+  assert.match(appCss, /#studioCardPhase\s*\{[^}]*text-shadow:/s);
+
+  // Light theme must style the docked shell, frosted surface, veil, orb, badge, typography, and controls
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+\.flow-studio-shell\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+\.flow-studio-card\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+\.flow-studio-veil\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+\.flow-studio-orb-slot\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+#studioOrbAvatar\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+#studioCardMeta\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+#studioCardPhase\s*\{[^}]*text-shadow:/s);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+#studioExpandBtn\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+#studioStopBtn\s*\{/);
+  assert.match(lightCss, /:root\[data-theme="light"\]\s+\.flow-step-pip\s*\{/);
+});
