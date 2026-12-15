@@ -19,6 +19,7 @@ pub(super) struct CreateBackchannelTaskPayload {
     #[serde(default)] priority: Option<String>,
     #[serde(default)] assignee_id: Option<String>,
     #[serde(default)] note: Option<String>,
+    #[serde(default)] room_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +78,7 @@ pub(super) async fn api_backchannel_tasks_create(
         .unwrap_or((None, None));
     let task = create_task(&hub.root_data_dir, CreateTaskInput {
         title: body.title, status, priority, assignee_id, assignee_name, note: body.note,
+        room_id: body.room_id,
         created_by: hub.primary_state.settings.effective_user_name(),
     }).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(serde_json::json!({ "ok": true, "task": task, "tasks": list_tasks(&hub.root_data_dir) })))

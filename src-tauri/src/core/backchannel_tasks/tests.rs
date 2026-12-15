@@ -31,6 +31,7 @@ fn creates_updates_sorts_and_deletes_tasks() {
             assignee_id: Some("alpha".into()),
             assignee_name: Some("Alpha".into()),
             note: Some("PR #18".into()),
+            room_id: None,
             created_by: "Alpha".into(),
         },
     )

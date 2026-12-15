@@ -1,8 +1,7 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -10,7 +9,6 @@ use tokio::sync::broadcast;
 
 use crate::config::{load_agent_registry, AgentProfile};
 
-const MAX_BACKCHANNEL_MESSAGES: usize = 200;
 const MAX_ACTIVITY_STEPS: usize = 4;
 const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
 pub const AUTONOMOUS_POST_COOLDOWN_MINS: i64 = 45;
@@ -53,10 +51,10 @@ pub fn open_room_consult_cap(is_user_sender: bool, candidate_count: usize) -> us
 
 static BACKCHANNEL_TX: OnceLock<broadcast::Sender<BackchannelMessage>> = OnceLock::new();
 static PEER_DM_TX: OnceLock<broadcast::Sender<PeerDmEvent>> = OnceLock::new();
-static BACKCHANNEL_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static NEXT_ACTIVITY_RUN_ID: AtomicU64 = AtomicU64::new(1);
-static BACKCHANNEL_LIVE_ACTIVITY: OnceLock<RwLock<HashMap<String, Vec<LiveActivityEntry>>>> =
-    OnceLock::new();
+static BACKCHANNEL_LIVE_ACTIVITY: OnceLock<
+    RwLock<HashMap<(String, String), Vec<LiveActivityEntry>>>,
+> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 struct LiveActivityEntry {
@@ -79,15 +77,12 @@ pub struct BackchannelAgentActivity {
     pub updated_at_ms: i64,
 }
 
-fn live_activity_map() -> &'static RwLock<HashMap<String, Vec<LiveActivityEntry>>> {
+fn live_activity_map() -> &'static RwLock<HashMap<(String, String), Vec<LiveActivityEntry>>> {
     BACKCHANNEL_LIVE_ACTIVITY.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-fn backchannel_io_lock() -> &'static Mutex<()> {
-    BACKCHANNEL_IO_LOCK.get_or_init(|| Mutex::new(()))
-}
-
 pub struct BackchannelActivityGuard {
+    room_id: String,
     agent_id: String,
     run_id: u64,
 }
@@ -100,21 +95,23 @@ impl BackchannelActivityGuard {
 
 impl Drop for BackchannelActivityGuard {
     fn drop(&mut self) {
-        clear_backchannel_agent_active_for_run(&self.agent_id, self.run_id);
+        clear_room_agent_active_for_run(&self.room_id, &self.agent_id, self.run_id);
     }
 }
 
-pub fn start_backchannel_agent_activity(
+pub fn start_room_agent_activity(
+    room_id: impl Into<String>,
     agent_id: impl Into<String>,
     name: impl Into<String>,
     accent: impl Into<String>,
     avatar_url: Option<String>,
 ) -> BackchannelActivityGuard {
+    let room = room_id.into();
     let id = agent_id.into();
     let run_id = NEXT_ACTIVITY_RUN_ID.fetch_add(1, Ordering::Relaxed);
     let now_ms = Utc::now().timestamp_millis();
     if let Ok(mut map) = live_activity_map().write() {
-        map.entry(id.clone()).or_default().push(LiveActivityEntry {
+        map.entry((room.clone(), id.clone())).or_default().push(LiveActivityEntry {
             run_id,
             activity: BackchannelAgentActivity {
                 agent_id: id.clone(),
@@ -129,10 +126,13 @@ pub fn start_backchannel_agent_activity(
             },
         });
     }
-    BackchannelActivityGuard {
-        agent_id: id,
-        run_id,
-    }
+    BackchannelActivityGuard { room_id: room, agent_id: id, run_id }
+}
+
+pub fn start_backchannel_agent_activity(
+    agent_id: impl Into<String>, name: impl Into<String>, accent: impl Into<String>, avatar_url: Option<String>,
+) -> BackchannelActivityGuard {
+    start_room_agent_activity(crate::core::rooms::DEFAULT_ROOM_ID, agent_id, name, accent, avatar_url)
 }
 
 fn apply_activity_progress(entry: &mut BackchannelAgentActivity, kind: &str, trimmed: &str) {
@@ -153,53 +153,51 @@ pub fn update_backchannel_agent_progress(agent_id: &str, kind: &str, label: &str
     if trimmed.is_empty() || kind == "done" {
         return;
     }
+    let key = (crate::core::rooms::DEFAULT_ROOM_ID.to_string(), agent_id.to_string());
     if let Ok(mut map) = live_activity_map().write() {
-        if let Some(entry) = map.get_mut(agent_id).and_then(|runs| runs.last_mut()) {
+        if let Some(entry) = map.get_mut(&key).and_then(|runs| runs.last_mut()) {
             apply_activity_progress(&mut entry.activity, kind, trimmed);
         }
     }
 }
 
-pub fn update_backchannel_agent_progress_for_run(
-    agent_id: &str,
-    run_id: u64,
-    kind: &str,
-    label: &str,
-) {
+pub fn update_room_agent_progress_for_run(room_id: &str, agent_id: &str, run_id: u64, kind: &str, label: &str) {
     let trimmed = label.trim();
-    if trimmed.is_empty() || kind == "done" {
-        return;
-    }
+    if trimmed.is_empty() || kind == "done" { return; }
+    let key = (room_id.to_string(), agent_id.to_string());
     if let Ok(mut map) = live_activity_map().write() {
-        if let Some(runs) = map.get_mut(agent_id) {
-            if let Some(entry) = runs.iter_mut().find(|e| e.run_id == run_id) {
-                apply_activity_progress(&mut entry.activity, kind, trimmed);
-            }
+        if let Some(entry) = map.get_mut(&key).and_then(|runs| runs.iter_mut().find(|e| e.run_id == run_id)) {
+            apply_activity_progress(&mut entry.activity, kind, trimmed);
         }
     }
 }
 
+pub fn update_backchannel_agent_progress_for_run(agent_id: &str, run_id: u64, kind: &str, label: &str) {
+    update_room_agent_progress_for_run(crate::core::rooms::DEFAULT_ROOM_ID, agent_id, run_id, kind, label);
+}
+
 pub fn clear_backchannel_agent_active(agent_id: &str) {
     if let Ok(mut map) = live_activity_map().write() {
-        map.remove(agent_id);
+        map.retain(|(_, aid), _| aid != agent_id);
     }
 }
 
-fn clear_backchannel_agent_active_for_run(agent_id: &str, run_id: u64) {
+fn clear_room_agent_active_for_run(room_id: &str, agent_id: &str, run_id: u64) {
+    let key = (room_id.to_string(), agent_id.to_string());
     if let Ok(mut map) = live_activity_map().write() {
-        let remove_key = if let Some(runs) = map.get_mut(agent_id) {
+        let remove_key = if let Some(runs) = map.get_mut(&key) {
             runs.retain(|e| e.run_id != run_id);
             runs.is_empty()
         } else {
             false
         };
         if remove_key {
-            map.remove(agent_id);
+            map.remove(&key);
         }
     }
 }
 
-pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
+pub fn snapshot_room_activity(room_id: &str) -> Vec<BackchannelAgentActivity> {
     let now_ms = Utc::now().timestamp_millis();
     let mut items = Vec::new();
     if let Ok(mut map) = live_activity_map().write() {
@@ -207,9 +205,11 @@ pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
             runs.retain(|e| now_ms.saturating_sub(e.activity.updated_at_ms) <= ACTIVITY_STALE_MS);
             !runs.is_empty()
         });
-        for runs in map.values() {
-            if let Some(latest) = runs.last() {
-                items.push(latest.activity.clone());
+        for ((rid, _), runs) in map.iter() {
+            if rid == room_id {
+                if let Some(latest) = runs.last() {
+                    items.push(latest.activity.clone());
+                }
             }
         }
     }
@@ -219,6 +219,10 @@ pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
             .then_with(|| a.agent_id.cmp(&b.agent_id))
     });
     items
+}
+
+pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
+    snapshot_room_activity(crate::core::rooms::DEFAULT_ROOM_ID)
 }
 
 pub fn backchannel_bus() -> &'static broadcast::Sender<BackchannelMessage> {
@@ -494,20 +498,11 @@ pub fn backchannel_path(root_data_dir: &Path) -> PathBuf {
 }
 
 pub fn load_backchannel(root_data_dir: &Path) -> BackchannelState {
-    let path = backchannel_path(root_data_dir);
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<BackchannelState>(&raw).ok())
-        .unwrap_or_default()
+    crate::core::rooms::load_general_backchannel_state(root_data_dir)
 }
 
 pub fn save_backchannel(root_data_dir: &Path, state: &BackchannelState) -> Result<(), String> {
-    fs::create_dir_all(root_data_dir)
-        .map_err(|e| format!("failed to create backchannel dir: {e}"))?;
-    let path = backchannel_path(root_data_dir);
-    let json = serde_json::to_string_pretty(state)
-        .map_err(|e| format!("failed to serialize backchannel: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))
+    crate::core::rooms::save_general_backchannel_state(root_data_dir, state)
 }
 
 pub fn append_backchannel_message(
@@ -519,59 +514,16 @@ pub fn append_backchannel_message(
     content: &str,
     reply_to: Option<u64>,
 ) -> Result<BackchannelMessage, String> {
-    let clean = content.trim();
-    if clean.is_empty() {
-        return Err("Message content cannot be empty.".to_string());
-    }
-    let msg = {
-        let _io_guard = backchannel_io_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut state = load_backchannel(root_data_dir);
-        let reply_preview = reply_to.and_then(|rid| {
-            state.messages.iter().find(|m| m.id == rid).map(|target| {
-                let cleaned = target
-                    .content
-                    .replace('\n', " ")
-                    .trim()
-                    .chars()
-                    .take(110)
-                    .collect::<String>();
-                crate::schemas::ReplyPreview {
-                    id: target.id as i64,
-                    sender: target.sender_name.clone(),
-                    snippet: if cleaned.is_empty() {
-                        "Image".to_string()
-                    } else {
-                        cleaned
-                    },
-                }
-            })
-        });
-        let id = state.next_id.max(1);
-        state.next_id = id + 1;
-        let msg = BackchannelMessage {
-            id,
-            sender_id: sender_id.to_string(),
-            sender_name: sender_name.to_string(),
-            sender_accent: sender_accent.to_string(),
-            sender_avatar_url,
-            content: clean.chars().take(2400).collect(),
-            reply_to,
-            reply_preview,
-            reactions: Vec::new(),
-            timestamp: Utc::now().to_rfc3339(),
-        };
-        state.messages.push(msg.clone());
-        if state.messages.len() > MAX_BACKCHANNEL_MESSAGES {
-            let drop_n = state.messages.len() - MAX_BACKCHANNEL_MESSAGES;
-            state.messages.drain(0..drop_n);
-        }
-        save_backchannel(root_data_dir, &state)?;
-        msg
-    };
-    let _ = backchannel_bus().send(msg.clone());
-    Ok(msg)
+    crate::core::rooms::append_room_message(
+        root_data_dir,
+        crate::core::rooms::DEFAULT_ROOM_ID,
+        sender_id,
+        sender_name,
+        sender_accent,
+        sender_avatar_url,
+        content,
+        reply_to,
+    )
 }
 
 /// Toggle an emoji reaction on a Backchannel message (like iMessage Tapbacks).
@@ -581,39 +533,13 @@ pub fn toggle_backchannel_reaction(
     emoji: &str,
     actor: &str,
 ) -> Result<Vec<crate::schemas::MessageReaction>, String> {
-    let clean_emoji = emoji.trim();
-    if clean_emoji.is_empty() || clean_emoji.chars().count() > 8 {
-        return Err("Invalid reaction emoji.".to_string());
-    }
-    let clean_actor = actor.trim();
-    if clean_actor.is_empty() {
-        return Err("Invalid reaction actor.".to_string());
-    }
-    let _io_guard = backchannel_io_lock()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let mut state = load_backchannel(root_data_dir);
-    let Some(msg) = state.messages.iter_mut().find(|m| m.id == msg_id) else {
-        return Err(format!("Backchannel message #{msg_id} not found."));
-    };
-    if let Some(pos) = msg.reactions.iter().position(|r| r.emoji == clean_emoji) {
-        if let Some(apos) = msg.reactions[pos].by.iter().position(|a| a == clean_actor) {
-            msg.reactions[pos].by.remove(apos);
-            if msg.reactions[pos].by.is_empty() {
-                msg.reactions.remove(pos);
-            }
-        } else {
-            msg.reactions[pos].by.push(clean_actor.to_string());
-        }
-    } else {
-        msg.reactions.push(crate::schemas::MessageReaction {
-            emoji: clean_emoji.to_string(),
-            by: vec![clean_actor.to_string()],
-        });
-    }
-    let out = msg.reactions.clone();
-    save_backchannel(root_data_dir, &state)?;
-    Ok(out)
+    crate::core::rooms::toggle_room_reaction(
+        root_data_dir,
+        crate::core::rooms::DEFAULT_ROOM_ID,
+        msg_id,
+        emoji,
+        actor,
+    )
 }
 
 /// Extract `<backchannel>...</backchannel>` tags from an agent reply so the agent can drop
@@ -695,6 +621,7 @@ pub fn format_backchannel_prompt_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]

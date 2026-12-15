@@ -115,9 +115,21 @@ pub struct BackchannelTask {
     pub assignee_name: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub room_id: Option<String>,
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl BackchannelTask {
+    pub fn effective_room_id(&self) -> &str {
+        self.room_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(crate::core::rooms::DEFAULT_ROOM_ID)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +156,7 @@ pub struct CreateTaskInput {
     pub assignee_id: Option<String>,
     pub assignee_name: Option<String>,
     pub note: Option<String>,
+    pub room_id: Option<String>,
     pub created_by: String,
 }
 

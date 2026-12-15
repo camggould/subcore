@@ -821,10 +821,30 @@ impl AppState {
     }
 
     /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for the
-    /// shared multi-agent Backchannel group chat using the EXACT SAME mind, learned voice policy,
-    /// Broca plasticity, and cortex model path as 1-on-1 chat.
+    /// default shared Backchannel room (`"general"`).
     pub async fn compose_backchannel_reply(
         &self,
+        peers_line: &str,
+        recent_messages: &[crate::core::backchannel::BackchannelMessage],
+        address_mode: crate::core::backchannel::BackchannelAddressMode,
+        addressed_others: &[String],
+    ) -> Result<Option<String>, String> {
+        self.compose_room_reply(
+            crate::core::rooms::DEFAULT_ROOM_ID,
+            peers_line,
+            recent_messages,
+            address_mode,
+            addressed_others,
+        )
+        .await
+    }
+
+    /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for a
+    /// specific multi-agent room using the EXACT SAME mind, learned voice policy,
+    /// Broca plasticity, and cortex model path as 1-on-1 chat.
+    pub async fn compose_room_reply(
+        &self,
+        room_id: &str,
         peers_line: &str,
         recent_messages: &[crate::core::backchannel::BackchannelMessage],
         address_mode: crate::core::backchannel::BackchannelAddressMode,
@@ -844,8 +864,10 @@ impl AppState {
         .find(|a| a.id == self.settings.agent_id)
         .map(|a| a.accent)
         .unwrap_or_else(|| "#38bdf8".to_string());
+        let activity_room_id = room_id.to_string();
         let activity_agent_id = self.settings.agent_id.clone();
-        let _bc_activity_guard = crate::core::backchannel::start_backchannel_agent_activity(
+        let _bc_activity_guard = crate::core::backchannel::start_room_agent_activity(
+            activity_room_id.clone(),
             activity_agent_id.clone(),
             ident.name.clone(),
             my_accent.clone(),
@@ -1158,6 +1180,7 @@ impl AppState {
         let active_studio_running = self.studio_status.lock().await.active;
         let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
         let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
+        let activity_room_id_cb = activity_room_id.clone();
         let activity_agent_id_cb = activity_agent_id.clone();
         let llm_start = Instant::now();
         let raw = crate::cortex::agy::generate_with_agy_streaming_custom(
@@ -1170,7 +1193,8 @@ impl AppState {
                 if ev.kind == "tool" {
                     cortex_ran_tools_cb.store(true, Ordering::Relaxed);
                 }
-                crate::core::backchannel::update_backchannel_agent_progress_for_run(
+                crate::core::backchannel::update_room_agent_progress_for_run(
+                    &activity_room_id_cb,
                     &activity_agent_id_cb,
                     activity_run_id,
                     &ev.kind,
@@ -1181,7 +1205,8 @@ impl AppState {
         .await?;
         let cortex_ran_tools = cortex_ran_tools_flag.load(Ordering::Relaxed);
         if cortex_ran_tools {
-            crate::core::backchannel::update_backchannel_agent_progress_for_run(
+            crate::core::backchannel::update_room_agent_progress_for_run(
+                &activity_room_id,
                 &activity_agent_id,
                 activity_run_id,
                 "thinking",

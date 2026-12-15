@@ -19,6 +19,7 @@ mod config_api;
 mod hub;
 mod local_build_api;
 mod mind_api;
+mod rooms_api;
 mod sandboxes;
 mod world_api;
 
@@ -31,6 +32,7 @@ use config_api::*;
 use hub::*;
 use local_build_api::*;
 use mind_api::*;
+use rooms_api::*;
 use sandboxes::*;
 use world_api::*;
 
@@ -59,7 +61,7 @@ async fn tauri_cors_middleware(req: axum::extract::Request, next: Next) -> Respo
         }
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+            HeaderValue::from_static("GET, POST, PATCH, DELETE, OPTIONS"),
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -210,6 +212,22 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         .route("/api/agents/dm", post(api_agents_dm))
         .route("/api/agents/{id}/activate", post(api_agents_activate))
         .route("/api/agents/{id}", delete(api_agents_delete))
+        .route("/api/inbox", get(api_inbox))
+        .route("/api/rooms", get(api_rooms_list).post(api_rooms_create))
+        .route(
+            "/api/rooms/{id}",
+            get(api_rooms_get)
+                .patch(api_rooms_update)
+                .delete(api_rooms_delete),
+        )
+        .route("/api/rooms/{id}/send", post(api_rooms_send))
+        .route(
+            "/api/rooms/{id}/image",
+            post(api_rooms_image)
+                .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route("/api/rooms/{id}/react", post(api_rooms_react))
+        .route("/api/rooms/{id}/spark", post(api_rooms_spark))
         .route("/api/backchannel", get(api_backchannel_get))
         .route("/api/backchannel/send", post(api_backchannel_send))
         .route(

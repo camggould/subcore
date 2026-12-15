@@ -163,6 +163,7 @@ pub fn apply_task_tags(
                 assignee_id,
                 assignee_name,
                 note: cmd.note.clone(),
+                room_id: None,
                 created_by: self_agent_name.to_string(),
             };
             if let Ok(task) = create_task(root_data_dir, input) {
