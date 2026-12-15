@@ -1,0 +1,123 @@
+// Pub/sub store for the Inbox-first Web UI (threads, Contact Card drawer, Light/Dark theme).
+import { fetchInbox, loadReadMap, saveReadId } from "./api.js";
+
+const THEME_KEY = "subcore_theme";
+const THREAD_KEY = "subcore_active_thread_v1";
+
+function initialTheme() {
+  const param = new URLSearchParams(window.location.search).get("theme");
+  if (param === "light" || param === "dark") return param;
+  const saved = localStorage.getItem(THEME_KEY);
+  return saved === "light" || saved === "dark" ? saved : "dark";
+}
+
+function initialThread() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(THREAD_KEY) || "null");
+    if (raw && (raw.kind === "dm" || raw.kind === "room") && typeof raw.id === "string" && raw.id) return raw;
+  } catch {}
+  return { kind: "dm", id: localStorage.getItem("subcore_active_agent") || "primary" };
+}
+
+const listeners = new Set();
+
+export const inboxState = {
+  inbox: { dms: [], rooms: [], server_ts: null },
+  activeThread: initialThread(),
+  contactCard: { open: false, agentId: null },
+  connectionsOpen: false,
+  searchQuery: "",
+  mobilePane: "thread",
+  theme: initialTheme(),
+  readMap: loadReadMap(),
+  loaded: false,
+};
+
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function notify() {
+  for (const fn of listeners) { try { fn(inboxState); } catch {} }
+}
+
+export function applyTheme(theme, persist = true) {
+  const next = theme === "light" ? "light" : "dark";
+  inboxState.theme = next;
+  document.documentElement.setAttribute("data-theme", next);
+  if (persist) { try { localStorage.setItem(THEME_KEY, next); } catch {} }
+  notify();
+}
+
+export function setSearchQuery(q) {
+  inboxState.searchQuery = String(q || "");
+  notify();
+}
+
+export function setMobilePane(pane) {
+  inboxState.mobilePane = pane === "inbox" ? "inbox" : "thread";
+  notify();
+}
+
+export function persistThread(thread) {
+  try { localStorage.setItem(THREAD_KEY, JSON.stringify(thread)); } catch {}
+}
+
+export const getDmSummary = (agentId) => inboxState.inbox.dms.find((d) => d.agent_id === agentId) || null;
+export const getRoomSummary = (roomId) => inboxState.inbox.rooms.find((r) => r.room_id === roomId) || null;
+
+export function markActiveThreadRead() {
+  const { kind, id } = inboxState.activeThread;
+  const item = kind === "dm" ? getDmSummary(id) : getRoomSummary(id);
+  if (item?.last_message_id != null) {
+    inboxState.readMap = saveReadId(kind, id, item.last_message_id);
+  }
+}
+
+export function getUnifiedThreads() {
+  const q = inboxState.searchQuery.trim().toLowerCase();
+  const items = [
+    ...inboxState.inbox.dms.map((d) => ({ kind: "dm", id: d.agent_id, name: d.name || d.agent_id, sortAt: d.last_at || "", data: d })),
+    ...inboxState.inbox.rooms.map((r) => ({ kind: "room", id: r.room_id, name: r.name || r.room_id, sortAt: r.last_at || "", data: r })),
+  ];
+  items.sort((a, b) => {
+    if (b.sortAt !== a.sortAt) return b.sortAt.localeCompare(a.sortAt);
+    if (a.kind !== b.kind) return a.kind === "dm" ? -1 : 1;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
+  if (!q) return items;
+  return items.filter((item) => {
+    if (item.name.toLowerCase().includes(q)) return true;
+    if (String(item.data.last_snippet || "").toLowerCase().includes(q)) return true;
+    if (item.kind === "room") return (item.data.members || []).some((m) => (m.name || "").toLowerCase().includes(q));
+    return String(item.data.tagline || "").toLowerCase().includes(q);
+  });
+}
+
+let refreshSeq = 0;
+
+export async function refreshInbox() {
+  const seq = ++refreshSeq;
+  try {
+    const data = await fetchInbox();
+    if (seq !== refreshSeq) return inboxState.inbox;
+    inboxState.inbox = {
+      dms: Array.isArray(data.dms) ? data.dms : [],
+      rooms: Array.isArray(data.rooms) ? data.rooms : [],
+      server_ts: data.server_ts || null,
+    };
+    const cur = inboxState.activeThread;
+    if (cur.kind === "dm" && inboxState.inbox.dms.length && !getDmSummary(cur.id)) {
+      inboxState.activeThread = { kind: "dm", id: inboxState.inbox.dms[0].agent_id };
+      persistThread(inboxState.activeThread);
+    } else if (cur.kind === "room" && inboxState.inbox.rooms.length && !getRoomSummary(cur.id)) {
+      inboxState.activeThread = { kind: "room", id: inboxState.inbox.rooms[0].room_id };
+      persistThread(inboxState.activeThread);
+    }
+    markActiveThreadRead();
+    inboxState.loaded = true;
+    notify();
+  } catch {}
+  return inboxState.inbox;
+}

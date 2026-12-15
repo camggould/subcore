@@ -1,0 +1,216 @@
+// Thread Header, Contact Card Hero/Drawer, FaceTime Picker, Room Info/Create Modal & Theme Controls.
+import { createRoom, deleteRoom, updateRoom } from "./api.js";
+import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
+import { applyTheme, getDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
+
+export function mountInboxChrome(actions) {
+  const ftBtn = document.getElementById("btnHeaderFaceTime");
+  const ftPop = document.getElementById("faceTimePickerPopover");
+  const infoBtn = document.getElementById("btnHeaderThreadInfo");
+  const roomModal = document.getElementById("roomModal");
+  const roomModalTitle = document.getElementById("roomModalTitle");
+  const roomForm = document.getElementById("roomModalForm");
+  const roomNameInput = document.getElementById("roomModalNameInput");
+  const roomMembersList = document.getElementById("roomModalMembers");
+  const roomAutoWrap = document.getElementById("roomModalAutoWrap");
+  const roomAutoToggle = document.getElementById("roomModalAutoToggle");
+  const roomDeleteBtn = document.getElementById("btnRoomModalDelete");
+  const roomSubmitBtn = document.getElementById("btnRoomModalSubmit");
+  const roomError = document.getElementById("roomModalError");
+  const roomQuickMembers = document.getElementById("roomModalQuickMembers");
+  let roomModalMode = "create";
+  let roomModalTargetId = null;
+
+  const activeContactId = () => inboxState.contactCard.agentId || inboxState.activeThread.id;
+  document.getElementById("btnContactCardClose")?.addEventListener("click", () => actions.closeContactCard());
+  document.getElementById("btnCcMessage")?.addEventListener("click", () => actions.selectDm(activeContactId(), { focusComposer: true }));
+  document.getElementById("btnCcFaceTime")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
+  document.getElementById("btnCcVoice")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
+  document.getElementById("btnCcStory")?.addEventListener("click", () => {
+    if (typeof globalThis.openStoryViewer === "function") globalThis.openStoryViewer();
+  });
+  document.getElementById("contactCardBackdrop")?.addEventListener("click", () => actions.closeContactCard());
+  document.getElementById("inboxMobileBackBtn")?.addEventListener("click", () => actions.showMobileInbox());
+
+  document.getElementById("headerAgentIdentity")?.addEventListener("click", (e) => {
+    if (e.target.closest("#storyAvatarTrigger") || e.target.closest("#storyUnseenPill")) return;
+    actions.toggleContactCard();
+  });
+  document.getElementById("headerBackchannelContext")?.addEventListener("click", () => openRoomModal("info"));
+  infoBtn?.addEventListener("click", () => {
+    if (inboxState.activeThread.kind === "room") openRoomModal("info");
+    else actions.toggleContactCard();
+  });
+
+  const closeFtPicker = () => {
+    ftPop?.classList.add("hidden");
+    ftBtn?.setAttribute("aria-expanded", "false");
+  };
+
+  ftBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (inboxState.activeThread.kind === "dm") {
+      actions.startFaceTime(inboxState.activeThread.id);
+      return;
+    }
+    const room = getRoomSummary(inboxState.activeThread.id);
+    const members = room?.members?.length
+      ? room.members
+      : inboxState.inbox.dms.map((d) => ({ id: d.agent_id, name: d.name, accent: d.accent, avatar_url: d.avatar_url }));
+    if (!members.length) return;
+    if (members.length === 1) { actions.startFaceTime(members[0].id); return; }
+    if (!ftPop) return;
+    if (!ftPop.classList.contains("hidden")) { closeFtPicker(); return; }
+    ftPop.innerHTML = `<div class="inbox-pop-label">FaceTime member</div>` + members.map((m) =>
+      `<button type="button" class="inbox-pop-item" data-ft-member="${esc(m.id)}">${renderAvatar(m, 26)}<span class="truncate">${esc(m.name)}</span></button>`
+    ).join("");
+    ftPop.classList.remove("hidden");
+    ftBtn.setAttribute("aria-expanded", "true");
+  });
+
+  ftPop?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ft-member]");
+    if (!btn) return;
+    closeFtPicker();
+    actions.startFaceTime(btn.dataset.ftMember);
+  });
+
+  const closeRoomModal = () => roomModal?.classList.add("hidden");
+
+  function openRoomModal(mode = "create") {
+    roomModalMode = mode;
+    roomError?.classList.add("hidden");
+    const room = mode === "info" ? getRoomSummary(inboxState.activeThread.id) : null;
+    roomModalTargetId = room?.room_id || null;
+    if (roomModalTitle) roomModalTitle.textContent = mode === "info" ? "Room Info" : "New Group Room";
+    if (roomSubmitBtn) roomSubmitBtn.textContent = mode === "info" ? "Save" : "Create Room";
+    if (roomNameInput) roomNameInput.value = room ? room.name : "";
+    if (roomAutoWrap) roomAutoWrap.classList.toggle("hidden", mode !== "info");
+    if (roomAutoToggle && room) roomAutoToggle.checked = room.auto_reply !== false;
+    if (roomDeleteBtn) roomDeleteBtn.classList.toggle("hidden", !room || room.room_id === "general");
+
+    const selected = new Set(room?.member_ids || []);
+    if (roomMembersList) {
+      roomMembersList.innerHTML = inboxState.inbox.dms.map((a) => {
+        const checked = mode === "info" && selected.size > 0 ? selected.has(a.agent_id) : false;
+        return `<label class="inbox-member-check"><input type="checkbox" value="${esc(a.agent_id)}" ${checked ? "checked" : ""} />${renderAvatar({ id: a.agent_id, name: a.name, accent: a.accent, avatar_url: a.avatar_url }, 26)}<span class="truncate flex-1">${esc(a.name)}</span></label>`;
+      }).join("");
+    }
+    if (roomQuickMembers) {
+      const showQuick = mode === "info" && room && (room.members || []).length > 0;
+      roomQuickMembers.classList.toggle("hidden", !showQuick);
+      if (showQuick) {
+        roomQuickMembers.innerHTML = `<div class="inbox-section-label">Participants</div><div class="space-y-1">${room.members.map((m) =>
+          `<div class="inbox-participant-row"><button type="button" class="inbox-participant-open" data-open-contact="${esc(m.id)}">${renderAvatar(m, 30)}<span class="truncate font-medium">${esc(m.name)}</span><span class="inbox-row-chevron">›</span></button><button type="button" class="inbox-icon-btn" title="FaceTime ${esc(m.name)}" data-quick-ft="${esc(m.id)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button></div>`
+        ).join("")}</div>`;
+      }
+    }
+    roomModal?.classList.remove("hidden");
+    setTimeout(() => roomNameInput?.focus(), 40);
+  }
+
+  roomQuickMembers?.addEventListener("click", (e) => {
+    const contactBtn = e.target.closest("[data-open-contact]");
+    if (contactBtn) { closeRoomModal(); actions.openContactCardFor(contactBtn.dataset.openContact); return; }
+    const ftMemberBtn = e.target.closest("[data-quick-ft]");
+    if (ftMemberBtn) { closeRoomModal(); actions.startFaceTime(ftMemberBtn.dataset.quickFt); }
+  });
+  document.getElementById("roomModalCloseBtn")?.addEventListener("click", closeRoomModal);
+  roomModal?.addEventListener("click", (e) => { if (e.target === roomModal) closeRoomModal(); });
+
+  roomForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = (roomNameInput?.value || "").trim();
+    if (!name) return;
+    const memberIds = Array.from(roomMembersList?.querySelectorAll("input:checked") || []).map((i) => i.value);
+    if (roomSubmitBtn) roomSubmitBtn.disabled = true;
+    roomError?.classList.add("hidden");
+    try {
+      if (roomModalMode === "info" && roomModalTargetId) {
+        await updateRoom(roomModalTargetId, { name, member_ids: memberIds, auto_reply: Boolean(roomAutoToggle?.checked) });
+        await refreshInbox();
+        if (typeof globalThis.loadBackchannel === "function") await globalThis.loadBackchannel(false);
+        closeRoomModal();
+      } else {
+        const res = await createRoom(name, memberIds);
+        await refreshInbox();
+        closeRoomModal();
+        if (res?.room?.id) actions.selectRoom(res.room.id);
+      }
+    } catch (err) {
+      if (roomError) { roomError.textContent = String(err.message || err); roomError.classList.remove("hidden"); }
+    } finally {
+      if (roomSubmitBtn) roomSubmitBtn.disabled = false;
+    }
+  });
+
+  roomDeleteBtn?.addEventListener("click", async () => {
+    if (!roomModalTargetId || roomModalTargetId === "general") return;
+    if (!confirm("Delete this room and its message history?")) return;
+    try {
+      await deleteRoom(roomModalTargetId);
+      closeRoomModal();
+      await refreshInbox();
+      actions.selectRoom("general");
+    } catch (err) {
+      if (roomError) { roomError.textContent = String(err.message || err); roomError.classList.remove("hidden"); }
+    }
+  });
+
+  document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.dataset.setTheme));
+  });
+  document.addEventListener("click", (e) => {
+    if (ftPop && !ftPop.classList.contains("hidden") && !ftPop.contains(e.target) && !ftBtn?.contains(e.target)) closeFtPicker();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeFtPicker();
+    if (roomModal && !roomModal.classList.contains("hidden")) closeRoomModal();
+    else if (inboxState.contactCard.open) actions.closeContactCard();
+  });
+
+  function renderChrome(state) {
+    const isRoom = state.activeThread.kind === "room";
+    const isConn = state.connectionsOpen;
+    document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("is-active", b.dataset.setTheme === state.theme));
+
+    if (isRoom) {
+      const room = getRoomSummary(state.activeThread.id);
+      const rName = room?.name || (state.activeThread.id === "general" ? "General" : state.activeThread.id);
+      const roomTitleEl = document.getElementById("headerRoomTitle");
+      const bcTitleEl = document.getElementById("bcRoomTitle");
+      const roomAvEl = document.getElementById("headerRoomAvatar");
+      if (roomTitleEl && roomTitleEl.textContent !== rName) roomTitleEl.textContent = rName;
+      if (bcTitleEl && bcTitleEl.textContent !== rName) bcTitleEl.textContent = rName;
+      if (roomAvEl) {
+        const avHtml = renderRoomCollage(room?.members || [], 28);
+        if (roomAvEl.dataset.sig !== avHtml) { roomAvEl.dataset.sig = avHtml; roomAvEl.innerHTML = avHtml; }
+      }
+    }
+
+    ftBtn?.classList.toggle("hidden", isConn);
+    infoBtn?.classList.toggle("hidden", isConn);
+    infoBtn?.classList.toggle("is-active", state.contactCard.open && !isConn);
+    if (infoBtn) infoBtn.title = isRoom ? "Room Info" : (state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)");
+
+    const ccAgentId = state.contactCard.agentId || (state.activeThread.kind === "dm" ? state.activeThread.id : null);
+    const dm = ccAgentId ? getDmSummary(ccAgentId) : null;
+    if (dm) {
+      const ccAvatar = document.getElementById("contactCardAvatar");
+      const ccName = document.getElementById("contactCardName");
+      const ccTagline = document.getElementById("contactCardTagline");
+      const ccMood = document.getElementById("contactCardMood");
+      const avSig = `${dm.agent_id}|${dm.avatar_url || ""}|${dm.name}|${dm.accent}`;
+      if (ccAvatar && ccAvatar.dataset.sig !== avSig) {
+        ccAvatar.dataset.sig = avSig;
+        ccAvatar.innerHTML = renderAvatar({ id: dm.agent_id, name: dm.name, accent: dm.accent, avatar_url: dm.avatar_url }, 64);
+      }
+      if (ccName && ccName.textContent !== dm.name) ccName.textContent = dm.name;
+      if (ccTagline) { ccTagline.textContent = dm.tagline || ""; ccTagline.classList.toggle("hidden", !dm.tagline); }
+      if (ccMood) ccMood.textContent = [dm.energy_state, dm.mood].filter(Boolean).join(" · ");
+    }
+  }
+
+  return { renderChrome, openRoomModal };
+}

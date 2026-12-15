@@ -490,6 +490,17 @@ function setGlobalStage(stage) {
   const prevStage = globalStage;
   globalStage = stage === "connections" ? "connections" : stage === "backchannel" ? "backchannel" : "agent";
   const isBc = globalStage === "backchannel";
+  if (document.getElementById("inboxShell")) {
+    if (globalStage === "connections") {
+      setHubEditMode(false);
+      loadConnectionsAndWidgets();
+      document.dispatchEvent(new Event("subcore:open-connections"));
+    } else if (isBc) {
+      setHubEditMode(false);
+      if (typeof renderBackchannelView === "function") renderBackchannelView(true);
+    }
+    return;
+  }
   document.getElementById("agentStageContainer")?.classList.toggle("hidden", globalStage !== "agent");
   document.getElementById("connectionsStageView")?.classList.toggle("hidden", globalStage !== "connections");
   document.getElementById("backchannelStageView")?.classList.toggle("hidden", !isBc);
@@ -1194,7 +1205,9 @@ async function saveConnectionsAndWidgets(patch) {
 }
 
 document.getElementById("railBackchannelBtn")?.addEventListener("click", () => setGlobalStage("backchannel"));
-document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
+if (!document.getElementById("inboxShell")) {
+  document.getElementById("railConnectionsBtn")?.addEventListener("click", () => setGlobalStage("connections"));
+}
 document.getElementById("btnConnectionsBackAgent")?.addEventListener("click", () => setGlobalStage("agent"));
 document.getElementById("btnWorldConnections")?.addEventListener("click", () => setGlobalStage("connections"));
 document.getElementById("btnSettingsOpenConnections")?.addEventListener("click", () => {
@@ -1405,6 +1418,7 @@ document.getElementById("createAgentForm")?.addEventListener("submit", async (e)
     setGlobalStage("agent");
     await loadAgentsRegistry();
     if (res.agent?.id) await switchActiveAgent(res.agent.id);
+    document.dispatchEvent(new CustomEvent("subcore:agent-created", { detail: { agentId: res.agent?.id || null } }));
   } catch (err) {
     if (errEl) {
       errEl.textContent = String(err.message || err);
@@ -1425,6 +1439,7 @@ document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click",
       setHubEditMode(false);
       await loadAgentsRegistry();
       await switchActiveAgent("primary");
+      document.dispatchEvent(new Event("subcore:inbox-refresh"));
     }
   } catch {}
 });

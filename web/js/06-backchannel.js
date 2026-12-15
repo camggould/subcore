@@ -1,3 +1,4 @@
+let activeRoomId = "general";
 let bcSelectedMentions = [];
 let bcPopoverOpen = false;
 let bcPopoverItems = [];
@@ -21,6 +22,24 @@ const bcAttachImageBtn = document.getElementById("btnBcAttachImage");
 const bcPendingImagePreviewEl = document.getElementById("bcPendingImagePreview");
 const bcPendingImageThumbEl = document.getElementById("bcPendingImageThumb");
 const bcPendingImageNameEl = document.getElementById("bcPendingImageName");
+
+function roomApiPath(suffix = "") {
+  return `/api/rooms/${encodeURIComponent(activeRoomId || "general")}${suffix}`;
+}
+
+function setActiveRoomId(nextId) {
+  const target = (nextId || "general").trim() || "general";
+  if (target === activeRoomId) return;
+  activeRoomId = target;
+  bcMessagesCache = [];
+  bcParticipantsCache = [];
+  bcActiveAgentsMap = new Map();
+  bcSelectedMentions = [];
+  bcPendingReply = null;
+  renderBcComposerChips();
+  clearBcReplyTarget();
+  document.getElementById("btnBcClear")?.classList.toggle("hidden", activeRoomId !== "general");
+}
 
 function setBcReplyTarget(target) {
   bcPendingReply = target || null;
@@ -71,7 +90,7 @@ function loadBcImageFile(file) {
 async function reactToBcMessage(msgId, emoji) {
   if (msgId == null || !emoji) return;
   try {
-    const r = await fetch(resolveHubAssetUrl("/api/backchannel/react"), {
+    const r = await fetch(resolveHubAssetUrl(roomApiPath("/react")), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message_id: Number(msgId), emoji }),
@@ -635,11 +654,12 @@ function renderBcLiveActivityStack() {
 
 async function loadBackchannel(scrollIfNew = false) {
   const reqSeq = ++bcLoadSeq;
+  const targetRoom = activeRoomId || "general";
   try {
-    const r = await fetch(resolveHubAssetUrl("/api/backchannel"), { cache: "no-store" });
-    if (!r.ok || reqSeq !== bcLoadSeq) return;
+    const r = await fetch(resolveHubAssetUrl(roomApiPath("")), { cache: "no-store" });
+    if (!r.ok || reqSeq !== bcLoadSeq || targetRoom !== activeRoomId) return;
     const data = await r.json();
-    if (reqSeq !== bcLoadSeq) return;
+    if (reqSeq !== bcLoadSeq || targetRoom !== activeRoomId) return;
     const prevLastId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
     bcAutoReply = data.auto_reply !== false;
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
@@ -691,7 +711,7 @@ bcFormEl?.addEventListener("submit", async (e) => {
   try {
     let r;
     if (imagePayload) {
-      r = await fetch(resolveHubAssetUrl("/api/backchannel/image"), {
+      r = await fetch(resolveHubAssetUrl(roomApiPath("/image")), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -702,7 +722,7 @@ bcFormEl?.addEventListener("submit", async (e) => {
         }),
       });
     } else {
-      r = await fetch(resolveHubAssetUrl("/api/backchannel/send"), {
+      r = await fetch(resolveHubAssetUrl(roomApiPath("/send")), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -713,6 +733,7 @@ bcFormEl?.addEventListener("submit", async (e) => {
     }
     if (r.ok) {
       await loadBackchannel(true);
+      document.dispatchEvent(new Event("subcore:inbox-refresh"));
     }
   } catch {}
 });
@@ -724,12 +745,13 @@ document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
   if (labelEl) labelEl.textContent = "Sparking…";
   else btn.textContent = "Sparking…";
   try {
-    await fetch(resolveHubAssetUrl("/api/backchannel/spark"), {
+    await fetch(resolveHubAssetUrl(roomApiPath("/spark")), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
     await loadBackchannel(true);
+    document.dispatchEvent(new Event("subcore:inbox-refresh"));
     closeBcSettingsPopover();
   } catch {}
   btn.disabled = false;
@@ -739,12 +761,15 @@ document.getElementById("btnBcSpark")?.addEventListener("click", async (e) => {
 
 document.getElementById("btnBcAutoToggle")?.addEventListener("click", async () => {
   try {
-    const r = await fetch(resolveHubAssetUrl("/api/backchannel/settings"), {
-      method: "POST",
+    const r = await fetch(resolveHubAssetUrl(roomApiPath("")), {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ auto_reply: !bcAutoReply }),
     });
-    if (r.ok) await loadBackchannel(false);
+    if (r.ok) {
+      await loadBackchannel(false);
+      document.dispatchEvent(new Event("subcore:inbox-refresh"));
+    }
   } catch {}
 });
 

@@ -865,10 +865,14 @@ function syncSidebarToggleStyle() {
 
 // Responsive behavior: on mobile (<768px) toggle between Hub and Chat; on desktop toggle Chat rail
 const isNarrowViewport = () => window.innerWidth < 768;
-if (isNarrowViewport()) {
+if (isNarrowViewport() && !document.getElementById("inboxShell")) {
   hubWorkspace?.classList.add("hidden");
 }
 const toggleSidebar = () => {
+  if (document.getElementById("inboxShell")) {
+    document.dispatchEvent(new Event("subcore:toggle-contact-card"));
+    return;
+  }
   if (isNarrowViewport()) {
     const showingChat = !leftSidebar.classList.contains("hidden");
     leftSidebar.classList.toggle("hidden", showingChat);
