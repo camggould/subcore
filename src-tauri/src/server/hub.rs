@@ -143,6 +143,9 @@ impl AgentHub {
     }
 
     pub fn spawn_all_background_loops(self: &Arc<Self>) {
+        // Consume any pending restart handoff BEFORE spawning agent background loops and gate
+        // affected agents so queued commitments cannot steal their Studio slot before recovery runs.
+        let pending_handoff = crate::core::local_rebuild::take_restart_handoff(&self.root_data_dir);
         let states: Vec<(String, bool, Arc<AppState>)> = self
             .entries
             .read()
@@ -152,6 +155,14 @@ impl AgentHub {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(ref handoff) = pending_handoff {
+            for paused in &handoff.interrupted_studios {
+                if let Some((_, _, st)) = states.iter().find(|(id, _, _)| id == &paused.agent_id) {
+                    st.restart_recovery_pending
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
         for (id, is_primary, st) in states {
             let host = if is_primary {
                 None
@@ -174,7 +185,9 @@ impl AgentHub {
         Self::spawn_peer_dm_relay(Arc::clone(self));
         Self::spawn_rebuild_listener(Arc::clone(self));
         Self::spawn_ios_deploy_listener(Arc::clone(self));
-        Self::spawn_post_restart_recovery(Arc::clone(self));
+        if let Some(handoff) = pending_handoff {
+            Self::spawn_post_restart_recovery(Arc::clone(self), handoff);
+        }
     }
 
     pub(super) fn persist_registry(&self) -> Result<(), String> {

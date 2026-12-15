@@ -15,7 +15,7 @@ use crate::core::self_model::HarnessSelfModel;
 use crate::core::studio_origin::StudioOrigin;
 use crate::cortex::agy::{
     cleanup_agy_conversation,
-    generate_with_agy_session,
+    generate_with_agy_session_with_progress,
 };
 use crate::db::EpisodicDb;
 use crate::schemas::{
@@ -201,6 +201,7 @@ impl AppState {
                 return false;
             }
             self.studio_cancel.store(false, Ordering::SeqCst);
+            self.studio_paused_for_rebuild.store(false, Ordering::SeqCst);
             self.studio_inbox.lock().await.clear();
             self.studio_notes.lock().await.clear();
             *st = StudioLoopStatus {
@@ -266,6 +267,7 @@ impl AppState {
         let settings = self.settings.clone();
         let studio_status = Arc::clone(&self.studio_status);
         let studio_cancel = Arc::clone(&self.studio_cancel);
+        let studio_paused_for_rebuild = Arc::clone(&self.studio_paused_for_rebuild);
         let studio_cancel_notify = Arc::clone(&self.studio_cancel_notify);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let studio_notes = Arc::clone(&self.studio_notes);
@@ -276,6 +278,7 @@ impl AppState {
         let brain_tx = self.brain_tx.clone();
 
         let mut halted_by_user = false;
+        let mut paused_for_rebuild = false;
         let mut fatigue_aborted = false;
         let mut completed_cleanly = false;
         let mut checkpointed_cleanly = false;
@@ -342,8 +345,13 @@ impl AppState {
 
             for step in 1..=max_steps {
                 if studio_cancel.load(Ordering::SeqCst) {
-                    info!("Creative studio loop cancelled before step {step}");
-                    halted_by_user = true;
+                    if studio_paused_for_rebuild.load(Ordering::SeqCst) {
+                        info!("Creative studio loop paused for clean rebuild before step {step}");
+                        paused_for_rebuild = true;
+                    } else {
+                        info!("Creative studio loop cancelled before step {step}");
+                        halted_by_user = true;
+                    }
                     break;
                 }
 
@@ -709,9 +717,39 @@ impl AppState {
                 } else {
                     full_step_prompt.len()
                 };
+                let mut last_progress_emit = Instant::now() - std::time::Duration::from_secs(5);
+                let mut last_progress_label = String::new();
+                let progress_status = Arc::clone(&studio_status);
+                let progress_agent_id = settings.agent_id.clone();
+                let progress_agent_name = identity.name.clone();
+                let mut on_step_progress = move |ev: crate::cortex::agy::AgentProgressEvent| {
+                    if !matches!(ev.kind.as_str(), "tool" | "thinking" | "delta") {
+                        return;
+                    }
+                    let label = ev.label.trim();
+                    if label.is_empty()
+                        || (label == last_progress_label && last_progress_emit.elapsed().as_secs() < 5)
+                        || (ev.kind == "delta" && last_progress_emit.elapsed().as_millis() < 1500)
+                    {
+                        return;
+                    }
+                    last_progress_emit = Instant::now();
+                    last_progress_label = label.to_string();
+                    if let Ok(mut st) = progress_status.try_lock() {
+                        if st.active {
+                            st.phase = Some(label.to_string());
+                            crate::core::backchannel_tasks::publish_studio_loop_status(
+                                &progress_agent_id,
+                                &progress_agent_name,
+                                &st,
+                                linked_task_id,
+                            );
+                        }
+                    }
+                };
                 let step_fut = async {
                     if let Some(ref cid) = studio_conv_id {
-                        match generate_with_agy_session(
+                        match generate_with_agy_session_with_progress(
                             &delta_step_prompt,
                             &settings,
                             allow_studio_tools,
@@ -719,6 +757,7 @@ impl AppState {
                             Some(timeout_sec),
                             Some(cid),
                             false,
+                            &mut on_step_progress,
                         )
                         .await
                         {
@@ -733,7 +772,7 @@ impl AppState {
                                     cleanup_agy_conversation(&settings, cid);
                                     studio_conv_id = None;
                                     used_prompt_len = full_step_prompt.len();
-                                    generate_with_agy_session(
+                                    generate_with_agy_session_with_progress(
                                         &full_step_prompt,
                                         &settings,
                                         allow_studio_tools,
@@ -741,13 +780,14 @@ impl AppState {
                                         Some(timeout_sec),
                                         None,
                                         false,
+                                        &mut on_step_progress,
                                     )
                                     .await
                                 }
                             }
                         }
                     } else {
-                        generate_with_agy_session(
+                        generate_with_agy_session_with_progress(
                             &full_step_prompt,
                             &settings,
                             allow_studio_tools,
@@ -755,6 +795,7 @@ impl AppState {
                             Some(timeout_sec),
                             None,
                             false,
+                            &mut on_step_progress,
                         )
                         .await
                     }
@@ -773,8 +814,13 @@ impl AppState {
                             notified.await;
                         }
                     } => {
-                        info!("Creative studio loop cancelled mid-step {step}");
-                        halted_by_user = true;
+                        if studio_paused_for_rebuild.load(Ordering::SeqCst) {
+                            info!("Creative studio loop paused for clean rebuild mid-step {step}");
+                            paused_for_rebuild = true;
+                        } else {
+                            info!("Creative studio loop cancelled mid-step {step}");
+                            halted_by_user = true;
+                        }
                         break;
                     }
                     res = step_fut => res,
@@ -1282,6 +1328,20 @@ impl AppState {
 
             if let Some(ref cid) = studio_conv_id {
                 cleanup_agy_conversation(&settings, cid);
+            }
+
+            // When paused for a clean local rebuild, exit quietly without penalizing insula,
+            // marking active commitments abandoned, or emitting a spurious `studio_halt` card —
+            // `hub_rebuild` has snapshotted this session into `restart_handoff.json` for resume.
+            if paused_for_rebuild {
+                {
+                    let mut st = studio_status.lock().await;
+                    st.active = false;
+                    st.phase = Some("Paused for clean rebuild…".to_string());
+                }
+                crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
+                _active_guard.disarm();
+                return;
             }
 
             let (finished_title, finished_steps, primary_artifact, finished_artifacts) = {

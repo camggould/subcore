@@ -145,7 +145,11 @@ impl AppState {
     /// Dispatch the next ready commitment or unstarted `Active` Backchannel task owned by this
     /// agent into Studio. Returns `true` iff a real Studio loop was spawned.
     pub(crate) async fn try_dispatch_next_commitment(&self) -> bool {
-        if self.studio_status.lock().await.active {
+        if self
+            .restart_recovery_pending
+            .load(std::sync::atomic::Ordering::SeqCst)
+            || self.studio_status.lock().await.active
+        {
             return false;
         }
         let now = Utc::now();
