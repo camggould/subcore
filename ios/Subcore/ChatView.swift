@@ -3002,9 +3002,9 @@ struct BackchannelRoomView: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 8)
+            .frame(width: fullWidth ? nil : 268, alignment: .leading)
             .frame(
-                minWidth: fullWidth ? nil : 220,
-                maxWidth: fullWidth ? .infinity : 276,
+                maxWidth: fullWidth ? .infinity : nil,
                 maxHeight: fullWidth ? nil : .infinity,
                 alignment: .leading
             )
