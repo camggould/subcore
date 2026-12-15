@@ -1455,6 +1455,67 @@ final class HubClient: ObservableObject {
         return true
     }
 
+    func clearRoomHistory(roomId: String) async -> Bool {
+        let target = roomId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        let path = target == "general" ? "/api/backchannel/clear" : "/api/rooms/\(enc)/clear"
+        guard await postJSON(path, scopedToAgent: false) else { return false }
+        lastInboxData = nil
+        lastBackchannelData = nil
+        if activeRoomId == target {
+            backchannelMessages = []
+        }
+        async let inboxTask: Void = refreshInbox()
+        async let roomTask: Void = refreshRoom(target)
+        _ = await (inboxTask, roomTask)
+        return true
+    }
+
+    func deleteRoom(roomId: String) async -> Bool {
+        let target = roomId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, target != "general" else { return false }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard await postJSON("/api/rooms/\(enc)", method: "DELETE", scopedToAgent: false) else { return false }
+        lastInboxData = nil
+        lastBackchannelData = nil
+        inboxRooms.removeAll { $0.roomId == target }
+        if activeRoomId == target {
+            activeRoomMeta = nil
+            backchannelMessages = []
+            backchannelParticipants = []
+            backchannelActiveAgents = []
+            backchannelTasks = []
+        }
+        await refreshInbox()
+        return true
+    }
+
+    func updateAgent(id: String, name: String? = nil, tagline: String? = nil, accent: String? = nil) async -> Bool {
+        let target = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        var body: [String: Any] = [:]
+        if let name {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            body["name"] = String(trimmed.prefix(40))
+        }
+        if let tagline { body["tagline"] = tagline }
+        if let accent, !accent.isEmpty { body["accent"] = accent }
+        guard !body.isEmpty else { return false }
+        guard await postJSON("/api/agents/\(enc)", method: "PATCH", body: body, scopedToAgent: false) else { return false }
+        lastInboxData = nil
+        lastBackchannelData = nil
+        snapshotCache.removeValue(forKey: target)
+        async let agentsTask: Void = refreshAgents()
+        async let inboxTask: Void = refreshInbox()
+        async let roomTask: Void = refreshRoom(activeRoomId)
+        _ = await (agentsTask, inboxTask, roomTask)
+        if activeAgentId == target { await refreshSnapshot() }
+        return true
+    }
+
     func createAgent(name: String, tagline: String?, accent: String?) async -> String? {
         var body: [String: Any] = ["name": name]
         if let tagline, !tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["tagline"] = tagline }

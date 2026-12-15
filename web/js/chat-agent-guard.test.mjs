@@ -313,8 +313,23 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   // iOS Backchannel drops the old spark/prompt button and Room settings overflow menu too
   const iosChat = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/ChatView.swift"), "utf8");
   const iosHub = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/HubClient.swift"), "utf8");
+  const iosRoomInfo = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/BackchannelRoomInfoSheet.swift"), "utf8");
+  const iosProj = readFileSync(join(dirname(WEB_DIR), "ios/Subcore.xcodeproj/project.pbxproj"), "utf8");
   assert.doesNotMatch(iosChat, /sparkBackchannel|isSparking|Prompt a reply|Prompting…|prompt a reply from the menu|Room settings|slider\.horizontal\.3/);
   assert.doesNotMatch(iosHub, /func sparkBackchannel|\/spark/);
+
+  // iOS Room Info sheet supports room rename, member management, member rename, auto-reply, clear history, and delete room
+  assert.match(iosChat, /BackchannelRoomInfoSheet\(/);
+  assert.match(iosProj, /BackchannelRoomInfoSheet\.swift in Sources/);
+  assert.match(iosRoomInfo, /navigationTitle\("Room Info"\)/);
+  assert.match(iosRoomInfo, /TextField\("Room name"/);
+  assert.match(iosRoomInfo, /hub\.updateRoom\(/);
+  assert.match(iosRoomInfo, /hub\.updateAgent\(/);
+  assert.match(iosRoomInfo, /hub\.clearRoomHistory\(/);
+  assert.match(iosRoomInfo, /hub\.deleteRoom\(/);
+  assert.match(iosHub, /func clearRoomHistory\(roomId:/);
+  assert.match(iosHub, /func deleteRoom\(roomId:/);
+  assert.match(iosHub, /func updateAgent\(id:/);
 });
 
 test("docked Studio activity banner adapts cleanly to desktop light mode while preserving dark mode", () => {
