@@ -118,14 +118,11 @@ enum InboxReadStore {
 }
 
 enum InboxTimeFormatter {
-    private static let isoFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
-    private static let isoPlain: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
     private static let weekdayFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE"; return f }()
     private static let shortDateFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MMM d"; return f }()
 
     static func shortString(from iso: String?) -> String {
-        guard let raw = iso?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-              let date = isoFrac.date(from: raw) ?? isoPlain.date(from: raw) else { return "" }
+        guard let date = RelativeTimeFormatter.parseISO(iso) else { return "" }
         let sec = max(0, Int(Date().timeIntervalSince(date)))
         if sec < 60 { return "now" }
         if sec < 3600 { return "\(sec / 60)m" }

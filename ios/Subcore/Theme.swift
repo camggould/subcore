@@ -90,6 +90,23 @@ enum SubcoreTheme {
         default: return "vibe-clear"
         }
     }
+
+    static func emotionColor(for label: String?) -> Color {
+        switch (label ?? "steady").lowercased() {
+        case "furious": return Color(hex: 0xEF4444)
+        case "frustrated": return Color(hex: 0xF97316)
+        case "anxious": return Color(hex: 0xFB7185)
+        case "melancholy": return Color(hex: 0x818CF8)
+        case "annoyed": return Color(hex: 0xF59E0B)
+        case "electric": return Color(hex: 0x38BDF8)
+        case "proud": return Color(hex: 0x22D3EE)
+        case "tender": return Color(hex: 0xF472B6)
+        case "wistful": return Color(hex: 0xA78BFA)
+        case "warm": return Color(hex: 0xFBBF24)
+        case "hushed": return Color(hex: 0x6366F1)
+        default: return Color(hex: 0x34D399)
+        }
+    }
 }
 
 extension Color {

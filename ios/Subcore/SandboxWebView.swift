@@ -687,6 +687,8 @@ enum SubcoreSandboxLinkHelper {
     }
 
     static func attributedUserText(_ text: String) -> AttributedString? {
+        // Fast-path: skip regex scanning for plain chat messages without path/link tokens
+        guard text.contains("/") || text.contains(":") || text.contains("`") else { return nil }
         var result = AttributedString(); var linkedAny = false
         let appendLink: (String, URL) -> Void = { label, url in
             var part = AttributedString(label); part.link = url; part.underlineStyle = .single

@@ -1112,6 +1112,10 @@ struct HomeAndVibeDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private static let workoutStepsRegex = try? NSRegularExpression(pattern: #"([\d,]+)\s*steps"#, options: [.caseInsensitive])
+    private static let workoutKcalRegex = try? NSRegularExpression(pattern: #"([\d,]+)\s*kcal"#, options: [.caseInsensitive])
+    private static let workoutActiveRegex = try? NSRegularExpression(pattern: #"(\d+\s*(?:min|hr))"#, options: [.caseInsensitive])
+
     private struct ParsedWorkoutData {
         let title: String
         let dateLabel: String
@@ -1132,9 +1136,9 @@ struct HomeAndVibeDetailView: View {
         if headParts.count == 1 && head.count == 10 && head.contains("-") {
             let dateLabel = RelativeTimeFormatter.string(from: "\(head)T12:00:00Z")
             let label = body.split(whereSeparator: { $0 == "," || $0 == "(" }).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "Daily Activity"
-            let steps = extractRegexMatch(#"([\d,]+)\s*steps"#, in: body) ?? "--"
-            let kcal = extractRegexMatch(#"([\d,]+)\s*kcal"#, in: body).map { "\($0) kcal" } ?? "--"
-            let active = extractRegexMatch(#"(\d+\s*(?:min|hr))"#, in: body) ?? "--"
+            let steps = extractRegexMatch(Self.workoutStepsRegex, in: body) ?? "--"
+            let kcal = extractRegexMatch(Self.workoutKcalRegex, in: body).map { "\($0) kcal" } ?? "--"
+            let active = extractRegexMatch(Self.workoutActiveRegex, in: body) ?? "--"
             return ParsedWorkoutData(
                 title: label.isEmpty ? "Daily Activity" : label,
                 dateLabel: dateLabel.isEmpty ? head : dateLabel,
@@ -1177,10 +1181,10 @@ struct HomeAndVibeDetailView: View {
         )
     }
 
-    private func extractRegexMatch(_ pattern: String, in text: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    private func extractRegexMatch(_ regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex else { return nil }
         let ns = text as NSString
-        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               m.numberOfRanges >= 2 else { return nil }
         return ns.substring(with: m.range(at: 1))
     }
@@ -1390,6 +1394,7 @@ private struct TotemLightControlSheet: View {
 // MARK: - Borderless Animated Techno-Sci-Fi Vibe Waveform
 
 private struct VibeWaveformView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let mode: String
 
     private var params: (hue: Double, freq: Double, amp: Double) {
@@ -1403,7 +1408,7 @@ private struct VibeWaveformView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let p = params
             let hue = ((p.hue + sin(t * 0.35) * 14).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360.0

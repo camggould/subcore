@@ -9,8 +9,8 @@ struct FlowStudioPalette {
 
     var title: Color { isLight ? SubcoreTheme.fg : Color(hex: 0xF7F8FC) }
     var secondary: Color { isLight ? SubcoreTheme.secondary : Color.white.opacity(0.50) }
-    var phase: Color { isLight ? Color(hex: 0x1E2534, opacity: 0.88) : Color(hex: 0xE8EEFC, opacity: 0.84) }
-    var phaseShadow: Color { isLight ? Color.white.opacity(0.70) : Color(hex: 0x05060C, opacity: 0.85) }
+    var phase: Color { isLight ? Color(hex: 0x1E2534, opacity: 0.90) : Color(hex: 0xE8EEFC, opacity: 0.84) }
+    var phaseShadow: Color { isLight ? Color.white.opacity(0.85) : Color(hex: 0x05060C, opacity: 0.85) }
     var chevronIcon: Color { isLight ? SubcoreTheme.fg.opacity(0.68) : Color.white.opacity(0.72) }
     var chevronFill: Color { isLight ? Color.white.opacity(0.72) : Color.white.opacity(0.06) }
     var chevronStroke: Color {
@@ -33,9 +33,9 @@ struct FlowStudioPalette {
     var borderColors: [Color] {
         if isLight {
             return [
-                FlowStudioCard.hslColor(hue, s: 0.78, b: 0.72, a: 0.52),
-                FlowStudioCard.hslColor(hue, s: 0.62, b: 0.78, a: 0.22),
-                FlowStudioCard.hslColor(hue, s: 0.78, b: 0.70, a: 0.42),
+                FlowStudioCard.hslColor(hue, s: 0.72, b: 0.70, a: 0.44),
+                FlowStudioCard.hslColor(hue, s: 0.56, b: 0.78, a: 0.18),
+                FlowStudioCard.hslColor(hue, s: 0.72, b: 0.68, a: 0.34),
             ]
         }
         return [
@@ -68,22 +68,142 @@ struct FlowStudioCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let studio: StudioLoopStatus
     let avatarURL: URL?
+    var cardId: String? = nil
+    var hueStops: [Double] = FlowStudioCard.unisonHueStops
     let onPause: () -> Void
 
     @State private var expanded = false
 
-    private static let hueStops: [Double] = [206, 188, 258, 308, 16, 206]
+    static let unisonHueStops: [Double] = [206, 188, 258, 308, 16, 206]
 
-    static func sampleUnisonHue(at t: Double) -> Double {
+    /// Curated, well-separated hue-breathing bands (~55–65° apart around the hue wheel)
+    /// so simultaneously active agents in group chats stay visually distinct at all times.
+    static let agentPaletteBands: [[Double]] = [
+        [204, 186, 224, 204], // Cobalt / Cyan
+        [268, 248, 292, 268], // Violet / Orchid
+        [12, 354, 30, 12],    // Coral / Rose
+        [156, 138, 174, 156], // Emerald / Teal
+        [318, 298, 338, 318], // Magenta / Berry
+        [40, 26, 54, 40],     // Amber / Gold
+    ]
+
+    /// Stable FNV-1a 64-bit hash + SplitMix64 avalanche finalizer so even adjacent IDs
+    /// (e.g. "agent-a" vs "agent-b") spread widely across phase offsets and palette slots.
+    static func stableHash(_ seed: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        hash ^= hash >> 30
+        hash &*= 0xbf58476d1ce4e5b9
+        hash ^= hash >> 27
+        hash &*= 0x94d049bb133111eb
+        hash ^= hash >> 31
+        return hash
+    }
+
+    /// Deterministic wave time offset (seconds) seeded from an agent/card ID so multiple cards never animate in lockstep.
+    static func phaseOffset(for seed: String?) -> Double {
+        guard let seed, !seed.isEmpty else { return 0 }
+        return Double(stableHash(seed) % 2300) / 100.0
+    }
+
+    private static func accentHueDegrees(from hexString: String?) -> Double? {
+        guard let hexString else { return nil }
+        let cleaned = hexString
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let val = UInt32(cleaned, radix: 16) else { return nil }
+        let color = UIColor(
+            red: CGFloat((val >> 16) & 0xFF) / 255.0,
+            green: CGFloat((val >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(val & 0xFF) / 255.0,
+            alpha: 1
+        )
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard color.getHue(&h, saturation: &s, brightness: &b, alpha: &a), s >= 0.25 else {
+            return nil
+        }
+        return Double(h) * 360.0
+    }
+
+    private static func nearestBandIndex(to hueDeg: Double) -> Int {
+        var bestIdx = 0
+        var bestDist = 360.0
+        for (idx, band) in agentPaletteBands.enumerated() {
+            let center = band[0]
+            let raw = abs(hueDeg - center).truncatingRemainder(dividingBy: 360.0)
+            let dist = min(raw, 360.0 - raw)
+            if dist < bestDist {
+                bestDist = dist
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    /// Assigns collision-free per-agent palette bands for a group chat roster.
+    /// Prefers each agent's own accent hue band when unclaimed, and probes deterministically
+    /// to an unused band when multiple agents share a similar/default accent.
+    static func distinctPaletteMap(for participants: [(id: String, accentHex: String?)]) -> [String: [Double]] {
+        let sorted = participants.sorted { $0.id < $1.id }
+        var usedBands = Set<Int>()
+        var result: [String: [Double]] = [:]
+        let count = agentPaletteBands.count
+
+        for entry in sorted {
+            let preferred: Int
+            if let hue = accentHueDegrees(from: entry.accentHex) {
+                preferred = nearestBandIndex(to: hue)
+            } else {
+                preferred = Int(stableHash(entry.id) % UInt64(count))
+            }
+
+            let chosen: Int
+            if !usedBands.contains(preferred) {
+                chosen = preferred
+            } else if usedBands.count < count {
+                let hashStart = Int(stableHash(entry.id) % UInt64(count))
+                var probe = hashStart
+                for step in 0..<count {
+                    let candidate = (hashStart + step) % count
+                    if !usedBands.contains(candidate) {
+                        probe = candidate
+                        break
+                    }
+                }
+                chosen = probe
+            } else {
+                chosen = Int(stableHash(entry.id) % UInt64(count))
+            }
+
+            usedBands.insert(chosen)
+            result[entry.id] = agentPaletteBands[chosen]
+        }
+        return result
+    }
+
+    /// Fallback single-agent palette band when no room roster map is available.
+    static func paletteStops(for agentId: String?, accentHex: String? = nil) -> [Double] {
+        if let hue = accentHueDegrees(from: accentHex) {
+            return agentPaletteBands[nearestBandIndex(to: hue)]
+        }
+        guard let agentId, !agentId.isEmpty else { return unisonHueStops }
+        return agentPaletteBands[Int(stableHash(agentId) % UInt64(agentPaletteBands.count))]
+    }
+
+    static func sampleHue(at t: Double, stops: [Double] = unisonHueStops) -> Double {
+        guard stops.count >= 2 else { return stops.first ?? 206 }
         let cycle = 28.0
         let phase01 = (t.truncatingRemainder(dividingBy: cycle) + cycle).truncatingRemainder(dividingBy: cycle) / cycle
-        let n = Double(Self.hueStops.count - 1)
+        let n = Double(stops.count - 1)
         let scaled = phase01 * n
-        let i = min(Self.hueStops.count - 2, max(0, Int(scaled)))
+        let i = min(stops.count - 2, max(0, Int(scaled)))
         let f = scaled - Double(i)
         let s = f * f * (3.0 - 2.0 * f)
-        let h0 = Self.hueStops[i]
-        let h1 = Self.hueStops[i + 1]
+        let h0 = stops[i]
+        let h1 = stops[i + 1]
         var diff = h1 - h0
         if diff > 180 { diff -= 360 }
         if diff < -180 { diff += 360 }
@@ -91,26 +211,16 @@ struct FlowStudioCard: View {
         return out < 0 ? out + 360 : out
     }
 
+    static func sampleUnisonHue(at t: Double) -> Double {
+        sampleHue(at: t, stops: unisonHueStops)
+    }
+
     static func hslColor(_ hueDeg: Double, s: Double, b: Double, a: Double = 1.0) -> Color {
         Color(hue: hueDeg / 360.0, saturation: s, brightness: b, opacity: a)
     }
 
-    private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoPlain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
     private func compactElapsed(since isoString: String?) -> String? {
-        guard let isoString else { return nil }
-        let date = Self.isoFractional.date(from: isoString) ?? Self.isoPlain.date(from: isoString)
-        guard let start = date else { return nil }
+        guard let start = RelativeTimeFormatter.parseISO(isoString) else { return nil }
         let secs = max(0, Int(Date().timeIntervalSince(start)))
         let m = secs / 60
         if m >= 60 {
@@ -130,7 +240,8 @@ struct FlowStudioCard: View {
         let steps = studio.recentSteps ?? []
 
         let elapsedText = compactElapsed(since: studio.startedAt)
-        let staticHue = Self.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let phaseOffset = Self.phaseOffset(for: cardId ?? studio.title)
+        let staticHue = Self.sampleHue(at: Date().timeIntervalSinceReferenceDate + phaseOffset, stops: hueStops)
         let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
 
         // VStack drives the exact compact height (fits only the text + padding);
@@ -144,7 +255,9 @@ struct FlowStudioCard: View {
                     avatarSize: expanded ? 16 : nil,
                     fallbackTint: palette.accentFallback,
                     isLight: isLight,
-                    isAnimating: !reduceMotion
+                    isAnimating: !reduceMotion,
+                    hueStops: hueStops,
+                    phaseOffset: phaseOffset
                 )
 
                 VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
@@ -236,14 +349,21 @@ struct FlowStudioCard: View {
         .padding(.bottom, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            FlowStudioWaveBackground(isLight: isLight, isAnimating: !reduceMotion)
+            FlowStudioWaveBackground(
+                isLight: isLight,
+                isAnimating: !reduceMotion,
+                hueStops: hueStops,
+                phaseOffset: phaseOffset
+            )
         }
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
         .overlay {
             FlowStudioBorderOverlay(
                 shape: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous),
                 isLight: isLight,
-                isAnimating: !reduceMotion
+                isAnimating: !reduceMotion,
+                hueStops: hueStops,
+                phaseOffset: phaseOffset
             )
         }
         .shadow(color: palette.cardShadow, radius: 12, y: -2)
@@ -255,11 +375,13 @@ struct FlowStudioCard: View {
 struct BackchannelFlowStudioCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var cardId: String = ""
     let name: String
     let summary: String
     let stepBadge: String?
     let avatarURL: URL?
     let fallbackTint: Color
+    var hueStops: [Double]? = nil
     let fullWidth: Bool
     var showsChevron: Bool = true
     let onTap: () -> Void
@@ -267,7 +389,13 @@ struct BackchannelFlowStudioCard: View {
     var body: some View {
         let isLight = colorScheme == .light
         let isAnimating = !reduceMotion
-        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let seed = cardId.isEmpty ? name : cardId
+        let phaseOffset = FlowStudioCard.phaseOffset(for: seed)
+        let resolvedStops = hueStops ?? FlowStudioCard.paletteStops(for: seed)
+        let staticHue = FlowStudioCard.sampleHue(
+            at: Date().timeIntervalSinceReferenceDate + phaseOffset,
+            stops: resolvedStops
+        )
         let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
 
         Button(action: onTap) {
@@ -278,7 +406,9 @@ struct BackchannelFlowStudioCard: View {
                     avatarSize: 15,
                     fallbackTint: fallbackTint,
                     isLight: isLight,
-                    isAnimating: isAnimating
+                    isAnimating: isAnimating,
+                    hueStops: resolvedStops,
+                    phaseOffset: phaseOffset
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -325,14 +455,22 @@ struct BackchannelFlowStudioCard: View {
                 alignment: .leading
             )
             .background {
-                FlowStudioWaveBackground(isLight: isLight, compact: true, isAnimating: isAnimating)
+                FlowStudioWaveBackground(
+                    isLight: isLight,
+                    compact: true,
+                    isAnimating: isAnimating,
+                    hueStops: resolvedStops,
+                    phaseOffset: phaseOffset
+                )
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 FlowStudioBorderOverlay(
                     shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
                     isLight: isLight,
-                    isAnimating: isAnimating
+                    isAnimating: isAnimating,
+                    hueStops: resolvedStops,
+                    phaseOffset: phaseOffset
                 )
             }
             .shadow(color: palette.cardShadow, radius: isLight ? 6 : 7, y: 2)
@@ -347,18 +485,26 @@ struct BackchannelFlowStudioCard: View {
 struct BackchannelFlowStudioSheetHeader: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var cardId: String = ""
     let title: String
     let agentName: String
     let statusBadge: String
     let bodyStatus: String
     let avatarURL: URL?
     let fallbackTint: Color
+    var hueStops: [Double]? = nil
     let isActive: Bool
 
     var body: some View {
         let isLight = colorScheme == .light
         let isAnimating = isActive && !reduceMotion
-        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let seed = cardId.isEmpty ? agentName : cardId
+        let phaseOffset = FlowStudioCard.phaseOffset(for: seed)
+        let resolvedStops = hueStops ?? FlowStudioCard.paletteStops(for: seed)
+        let staticHue = FlowStudioCard.sampleHue(
+            at: Date().timeIntervalSinceReferenceDate + phaseOffset,
+            stops: resolvedStops
+        )
         let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
 
         VStack(alignment: .leading, spacing: 10) {
@@ -369,7 +515,9 @@ struct BackchannelFlowStudioSheetHeader: View {
                     avatarSize: 16,
                     fallbackTint: fallbackTint,
                     isLight: isLight,
-                    isAnimating: isAnimating
+                    isAnimating: isAnimating,
+                    hueStops: resolvedStops,
+                    phaseOffset: phaseOffset
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -401,14 +549,22 @@ struct BackchannelFlowStudioSheetHeader: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            FlowStudioWaveBackground(isLight: isLight, compact: true, isAnimating: isAnimating)
+            FlowStudioWaveBackground(
+                isLight: isLight,
+                compact: true,
+                isAnimating: isAnimating,
+                hueStops: resolvedStops,
+                phaseOffset: phaseOffset
+            )
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             FlowStudioBorderOverlay(
                 shape: RoundedRectangle(cornerRadius: 18, style: .continuous),
                 isLight: isLight,
-                isAnimating: isAnimating
+                isAnimating: isAnimating,
+                hueStops: resolvedStops,
+                phaseOffset: phaseOffset
             )
         }
         .shadow(color: palette.cardShadow, radius: isLight ? 10 : 12, y: 2)
@@ -421,19 +577,21 @@ private struct FlowStudioBorderOverlay<S: Shape>: View {
     let shape: S
     let isLight: Bool
     var isAnimating: Bool = true
+    var hueStops: [Double] = FlowStudioCard.unisonHueStops
+    var phaseOffset: Double = 0
 
     var body: some View {
         if isAnimating {
             TimelineView(.animation(minimumInterval: 1.0 / 6.0)) { timeline in
-                stroke(at: timeline.date.timeIntervalSinceReferenceDate)
+                stroke(at: timeline.date.timeIntervalSinceReferenceDate + phaseOffset)
             }
         } else {
-            stroke(at: 0)
+            stroke(at: phaseOffset)
         }
     }
 
     private func stroke(at t: Double) -> some View {
-        let palette = FlowStudioPalette(hue: FlowStudioCard.sampleUnisonHue(at: t), isLight: isLight)
+        let palette = FlowStudioPalette(hue: FlowStudioCard.sampleHue(at: t, stops: hueStops), isLight: isLight)
         return shape.stroke(
             LinearGradient(colors: palette.borderColors, startPoint: .topLeading, endPoint: .bottomTrailing),
             lineWidth: 1
@@ -446,25 +604,27 @@ struct FlowStudioWaveBackground: View {
     let isLight: Bool
     var compact: Bool = false
     var isAnimating: Bool = true
+    var hueStops: [Double] = FlowStudioCard.unisonHueStops
+    var phaseOffset: Double = 0
 
     var body: some View {
         ZStack {
             if isAnimating {
                 TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
-                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let t = timeline.date.timeIntervalSinceReferenceDate + phaseOffset
                     waveBackdrop(at: t)
                 }
             } else {
-                waveBackdrop(at: 0)
+                waveBackdrop(at: phaseOffset)
             }
 
             if isLight {
                 LinearGradient(
                     stops: [
-                        .init(color: Color.white.opacity(0.48), location: 0.0),
-                        .init(color: Color.white.opacity(0.22), location: 0.48),
-                        .init(color: Color.white.opacity(0.04), location: 0.82),
-                        .init(color: Color.white.opacity(0.18), location: 1.0),
+                        .init(color: Color.white.opacity(0.64), location: 0.0),
+                        .init(color: Color.white.opacity(0.42), location: 0.48),
+                        .init(color: Color.white.opacity(0.22), location: 0.82),
+                        .init(color: Color.white.opacity(0.32), location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -486,14 +646,14 @@ struct FlowStudioWaveBackground: View {
 
     @ViewBuilder
     private func waveBackdrop(at t: Double) -> some View {
-        let hue = FlowStudioCard.sampleUnisonHue(at: t)
+        let hue = FlowStudioCard.sampleHue(at: t, stops: hueStops)
         ZStack {
             if isLight {
                 RadialGradient(
                     colors: [
-                        FlowStudioCard.hslColor(hue, s: 0.42, b: 0.96, a: 0.72),
-                        FlowStudioCard.hslColor(hue, s: 0.16, b: 0.99, a: 0.94),
-                        Color(hex: 0xF5F7FC),
+                        FlowStudioCard.hslColor(hue, s: 0.24, b: 0.98, a: 0.44),
+                        FlowStudioCard.hslColor(hue, s: 0.08, b: 0.99, a: 0.92),
+                        Color(hex: 0xF8F9FC),
                     ],
                     center: UnitPoint(x: 0.5, y: 0.92),
                     startRadius: 8,
@@ -513,8 +673,8 @@ struct FlowStudioWaveBackground: View {
             }
 
             UnisonWaveCanvas(t: t, hue: hue, isLight: isLight, compact: compact)
-                .blur(radius: isLight ? 0.9 : 1.6)
-                .opacity(isLight ? 0.96 : 0.92)
+                .blur(radius: isLight ? 1.15 : 1.6)
+                .opacity(isLight ? 0.36 : 0.92)
         }
     }
 }
@@ -527,18 +687,23 @@ struct FlowStudioOrb: View {
     let fallbackTint: Color
     let isLight: Bool
     var isAnimating: Bool = true
+    var hueStops: [Double] = FlowStudioCard.unisonHueStops
+    var phaseOffset: Double = 0
 
     var body: some View {
-        let staticHue = FlowStudioCard.sampleUnisonHue(at: Date().timeIntervalSinceReferenceDate)
+        let staticHue = FlowStudioCard.sampleHue(
+            at: Date().timeIntervalSinceReferenceDate + phaseOffset,
+            stops: hueStops
+        )
         ZStack(alignment: .bottomTrailing) {
             Group {
                 if isAnimating {
                     TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
-                        let t = timeline.date.timeIntervalSinceReferenceDate
-                        orbCore(t: t, hue: FlowStudioCard.sampleUnisonHue(at: t))
+                        let t = timeline.date.timeIntervalSinceReferenceDate + phaseOffset
+                        orbCore(t: t, hue: FlowStudioCard.sampleHue(at: t, stops: hueStops))
                     }
                 } else {
-                    orbCore(t: 0, hue: staticHue)
+                    orbCore(t: phaseOffset, hue: staticHue)
                 }
             }
             .frame(width: size, height: size)
@@ -630,8 +795,8 @@ private struct UnisonWaveCanvas: View {
             let bloomRect = CGRect(x: w * 0.05, y: cy - h * 0.45, width: w * 0.90, height: h * 0.90)
             let bloomColors: [Color] = isLight
                 ? [
-                    Color(hue: hue / 360.0, saturation: 0.76, brightness: 0.82, opacity: 0.24),
-                    Color(hue: hue / 360.0, saturation: 0.66, brightness: 0.88, opacity: 0.10),
+                    Color(hue: hue / 360.0, saturation: 0.68, brightness: 0.84, opacity: 0.14),
+                    Color(hue: hue / 360.0, saturation: 0.58, brightness: 0.90, opacity: 0.05),
                     Color.clear,
                 ]
                 : [
@@ -655,9 +820,9 @@ private struct UnisonWaveCanvas: View {
                 let depthPhase = rn * 2.2
                 let centerWeight = max(0.0, 1.0 - abs(rn - 0.5) * 1.75)
                 let brightness = isLight
-                    ? (0.64 + 0.14 * (1.0 - centerWeight))
+                    ? (0.68 + 0.12 * (1.0 - centerWeight))
                     : (0.62 + 0.34 * centerWeight)
-                let saturation = isLight ? 0.86 : 0.90
+                let saturation = isLight ? 0.72 : 0.90
 
                 for c in 0..<cols {
                     let xn = Double(c) / Double(cols - 1)
@@ -669,7 +834,7 @@ private struct UnisonWaveCanvas: View {
                     let y = cy + (wave1 * 0.74 + wave2 * 0.36) * ampBase * env + spread * env
 
                     let alpha = isLight
-                        ? (0.16 + 0.56 * env) * (0.42 + 0.58 * centerWeight)
+                        ? (0.08 + 0.32 * env) * (0.40 + 0.60 * centerWeight)
                         : (0.10 + 0.56 * env) * (0.35 + 0.65 * centerWeight)
                     let rad = 0.85 + 1.05 * env
                     let dotRect = CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)
@@ -683,8 +848,8 @@ private struct UnisonWaveCanvas: View {
             // Two monochromatic silk crests
             let silks: [(s: Double, b: Double, a: Double, ph: Double, freq: Double, amp: Double, lw: Double)] = isLight
                 ? [
-                    (0.88, 0.66, 0.84, 0.0, 6.2, 0.90, 2.0),
-                    (0.78, 0.74, 0.54, 1.4, 5.0, 0.72, 1.4),
+                    (0.76, 0.68, 0.46, 0.0, 6.2, 0.90, 1.65),
+                    (0.68, 0.74, 0.28, 1.4, 5.0, 0.72, 1.15),
                 ]
                 : [
                     (0.92, 0.98, 0.78, 0.0, 6.2, 0.90, 1.8),

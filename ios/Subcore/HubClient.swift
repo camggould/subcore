@@ -91,7 +91,6 @@ final class HubClient: ObservableObject {
     @Published var snapshot: LiveSnapshot?
     @Published var checkins: [ScheduledCheckin] = []
     @Published var actuatorActions: [ActuatorActionLog] = []
-    @Published var recentActivations: [BrainActivationEvent] = []
     @Published var totem: TotemHubSnapshot?
     @Published var bluesky: BskySnapshot?
     @Published var autonomic: AutonomicSnapshot?
@@ -100,7 +99,6 @@ final class HubClient: ObservableObject {
     @Published var screenTime: ScreenTimeSnapshot?
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
     @Published var sandboxes: [RegisteredSandbox] = []
-    @Published var sandboxLivePorts: [Int] = []
     @Published var activeConnections: [String: ConnectionRuleState] = [:]
     @Published var agents: [AgentProfileItem] = []
     @Published var activeAgentId: String {
@@ -133,7 +131,6 @@ final class HubClient: ObservableObject {
     private var snapshotHasUnpublishedTelemetry: Bool = false
     private var lastBackchannelData: Data?
     private var lastInboxData: Data?
-    private var lastActivationsData: Data?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var sendingAgentIds: Set<String> = []
@@ -288,10 +285,62 @@ final class HubClient: ObservableObject {
         return "HTTP \(status)"
     }
 
-    private nonisolated static func decodeJSON<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
-        try await Task.detached(priority: .userInitiated) {
-            try JSONDecoder().decode(type, from: data)
-        }.value
+    private func makeJSONRequest(
+        _ path: String,
+        method: String = "POST",
+        body: [String: Any]? = nil,
+        scopedToAgent: Bool = true,
+        agentId: String? = nil,
+        bearerAuth: Bool = false
+    ) throws -> URLRequest {
+        var req = URLRequest(url: try endpoint(path, scopedToAgent: scopedToAgent, agentId: agentId))
+        req.httpMethod = method
+        if bearerAuth {
+            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tok.isEmpty {
+                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            }
+        }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        return req
+    }
+
+    private func fetchDecoded<T: Decodable>(
+        _ path: String,
+        as type: T.Type,
+        scopedToAgent: Bool = true,
+        agentId: String? = nil
+    ) async -> T? {
+        guard let url = try? endpoint(path, scopedToAgent: scopedToAgent, agentId: agentId),
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+        else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private func postJSON(
+        _ path: String,
+        method: String = "POST",
+        body: [String: Any]? = nil,
+        scopedToAgent: Bool = true,
+        agentId: String? = nil,
+        bearerAuth: Bool = false
+    ) async -> Bool {
+        guard let req = try? makeJSONRequest(
+            path,
+            method: method,
+            body: body,
+            scopedToAgent: scopedToAgent,
+            agentId: agentId,
+            bearerAuth: bearerAuth
+        ),
+              let (_, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse
+        else { return false }
+        return (200..<300).contains(http.statusCode)
     }
 
     private nonisolated static func decodeJSONUnchecked<T: Decodable>(_ type: T.Type, from data: Data) async throws -> T {
@@ -334,33 +383,28 @@ final class HubClient: ObservableObject {
         }
         isSyncing = true
         defer { isSyncing = false }
-        await refreshAgents()
-        await refreshInbox()
-        await refreshSnapshot()
-        await refreshRoom(activeRoomId)
+        async let agentsTask: Void = refreshAgents()
+        async let inboxTask: Void = refreshInbox()
+        async let snapshotTask: Void = refreshSnapshot()
+        async let roomTask: Void = refreshRoom(activeRoomId)
+        _ = await (agentsTask, inboxTask, snapshotTask, roomTask)
         if isConnected {
             flashStatus("Connected to Mac Hub")
-            await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
-            await MusicController.shared.syncNowPlayingToHub()
-            await refreshCheckins()
-            await refreshConnections()
-            await refreshVoiceSetting()
-            await refreshActuators()
-            await refreshTotem()
-            await refreshSandboxes()
+            async let pushTask: Void = PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
+            async let musicTask: Void = MusicController.shared.syncNowPlayingToHub()
+            async let checkinsTask: Void = refreshCheckins()
+            async let connectionsTask: Void = refreshConnections()
+            async let voiceTask: Void = refreshVoiceSetting()
+            async let actuatorsTask: Void = refreshActuators()
+            async let totemTask: Void = refreshTotem()
+            async let sandboxesTask: Void = refreshSandboxes()
+            _ = await (pushTask, musicTask, checkinsTask, connectionsTask, voiceTask, actuatorsTask, totemTask, sandboxesTask)
         }
     }
 
     func refreshSandboxes() async {
-        do {
-            let url = try endpoint("/api/sandboxes")
-            let (data, resp) = try await session.data(from: url)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(SandboxesListResponse.self, from: data)
+        if let decoded = await fetchDecoded("/api/sandboxes", as: SandboxesListResponse.self) {
             self.sandboxes = decoded.sandboxes
-            self.sandboxLivePorts = decoded.livePorts ?? []
-        } catch {
-            // Keep existing list on transient error
         }
     }
 
@@ -769,11 +813,9 @@ final class HubClient: ObservableObject {
     }
 
     func refreshCheckins() async {
-        do {
-            let (data, resp) = try await session.data(from: try endpoint("/api/checkins"))
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            self.checkins = try JSONDecoder().decode([ScheduledCheckin].self, from: data)
-        } catch {}
+        if let decoded = await fetchDecoded("/api/checkins", as: [ScheduledCheckin].self) {
+            self.checkins = decoded
+        }
     }
 
     func upsertCheckin(_ item: ScheduledCheckin) async {
@@ -803,19 +845,15 @@ final class HubClient: ObservableObject {
     }
 
     func refreshActuators() async {
-        do {
-            let (data, resp) = try await session.data(from: try endpoint("/api/actuators"))
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            self.actuatorActions = try JSONDecoder().decode([ActuatorActionLog].self, from: data)
-        } catch {}
+        if let decoded = await fetchDecoded("/api/actuators", as: [ActuatorActionLog].self) {
+            self.actuatorActions = decoded
+        }
     }
 
     func refreshTotem() async {
-        do {
-            let (data, resp) = try await session.data(from: try endpoint("/api/actuators/totem"))
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            self.totem = try JSONDecoder().decode(TotemHubSnapshot.self, from: data)
-        } catch {}
+        if let decoded = await fetchDecoded("/api/actuators/totem", as: TotemHubSnapshot.self) {
+            self.totem = decoded
+        }
     }
 
     func triggerTotemAction(action: String, target: String, setting: String? = nil, value: String? = nil) async {
@@ -905,30 +943,13 @@ final class HubClient: ObservableObject {
 
     func stopStudioLoop() async {
         do {
-            var req = URLRequest(url: try endpoint("/api/studio/stop"))
-            req.httpMethod = "POST"
+            let req = try makeJSONRequest("/api/studio/stop")
             let (_, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             flashStatus("Stopping studio after current step…")
             await refreshSnapshot()
         } catch {
             self.lastError = error.localizedDescription
-        }
-    }
-
-    func refreshBrainActivations() async {
-        do {
-            let url = try endpoint("/api/brain/activations")
-            let (data, resp) = try await session.data(from: url)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            if let prev = lastActivationsData, prev == data { return }
-            let decoded = try await Self.decodeJSONUnchecked([BrainActivationEvent].self, from: data)
-            self.lastActivationsData = data
-            if self.recentActivations != decoded {
-                self.recentActivations = decoded
-            }
-        } catch {
-            // Non-fatal telemetry poll
         }
     }
 
@@ -982,9 +1003,6 @@ final class HubClient: ObservableObject {
             throw HubError.server(decodeError(data, status: code))
         }
         let decoded = try JSONDecoder().decode(VoiceTurnResponse.self, from: data)
-        if !decoded.activations.isEmpty {
-            self.recentActivations = decoded.activations + self.recentActivations.prefix(20)
-        }
         Task { await self.refreshSnapshot() }
         return decoded
     }
@@ -1032,9 +1050,6 @@ final class HubClient: ObservableObject {
             if frame.type == "audio", let b64 = frame.audioBase64, let audioData = Data(base64Encoded: b64) {
                 onAudioChunk(audioData)
             } else if frame.type == "done" {
-                if let acts = frame.activations, !acts.isEmpty {
-                    self.recentActivations = acts + self.recentActivations.prefix(20)
-                }
                 Task { await self.refreshSnapshot() }
             }
         }
@@ -1131,44 +1146,26 @@ final class HubClient: ObservableObject {
     }
 
     func refreshConnections() async {
-        guard let url = try? endpoint("/api/connections") else { return }
-        do {
-            let (data, resp) = try await session.data(from: url)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(ConnectionsSnapshot.self, from: data)
+        if let decoded = await fetchDecoded("/api/connections", as: ConnectionsSnapshot.self) {
             self.activeConnections = decoded.connections
-        } catch {}
+        }
     }
 
     func refreshWorldSenses() async {
-        await refreshConnections()
-        if let url = try? endpoint("/api/bluesky"),
-           let (data, resp) = try? await session.data(from: url),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(BskySnapshot.self, from: data) {
-            self.bluesky = decoded
-        }
-        if let url = try? endpoint("/api/autonomic"),
-           let (data, resp) = try? await session.data(from: url),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(AutonomicSnapshot.self, from: data) {
-            self.autonomic = decoded
-        }
-        if let url = try? endpoint("/api/vision"),
-           let (data, resp) = try? await session.data(from: url),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {
-            self.vision = decoded
-        }
-        _ = await fetchScreenTime(range: .today)
+        async let connTask: Void = refreshConnections()
+        async let bskyTask = fetchDecoded("/api/bluesky", as: BskySnapshot.self)
+        async let autoTask = fetchDecoded("/api/autonomic", as: AutonomicSnapshot.self)
+        async let visTask = fetchDecoded("/api/vision", as: VisionStateSnapshot.self)
+        async let stTask = fetchScreenTime(range: .today)
+        let (_, bsky, auto, vis, _) = await (connTask, bskyTask, autoTask, visTask, stTask)
+        if let bsky { self.bluesky = bsky }
+        if let auto { self.autonomic = auto }
+        if let vis { self.vision = vis }
     }
 
     @discardableResult
     func fetchScreenTime(range: ScreenTimeRange) async -> ScreenTimeSnapshot? {
-        if let url = try? endpoint("/api/screen-time?range=\(range.rawValue)"),
-           let (data, resp) = try? await session.data(from: url),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(ScreenTimeSnapshot.self, from: data) {
+        if let decoded = await fetchDecoded("/api/screen-time?range=\(range.rawValue)", as: ScreenTimeSnapshot.self) {
             self.screenTimeByRange[range] = decoded
             if range == .today {
                 self.screenTime = decoded
@@ -1343,86 +1340,48 @@ final class HubClient: ObservableObject {
 
     func fetchMonologuePage(beforeId: Int?) async -> MonologuePage? {
         let qs = beforeId.map { "?before_id=\($0)&limit=10" } ?? "?limit=5"
-        guard let url = try? endpoint("/api/monologue/page\(qs)"),
-              let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return try? JSONDecoder().decode(MonologuePage.self, from: data)
+        return await fetchDecoded("/api/monologue/page\(qs)", as: MonologuePage.self)
     }
 
     func fetchActionsPage(beforeId: Int?) async -> ActionsPage? {
         let qs = beforeId.map { "?before_id=\($0)&limit=10" } ?? "?limit=5"
-        guard let url = try? endpoint("/api/actions/page\(qs)"),
-              let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return try? JSONDecoder().decode(ActionsPage.self, from: data)
+        return await fetchDecoded("/api/actions/page\(qs)", as: ActionsPage.self)
     }
 
     func fetchExperiencesPage(category: String, offset: Int, limit: Int = 10) async -> ExperiencesPage? {
-        let qs = "?category=\(category)&offset=\(offset)&limit=\(limit)"
-        guard let url = try? endpoint("/api/experiences/page\(qs)"),
-              let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return try? JSONDecoder().decode(ExperiencesPage.self, from: data)
+        await fetchDecoded("/api/experiences/page?category=\(category)&offset=\(offset)&limit=\(limit)", as: ExperiencesPage.self)
     }
 
     func fetchFabric() async {
-        guard let url = try? endpoint("/api/fabric"),
-              let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(FabricSnapshot.self, from: data)
-        else { return }
-        self.fabric = decoded
+        if let decoded = await fetchDecoded("/api/fabric", as: FabricSnapshot.self) {
+            self.fabric = decoded
+        }
     }
 
     func forgetFabricCell(_ cellId: Int) async {
-        guard let url = try? endpoint("/api/fabric/forget") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["cell_id": cellId])
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/fabric/forget", body: ["cell_id": cellId])
         await fetchFabric()
     }
 
     func markStoryViewed(id: Int) async {
-        guard let url = try? endpoint("/api/stories/\(id)/view") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/stories/\(id)/view")
         await refreshSnapshot()
     }
 
     func reactToStory(id: Int, reaction: String) async {
-        guard let url = try? endpoint("/api/stories/\(id)/react") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["reaction": reaction])
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/stories/\(id)/react", body: ["reaction": reaction])
         await refreshSnapshot()
     }
 
     func replyToStory(id: Int, text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = try? endpoint("/api/stories/\(id)/reply") else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": trimmed])
-        do {
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok {
-                flashStatus("Replied to story")
-                await refreshSnapshot()
-            }
-            return ok
-        } catch {
-            return false
+        guard !trimmed.isEmpty else { return false }
+        let ok = await postJSON("/api/stories/\(id)/reply", body: ["text": trimmed])
+        if ok {
+            flashStatus("Replied to story")
+            await refreshSnapshot()
         }
+        return ok
     }
 
     func refreshAgents() async {
@@ -1466,22 +1425,17 @@ final class HubClient: ObservableObject {
         snapshotHasUnpublishedTelemetry = false
         snapshot = snapshotCache[target]
         lastSnapshotData = nil
-        lastActivationsData = nil
         olderChatMessages = []
         hasMoreChatHistory = true
         bluesky = nil
         vision = nil
-        if let url = try? endpoint("/api/agents/\(target)/activate", scopedToAgent: false) {
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            _ = try? await session.data(for: req)
-        }
-        await refreshSnapshot()
-        await refreshAgents()
-        await refreshVoiceSetting(for: target)
-        await refreshConnections()
-        await refreshSandboxes()
-        await refreshWorldSenses()
+        _ = await postJSON("/api/agents/\(target)/activate", scopedToAgent: false)
+        async let snapTask: Void = refreshSnapshot()
+        async let agentsTask: Void = refreshAgents()
+        async let voiceTask: Void = refreshVoiceSetting(for: target)
+        async let sandboxesTask: Void = refreshSandboxes()
+        async let sensesTask: Void = refreshWorldSenses()
+        _ = await (snapTask, agentsTask, voiceTask, sandboxesTask, sensesTask)
     }
 
     func dmSummary(for agentId: String) -> DmThreadSummary? {
@@ -1565,10 +1519,6 @@ final class HubClient: ObservableObject {
         await refreshRoom(target)
     }
 
-    func refreshBackchannel() async {
-        await refreshRoom(activeRoomId)
-    }
-
     func refreshRoom(_ roomId: String? = nil) async {
         let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
@@ -1583,7 +1533,7 @@ final class HubClient: ObservableObject {
             let decoded = try await Self.decodeJSONUnchecked(BackchannelStateResponse.self, from: data)
             guard reqSeq == backchannelRefreshSeq else { return }
             lastBackchannelData = data
-            activeRoomId = target
+            if activeRoomId != target { activeRoomId = target }
             if let meta = decoded.room, activeRoomMeta != meta { activeRoomMeta = meta }
             let nextAuto = decoded.autoReply ?? decoded.room?.autoReply ?? true
             if backchannelAutoReply != nextAuto { backchannelAutoReply = nextAuto }
@@ -1639,23 +1589,6 @@ final class HubClient: ObservableObject {
         return decoded?.agent?.id
     }
 
-    func updateAgent(id: String, name: String? = nil, tagline: String? = nil, accent: String? = nil) async -> Bool {
-        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        guard let url = try? endpoint("/api/agents/\(enc)", scopedToAgent: false) else { return false }
-        var req = URLRequest(url: url); req.httpMethod = "PATCH"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = [:]
-        if let name { body["name"] = name }
-        if let tagline { body["tagline"] = tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? NSNull() : tagline }
-        if let accent, !accent.isEmpty { body["accent"] = accent }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (_, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
-        lastInboxData = nil; await refreshAgents(); await refreshInbox()
-        if activeAgentId == id { await refreshSnapshot() }
-        return true
-    }
-
     func deleteAgent(id: String, purgeData: Bool = true) async -> Bool {
         let target = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty, target != "primary" else { return false }
@@ -1676,46 +1609,24 @@ final class HubClient: ObservableObject {
     }
 
     func reactToChatMessage(messageId: Int, emoji: String) async {
-        guard let url = try? endpoint("/api/chat/react") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "message_id": messageId,
-            "emoji": emoji,
-        ])
-        do {
-            let (_, resp) = try await session.data(for: req)
-            if (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false {
-                await refreshSnapshot()
-            }
-        } catch {}
+        if await postJSON("/api/chat/react", body: ["message_id": messageId, "emoji": emoji]) {
+            await refreshSnapshot()
+        }
     }
 
     func sendBackchannelMessage(_ text: String, replyTo: Int? = nil, roomId: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
         let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        guard !trimmed.isEmpty, let url = try? endpoint("/api/rooms/\(enc)/send", scopedToAgent: false) else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var payload: [String: Any] = ["text": trimmed]
-        if let replyTo {
-            payload["reply_to"] = replyTo
+        if let replyTo { payload["reply_to"] = replyTo }
+        let ok = await postJSON("/api/rooms/\(enc)/send", body: payload, scopedToAgent: false)
+        if ok {
+            lastBackchannelData = nil
+            await refreshRoom(target)
         }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        do {
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok {
-                lastBackchannelData = nil
-                await refreshRoom(target)
-            }
-            return ok
-        } catch {
-            return false
-        }
+        return ok
     }
 
     func sendBackchannelImage(
@@ -1756,31 +1667,15 @@ final class HubClient: ObservableObject {
     func reactToBackchannelMessage(messageId: Int, emoji: String, roomId: String? = nil) async {
         let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        guard let url = try? endpoint("/api/rooms/\(enc)/react", scopedToAgent: false) else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "message_id": messageId,
-            "emoji": emoji,
-        ])
-        do {
-            let (_, resp) = try await session.data(for: req)
-            if (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false {
-                await refreshRoom(target)
-            }
-        } catch {}
+        if await postJSON("/api/rooms/\(enc)/react", body: ["message_id": messageId, "emoji": emoji], scopedToAgent: false) {
+            await refreshRoom(target)
+        }
     }
 
     func sparkBackchannel(roomId: String? = nil) async {
         let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        guard let url = try? endpoint("/api/rooms/\(enc)/spark", scopedToAgent: false) else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/rooms/\(enc)/spark", body: [:], scopedToAgent: false)
         await refreshRoom(target)
     }
 
@@ -1845,22 +1740,12 @@ final class HubClient: ObservableObject {
     }
 
     func shareSandbox(id: String, agentIds: [String]) async -> Bool {
-        guard let url = try? endpoint("/api/sandboxes/\(id)/share") else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["agent_ids": agentIds])
-        do {
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok {
-                await refreshSandboxes()
-                flashStatus("Updated sandbox access")
-            }
-            return ok
-        } catch {
-            return false
+        let ok = await postJSON("/api/sandboxes/\(id)/share", body: ["agent_ids": agentIds])
+        if ok {
+            await refreshSandboxes()
+            flashStatus("Updated sandbox access")
         }
+        return ok
     }
 
     func flashStatus(_ message: String) {

@@ -158,9 +158,6 @@ struct RootTabView: View {
             }
         }
         .task {
-            PushNotificationManager.shared.hubClient = hub
-            MusicController.shared.hubClient = hub
-            MusicController.shared.startObservingIfAuthorized()
             PushNotificationManager.shared.requestPermissionAndRegister()
             await hub.refreshAll()
             while !Task.isCancelled {
@@ -169,11 +166,11 @@ struct RootTabView: View {
                 switch activeRoute {
                 case nil:
                     await hub.refreshInbox()
-                case .room:
+                case .room, .settings:
                     break
                 case .chat:
                     await hub.refreshSnapshot(chatOnlyDiff: true)
-                default:
+                case .vibe:
                     await hub.refreshSnapshot()
                 }
             }

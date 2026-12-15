@@ -803,17 +803,6 @@ struct MonologueSnapshot: Codable {
     }
 }
 
-struct BrainActivationEvent: Codable, Identifiable, Equatable {
-    let timestamp: String
-    let organ: String
-    let intensity: Double
-    let valence: Double
-    let label: String
-    let detail: String
-
-    var id: String { "\(timestamp)-\(organ)-\(label.prefix(16))" }
-}
-
 struct SpeakerMatchResult: Codable {
     let key: String
     let label: String
@@ -838,10 +827,9 @@ struct VoiceTurnResponse: Codable {
     let voiceName: String
     let speechRateWpm: Int
     let speaker: SpeakerMatchResult?
-    let activations: [BrainActivationEvent]
 
     enum CodingKeys: String, CodingKey {
-        case speaker, activations
+        case speaker
         case replyText = "reply_text"
         case audioBase64 = "audio_base64"
         case audioMime = "audio_mime"
@@ -857,10 +845,9 @@ struct VoiceStreamFrame: Codable {
     let audioBase64: String?
     let replyText: String?
     let error: String?
-    let activations: [BrainActivationEvent]?
 
     enum CodingKeys: String, CodingKey {
-        case type, index, text, error, activations
+        case type, index, text, error
         case audioBase64 = "audio_base64"
         case replyText = "reply_text"
     }
@@ -1589,11 +1576,29 @@ enum RelativeTimeFormatter {
         return f
     }()
 
-    static func string(from iso: String?) -> String {
-        guard let raw = iso?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return ""
+    private static let parsedDateCache: NSCache<NSString, NSDate> = {
+        let c = NSCache<NSString, NSDate>()
+        c.countLimit = 400
+        return c
+    }()
+
+    static func parseISO(_ raw: String?) -> Date? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
         }
-        guard let date = isoFractional.date(from: raw) ?? isoPlain.date(from: raw) else {
+        let key = trimmed as NSString
+        if let cached = parsedDateCache.object(forKey: key) {
+            return cached as Date
+        }
+        guard let parsed = isoFractional.date(from: trimmed) ?? isoPlain.date(from: trimmed) else {
+            return nil
+        }
+        parsedDateCache.setObject(parsed as NSDate, forKey: key)
+        return parsed
+    }
+
+    static func string(from iso: String?) -> String {
+        guard let date = parseISO(iso) else {
             return ""
         }
         let sec = Int(Date().timeIntervalSince(date))
@@ -1619,19 +1624,6 @@ struct SandboxAppEntry: Codable, Identifiable, Equatable {
     let kind: String?
 }
 
-struct SandboxBenchCheck: Codable, Identifiable, Equatable {
-    var id: String { name }
-    let name: String
-    let pass: Bool
-    let detail: String?
-}
-
-struct SandboxBenchSnapshot: Codable, Equatable {
-    let passed: Bool
-    let checks: [SandboxBenchCheck]?
-    let timestamp: String?
-}
-
 struct RegisteredSandbox: Codable, Identifiable, Equatable {
     let id: String
     let name: String
@@ -1646,7 +1638,6 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
     let fileCount: Int?
     let lastModified: String?
     let apps: [SandboxAppEntry]?
-    let lastBench: SandboxBenchSnapshot?
     let sharedAgents: [BackchannelParticipant]?
     let isShared: Bool?
 
@@ -1662,7 +1653,6 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
         case tickCmd = "tick_cmd"
         case fileCount = "file_count"
         case lastModified = "last_modified"
-        case lastBench = "last_bench"
         case sharedAgents = "shared_agents"
         case isShared = "is_shared"
     }
@@ -1670,12 +1660,6 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
 
 struct SandboxesListResponse: Codable {
     let sandboxes: [RegisteredSandbox]
-    let livePorts: [Int]?
-
-    enum CodingKeys: String, CodingKey {
-        case sandboxes
-        case livePorts = "live_ports"
-    }
 }
 
 struct AgentProfileItem: Codable, Identifiable, Equatable {
