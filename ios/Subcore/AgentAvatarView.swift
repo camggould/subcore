@@ -229,10 +229,10 @@ struct ImessageTypingIndicator: View {
             .background(
                 ZStack(alignment: .bottomLeading) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(hex: 0x22222A))
+                        .fill(SubcoreTheme.incomingBubble)
                     // Subtle iMessage tail nub on bottom-left
                     Circle()
-                        .fill(Color(hex: 0x22222A))
+                        .fill(SubcoreTheme.incomingBubble)
                         .frame(width: 10, height: 10)
                         .offset(x: -2, y: 1)
                 }

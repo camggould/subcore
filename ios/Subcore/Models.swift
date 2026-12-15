@@ -1708,14 +1708,47 @@ struct BackchannelMessageItem: Codable, Identifiable, Equatable {
     }
 }
 
+struct BackchannelTaskExecution: Codable, Equatable {
+    let agentId, startedAt, state: String
+    let studioTitle, endedAt: String?
+    enum CodingKeys: String, CodingKey {
+        case state
+        case agentId = "agent_id", studioTitle = "studio_title", startedAt = "started_at", endedAt = "ended_at"
+    }
+}
+
+struct BackchannelTaskItem: Codable, Identifiable, Equatable {
+    let id: Int
+    let title, status, priority: String
+    let assigneeId, assigneeName, note, roomId, prUrl, executionState: String?
+    let execution: BackchannelTaskExecution?
+    let isStaleClaim, studioLive: Bool?
+    let staleMinutes: Int?
+
+    var effectiveRoomId: String { let t = roomId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; return t.isEmpty ? "general" : t }
+    var isDone: Bool { status == "done" }
+    var isHighPriority: Bool { priority == "high" }
+    var nextStatus: String { status == "triage" ? "active" : (status == "active" ? "done" : "triage") }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, status, priority, note, execution
+        case assigneeId = "assignee_id", assigneeName = "assignee_name", roomId = "room_id", prUrl = "pr_url"
+        case executionState = "execution_state", isStaleClaim = "is_stale_claim", staleMinutes = "stale_minutes", studioLive = "studio_live"
+    }
+}
+
+struct BackchannelTasksResponse: Codable { let ok: Bool?; let tasks: [BackchannelTaskItem]? }
+
 struct BackchannelStateResponse: Codable {
+    let room: RoomMetaItem?
     let autoReply: Bool?
     let messages: [BackchannelMessageItem]
     let participants: [BackchannelParticipant]?
     let activeAgents: [BackchannelAgentActivity]?
+    let tasks: [BackchannelTaskItem]?
 
     enum CodingKeys: String, CodingKey {
-        case messages, participants
+        case room, messages, participants, tasks
         case autoReply = "auto_reply"
         case activeAgents = "active_agents"
     }

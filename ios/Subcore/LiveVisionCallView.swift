@@ -10,6 +10,7 @@ struct LiveVisionCallView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
+    var agentId: String? = nil
     let agentName: String
     let agentAvatarURL: URL?
 
@@ -70,7 +71,7 @@ struct LiveVisionCallView: View {
         .statusBarHidden(true)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
-            controller.startCall(hub: hub)
+            controller.startCall(hub: hub, agentId: agentId)
             wakeControls()
         }
         .onDisappear {
@@ -226,6 +227,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     nonisolated(unsafe) let captureSession = AVCaptureSession()
 
     private weak var activeHub: HubClient?
+    private var targetAgentId: String?
     private var callActive = false
     private var hasCleanedUp = false
 
@@ -255,8 +257,8 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     private var audioPlayer: AVAudioPlayer?
     private var isSpeakingOrThinking = false { didSet { isCompanionPulsing = isSpeakingOrThinking } }
 
-    func startCall(hub: HubClient) {
-        activeHub = hub; callActive = true; hasCleanedUp = false; blockNotice = nil
+    func startCall(hub: HubClient, agentId: String? = nil) {
+        activeHub = hub; targetAgentId = agentId; callActive = true; hasCleanedUp = false; blockNotice = nil
         cameraPosition = .back; isMuted = false
         targetResolution = hub.liveVisionResolution
         thermalFallbackEnabled = hub.liveVisionThermalFallback
@@ -303,7 +305,10 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
             self.prevLumaGrid = nil; self.frameUploadInFlight = false
             Task { @MainActor [weak self] in self?.isCameraRunning = false }
         }
-        if let targetHub = hub ?? activeHub { Task { await targetHub.clearLiveVisionBuffer() } }
+        if let targetHub = hub ?? activeHub {
+            let aid = targetAgentId
+            Task { await targetHub.clearLiveVisionBuffer(agentId: aid) }
+        }
     }
 
     private func requestCameraPermission() async -> Bool {
@@ -478,7 +483,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
                     if self.callActive && !self.isMuted { self.startOpenMicIfAllowed() }
                 }
             }
-            if let res = try? await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64, voice: hub.selectedVoice, includeLiveFrame: true),
+            if let res = try? await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64, voice: hub.selectedVoice, includeLiveFrame: true, agentId: self.targetAgentId),
                self.callActive, let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
                 self.playCompanionAudio(audioData)
             }
@@ -582,7 +587,8 @@ extension LiveVisionCallController: AVCaptureVideoDataOutputSampleBufferDelegate
             guard self.callActive, let hub = self.activeHub else { return }
             if let response = try? await hub.sendLiveVisionFrame(
                 jpegData: jpegData, imuHeaderData: imuHeaderData, lumaGrid: grid,
-                tier1Score: blockMaxL1, panning: panning, thermalMode: thermalMode
+                tier1Score: blockMaxL1, panning: panning, thermalMode: thermalMode,
+                agentId: self.targetAgentId
             ), self.callActive, response.triggered, !self.isSpeakingOrThinking,
                let b64 = response.audioBase64, let audioData = Data(base64Encoded: b64) {
                 self.playCompanionAudio(audioData)

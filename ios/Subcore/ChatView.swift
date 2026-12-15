@@ -46,7 +46,10 @@ private struct MediaTarget: Identifiable {
 struct ChatView: View {
     @EnvironmentObject var hub: HubClient
     @Environment(\.dismiss) private var dismiss
+    var agentId: String? = nil
     let onOpenSettings: () -> Void
+    var onOpenVibe: () -> Void = {}
+    var onSwitchAgent: ((String) -> Void)? = nil
 
     @State private var draft = ""
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -112,10 +115,16 @@ struct ChatView: View {
             }
             .fullScreenCover(isPresented: $showLiveVisionCall) {
                 LiveVisionCallView(
+                    agentId: hub.activeAgentId,
                     agentName: agentName,
                     agentAvatarURL: agentAvatarURL
                 )
                 .environmentObject(hub)
+            }
+            .task(id: agentId) {
+                if let target = agentId, !target.isEmpty, target != hub.activeAgentId {
+                    await hub.switchActiveAgent(to: target)
+                }
             }
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
@@ -208,12 +217,25 @@ struct ChatView: View {
 
     private var agentName: String {
         let n = hub.snapshot?.identity?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return n.isEmpty ? "Subcore" : n
+        if !n.isEmpty { return n }
+        if let ag = hub.agents.first(where: { $0.id == hub.activeAgentId }), !ag.name.isEmpty {
+            return ag.name
+        }
+        if let dm = hub.dmSummary(for: hub.activeAgentId), !dm.name.isEmpty {
+            return dm.name
+        }
+        return "Subcore"
     }
 
     private var agentAvatarURL: URL? {
-        guard let avPath = hub.snapshot?.identity?.avatarUrl else { return nil }
-        return hub.resolvedAssetURL(avPath)
+        if let avPath = hub.snapshot?.identity?.avatarUrl {
+            return hub.resolvedAssetURL(avPath)
+        }
+        if let avPath = hub.agents.first(where: { $0.id == hub.activeAgentId })?.avatarUrl
+            ?? hub.dmSummary(for: hub.activeAgentId)?.avatarUrl {
+            return hub.resolvedAssetURL(avPath, ownerAgentId: hub.activeAgentId)
+        }
+        return nil
     }
 
     private var isStudioActive: Bool {
@@ -312,6 +334,22 @@ struct ChatView: View {
         }
     }
 
+    private func agentHeaderLabel(showChevron: Bool, unseenStories: Int, moodSubtitle: String?, vibeTint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(agentName).font(.system(size: 16.5, weight: .semibold)).foregroundStyle(SubcoreTheme.fg)
+                if showChevron {
+                    Image(systemName: "chevron.down").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(SubcoreTheme.secondary)
+                }
+            }
+            if unseenStories > 0 {
+                Text(unseenStories == 1 ? "New story" : "\(unseenStories) new stories").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color(hex: 0xC4B5FD))
+            } else {
+                Text((moodSubtitle?.isEmpty == false ? moodSubtitle!.capitalized : activeMode)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(vibeTint.opacity(0.82))
+            }
+        }
+    }
+
     private var headerBar: some View {
         let vibeTint = SubcoreTheme.vibeColor(for: activeMode)
         let moodSubtitle = hub.snapshot?.insula?.endocrine?.emotionLabel
@@ -395,23 +433,40 @@ struct ChatView: View {
                 .disabled(activeStories.isEmpty)
                 .accessibilityLabel(activeStories.isEmpty ? agentName : "Open \(agentName)'s Story")
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(agentName)
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(SubcoreTheme.fg)
-                    if unseenStories > 0 {
-                        Text(unseenStories == 1 ? "New story" : "\(unseenStories) new stories")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(hex: 0xC4B5FD))
-                    } else if let mood = moodSubtitle, !mood.isEmpty {
-                        Text(mood.capitalized)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(vibeTint.opacity(0.82))
-                    } else {
-                        Text(activeMode)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(vibeTint.opacity(0.82))
+                let allAgents = hub.switchableAgents
+                if allAgents.count > 1 {
+                    Menu {
+                        Section("Switch Companion") {
+                            ForEach(allAgents, id: \.id) { ag in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    composerFocused = false
+                                    if let onSwitchAgent { onSwitchAgent(ag.id) } else { Task { await hub.switchActiveAgent(to: ag.id) } }
+                                } label: {
+                                    if ag.id == hub.activeAgentId { Label(ag.name, systemImage: "checkmark") } else { Text(ag.name) }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            composerFocused = false
+                            onOpenVibe()
+                        } label: { Label("\(agentName) Details", systemImage: "sparkles") }
+                    } label: {
+                        agentHeaderLabel(showChevron: true, unseenStories: unseenStories, moodSubtitle: moodSubtitle, vibeTint: vibeTint)
                     }
+                    .accessibilityLabel("Switch companion or view \(agentName) details")
+                } else {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        composerFocused = false
+                        onOpenVibe()
+                    } label: {
+                        agentHeaderLabel(showChevron: false, unseenStories: unseenStories, moodSubtitle: moodSubtitle, vibeTint: vibeTint)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(agentName) details")
                 }
             }
 
@@ -616,7 +671,7 @@ struct ChatView: View {
                         ImessageTypingIndicator(
                             avatarURL: agentAvatarURL,
                             fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
-                            bubbleTint: Color(hex: 0x22222A)
+                            bubbleTint: SubcoreTheme.incomingBubble
                         )
                         .id("sending-indicator")
                     }
@@ -2466,7 +2521,7 @@ private struct SubcoreMessageTextBubble: View {
 
     var body: some View {
         let fg: Color = isUser ? userColor.contrastingForeground : SubcoreTheme.fg
-        let bg: Color = isUser ? userColor : Color(hex: 0x1D1D24)
+        let bg: Color = isUser ? userColor : SubcoreTheme.incomingBubble
         Group {
             if !isUser, let md = SubcoreMarkdownCache.attributedString(for: text) {
                 Text(md)
@@ -2486,7 +2541,7 @@ private struct SubcoreMessageTextBubble: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(isUser ? Color.clear : Color.white.opacity(0.08), lineWidth: 1)
+                .stroke(isUser ? Color.clear : SubcoreTheme.hairline, lineWidth: 1)
         )
     }
 }
@@ -2623,6 +2678,7 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
 
 struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
+    var roomId: String = "general"
     @State private var draft: String = ""
     @State private var isSparking: Bool = false
     @State private var pendingReply: ReplyPreview?
@@ -2633,9 +2689,18 @@ struct BackchannelRoomView: View {
     @State private var inspectedStudioParticipant: BackchannelParticipant?
     @State private var pendingStudioParticipant: BackchannelParticipant?
     @State private var showRosterSheet: Bool = false
+    @State private var showTasksSheet: Bool = false
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
     @FocusState private var composerFocused: Bool
+
+    private var openTaskCount: Int {
+        hub.backchannelTasks.filter { !$0.isDone }.count
+    }
+
+    private var hasStaleTask: Bool {
+        hub.backchannelTasks.contains { !$0.isDone && ($0.isStaleClaim == true) }
+    }
 
     private var activeWorkItems: [BackchannelActiveWorkItem] {
         BackchannelActiveWorkItem.build(
@@ -2683,7 +2748,8 @@ struct BackchannelRoomView: View {
                     imageData: imgData,
                     mimeType: "image/jpeg",
                     caption: text.isEmpty ? nil : text,
-                    replyTo: replyTo
+                    replyTo: replyTo,
+                    roomId: roomId
                 )
             }
             return
@@ -2692,7 +2758,7 @@ struct BackchannelRoomView: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         draft = ""
         pendingReply = nil
-        Task { _ = await hub.sendBackchannelMessage(text, replyTo: replyTo) }
+        Task { _ = await hub.sendBackchannelMessage(text, replyTo: replyTo, roomId: roomId) }
     }
 
     var body: some View {
@@ -2749,7 +2815,7 @@ struct BackchannelRoomView: View {
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
                     .refreshable {
-                        await hub.refreshBackchannel()
+                        await hub.refreshRoom(roomId)
                     }
                     .onAppear {
                         if !hub.backchannelMessages.isEmpty {
@@ -2760,7 +2826,8 @@ struct BackchannelRoomView: View {
                         }
                     }
                     .onChange(of: hub.backchannelMessages.last?.id) { oldId, newId in
-                        guard newId != nil else { return }
+                        guard let newId else { return }
+                        hub.markThreadRead(kind: "room", id: roomId, messageId: newId)
                         let isInitialLoad = !didInitialScroll || oldId == nil
                         let sentByUser = hub.backchannelMessages.last?.senderId == "user"
                         if isInitialLoad {
@@ -2939,6 +3006,12 @@ struct BackchannelRoomView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showTasksSheet) {
+            BackchannelTasksSheet(roomName: hub.roomName(for: roomId))
+                .environmentObject(hub)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
             Task {
@@ -2976,7 +3049,7 @@ struct BackchannelRoomView: View {
                     }
                 } label: {
                     VStack(spacing: 1) {
-                        Text("Backchannel")
+                        Text(hub.roomName(for: roomId))
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(SubcoreTheme.fg)
                             .lineLimit(1)
@@ -3001,11 +3074,32 @@ struct BackchannelRoomView: View {
                 .accessibilityLabel("Backchannel\(headerSubtitle.map { ", \($0.text)" } ?? "")")
             }
 
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showTasksSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checklist")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        if openTaskCount > 0 {
+                            Text("\(openTaskCount)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                        }
+                    }
+                    .foregroundStyle(hasStaleTask ? Color(hex: 0xF59E0B) : SubcoreTheme.fg)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(SubcoreTheme.chipFill, in: Capsule())
+                    .overlay(Capsule().stroke(hasStaleTask ? Color(hex: 0xF59E0B).opacity(0.45) : SubcoreTheme.chipStroke, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(openTaskCount > 0 ? "Tasks, \(openTaskCount) open" : "Tasks")
+
                 Menu {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.toggleBackchannelAutoReply() }
+                        Task { await hub.toggleBackchannelAutoReply(roomId: roomId) }
                     } label: {
                         Label(
                             hub.backchannelAutoReply ? "Auto-reply: On" : "Auto-reply: Paused",
@@ -3017,7 +3111,7 @@ struct BackchannelRoomView: View {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         isSparking = true
                         Task {
-                            await hub.sparkBackchannel()
+                            await hub.sparkBackchannel(roomId: roomId)
                             isSparking = false
                         }
                     } label: {
@@ -3045,14 +3139,17 @@ struct BackchannelRoomView: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(hub.backchannelAutoReply ? SubcoreTheme.fg : SubcoreTheme.secondary)
                 }
-                .accessibilityLabel("Backchannel settings")
+                .accessibilityLabel("Room settings")
             }
         }
-        .task {
-            await hub.refreshBackchannel()
+        .task(id: roomId) {
+            await hub.selectRoom(roomId)
+            if let lastId = hub.backchannelMessages.last?.id {
+                hub.markThreadRead(kind: "room", id: roomId, messageId: lastId)
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                await hub.refreshBackchannel()
+                await hub.refreshRoom(roomId)
             }
         }
     }
@@ -3431,14 +3528,7 @@ struct BackchannelRoomView: View {
             if isUser {
                 HStack(alignment: .bottom, spacing: 6) {
                     Spacer(minLength: 42)
-                    if !clockStr.isEmpty {
-                        Text(clockStr)
-                            .font(.system(size: 10, weight: .regular))
-                            .monospacedDigit()
-                            .foregroundStyle(SubcoreTheme.faint)
-                            .padding(.bottom, 4)
-                    }
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 4) {
                         if let quote = msg.replyPreview {
                             SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: true)
                         }
@@ -3456,8 +3546,15 @@ struct BackchannelRoomView: View {
                         if !msg.reactions.isEmpty {
                             SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: true) { emoji in
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji, roomId: roomId) }
                             }
+                        }
+                        if !clockStr.isEmpty {
+                            Text(clockStr)
+                                .font(.system(size: 10, weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(SubcoreTheme.faint)
+                                .padding(.trailing, 4)
                         }
                     }
                 }
@@ -3509,7 +3606,7 @@ struct BackchannelRoomView: View {
                         if !msg.reactions.isEmpty {
                             SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji, roomId: roomId) }
                             }
                         }
                     }
@@ -3532,7 +3629,7 @@ struct BackchannelRoomView: View {
                 ForEach(SubcoreQuickReactions, id: \.self) { emoji in
                     Button(emoji) {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji) }
+                        Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji, roomId: roomId) }
                     }
                 }
             }
