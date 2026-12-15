@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,6 +7,80 @@ use tracing::{info, warn};
 use crate::AppState;
 
 use super::hub::AgentHub;
+
+/// Panic-safe guard ensuring `restart_recovery_pending` is always cleared and `agency_wake`
+/// notified even if post-restart recovery returns early or panics.
+struct RestartRecoveryGuard {
+    agents: Vec<(String, Arc<AppState>)>,
+}
+
+impl RestartRecoveryGuard {
+    fn new(agents: Vec<(String, Arc<AppState>)>) -> Self {
+        Self { agents }
+    }
+
+    fn release_agent(&mut self, agent_id: &str) {
+        if let Some(pos) = self.agents.iter().position(|(id, _)| id == agent_id) {
+            let (_, st) = self.agents.remove(pos);
+            st.restart_recovery_pending.store(false, Ordering::SeqCst);
+            st.agency_wake.notify_one();
+        }
+    }
+}
+
+impl Drop for RestartRecoveryGuard {
+    fn drop(&mut self) {
+        for (_, st) in self.agents.drain(..) {
+            st.restart_recovery_pending.store(false, Ordering::SeqCst);
+            st.agency_wake.notify_one();
+        }
+    }
+}
+
+/// Fallback when an interrupted Studio session cannot immediately respawn post-rebuild (for
+/// example if a user manually launched another Studio session during the startup grace window):
+/// revert any matching `Dispatched` commitment back to `Pending` without touching unrelated
+/// active commitments, or enqueue a fresh `StudioDelegate` commitment so the work is never lost.
+fn requeue_unresumed_studio(
+    st: &AppState,
+    paused: &crate::core::local_rebuild::InterruptedStudio,
+    resume_goal: String,
+    running_sha: &str,
+    resume_origin: &crate::core::studio_origin::StudioOrigin,
+) {
+    let now = chrono::Utc::now();
+    let mut q = crate::core::commitment::load_commitments(&st.db);
+    let mut reverted_existing = false;
+    for item in &mut q.items {
+        if item.status == crate::core::commitment::CommitmentStatus::Dispatched
+            && item.title.eq_ignore_ascii_case(&paused.title)
+        {
+            item.status = crate::core::commitment::CommitmentStatus::Pending;
+            item.last_attempt_at = None;
+            item.updated_at = now;
+            item.note = Some(format!(
+                "Re-queued after rebuild to {running_sha} (Studio slot busy)"
+            ));
+            reverted_existing = true;
+        }
+    }
+    if reverted_existing {
+        crate::core::commitment::save_commitments(&st.db, &q);
+        st.agency_wake.notify_one();
+        return;
+    }
+    let _ = st.enqueue_subcortex_commitment(crate::core::commitment::EnqueueCommitmentRequest {
+        title: paused.title.clone(),
+        goal: resume_goal,
+        phase: format!("Queued rebuild recovery on {running_sha}"),
+        channel: resume_origin.channel(),
+        room_id: resume_origin.room_id().map(str::to_string),
+        peer_id: resume_origin.peer_id().map(str::to_string),
+        peer_name: resume_origin.peer_name().map(str::to_string),
+        source: crate::core::commitment::CommitmentSource::StudioDelegate,
+        linked_task_id: None,
+    });
+}
 
 impl AgentHub {
     /// Listen for validated agent-triggered `<rebuild_app />` requests dispatched from DM or Backchannel.
@@ -44,13 +119,15 @@ impl AgentHub {
             .unwrap_or_default();
 
         let mut interrupted_studios = Vec::new();
+        let mut paused_states: Vec<Arc<AppState>> = Vec::new();
         for (prof, st) in &entries {
-            // Capture and cleanly cancel any active Studio session so it resumes automatically post-boot.
+            // Capture and cleanly pause any active Studio session so it resumes automatically post-boot
+            // without marking its commitment abandoned or posting a spurious `studio_halt` card.
             {
                 let mut studio = st.studio_status.lock().await;
                 if studio.active {
-                    st.studio_cancel
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    st.studio_paused_for_rebuild.store(true, Ordering::SeqCst);
+                    st.studio_cancel.store(true, Ordering::SeqCst);
                     st.studio_cancel_notify.notify_waiters();
                     interrupted_studios.push(crate::core::local_rebuild::InterruptedStudio {
                         agent_id: prof.id.clone(),
@@ -69,8 +146,30 @@ impl AgentHub {
                         origin: studio.origin.clone(),
                     });
                     studio.phase = Some("Paused for clean rebuild…".to_string());
+                    paused_states.push(Arc::clone(st));
                 }
             }
+        }
+
+        // Wait briefly for paused Studio loops to unwind cleanly before flushing insula & WALs.
+        if !paused_states.is_empty() {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+            loop {
+                let mut any_active = false;
+                for st in &paused_states {
+                    if st.studio_status.lock().await.active {
+                        any_active = true;
+                        break;
+                    }
+                }
+                if !any_active || tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+
+        for (_prof, st) in &entries {
             // Persist latest insula state & checkpoint SQLite WAL so zero state is lost.
             {
                 let ins = st.insula.lock().await;
@@ -191,14 +290,29 @@ impl AgentHub {
         }))
     }
 
-    /// Runs once on startup: if `restart_handoff.json` exists, restores continuity across all
-    /// agents, resumes any Studio sessions paused by the rebuild, and posts a concise check-in.
-    pub(super) fn spawn_post_restart_recovery(hub: Arc<Self>) {
-        let Some(handoff) =
-            crate::core::local_rebuild::take_restart_handoff(&hub.root_data_dir)
-        else {
-            return;
-        };
+    /// Runs once on startup: restores continuity across all agents, resumes any Studio sessions
+    /// paused by the rebuild, and posts a concise check-in. The caller has already consumed
+    /// `restart_handoff.json` and gated affected agents via `restart_recovery_pending`.
+    pub(super) fn spawn_post_restart_recovery(
+        hub: Arc<Self>,
+        handoff: crate::core::local_rebuild::RestartHandoff,
+    ) {
+        let guarded_agents: Vec<(String, Arc<AppState>)> = hub
+            .entries
+            .read()
+            .map(|m| {
+                handoff
+                    .interrupted_studios
+                    .iter()
+                    .filter_map(|p| {
+                        m.get(&p.agent_id)
+                            .map(|e| (p.agent_id.clone(), Arc::clone(&e.state)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut recovery_guard = RestartRecoveryGuard::new(guarded_agents);
+
         tokio::spawn(async move {
             // Let HTTP listener, totemd auto-start, and background loops finish booting cleanly.
             tokio::time::sleep(Duration::from_secs(4)).await;
@@ -230,6 +344,83 @@ impl AgentHub {
                 })
                 .unwrap_or_default();
 
+            // Resume any Studio sessions that were cleanly paused right before the rebuild BEFORE
+            // releasing `restart_recovery_pending`, so queued commitments cannot steal their slot.
+            let mut resumed_titles: Vec<String> = Vec::new();
+            let mut resumed_paused: Vec<&crate::core::local_rebuild::InterruptedStudio> = Vec::new();
+            let mut requeued_studios: usize = 0;
+            for paused in &handoff.interrupted_studios {
+                if let Some((_prof, st)) =
+                    all_entries.iter().find(|(p, _)| p.id == paused.agent_id)
+                {
+                    let resume_goal = format!(
+                        "{}\n\n[Restart recovery: Subcore rebuilt cleanly from {} to {}. Your previous Studio session '{}' paused at step {}/{} (last note: {}). Verify state and continue cleanly without duplicating completed work.]",
+                        paused.goal,
+                        handoff.from_sha,
+                        running_sha,
+                        paused.title,
+                        paused.step,
+                        paused.max_steps,
+                        paused.last_note.as_deref().unwrap_or("none"),
+                    );
+                    let resume_origin = paused
+                        .origin
+                        .clone()
+                        .unwrap_or(crate::core::studio_origin::StudioOrigin::Dm);
+                    if st
+                        .spawn_creative_studio_loop_with_origin(
+                            resume_goal.clone(),
+                            Some(paused.title.clone()),
+                            format!("Recovered on {running_sha} — resuming…"),
+                            None,
+                            format!(
+                                "Recovered automatically after Subcore rebuild ({} -> {}).",
+                                handoff.from_sha, running_sha
+                            ),
+                            Vec::new(),
+                            resume_origin.clone(),
+                            None,
+                        )
+                        .await
+                    {
+                        let _ = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&st.settings.inner_notebook_path)
+                            .and_then(|mut f| {
+                                use std::io::Write;
+                                writeln!(
+                                    f,
+                                    "\n- [{}] Restart recovery ({} -> {}): resuming Studio '{}' from step {}/{}.",
+                                    chrono::Local::now().format("%Y-%m-%d %H:%M"),
+                                    handoff.from_sha,
+                                    running_sha,
+                                    paused.title,
+                                    paused.step,
+                                    paused.max_steps
+                                )
+                            });
+                        resumed_titles.push(format!("{}: {}", paused.agent_name, paused.title));
+                        resumed_paused.push(paused);
+                    } else {
+                        warn!(
+                            "Post-restart recovery could not immediately resume Studio '{}' for agent '{}' (slot busy); re-queueing commitment.",
+                            paused.title, paused.agent_id
+                        );
+                        requeue_unresumed_studio(
+                            st,
+                            paused,
+                            resume_goal,
+                            &running_sha,
+                            &resume_origin,
+                        );
+                        requeued_studios += 1;
+                    }
+                    recovery_guard.release_agent(&paused.agent_id);
+                }
+            }
+            drop(recovery_guard);
+
             let payload_json = serde_json::json!({
                 "from_sha": handoff.from_sha,
                 "running_sha": running_sha,
@@ -239,7 +430,8 @@ impl AgentHub {
                 "channel": handoff.channel,
                 "reason": handoff.reason,
                 "commits": handoff.commits_summary,
-                "resumed_studios": handoff.interrupted_studios.len(),
+                "resumed_studios": resumed_titles.len(),
+                "requeued_studios": requeued_studios,
             })
             .to_string();
 
@@ -256,64 +448,6 @@ impl AgentHub {
                         format!("Back online on {running_sha}"),
                     )
                     .await;
-            }
-
-            // Resume any Studio sessions that were cleanly paused right before the rebuild.
-            let mut resumed_titles: Vec<String> = Vec::new();
-            for paused in &handoff.interrupted_studios {
-                if let Some((_prof, st)) =
-                    all_entries.iter().find(|(p, _)| p.id == paused.agent_id)
-                {
-                    let resume_goal = format!(
-                        "{}\n\n[Restart recovery: Subcore rebuilt cleanly from {} to {}. Your previous Studio session '{}' paused at step {}/{} (last note: {}). Verify state and continue cleanly without duplicating completed work.]",
-                        paused.goal,
-                        handoff.from_sha,
-                        running_sha,
-                        paused.title,
-                        paused.step,
-                        paused.max_steps,
-                        paused.last_note.as_deref().unwrap_or("none"),
-                    );
-                    let _ = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&st.settings.inner_notebook_path)
-                        .and_then(|mut f| {
-                            use std::io::Write;
-                            writeln!(
-                                f,
-                                "\n- [{}] Restart recovery ({} -> {}): resuming Studio '{}' from step {}/{}.",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M"),
-                                handoff.from_sha,
-                                running_sha,
-                                paused.title,
-                                paused.step,
-                                paused.max_steps
-                            )
-                        });
-                    let resume_origin = paused
-                        .origin
-                        .clone()
-                        .unwrap_or(crate::core::studio_origin::StudioOrigin::Dm);
-                    if st
-                        .spawn_creative_studio_loop_with_origin(
-                            resume_goal,
-                            Some(paused.title.clone()),
-                            format!("Recovered on {running_sha} — resuming…"),
-                            None,
-                            format!(
-                                "Recovered automatically after Subcore rebuild ({} -> {}).",
-                                handoff.from_sha, running_sha
-                            ),
-                            Vec::new(),
-                            resume_origin,
-                            None,
-                        )
-                        .await
-                    {
-                        resumed_titles.push(format!("{}: {}", paused.agent_name, paused.title));
-                    }
-                }
             }
 
             let resumed_suffix = if resumed_titles.is_empty() {
@@ -408,8 +542,8 @@ impl AgentHub {
                     .await;
                 }
                 _ => {
-                    // Human UI rebuild: notify any agent whose Studio session was resumed.
-                    for paused in &handoff.interrupted_studios {
+                    // Human UI rebuild: notify only agents whose Studio session actually resumed.
+                    for paused in &resumed_paused {
                         if let Some((_, st)) =
                             all_entries.iter().find(|(p, _)| p.id == paused.agent_id)
                         {
@@ -479,7 +613,30 @@ pub(crate) fn format_rebuild_recovery_chat_report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::local_rebuild::RestartHandoff;
+    use crate::core::commitment::{
+        load_commitments, mark_commitment_dispatched, save_commitments, CommitmentChannel,
+        CommitmentSource, CommitmentStatus, EnqueueCommitmentRequest,
+    };
+    use crate::core::local_rebuild::{InterruptedStudio, RestartHandoff};
+    use crate::core::studio_origin::StudioOrigin;
+
+    fn test_app_state(tag: &str) -> (std::path::PathBuf, Arc<AppState>) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("subcore_rebuild_test_{tag}_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut settings = crate::config::Settings::load();
+        settings.agent_id = "worker".to_string();
+        settings.mock_hardware = true;
+        settings.config_path = dir.join("subcore.config.json");
+        settings.db_path = dir.join("subcortical.db");
+        settings.gallery_dir = dir.join("gallery");
+        settings.sandbox_dir = dir.join("sandbox");
+        settings.inner_notebook_path = dir.join("inner_notebook.md");
+        (dir, Arc::new(AppState::new(settings).unwrap()))
+    }
 
     #[test]
     fn formats_rebuild_recovery_as_device_deploy_card() {
@@ -496,5 +653,124 @@ mod tests {
         assert_eq!(v["title"], "App Updated");
         assert_eq!(v["subtitle"], "Running 2222bbb (from 1111aaa)");
         assert!(v["details"].as_array().unwrap().iter().any(|d| d == "Resumed Studio: Agent: Layout Polish"));
+    }
+
+    #[tokio::test]
+    async fn restart_recovery_pending_defers_commitment_dispatch_until_guard_releases() {
+        let (dir, st) = test_app_state("defer");
+        let cid = st
+            .enqueue_subcortex_commitment(EnqueueCommitmentRequest {
+                title: "Queued work".into(),
+                goal: "Should wait until post-restart recovery clears".into(),
+                phase: "Starting".into(),
+                channel: CommitmentChannel::Backchannel,
+                room_id: Some("general".into()),
+                peer_id: None,
+                peer_name: None,
+                source: CommitmentSource::StudioDelegate,
+                linked_task_id: None,
+            })
+            .expect("commitment enqueued");
+
+        st.restart_recovery_pending.store(true, Ordering::SeqCst);
+        let guard = RestartRecoveryGuard::new(vec![("worker".into(), Arc::clone(&st))]);
+        assert!(
+            !st.try_dispatch_next_commitment().await,
+            "pending commitment must not steal Studio slot while restart recovery is pending"
+        );
+        let q = load_commitments(&st.db);
+        assert_eq!(
+            q.items.iter().find(|i| i.id == cid).unwrap().status,
+            CommitmentStatus::Pending
+        );
+
+        drop(guard);
+        assert!(
+            !st.restart_recovery_pending.load(Ordering::SeqCst),
+            "guard drop must always release restart_recovery_pending"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requeue_unresumed_studio_reverts_matching_dispatched_and_queues_direct_sessions() {
+        let (dir, st) = test_app_state("requeue");
+        let paused_id = st
+            .enqueue_subcortex_commitment(EnqueueCommitmentRequest {
+                title: "Header alignment".into(),
+                goal: "Center header and trim overflow menu".into(),
+                phase: "Starting".into(),
+                channel: CommitmentChannel::Backchannel,
+                room_id: Some("general".into()),
+                peer_id: None,
+                peer_name: None,
+                source: CommitmentSource::StudioDelegate,
+                linked_task_id: None,
+            })
+            .unwrap();
+        let active_other_id = st
+            .enqueue_subcortex_commitment(EnqueueCommitmentRequest {
+                title: "Active manual session".into(),
+                goal: "Unrelated live session".into(),
+                phase: "Starting".into(),
+                channel: CommitmentChannel::Dm,
+                room_id: None,
+                peer_id: None,
+                peer_name: None,
+                source: CommitmentSource::StudioDelegate,
+                linked_task_id: None,
+            })
+            .unwrap();
+        let mut q = load_commitments(&st.db);
+        let now = chrono::Utc::now();
+        mark_commitment_dispatched(&mut q, paused_id, None, now);
+        mark_commitment_dispatched(&mut q, active_other_id, None, now);
+        save_commitments(&st.db, &q);
+
+        let paused = InterruptedStudio {
+            agent_id: "worker".into(),
+            agent_name: "Worker".into(),
+            title: "Header alignment".into(),
+            goal: "Center header and trim overflow menu".into(),
+            step: 3,
+            max_steps: 40,
+            last_note: Some("Editing CSS".into()),
+            origin: Some(StudioOrigin::backchannel("general")),
+        };
+        requeue_unresumed_studio(
+            &st,
+            &paused,
+            paused.goal.clone(),
+            "abc1234",
+            &StudioOrigin::backchannel("general"),
+        );
+
+        let q_after = load_commitments(&st.db);
+        let paused_item = q_after.items.iter().find(|i| i.id == paused_id).unwrap();
+        assert_eq!(paused_item.status, CommitmentStatus::Pending);
+        assert!(paused_item.last_attempt_at.is_none());
+        assert_eq!(
+            q_after.items.iter().find(|i| i.id == active_other_id).unwrap().status,
+            CommitmentStatus::Dispatched,
+            "must not disturb an unrelated currently-dispatched commitment"
+        );
+
+        // Direct Studio session with no prior commitment entry is enqueued rather than dropped.
+        let direct = InterruptedStudio {
+            agent_id: "worker".into(),
+            agent_name: "Worker".into(),
+            title: "Direct DM session".into(),
+            goal: "Finish direct build".into(),
+            step: 2,
+            max_steps: 40,
+            last_note: None,
+            origin: Some(StudioOrigin::Dm),
+        };
+        requeue_unresumed_studio(&st, &direct, direct.goal.clone(), "abc1234", &StudioOrigin::Dm);
+        let q_final = load_commitments(&st.db);
+        assert!(q_final.items.iter().any(|i| {
+            i.title == "Direct DM session" && i.status == CommitmentStatus::Pending
+        }));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

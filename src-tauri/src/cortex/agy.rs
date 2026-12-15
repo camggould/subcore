@@ -1015,14 +1015,15 @@ where
     Ok((text, captured_conv_id))
 }
 
-/// Multi-turn `agy` session helper:
+/// Multi-turn `agy` session helper with optional live progress callback:
 /// - Streams `agy --output-format stream-json` with activity-aware idle and wall-clock timeouts
 ///   so active tool/build steps do not get cut off by a fixed 5m print timeout.
 /// - When `resume_conversation_id` is `Some(cid)`, resumes that live conversation with `--resume <cid>`
 ///   so the worker retains full working memory of files read, edits made, and commands run.
 /// - When `auto_cleanup` is `false`, keeps the conversation alive and returns `Some(conversation_id)`
 ///   so the caller can resume it across turns and call `cleanup_agy_conversation` once finished.
-pub async fn generate_with_agy_session(
+#[allow(clippy::too_many_arguments)]
+pub async fn generate_with_agy_session_with_progress<F>(
     prompt: &str,
     settings: &Settings,
     allow_mcp_tools: bool,
@@ -1030,7 +1031,11 @@ pub async fn generate_with_agy_session(
     timeout_override_sec: Option<u64>,
     resume_conversation_id: Option<&str>,
     auto_cleanup: bool,
-) -> Result<(String, Option<String>), String> {
+    mut on_progress: F,
+) -> Result<(String, Option<String>), String>
+where
+    F: FnMut(AgentProgressEvent),
+{
     let eff = settings.effective();
     let timeout_sec = timeout_override_sec.unwrap_or(eff.agy_timeout_sec);
     match resolve_cortex_provider(&eff).as_str() {
@@ -1045,14 +1050,26 @@ pub async fn generate_with_agy_session(
                 .map(|r| (r, None));
         }
         "codex_cli" => {
-            return generate_with_codex_cli_streaming(prompt, &eff, allow_mcp_tools, timeout_sec, |_| {})
-                .await
-                .map(|r| (r, None));
+            return generate_with_codex_cli_streaming(
+                prompt,
+                &eff,
+                allow_mcp_tools,
+                timeout_sec,
+                &mut on_progress,
+            )
+            .await
+            .map(|r| (r, None));
         }
         "claude_cli" => {
-            return generate_with_claude_cli_streaming(prompt, &eff, allow_mcp_tools, timeout_sec, |_| {})
-                .await
-                .map(|r| (r, None));
+            return generate_with_claude_cli_streaming(
+                prompt,
+                &eff,
+                allow_mcp_tools,
+                timeout_sec,
+                &mut on_progress,
+            )
+            .await
+            .map(|r| (r, None));
         }
         _ => {}
     }
@@ -1066,6 +1083,28 @@ pub async fn generate_with_agy_session(
         resume_conversation_id,
         auto_cleanup,
         true,
+        on_progress,
+    )
+    .await
+}
+
+pub async fn generate_with_agy_session(
+    prompt: &str,
+    settings: &Settings,
+    allow_mcp_tools: bool,
+    effort_override: Option<&str>,
+    timeout_override_sec: Option<u64>,
+    resume_conversation_id: Option<&str>,
+    auto_cleanup: bool,
+) -> Result<(String, Option<String>), String> {
+    generate_with_agy_session_with_progress(
+        prompt,
+        settings,
+        allow_mcp_tools,
+        effort_override,
+        timeout_override_sec,
+        resume_conversation_id,
+        auto_cleanup,
         |_| {},
     )
     .await

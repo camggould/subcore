@@ -225,6 +225,11 @@ impl AppState {
                     tokio::time::sleep(Duration::from_secs(3)).await;
                     continue;
                 }
+                // Defer queued & autonomous Studio dispatch until post-rebuild recovery finishes
+                // resuming any Studio session that was interrupted by the restart.
+                if self.restart_recovery_pending.load(Ordering::SeqCst) {
+                    break;
+                }
 
                 // Deterministic & subcortex-classified commitments always take priority over
                 // autonomous rest/forage scoring so claimed tasks and queued delegates never stall.
