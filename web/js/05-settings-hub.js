@@ -22,12 +22,12 @@ function renderDiagnosticsRows(container, diag) {
     { label: "Camera (ffmpeg)", ok: !!diag.ffmpeg_installed, detail: diag.ffmpeg_installed ? "Ready" : "Optional" },
   ];
   container.innerHTML = items.map((it) => `
-    <div class="flex items-center justify-between py-1.5 px-2.5 rounded-xl bg-white/[0.025] border border-white/[0.05]">
-      <span class="flex items-center gap-2 text-[#d4d8e4] truncate">
+    <div class="flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-white/[0.03] border border-white/[0.05] min-w-0">
+      <span class="flex items-center gap-2 text-[#d4d8e4] min-w-0 flex-1">
         <span class="w-2 h-2 rounded-full shrink-0 ${it.ok ? "bg-emerald-400" : "bg-[#555768]"}"></span>
         <span class="truncate">${it.label}</span>
       </span>
-      <span class="text-[11px] ${it.ok ? "text-emerald-300" : "text-[#7a7c8c]"} shrink-0 ml-2">${it.detail}</span>
+      <span class="text-[11px] ${it.ok ? "text-emerald-300" : "text-[#7a7c8c]"} shrink-0">${it.detail}</span>
     </div>
   `).join("");
 }
@@ -93,7 +93,10 @@ function populateConfigFields(cfg) {
   setVal("cfgLat", cfg.latitude != null ? String(cfg.latitude) : "");
   setVal("cfgLon", cfg.longitude != null ? String(cfg.longitude) : "");
   const pl = document.getElementById("cfgPathLabel");
-  if (pl && cfg.config_path) pl.textContent = cfg.config_path;
+  if (pl && cfg.config_path) {
+    pl.textContent = cfg.config_path;
+    pl.title = cfg.config_path;
+  }
   const verEl = document.getElementById("settingsVersionLabel");
   if (verEl && cfg.app_version) {
     const shaSuffix = cfg.running_git_sha && cfg.running_git_sha !== "unknown" ? ` (${cfg.running_git_sha})` : "";
@@ -270,9 +273,9 @@ async function runCortexTest(payload, statusEl, isBanner = false) {
   statusEl.classList.remove("hidden");
   statusEl.textContent = "Testing connection…";
   if (isBanner) {
-    statusEl.className = "text-[12px] rounded-xl px-3.5 py-2 border border-white/10 bg-white/[0.03] text-[#c8ccd8]";
+    statusEl.className = "text-[12px] rounded-xl px-3.5 py-2 border border-white/10 bg-white/[0.03] text-[#c8ccd8] break-words";
   } else {
-    statusEl.className = "text-[12px] text-[#94a3b8]";
+    statusEl.className = "text-[12px] text-[#94a3b8] break-words";
   }
   try {
     const r = await fetch(resolveHubAssetUrl("/api/config/test-cortex"), {
@@ -284,13 +287,13 @@ async function runCortexTest(payload, statusEl, isBanner = false) {
     if (res.ok) {
       statusEl.textContent = `Connected via ${res.provider} (${res.latency_ms} ms)`;
       statusEl.className = isBanner
-        ? "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
-        : "text-[12px] text-emerald-300";
+        ? "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/30 bg-emerald-500/10 text-emerald-300 break-words"
+        : "text-[12px] text-emerald-300 break-words";
     } else {
       statusEl.textContent = res.error || "Connection failed";
       statusEl.className = isBanner
-        ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/30 bg-rose-500/10 text-rose-300"
-        : "text-[12px] text-rose-300";
+        ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/30 bg-rose-500/10 text-rose-300 break-words"
+        : "text-[12px] text-rose-300 break-words";
     }
   } catch (e) {
     statusEl.textContent = `Test failed: ${e.message || e}`;

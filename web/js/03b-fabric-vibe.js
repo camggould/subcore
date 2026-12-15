@@ -556,8 +556,8 @@ function setSettingsTab(which) {
   document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
     const active = btn.dataset.settingsTab === target;
     btn.className = active
-      ? "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium bg-[#1a1a24] text-[#f4f4f6] cursor-pointer"
-      : "settings-nav-btn w-full text-left px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
+      ? "settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap bg-[#1a1a24] text-[#f4f4f6] cursor-pointer"
+      : "settings-nav-btn md:w-full text-left px-3 py-1.5 md:py-2 rounded-xl text-[12.5px] font-medium whitespace-nowrap text-[#8a8a94] hover:text-[#e4e4e7] cursor-pointer";
   });
   if (target === "setup") loadHubConfig();
   if (target === "checkins") loadCheckins();
