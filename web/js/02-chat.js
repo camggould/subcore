@@ -1209,7 +1209,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
   const inner = document.createElement("div");
   inner.className = role === "user"
     ? "msg-swipe-inner flex justify-end items-end gap-2"
-    : "msg-swipe-inner flex items-end gap-2.5";
+    : "msg-swipe-inner flex flex-col items-start gap-1.5";
 
   const actionsPill = createMessageActionsPill(triggerReply, triggerReact, role === "user");
 
@@ -1256,7 +1256,9 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     inner.appendChild(col);
   } else {
     const sender = opts.sender || null;
-    inner.appendChild(createAvatarNode("w-7 h-7", sender));
+    const bubbleRow = document.createElement("div");
+    bubbleRow.className = "msg-bubble-row";
+    bubbleRow.appendChild(createAvatarNode("w-7 h-7", sender));
 
     const col = document.createElement("div");
     col.className = "flex-1 min-w-0 flex flex-col items-start gap-1.5 relative";
@@ -1283,6 +1285,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const { cleaned: withoutImgs, images: agentImages } = extractChatImages(text);
     const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(withoutImgs);
     const { cleaned: proseText, actions: actionCards } = extractActionCards(withoutBsky);
+    const hasPrimaryContent = Boolean(proseText) || agentImages.length > 0 || bskyCards.length > 0;
     if (proseText) {
       const bubble = document.createElement("div");
       bubble.className = "agent-bubble";
@@ -1303,6 +1306,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     for (const cardData of bskyCards) {
       col.appendChild(createBskyPostCard(cardData));
     }
+    let belowChipsWrap = null;
     if (actionCards.length > 0) {
       const chipsWrap = document.createElement("div");
       chipsWrap.className = "flex flex-wrap gap-1.5 pt-0.5";
@@ -1310,8 +1314,18 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       for (const act of actionCards) {
         chipsWrap.appendChild(createActionChip(act, chipOpts));
       }
-      col.appendChild(chipsWrap);
+      if (hasPrimaryContent) {
+        belowChipsWrap = chipsWrap;
+      } else {
+        col.appendChild(chipsWrap);
+      }
     }
+    bubbleRow.appendChild(col);
+    inner.appendChild(bubbleRow);
+
+    const belowBubble = document.createElement("div");
+    belowBubble.className = "msg-below-bubble";
+    if (belowChipsWrap) belowBubble.appendChild(belowChipsWrap);
     const footer = document.createElement("div");
     footer.className = "msg-footer-row";
     const reactRow = document.createElement("div");
@@ -1319,8 +1333,8 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     renderMessageReactionsBar(reactRow, opts.reactions, triggerReact, false);
     footer.appendChild(reactRow);
     if (actionsPill) footer.appendChild(actionsPill);
-    col.appendChild(footer);
-    inner.appendChild(col);
+    belowBubble.appendChild(footer);
+    inner.appendChild(belowBubble);
   }
 
   el.appendChild(inner);

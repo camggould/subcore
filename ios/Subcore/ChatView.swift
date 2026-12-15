@@ -918,89 +918,110 @@ struct ChatView: View {
             let bskyCards = parsedBsky.cards
             let actionCards = parsedActions.actions
             let sandboxPaths = extractSandboxPaths(from: msg.content)
+            let hasPrimaryContent = !cleaned.isEmpty || !parsedImgs.images.isEmpty || !bskyCards.isEmpty
+            let avatarSize: CGFloat = 26
+            let avatarGap: CGFloat = 8
+            let belowBubbleInset = avatarSize + avatarGap
 
-            HStack(alignment: .bottom, spacing: 8) {
-                if showAvatar {
-                    AgentAvatarView(
-                        url: agentAvatarURL,
-                        fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
-                        size: 26
-                    )
-                } else {
-                    Color.clear.frame(width: 26, height: 1)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .bottom, spacing: avatarGap) {
+                    if showAvatar {
+                        AgentAvatarView(
+                            url: agentAvatarURL,
+                            fallbackTint: SubcoreTheme.vibeColor(for: activeMode),
+                            size: avatarSize
+                        )
+                    } else {
+                        Color.clear.frame(width: avatarSize, height: 1)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        if showSenderLabel {
+                            Text(agentName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(SubcoreTheme.secondary)
+                                .padding(.leading, 4)
+                        }
+
+                        if let quote = msg.replyPreview {
+                            SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: false)
+                        }
+
+                        if !cleaned.isEmpty {
+                            SubcoreMessageTextBubble(
+                                text: cleaned,
+                                isUser: false,
+                                userColor: hub.agentBubbleColor,
+                                textScale: hub.chatTextScale
+                            )
+                        }
+
+                        ForEach(parsedImgs.images) { mediaItem in
+                            chatMediaButton(mediaItem, maxDim: 270)
+                        }
+
+                        ForEach(bskyCards) { card in
+                            blueskyPostCardView(card)
+                        }
+
+                        if !hasPrimaryContent && !actionCards.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                                    SubcoreActionCardChip(action: action)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+
+                    Spacer(minLength: 40)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if showSenderLabel {
-                        Text(agentName)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(SubcoreTheme.secondary)
-                            .padding(.leading, 4)
-                    }
-
-                    if let quote = msg.replyPreview {
-                        SubcoreQuotedReplyChip(preview: quote, agentName: agentName, alignTrailing: false)
-                    }
-
-                    if !cleaned.isEmpty {
-                        SubcoreMessageTextBubble(
-                            text: cleaned,
-                            isUser: false,
-                            userColor: hub.agentBubbleColor,
-                            textScale: hub.chatTextScale
-                        )
-                    }
-
-                    ForEach(parsedImgs.images) { mediaItem in
-                        chatMediaButton(mediaItem, maxDim: 270)
-                    }
-
-                    ForEach(bskyCards) { card in
-                        blueskyPostCardView(card)
-                    }
-
-                    if !actionCards.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                                SubcoreActionCardChip(action: action)
-                            }
+                if hasPrimaryContent && !actionCards.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                            SubcoreActionCardChip(action: action)
                         }
-                        .padding(.top, 2)
                     }
+                    .padding(.top, 2)
+                    .padding(.leading, belowBubbleInset)
+                    .padding(.trailing, 40)
+                }
 
-                    if !sandboxPaths.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(sandboxPaths, id: \.self) { path in
-                                    if let url = hub.resolvedAssetURL(path) {
-                                        let label = path.replacingOccurrences(of: "/sandbox/", with: "")
-                                        Button {
-                                            activeSandbox = SandboxTarget(title: label, url: url)
-                                        } label: {
-                                            Label("Play \(label)", systemImage: "play.circle.fill")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(Color(hex: 0x6EE7B7))
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 6)
-                                                .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
-                                                .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
-                                        }
+                if !sandboxPaths.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(sandboxPaths, id: \.self) { path in
+                                if let url = hub.resolvedAssetURL(path) {
+                                    let label = path.replacingOccurrences(of: "/sandbox/", with: "")
+                                    Button {
+                                        activeSandbox = SandboxTarget(title: label, url: url)
+                                    } label: {
+                                        Label("Play \(label)", systemImage: "play.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color(hex: 0x6EE7B7))
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 6)
+                                            .background(Color(hex: 0x10B981).opacity(0.16), in: Capsule())
+                                            .overlay(Capsule().stroke(Color(hex: 0x10B981).opacity(0.32), lineWidth: 1))
                                     }
                                 }
                             }
                         }
-                        .padding(.top, 2)
                     }
-
-                    if !msg.reactions.isEmpty, let mid = msg.id {
-                        SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            Task { await hub.reactToChatMessage(messageId: mid, emoji: emoji) }
-                        }
-                    }
+                    .padding(.top, 2)
+                    .padding(.leading, belowBubbleInset)
+                    .padding(.trailing, 40)
                 }
 
-                Spacer(minLength: 40)
+                if !msg.reactions.isEmpty, let mid = msg.id {
+                    SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await hub.reactToChatMessage(messageId: mid, emoji: emoji) }
+                    }
+                    .padding(.leading, belowBubbleInset)
+                    .padding(.trailing, 40)
+                }
             }
         }
     }
@@ -3566,51 +3587,70 @@ struct BackchannelRoomView: View {
                 let parsedActions = subcoreExtractActionCards(from: parsed.cleaned)
                 let cleanedText = parsedActions.cleaned
                 let actionCards = parsedActions.actions
-                HStack(alignment: .bottom, spacing: 8) {
-                    AgentAvatarView(url: avURL, fallbackTint: accent, size: 26)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text(msg.senderName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accent)
-                            if !clockStr.isEmpty {
-                                Text(clockStr)
-                                    .font(.system(size: 10, weight: .regular))
-                                    .monospacedDigit()
-                                    .foregroundStyle(SubcoreTheme.faint)
-                            }
-                        }
-                        .padding(.leading, 4)
-                        if let quote = msg.replyPreview {
-                            SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: false)
-                        }
-                        if !cleanedText.isEmpty {
-                            SubcoreMessageTextBubble(
-                                text: cleanedText,
-                                isUser: false,
-                                userColor: hub.agentBubbleColor,
-                                textScale: hub.chatTextScale
-                            )
-                        }
-                        ForEach(parsed.paths, id: \.self) { path in
-                            backchannelMediaButton(path, maxDim: 250)
-                        }
-                        if !actionCards.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
-                                    SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                let hasPrimaryContent = !cleanedText.isEmpty || !parsed.paths.isEmpty
+                let avatarSize: CGFloat = 26
+                let avatarGap: CGFloat = 8
+                let belowBubbleInset = avatarSize + avatarGap
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .bottom, spacing: avatarGap) {
+                        AgentAvatarView(url: avURL, fallbackTint: accent, size: avatarSize)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(msg.senderName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(accent)
+                                if !clockStr.isEmpty {
+                                    Text(clockStr)
+                                        .font(.system(size: 10, weight: .regular))
+                                        .monospacedDigit()
+                                        .foregroundStyle(SubcoreTheme.faint)
                                 }
                             }
-                            .padding(.top, 2)
-                        }
-                        if !msg.reactions.isEmpty {
-                            SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji, roomId: roomId) }
+                            .padding(.leading, 4)
+                            if let quote = msg.replyPreview {
+                                SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: false)
+                            }
+                            if !cleanedText.isEmpty {
+                                SubcoreMessageTextBubble(
+                                    text: cleanedText,
+                                    isUser: false,
+                                    userColor: hub.agentBubbleColor,
+                                    textScale: hub.chatTextScale
+                                )
+                            }
+                            ForEach(parsed.paths, id: \.self) { path in
+                                backchannelMediaButton(path, maxDim: 250)
+                            }
+                            if !hasPrimaryContent && !actionCards.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                                        SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                                    }
+                                }
+                                .padding(.top, 2)
                             }
                         }
+                        Spacer(minLength: 36)
                     }
-                    Spacer(minLength: 36)
+                    if hasPrimaryContent && !actionCards.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(actionCards.enumerated()), id: \.offset) { _, action in
+                                SubcoreActionCardChip(action: action, ownerAgentId: msg.senderId)
+                            }
+                        }
+                        .padding(.top, 2)
+                        .padding(.leading, belowBubbleInset)
+                        .padding(.trailing, 36)
+                    }
+                    if !msg.reactions.isEmpty {
+                        SubcoreReactionsBar(reactions: msg.reactions, alignTrailing: false) { emoji in
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Task { await hub.reactToBackchannelMessage(messageId: msg.id, emoji: emoji, roomId: roomId) }
+                        }
+                        .padding(.leading, belowBubbleInset)
+                        .padding(.trailing, 36)
+                    }
                 }
             }
         }
