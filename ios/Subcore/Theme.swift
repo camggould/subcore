@@ -44,7 +44,12 @@ enum SubcoreTheme {
         })
     }
 
-    static let canvas = dynamic(dark: 0x0A0A0C, light: 0xFFFFFF)
+    static let darkCanvasHex: UInt32 = 0x0A0A0C
+    static let lightCanvasHex: UInt32 = 0xFFFFFF
+    static let canvas = dynamic(dark: darkCanvasHex, light: lightCanvasHex)
+    static func canvasColor(for colorScheme: ColorScheme) -> Color {
+        Color(hex: colorScheme == .light ? lightCanvasHex : darkCanvasHex)
+    }
     static let surface = dynamic(dark: 0x111115, light: 0xF4F5F8)
     static let card = dynamic(dark: 0x141419, light: 0xF5F6F9)
     static let elevated = dynamic(dark: 0x1A1A22, light: 0xEEF0F4)
@@ -136,6 +141,86 @@ private struct SubcoreCardModifier: ViewModifier {
 extension View {
     func subcoreCard(cornerRadius: CGFloat = 18, padding: CGFloat = 16) -> some View {
         modifier(SubcoreCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+}
+
+/// Theme-aware progressive blur and eased canvas gradient fade above chat composers.
+/// Matches the web composer fade contract (PR #75):
+/// - Masked `.ultraThinMaterial` backdrop blur softens scrolling bubbles behind the edge
+///   without creating a hard seam at the top.
+/// - Eased 6-stop canvas gradient dissolves cleanly into `#0A0A0C` (Dark) or `#FFFFFF` (Light)
+///   without grey banding in Light Mode.
+/// - Disables the blur layer automatically when Reduce Transparency is enabled.
+struct SubcoreComposerEdgeFade: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    static let defaultHeight: CGFloat = 48
+
+    var height: CGFloat = Self.defaultHeight
+
+    var body: some View {
+        let canvas = SubcoreTheme.canvasColor(for: colorScheme)
+        ZStack {
+            if !reduceTransparency {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.0), location: 0.0),
+                                .init(color: .black.opacity(0.28), location: 0.32),
+                                .init(color: .black.opacity(0.80), location: 0.70),
+                                .init(color: .black.opacity(1.0), location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+
+            LinearGradient(
+                stops: [
+                    .init(color: canvas.opacity(0.0), location: 0.0),
+                    .init(color: canvas.opacity(0.16), location: 0.24),
+                    .init(color: canvas.opacity(0.52), location: 0.52),
+                    .init(color: canvas.opacity(0.88), location: 0.76),
+                    .init(color: canvas.opacity(0.98), location: 0.90),
+                    .init(color: canvas, location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Backdrop for `.safeAreaInset(edge: .bottom)` composer docks.
+/// Extends a fixed-height `SubcoreComposerEdgeFade` above the dock's top edge (`overhang`)
+/// and backs the dock + home-indicator area with solid canvas so banners, cards, avatars,
+/// and the composer pill stay crisp while scrolling messages dissolve underneath.
+struct SubcoreComposerDockBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    static let defaultOverhang: CGFloat = 28
+
+    var fadeHeight: CGFloat = SubcoreComposerEdgeFade.defaultHeight
+    var overhang: CGFloat = Self.defaultOverhang
+
+    var body: some View {
+        let tuck = max(0, fadeHeight - overhang)
+        SubcoreTheme.canvasColor(for: colorScheme)
+            .padding(.top, max(0, tuck - 1))
+            .ignoresSafeArea(.container, edges: .bottom)
+            .overlay(alignment: .top) {
+                SubcoreComposerEdgeFade(height: fadeHeight)
+                    .offset(y: -overhang)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
