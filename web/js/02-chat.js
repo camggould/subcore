@@ -714,15 +714,15 @@ function extractStoryReply(rawText) {
 function createStoryReplyCard(story) {
   const accent = story.mood_color || "#A78BFA";
   const wrap = document.createElement("div");
-  wrap.className = "flex flex-col items-end gap-1 max-w-[280px]";
+  wrap.className = "flex flex-col items-end gap-1 max-w-[min(100%,280px)] min-w-0";
   const label = document.createElement("div");
-  label.className = "text-[10.5px] font-medium text-[#9a9aa8] pr-1";
+  label.className = "text-[10.5px] font-medium text-[#9a9aa8] pr-1 max-w-full truncate";
   label.textContent = `Replied to ${currentAgentName}'s story`;
   wrap.appendChild(label);
 
   const card = document.createElement("button");
   card.type = "button";
-  card.className = "story-reply-card w-full text-left flex items-stretch gap-2.5 px-3 py-2.5 rounded-2xl border bg-[#14151f] hover:brightness-110 transition cursor-pointer";
+  card.className = "story-reply-card w-full min-w-0 overflow-hidden text-left flex items-stretch gap-2.5 px-3 py-2.5 rounded-2xl border bg-[#14151f] hover:brightness-110 transition cursor-pointer";
   card.style.borderColor = `${accent}44`;
   card.style.backgroundImage = `radial-gradient(circle at 0% 0%, ${accent}26, transparent 65%)`;
   card.addEventListener("click", () => {
@@ -835,7 +835,7 @@ function createReplyQuoteChip(replyPreview, isUser) {
   const bar = document.createElement("span");
   bar.className = "msg-reply-quote-bar";
   const body = document.createElement("span");
-  body.className = "min-w-0 flex-1";
+  body.className = "min-w-0 flex-1 overflow-hidden";
   const who = document.createElement("div");
   who.className = "text-[10.5px] font-semibold text-sky-300/90 truncate";
   const rawSender = String(replyPreview.sender || "");
@@ -1227,7 +1227,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
     const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
     const col = document.createElement("div");
-    col.className = (opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]") + " relative";
+    col.className = (opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]") + " min-w-0 relative";
     const quoteEl = createReplyQuoteChip(opts.replyPreview, true);
     if (quoteEl) col.appendChild(quoteEl);
     if (storyRef) {

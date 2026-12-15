@@ -827,11 +827,31 @@ const renderedMsgIds = new Set();
 let activeWorkingEl = null;
 let remoteWorkingEl = null;
 let isAnimatingBurst = false;
+const inFlightChatCounts = new Map();
+
+function isCurrentAgent(reqAgentId) {
+  return Boolean(reqAgentId && typeof activeAgentId === "string" && activeAgentId === reqAgentId);
+}
+
+function isAgentChatBusy(agentId = activeAgentId) {
+  return Boolean(agentId && (inFlightChatCounts.get(agentId) || 0) > 0);
+}
+
+function syncComposerBusyState() {
+  const busy = isAgentChatBusy(activeAgentId);
+  textForm?.classList.toggle("is-busy", busy);
+  const peekWrap = document.getElementById("composerPeekWrap");
+  if (peekWrap) {
+    peekWrap.classList.toggle("is-thinking", busy || Boolean(remoteWorkingEl));
+  }
+}
 
 if (window.__TAURI__?.event?.listen) {
   window.__TAURI__.event.listen("agent-progress", (event) => {
     const payload = event?.payload;
     if (!payload || !activeWorkingEl) return;
+    if (activeWorkingEl.dataset.agentId && !isCurrentAgent(activeWorkingEl.dataset.agentId)) return;
+    if (payload.agent_id && !isCurrentAgent(payload.agent_id)) return;
     const labelEl = activeWorkingEl.querySelector(".work-label");
     const stepsEl = activeWorkingEl.querySelector(".work-steps");
     if (labelEl && payload.label && payload.kind !== "done") {
@@ -980,11 +1000,12 @@ function resolveHubAssetUrl(path, ownerAgentId = null) {
   // When an explicit ownerAgentId is provided (e.g. sidebar rail or Backchannel room), ALWAYS
   // target that owning agent so switching active agents never breaks another agent's avatar.
   const targetAgent = ownerAgentId || activeAgentId;
+  const isBrainStream = clean.startsWith("/api/brain/stream");
   if (
     targetAgent &&
-    (ownerAgentId || targetAgent !== "primary") &&
+    (ownerAgentId || isBrainStream || targetAgent !== "primary") &&
     !clean.includes("agent=") &&
-    (clean.startsWith("/api/brain/stream") || clean.startsWith("/sandbox/") || clean.startsWith("/gallery/"))
+    (isBrainStream || clean.startsWith("/sandbox/") || clean.startsWith("/gallery/"))
   ) {
     const [base, hash] = clean.split("#");
     const sep = base.includes("?") ? "&" : "?";

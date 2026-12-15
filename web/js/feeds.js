@@ -1,4 +1,10 @@
 // ---- Mind Tab: Paginated Private Thoughts & Actions Audit ----
+import { buildScopedStreamUrl, isAgentResponseCurrent, shouldAcceptBrainEvent } from "./chat-agent-guard.js";
+
+function currentActiveAgentId() {
+  return typeof activeAgentId === "string" && activeAgentId.trim() ? activeAgentId.trim() : "primary";
+}
+
 let thoughtsEntries = [];
 let thoughtsOldestId = null;
 let thoughtsHasMore = false;
@@ -541,24 +547,46 @@ function pulseBrainNode(ev) {
 }
 
 let activeBrainEventSource = null;
-export function connectBrainStream() {
+
+export function disconnectBrainStream() {
   if (activeBrainEventSource) {
     try { activeBrainEventSource.close(); } catch {}
     activeBrainEventSource = null;
   }
-  fetch(resolveHubAssetUrl("/api/brain/activations"))
+}
+
+export function connectBrainStream() {
+  disconnectBrainStream();
+  const streamAgentId = currentActiveAgentId();
+  fetch(resolveHubAssetUrl("/api/brain/activations", streamAgentId))
     .then((r) => (r.ok ? r.json() : []))
     .then((list) => {
+      if (!isAgentResponseCurrent(streamAgentId, currentActiveAgentId())) return;
       if (Array.isArray(list) && list.length > 0) pulseBrainNode(list[0]);
     })
     .catch(() => {});
   if (typeof EventSource === "undefined") return;
   try {
-    const es = new EventSource(resolveHubAssetUrl("/api/brain/stream"));
+    const streamUrl = resolveHubAssetUrl(buildScopedStreamUrl("/api/brain/stream", streamAgentId), streamAgentId);
+    const es = new EventSource(streamUrl);
     activeBrainEventSource = es;
     es.addEventListener("activation", (msg) => {
       try {
         const ev = JSON.parse(msg.data);
+        const liveAgentId = currentActiveAgentId();
+        if (
+          !shouldAcceptBrainEvent({
+            streamAgentId,
+            activeAgentId: liveAgentId,
+            isCurrentSource: activeBrainEventSource === es,
+            event: ev,
+          })
+        ) {
+          if (activeBrainEventSource === es && !isAgentResponseCurrent(streamAgentId, liveAgentId)) {
+            disconnectBrainStream();
+          }
+          return;
+        }
         if (ev && ev.organ === "chat_sync") {
           refreshSnapshot();
           return;
@@ -574,12 +602,15 @@ export function connectBrainStream() {
 
 document.getElementById("btnMonologueThink")?.addEventListener("click", async (e) => {
   const btn = e.currentTarget;
+  const reqAgentId = currentActiveAgentId();
   btn.disabled = true;
   btn.textContent = "…";
   try {
     await fetch(resolveHubAssetUrl("/api/monologue/think"), { method: "POST" });
-    await loadThoughtsPage(null);
-    await refreshSnapshot();
+    if (isAgentResponseCurrent(reqAgentId, currentActiveAgentId())) {
+      await loadThoughtsPage(null);
+      await refreshSnapshot();
+    }
   } catch {}
   btn.disabled = false;
   btn.textContent = "Think";

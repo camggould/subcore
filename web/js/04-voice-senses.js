@@ -301,41 +301,45 @@ async function stopVoiceCaptureAndSend(transcript) {
     };
     const { runStreamingVoiceTurn } = await import("./js/voice-stream.js");
     const replayBtn = document.getElementById("btnVoiceReplay");
+    const reqAgentId = typeof activeAgentId === "string" ? activeAgentId : null;
     await runStreamingVoiceTurn({
       payload,
       player: voicePlayer,
-      isSessionActive: () => voiceSessionActive,
+      isSessionActive: () => voiceSessionActive && (!reqAgentId || activeAgentId === reqAgentId),
       onSpeaker: (speaker) => {
-        if (!speakerEl) return;
+        if (!speakerEl || (reqAgentId && activeAgentId !== reqAgentId)) return;
         const tag = speaker.is_novel ? "New voice" : `${Math.round(speaker.similarity * 100)}% match`;
         speakerEl.textContent = `${speaker.label} (${tag})`;
       },
       onHandoff: (ev) => {
-        if (statusEl && ev?.bridge_text) statusEl.textContent = ev.bridge_text;
+        if (statusEl && ev?.bridge_text && (!reqAgentId || activeAgentId === reqAgentId)) statusEl.textContent = ev.bridge_text;
       },
       onChunkText: (text) => {
-        if (statusEl) statusEl.textContent = text;
+        if (statusEl && (!reqAgentId || activeAgentId === reqAgentId)) statusEl.textContent = text;
       },
       onStartSpeaking: (firstUrl) => {
+        if (reqAgentId && activeAgentId !== reqAgentId) return;
         voiceBlobUrl = firstUrl;
         if (replayBtn) replayBtn.classList.remove("hidden");
         setVoicePhase("speaking");
       },
       onDone: (done) => {
-        if (statusEl && done.reply_text) statusEl.textContent = done.reply_text;
+        if (statusEl && done.reply_text && (!reqAgentId || activeAgentId === reqAgentId)) statusEl.textContent = done.reply_text;
       },
       onPlaybackFinished: (lastUrl) => {
+        if (reqAgentId && activeAgentId !== reqAgentId) return;
         if (lastUrl) voiceBlobUrl = lastUrl;
         if (voiceSessionActive) setTimeout(() => beginVoiceListenTurn(), 220);
       },
       onAutoplayBlocked: (url) => {
+        if (reqAgentId && activeAgentId !== reqAgentId) return;
         voiceBlobUrl = url;
         if (replayBtn) replayBtn.classList.remove("hidden");
         if (statusEl) statusEl.textContent = `Tap Replay to hear — ${statusEl.textContent}`;
         if (voiceSessionActive) setVoicePhase("paused");
       },
     });
-    refreshSnapshot();
+    if (!reqAgentId || activeAgentId === reqAgentId) refreshSnapshot();
   } catch (err) {
     if (err?.name !== "AbortError") {
       setVoicePhase("paused", `Voice error: ${err}`);
