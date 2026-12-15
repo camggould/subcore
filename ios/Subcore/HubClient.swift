@@ -10,6 +10,7 @@ final class HubClient: ObservableObject {
     private static let chatTextScaleKey = "subcore.chatTextScale"
     private static let selectedVoiceKey = "subcore.selectedVoice"
     private static let activeAgentKey = "subcore.activeAgentId"
+    private static let themeModeKey = "subcore.themeMode"
     private static let liveVisionResolutionKey = "subcore.liveVisionResolution"
     private static let liveVisionThermalFallbackKey = "subcore.liveVisionThermalFallback"
     private static let liveVisionLocalOnlyKey = "subcore.liveVisionLocalOnly"
@@ -35,6 +36,12 @@ final class HubClient: ObservableObject {
     @Published var selectedVoice: String {
         didSet {
             UserDefaults.standard.set(selectedVoice, forKey: Self.selectedVoiceKey)
+        }
+    }
+
+    @Published var themeMode: SubcoreThemeMode {
+        didSet {
+            UserDefaults.standard.set(themeMode.rawValue, forKey: Self.themeModeKey)
         }
     }
 
@@ -75,10 +82,21 @@ final class HubClient: ObservableObject {
     @Published var backchannelMessages: [BackchannelMessageItem] = []
     @Published var backchannelParticipants: [BackchannelParticipant] = []
     @Published var backchannelActiveAgents: [BackchannelAgentActivity] = []
+    @Published var backchannelTasks: [BackchannelTaskItem] = []
     @Published var backchannelAutoReply: Bool = true
+    @Published var activeRoomId: String = "general"
+    @Published var activeRoomMeta: RoomMetaItem?
+    @Published var inboxDms: [DmThreadSummary] = []
+    @Published var inboxRooms: [RoomThreadSummary] = []
+    @Published var inboxLoaded: Bool = false
+    @Published var inboxReadMap: [String: Int] = InboxReadStore.load()
+    private var snapshotCache: [String: LiveSnapshot] = [:]
+    private var snapshotRefreshSeq: Int = 0
     private var backchannelRefreshSeq: Int = 0
+    private var inboxRefreshSeq: Int = 0
     private var lastSnapshotData: Data?
     private var lastBackchannelData: Data?
+    private var lastInboxData: Data?
     private var lastActivationsData: Data?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
@@ -113,6 +131,8 @@ final class HubClient: ObservableObject {
         let savedScale = UserDefaults.standard.double(forKey: Self.chatTextScaleKey)
         self.chatTextScale = savedScale >= 0.85 ? min(1.40, savedScale) : 1.06
         self.selectedVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey) ?? "am_michael"
+        let savedTheme = UserDefaults.standard.string(forKey: Self.themeModeKey) ?? SubcoreThemeMode.dark.rawValue
+        self.themeMode = SubcoreThemeMode(rawValue: savedTheme) ?? .dark
         let savedRes = UserDefaults.standard.integer(forKey: Self.liveVisionResolutionKey)
         self.liveVisionResolution = [192, 256, 320].contains(savedRes) ? savedRes : 256
         self.liveVisionThermalFallback = UserDefaults.standard.object(forKey: Self.liveVisionThermalFallbackKey) == nil ? true : UserDefaults.standard.bool(forKey: Self.liveVisionThermalFallbackKey)
@@ -159,19 +179,21 @@ final class HubClient: ObservableObject {
         return URL(string: raw)
     }
 
-    private func endpoint(_ path: String, scopedToAgent: Bool = true) throws -> URL {
+    private func endpoint(_ path: String, scopedToAgent: Bool = true, agentId: String? = nil) throws -> URL {
         guard let base = normalizedBaseURL else {
             throw HubError.notConfigured
         }
         var full = base.absoluteString + path
-        if scopedToAgent
-            && !activeAgentId.isEmpty
+        let targetAgent = agentId ?? (scopedToAgent ? activeAgentId : "")
+        if !targetAgent.isEmpty
             && !path.hasPrefix("/api/agents")
             && !path.hasPrefix("/api/backchannel")
+            && !path.hasPrefix("/api/inbox")
+            && !path.hasPrefix("/api/rooms")
             && !path.contains("agent=")
         {
             let sep = path.contains("?") ? "&" : "?"
-            full += "\(sep)agent=\(activeAgentId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activeAgentId)"
+            full += "\(sep)agent=\(targetAgent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? targetAgent)"
         }
         guard let url = URL(string: full) else {
             throw HubError.notConfigured
@@ -253,8 +275,9 @@ final class HubClient: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
         await refreshAgents()
+        await refreshInbox()
         await refreshSnapshot()
-        await refreshBackchannel()
+        await refreshRoom(activeRoomId)
         if isConnected {
             flashStatus("Connected to Mac Hub")
             await PushNotificationManager.shared.syncTokenToHubIfPossible(force: true)
@@ -329,9 +352,13 @@ final class HubClient: ObservableObject {
     }
 
     func refreshSnapshot() async {
+        let targetAgentId = activeAgentId
+        snapshotRefreshSeq += 1
+        let seq = snapshotRefreshSeq
         do {
-            let url = try endpoint("/api/snapshot")
+            let url = try endpoint("/api/snapshot", agentId: targetAgentId)
             let (data, resp) = try await session.data(from: url)
+            guard seq == snapshotRefreshSeq, targetAgentId == self.activeAgentId else { return }
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 throw HubError.server(decodeError(data, status: code))
@@ -342,8 +369,10 @@ final class HubClient: ObservableObject {
                 return
             }
             let decoded = try await Self.decodeJSONUnchecked(LiveSnapshot.self, from: data)
+            guard seq == snapshotRefreshSeq, targetAgentId == self.activeAgentId else { return }
             self.lastSnapshotData = data
             self.snapshot = decoded
+            self.snapshotCache[targetAgentId] = decoded
             // Clear optimistic pending bubble as soon as the server history contains it in the recent tail.
             if let pending = self.pendingOutgoingMessage,
                decoded.chatHistory.suffix(6).contains(where: {
@@ -828,9 +857,10 @@ final class HubClient: ObservableObject {
         sampleRate: Int = 16000,
         speakerHint: String? = nil,
         voice: String? = nil,
-        includeLiveFrame: Bool = false
+        includeLiveFrame: Bool = false,
+        agentId: String? = nil
     ) async throws -> VoiceTurnResponse {
-        var req = URLRequest(url: try endpoint("/api/voice/turn"))
+        var req = URLRequest(url: try endpoint("/api/voice/turn", agentId: agentId))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
@@ -867,12 +897,13 @@ final class HubClient: ObservableObject {
         lumaGrid: [Float],
         tier1Score: Float,
         panning: Bool,
-        thermalMode: String
+        thermalMode: String,
+        agentId: String? = nil
     ) async throws -> LiveVisionFrameResponse {
         if liveVisionLocalOnlyLock && !isHubLocalOrTailscale {
             throw HubError.server("Live Vision is restricted to local Wi-Fi or Tailscale networks in Settings.")
         }
-        var req = URLRequest(url: try endpoint("/api/vision/live-frame"))
+        var req = URLRequest(url: try endpoint("/api/vision/live-frame", agentId: agentId))
         req.httpMethod = "POST"
         req.timeoutInterval = 35
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -894,8 +925,8 @@ final class HubClient: ObservableObject {
         return try JSONDecoder().decode(LiveVisionFrameResponse.self, from: data)
     }
 
-    func clearLiveVisionBuffer() async {
-        guard let url = try? endpoint("/api/vision/live-frame") else { return }
+    func clearLiveVisionBuffer(agentId: String? = nil) async {
+        guard let url = try? endpoint("/api/vision/live-frame", agentId: agentId) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "DELETE"
         req.timeoutInterval = 5
@@ -1209,54 +1240,192 @@ final class HubClient: ObservableObject {
         } catch {}
     }
 
+    var switchableAgents: [(id: String, name: String, accent: String)] {
+        if !agents.isEmpty {
+            return agents.map { ($0.id, $0.name.isEmpty ? $0.id : $0.name, $0.accent ?? "#38bdf8") }
+        }
+        return inboxDms.map { ($0.agentId, $0.name.isEmpty ? $0.agentId : $0.name, $0.accent) }
+    }
+
     func switchActiveAgent(to id: String) async {
-        guard id != activeAgentId else { return }
-        activeAgentId = id
+        let target = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        if target == activeAgentId {
+            if snapshot == nil {
+                await refreshSnapshot()
+            }
+            return
+        }
+        snapshotRefreshSeq += 1
+        activeAgentId = target
+        snapshot = snapshotCache[target]
         lastSnapshotData = nil
         lastActivationsData = nil
         olderChatMessages = []
         hasMoreChatHistory = true
+        pendingOutgoingMessage = nil
         bluesky = nil
         vision = nil
-        if let url = try? endpoint("/api/agents/\(id)/activate", scopedToAgent: false) {
+        if let url = try? endpoint("/api/agents/\(target)/activate", scopedToAgent: false) {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             _ = try? await session.data(for: req)
         }
+        await refreshSnapshot()
         await refreshAgents()
         await refreshConnections()
-        await refreshSnapshot()
         await refreshSandboxes()
         await refreshWorldSenses()
     }
 
+    func dmSummary(for agentId: String) -> DmThreadSummary? {
+        inboxDms.first(where: { $0.agentId == agentId })
+    }
+
+    func roomSummary(for roomId: String) -> RoomThreadSummary? {
+        inboxRooms.first(where: { $0.roomId == roomId })
+    }
+
+    func roomName(for roomId: String) -> String {
+        if activeRoomMeta?.id == roomId, !activeRoomMeta!.name.isEmpty { return activeRoomMeta!.name }
+        if let r = roomSummary(for: roomId), !r.name.isEmpty { return r.name }
+        return roomId == "general" ? "General" : roomId
+    }
+
+    func isThreadUnread(kind: String, id: String, lastMessageId: Int?) -> Bool {
+        guard let lastMessageId, lastMessageId > 0 else { return false }
+        let readId = inboxReadMap[InboxReadStore.threadKey(kind: kind, id: id)] ?? 0
+        return lastMessageId > readId
+    }
+
+    func markThreadRead(kind: String, id: String, messageId: Int?) {
+        guard let messageId, messageId > 0 else { return }
+        let key = InboxReadStore.threadKey(kind: kind, id: id)
+        if (inboxReadMap[key] ?? 0) < messageId {
+            inboxReadMap[key] = messageId
+            InboxReadStore.save(inboxReadMap)
+        }
+    }
+
+    func refreshInbox() async {
+        guard let url = try? endpoint("/api/inbox", scopedToAgent: false) else { return }
+        inboxRefreshSeq += 1
+        let seq = inboxRefreshSeq
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard seq == inboxRefreshSeq else { return }
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                throw HubError.server(decodeError(data, status: code))
+            }
+            if !isConnected { isConnected = true }
+            if lastError != nil { lastError = nil }
+            if let prev = lastInboxData, prev == data {
+                if !inboxLoaded { inboxLoaded = true }
+                return
+            }
+            let decoded = try await Self.decodeJSONUnchecked(InboxResponse.self, from: data)
+            guard seq == inboxRefreshSeq else { return }
+            lastInboxData = data
+            if inboxDms != decoded.dms { inboxDms = decoded.dms }
+            if inboxRooms != decoded.rooms { inboxRooms = decoded.rooms }
+            if !inboxLoaded { inboxLoaded = true }
+            if agents.count != decoded.dms.count {
+                Task { await self.refreshAgents() }
+            }
+        } catch {
+            if isConnected { isConnected = false }
+            let msg = error.localizedDescription
+            if lastError != msg { lastError = msg }
+        }
+    }
+
+    func selectRoom(_ roomId: String) async {
+        let target = roomId.isEmpty ? "general" : roomId
+        if activeRoomId != target {
+            activeRoomId = target
+            activeRoomMeta = nil
+            lastBackchannelData = nil
+            backchannelMessages = []
+            backchannelParticipants = []
+            backchannelActiveAgents = []
+            backchannelTasks = []
+        }
+        await refreshRoom(target)
+    }
+
     func refreshBackchannel() async {
-        guard let url = try? endpoint("/api/backchannel", scopedToAgent: false) else { return }
+        await refreshRoom(activeRoomId)
+    }
+
+    func refreshRoom(_ roomId: String? = nil) async {
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/rooms/\(enc)", scopedToAgent: false) else { return }
         backchannelRefreshSeq += 1
         let reqSeq = backchannelRefreshSeq
         do {
             let (data, resp) = try await session.data(from: url)
             guard reqSeq == backchannelRefreshSeq else { return }
             guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
-            if let prev = lastBackchannelData, prev == data { return }
+            if let prev = lastBackchannelData, prev == data, activeRoomId == target { return }
             let decoded = try await Self.decodeJSONUnchecked(BackchannelStateResponse.self, from: data)
             guard reqSeq == backchannelRefreshSeq else { return }
             lastBackchannelData = data
-            let nextAuto = decoded.autoReply ?? true
-            if backchannelAutoReply != nextAuto {
-                backchannelAutoReply = nextAuto
-            }
-            if backchannelMessages != decoded.messages {
-                backchannelMessages = decoded.messages
-            }
-            if let parts = decoded.participants, backchannelParticipants != parts {
-                backchannelParticipants = parts
-            }
+            activeRoomId = target
+            if let meta = decoded.room, activeRoomMeta != meta { activeRoomMeta = meta }
+            let nextAuto = decoded.autoReply ?? decoded.room?.autoReply ?? true
+            if backchannelAutoReply != nextAuto { backchannelAutoReply = nextAuto }
+            if backchannelMessages != decoded.messages { backchannelMessages = decoded.messages }
+            if let parts = decoded.participants, backchannelParticipants != parts { backchannelParticipants = parts }
             let nextActive = decoded.activeAgents ?? []
-            if backchannelActiveAgents != nextActive {
-                backchannelActiveAgents = nextActive
-            }
+            if backchannelActiveAgents != nextActive { backchannelActiveAgents = nextActive }
+            if let tasks = decoded.tasks, backchannelTasks != tasks { backchannelTasks = tasks }
         } catch {}
+    }
+
+    func createRoom(name: String, memberIds: [String]) async -> RoomMetaItem? {
+        guard let url = try? endpoint("/api/rooms", scopedToAgent: false) else { return nil }
+        var req = URLRequest(url: url); req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["name": name, "member_ids": memberIds])
+        guard let (data, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
+              let decoded = try? JSONDecoder().decode(RoomMutationResponse.self, from: data) else { return nil }
+        lastInboxData = nil; await refreshInbox()
+        return decoded.room
+    }
+
+    func updateRoom(roomId: String, name: String? = nil, memberIds: [String]? = nil, autoReply: Bool? = nil) async -> Bool {
+        let enc = roomId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? roomId
+        guard let url = try? endpoint("/api/rooms/\(enc)", scopedToAgent: false) else { return false }
+        var req = URLRequest(url: url); req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [:]
+        if let name { body["name"] = name }
+        if let memberIds { body["member_ids"] = memberIds }
+        if let autoReply { body["auto_reply"] = autoReply }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (_, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
+        lastInboxData = nil; lastBackchannelData = nil; await refreshInbox()
+        if activeRoomId == roomId { await refreshRoom(roomId) }
+        return true
+    }
+
+    func createAgent(name: String, tagline: String?, accent: String?) async -> String? {
+        guard let url = try? endpoint("/api/agents", scopedToAgent: false) else { return nil }
+        var req = URLRequest(url: url); req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["name": name]
+        if let tagline, !tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["tagline"] = tagline }
+        if let accent, !accent.isEmpty { body["accent"] = accent }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return nil }
+        let decoded = try? JSONDecoder().decode(AgentCreateResponse.self, from: data)
+        lastInboxData = nil; await refreshAgents(); await refreshInbox()
+        return decoded?.agent?.id
     }
 
     func reactToChatMessage(messageId: Int, emoji: String) async {
@@ -1276,9 +1445,11 @@ final class HubClient: ObservableObject {
         } catch {}
     }
 
-    func sendBackchannelMessage(_ text: String, replyTo: Int? = nil) async -> Bool {
+    func sendBackchannelMessage(_ text: String, replyTo: Int? = nil, roomId: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = try? endpoint("/api/backchannel/send", scopedToAgent: false) else { return false }
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard !trimmed.isEmpty, let url = try? endpoint("/api/rooms/\(enc)/send", scopedToAgent: false) else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1292,7 +1463,7 @@ final class HubClient: ObservableObject {
             let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             if ok {
                 lastBackchannelData = nil
-                await refreshBackchannel()
+                await refreshRoom(target)
             }
             return ok
         } catch {
@@ -1304,9 +1475,12 @@ final class HubClient: ObservableObject {
         imageData: Data,
         mimeType: String = "image/jpeg",
         caption: String?,
-        replyTo: Int? = nil
+        replyTo: Int? = nil,
+        roomId: String? = nil
     ) async -> Bool {
-        guard let url = try? endpoint("/api/backchannel/image", scopedToAgent: false) else { return false }
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/rooms/\(enc)/image", scopedToAgent: false) else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1324,7 +1498,7 @@ final class HubClient: ObservableObject {
             let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             if ok {
                 lastBackchannelData = nil
-                await refreshBackchannel()
+                await refreshRoom(target)
             }
             return ok
         } catch {
@@ -1332,8 +1506,10 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func reactToBackchannelMessage(messageId: Int, emoji: String) async {
-        guard let url = try? endpoint("/api/backchannel/react", scopedToAgent: false) else { return }
+    func reactToBackchannelMessage(messageId: Int, emoji: String, roomId: String? = nil) async {
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/rooms/\(enc)/react", scopedToAgent: false) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1344,29 +1520,81 @@ final class HubClient: ObservableObject {
         do {
             let (_, resp) = try await session.data(for: req)
             if (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false {
-                await refreshBackchannel()
+                await refreshRoom(target)
             }
         } catch {}
     }
 
-    func sparkBackchannel() async {
-        guard let url = try? endpoint("/api/backchannel/spark", scopedToAgent: false) else { return }
+    func sparkBackchannel(roomId: String? = nil) async {
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/rooms/\(enc)/spark", scopedToAgent: false) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = Data("{}".utf8)
         _ = try? await session.data(for: req)
-        await refreshBackchannel()
+        await refreshRoom(target)
     }
 
-    func toggleBackchannelAutoReply() async {
-        guard let url = try? endpoint("/api/backchannel/settings", scopedToAgent: false) else { return }
+    func toggleBackchannelAutoReply(roomId: String? = nil) async {
+        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
+        _ = await updateRoom(roomId: target, autoReply: !backchannelAutoReply)
+    }
+
+    @discardableResult
+    private func mutateBackchannelTasks(path: String, method: String, body: [String: Any]? = nil) async -> String? {
+        guard let url = try? endpoint(path, scopedToAgent: false) else { return "Hub URL not configured." }
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["auto_reply": !backchannelAutoReply])
-        _ = try? await session.data(for: req)
-        await refreshBackchannel()
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return decodeError(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+            if let decoded = try? JSONDecoder().decode(BackchannelTasksResponse.self, from: data),
+               let allTasks = decoded.tasks {
+                let roomTarget = activeRoomId.isEmpty ? "general" : activeRoomId
+                backchannelTasks = allTasks.filter { $0.effectiveRoomId == roomTarget }
+            }
+            lastBackchannelData = nil
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func createBackchannelTask(title: String, priority: String = "normal", assigneeId: String? = nil) async -> String? {
+        var body: [String: Any] = ["title": title, "priority": priority, "room_id": activeRoomId]
+        if let assigneeId, !assigneeId.isEmpty { body["assignee_id"] = assigneeId }
+        return await mutateBackchannelTasks(path: "/api/backchannel/tasks", method: "POST", body: body)
+    }
+
+    func updateBackchannelTask(
+        id: Int,
+        status: String? = nil,
+        priority: String? = nil,
+        assigneeId: String? = nil,
+        clearAssignee: Bool = false
+    ) async -> String? {
+        var body: [String: Any] = [:]
+        if let status { body["status"] = status }
+        if let priority { body["priority"] = priority }
+        if clearAssignee { body["clear_assignee"] = true }
+        else if let assigneeId, !assigneeId.isEmpty { body["assignee_id"] = assigneeId }
+        return await mutateBackchannelTasks(path: "/api/backchannel/tasks/\(id)", method: "POST", body: body)
+    }
+
+    func deleteBackchannelTask(id: Int) async -> String? {
+        await mutateBackchannelTasks(path: "/api/backchannel/tasks/\(id)", method: "DELETE")
+    }
+
+    func clearDoneBackchannelTasks() async -> String? {
+        await mutateBackchannelTasks(path: "/api/backchannel/tasks/clear-done", method: "POST")
     }
 
     func shareSandbox(id: String, agentIds: [String]) async -> Bool {

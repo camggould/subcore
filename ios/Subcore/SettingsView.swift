@@ -225,6 +225,15 @@ private struct AppearanceSettingsView: View {
         let bubbleColor = hub.agentBubbleColor
 
         Form {
+            Section("Theme") {
+                Picker("Appearance", selection: $hub.themeMode) {
+                    ForEach(SubcoreThemeMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
             Section("Preview") {
                 let previewFontSize = 15.5 * hub.chatTextScale
                 VStack(spacing: 10) {
@@ -254,8 +263,8 @@ private struct AppearanceSettingsView: View {
                                 .foregroundStyle(SubcoreTheme.fg)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 8)
-                                .background(Color(hex: 0x1D1D24), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .background(SubcoreTheme.incomingBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(SubcoreTheme.hairline, lineWidth: 1))
                         }
                         Spacer()
                     }

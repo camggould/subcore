@@ -104,10 +104,11 @@ struct VibeView: View {
         .navigationTitle(agentName)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            if hub.agents.count > 1 {
-                ToolbarItem(placement: .topBarLeading) {
+            let allAgents = hub.switchableAgents
+            if allAgents.count > 1 {
+                ToolbarItem(placement: .principal) {
                     Menu {
-                        ForEach(hub.agents) { ag in
+                        ForEach(allAgents, id: \.id) { ag in
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 Task { await hub.switchActiveAgent(to: ag.id) }
@@ -122,7 +123,7 @@ struct VibeView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(Color(hexString: hub.agents.first(where: { $0.id == hub.activeAgentId })?.accent ?? "#38bdf8"))
+                                .fill(Color(hexString: allAgents.first(where: { $0.id == hub.activeAgentId })?.accent ?? "#38bdf8"))
                                 .frame(width: 7, height: 7)
                             Text(agentName)
                                 .font(.caption.weight(.semibold))

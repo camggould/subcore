@@ -29,7 +29,6 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         GENERATE_INFOPLIST_FILE: YES
     info:
@@ -37,7 +36,6 @@ targets:
       properties:
         CFBundleDisplayName: Subcore
         ITSAppUsesNonExemptEncryption: false
-        UIUserInterfaceStyle: Dark
         UILaunchScreen:
           UIColorName: LaunchBackground
         NSLocalNetworkUsageDescription: "Subcore connects to your Mac Hub over Tailscale or your local Wi-Fi network."

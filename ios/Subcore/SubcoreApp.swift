@@ -9,7 +9,7 @@ struct SubcoreApp: App {
         WindowGroup {
             RootTabView()
                 .environmentObject(hub)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(hub.themeMode.colorScheme)
                 .tint(SubcoreTheme.accent)
                 .onAppear {
                     PushNotificationManager.shared.hubClient = hub
@@ -21,8 +21,9 @@ struct SubcoreApp: App {
 }
 
 private enum SubcoreRoute: Hashable {
-    case chat
-    case backchannel
+    case chat(String)
+    case room(String)
+    case vibe
     case settings
 }
 
@@ -31,20 +32,48 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var navPath: [SubcoreRoute] = []
 
+    private var activeRoute: SubcoreRoute? { navPath.last }
+
+    private func openDm(_ agentId: String) {
+        let target = agentId.isEmpty ? hub.activeAgentId : agentId
+        if navPath.last != .chat(target) {
+            navPath.append(.chat(target))
+        }
+        if let dm = hub.dmSummary(for: target) {
+            hub.markThreadRead(kind: "dm", id: target, messageId: dm.lastMessageId)
+        }
+        Task { await hub.switchActiveAgent(to: target) }
+    }
+
+    private func switchDmInPlace(_ agentId: String) {
+        let target = agentId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        if !navPath.isEmpty, case .chat = navPath[navPath.count - 1] {
+            navPath[navPath.count - 1] = .chat(target)
+        }
+        if let dm = hub.dmSummary(for: target) {
+            hub.markThreadRead(kind: "dm", id: target, messageId: dm.lastMessageId)
+        }
+        Task { await hub.switchActiveAgent(to: target) }
+    }
+
+    private func openRoom(_ roomId: String) {
+        let target = roomId.isEmpty ? "general" : roomId
+        if navPath.last != .room(target) {
+            navPath.append(.room(target))
+        }
+        if let room = hub.roomSummary(for: target) {
+            hub.markThreadRead(kind: "room", id: target, messageId: room.lastMessageId)
+        }
+        Task { await hub.selectRoom(target) }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             NavigationStack(path: $navPath) {
-                VibeView(
-                    onOpenChat: {
-                        if navPath.last != .chat {
-                            navPath.append(.chat)
-                        }
-                    },
-                    onOpenBackchannel: {
-                        if navPath.last != .backchannel {
-                            navPath.append(.backchannel)
-                        }
-                    },
+                InboxView(
+                    onOpenDm: openDm,
+                    onOpenRoom: openRoom,
                     onOpenSettings: {
                         if navPath.last != .settings {
                             navPath.append(.settings)
@@ -53,14 +82,27 @@ struct RootTabView: View {
                 )
                 .navigationDestination(for: SubcoreRoute.self) { route in
                     switch route {
-                    case .chat:
-                        ChatView(onOpenSettings: {
-                            if navPath.last != .settings {
-                                navPath.append(.settings)
+                    case .chat(let agentId):
+                        ChatView(
+                            agentId: agentId,
+                            onOpenSettings: {
+                                if navPath.last != .settings { navPath.append(.settings) }
+                            },
+                            onOpenVibe: {
+                                if navPath.last != .vibe { navPath.append(.vibe) }
+                            },
+                            onSwitchAgent: switchDmInPlace
+                        )
+                    case .room(let roomId):
+                        BackchannelRoomView(roomId: roomId)
+                    case .vibe:
+                        VibeView(
+                            onOpenChat: { openDm(hub.activeAgentId) },
+                            onOpenBackchannel: { openRoom(hub.activeRoomId) },
+                            onOpenSettings: {
+                                if navPath.last != .settings { navPath.append(.settings) }
                             }
-                        })
-                    case .backchannel:
-                        BackchannelRoomView()
+                        )
                     case .settings:
                         SettingsView()
                     }
@@ -83,22 +125,31 @@ struct RootTabView: View {
             }
             .animation(.spring(duration: 0.25), value: hub.statusBanner)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { _ in
-            navPath = [.chat]
-            Task { await hub.refreshSnapshot() }
-        }
-        .onChange(of: navPath.last) { oldRoute, newRoute in
-            if oldRoute == .backchannel && newRoute != .backchannel && hub.isConfigured {
-                Task { await hub.refreshSnapshot() }
+        .onReceive(NotificationCenter.default.publisher(for: .subcoreDidTapPushNotification)) { note in
+            let info = note.userInfo as? [String: String]
+            if let roomId = info?["room_id"], !roomId.isEmpty {
+                navPath = [.room(roomId)]
+                Task { await hub.selectRoom(roomId) }
+            } else {
+                let agentId = info?["agent_id"] ?? hub.activeAgentId
+                navPath = [.chat(agentId)]
+                Task {
+                    await hub.switchActiveAgent(to: agentId)
+                    await hub.refreshSnapshot()
+                }
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active && hub.isConfigured {
                 Task {
-                    if navPath.last == .backchannel {
-                        await hub.refreshBackchannel()
-                    } else {
+                    await hub.refreshInbox()
+                    switch activeRoute {
+                    case .room(let roomId):
+                        await hub.refreshRoom(roomId)
+                    case .chat, .vibe:
                         await hub.refreshSnapshot()
+                    default:
+                        break
                     }
                     await PushNotificationManager.shared.syncTokenToHubIfPossible(force: false)
                     await MusicController.shared.syncNowPlayingToHub()
@@ -113,7 +164,13 @@ struct RootTabView: View {
             await hub.refreshAll()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                if hub.isConfigured && scenePhase == .active && navPath.last != .backchannel {
+                guard hub.isConfigured && scenePhase == .active else { continue }
+                switch activeRoute {
+                case nil:
+                    await hub.refreshInbox()
+                case .room:
+                    break
+                default:
                     await hub.refreshSnapshot()
                 }
             }

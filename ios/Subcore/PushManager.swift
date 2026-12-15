@@ -253,8 +253,19 @@ final class SubcoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             return
         }
 
+        var routeInfo: [String: String] = [:]
+        if let agentId = userInfo["agent_id"] as? String, !agentId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            routeInfo["agent_id"] = agentId
+        }
+        if let roomId = userInfo["room_id"] as? String, !roomId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            routeInfo["room_id"] = roomId
+        }
         Task { @MainActor in
-            NotificationCenter.default.post(name: .subcoreDidTapPushNotification, object: nil)
+            NotificationCenter.default.post(
+                name: .subcoreDidTapPushNotification,
+                object: nil,
+                userInfo: routeInfo.isEmpty ? nil : routeInfo
+            )
         }
         completionHandler()
     }

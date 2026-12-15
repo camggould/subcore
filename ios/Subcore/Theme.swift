@@ -7,16 +7,56 @@ struct BubbleColorPreset: Identifiable {
     let hex: String
 }
 
+enum SubcoreThemeMode: String, CaseIterable, Identifiable {
+    case dark
+    case light
+    case system
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .dark: return "Dark"
+        case .light: return "Light"
+        case .system: return "System"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .dark: return .dark
+        case .light: return .light
+        case .system: return nil
+        }
+    }
+}
+
 enum SubcoreTheme {
-    static let canvas = Color(hex: 0x0A0A0C)
-    static let surface = Color(hex: 0x111115)
-    static let card = Color(hex: 0x141419)
-    static let elevated = Color(hex: 0x1A1A22)
-    static let hairline = Color.white.opacity(0.08)
-    static let fg = Color(hex: 0xF2F2F5)
-    static let secondary = Color(hex: 0x9A9AA3)
-    static let faint = Color(hex: 0x676771)
-    static let accent = Color(hex: 0x3B76FF)
+    private static func dynamic(dark: UInt32, darkAlpha: CGFloat = 1, light: UInt32, lightAlpha: CGFloat = 1) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .light ? light : dark
+            let alpha = traits.userInterfaceStyle == .light ? lightAlpha : darkAlpha
+            return UIColor(
+                red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(hex & 0xFF) / 255.0,
+                alpha: alpha
+            )
+        })
+    }
+
+    static let canvas = dynamic(dark: 0x0A0A0C, light: 0xFFFFFF)
+    static let surface = dynamic(dark: 0x111115, light: 0xF4F5F8)
+    static let card = dynamic(dark: 0x141419, light: 0xF5F6F9)
+    static let elevated = dynamic(dark: 0x1A1A22, light: 0xEEF0F4)
+    static let incomingBubble = dynamic(dark: 0x1D1D24, light: 0xECEEF3)
+    static let chipFill = dynamic(dark: 0xFFFFFF, darkAlpha: 0.06, light: 0x0F172A, lightAlpha: 0.05)
+    static let chipStroke = dynamic(dark: 0xFFFFFF, darkAlpha: 0.10, light: 0x0F172A, lightAlpha: 0.09)
+    static let hairline = dynamic(dark: 0xFFFFFF, darkAlpha: 0.08, light: 0x0F172A, lightAlpha: 0.09)
+    static let fg = dynamic(dark: 0xF2F2F5, light: 0x111318)
+    static let secondary = dynamic(dark: 0x9A9AA3, light: 0x626978)
+    static let faint = dynamic(dark: 0x676771, light: 0x8B92A1)
+    static let accent = dynamic(dark: 0x3B76FF, light: 0x007AFF)
+    static let unreadDot = dynamic(dark: 0x0A84FF, light: 0x007AFF)
     static let defaultAgentBubbleHex = "#0A84FF"
 
     static let bubblePresets: [BubbleColorPreset] = [

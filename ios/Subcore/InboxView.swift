@@ -1,0 +1,196 @@
+import SwiftUI
+
+struct InboxView: View {
+    @EnvironmentObject var hub: HubClient
+    let onOpenDm: (String) -> Void
+    let onOpenRoom: (String) -> Void
+    let onOpenSettings: () -> Void
+
+    @State private var query = ""
+    @State private var showComposeSheet = false
+
+    private var threads: [InboxThread] { InboxThread.unified(dms: hub.inboxDms, rooms: hub.inboxRooms, query: query) }
+
+    var body: some View {
+        Group {
+            if !hub.isConfigured {
+                VStack(spacing: 14) {
+                    Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 36, weight: .light)).foregroundStyle(SubcoreTheme.secondary)
+                    Text("Connect to Mac Hub").font(.headline).foregroundStyle(SubcoreTheme.fg)
+                    Text("Set your hub address in Settings to load your messages and rooms.").font(.subheadline).foregroundStyle(SubcoreTheme.secondary).multilineTextAlignment(.center)
+                    Button("Open Settings", action: onOpenSettings).buttonStyle(.borderedProminent).tint(SubcoreTheme.accent)
+                }
+                .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !hub.inboxLoaded && threads.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if threads.isEmpty {
+                ContentUnavailableView(
+                    query.isEmpty ? "No conversations yet" : "No matches",
+                    systemImage: query.isEmpty ? "tray" : "magnifyingglass",
+                    description: Text(query.isEmpty ? "Create a room or companion to get started." : "Try another search term.")
+                )
+            } else {
+                List {
+                    ForEach(threads) { thread in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            switch thread {
+                            case .dm(let dm): onOpenDm(dm.agentId)
+                            case .room(let room): onOpenRoom(room.roomId)
+                            }
+                        } label: { inboxRow(thread) }
+                        .listRowBackground(SubcoreTheme.canvas)
+                        .listRowSeparatorTint(SubcoreTheme.hairline)
+                    }
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+                .refreshable { await hub.refreshInbox() }
+            }
+        }
+        .background(SubcoreTheme.canvas.ignoresSafeArea())
+        .navigationTitle("Messages")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium)).foregroundStyle(SubcoreTheme.fg)
+                }.accessibilityLabel("Settings")
+            }
+            if hub.isConfigured {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); showComposeSheet = true } label: {
+                        Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .medium)).foregroundStyle(SubcoreTheme.fg)
+                    }.accessibilityLabel("New room or companion")
+                }
+            }
+        }
+        .sheet(isPresented: $showComposeSheet) {
+            InboxComposeSheet(
+                onCreatedRoom: { showComposeSheet = false; onOpenRoom($0) },
+                onCreatedAgent: { showComposeSheet = false; onOpenDm($0) }
+            )
+            .environmentObject(hub)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder
+    private func inboxRow(_ thread: InboxThread) -> some View {
+        let unread = hub.isThreadUnread(kind: thread.kind, id: thread.targetId, lastMessageId: thread.lastMessageId)
+        HStack(spacing: 12) {
+            Circle().fill(unread ? SubcoreTheme.unreadDot : Color.clear).frame(width: 8, height: 8)
+            avatar(for: thread)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(thread.name).font(.system(size: 16, weight: unread ? .bold : .semibold)).foregroundStyle(SubcoreTheme.fg).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(InboxTimeFormatter.shortString(from: thread.sortAt)).font(.caption).foregroundStyle(SubcoreTheme.faint)
+                }
+                Text(previewText(for: thread)).font(.subheadline).foregroundStyle(unread ? SubcoreTheme.fg.opacity(0.88) : SubcoreTheme.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4).contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func avatar(for thread: InboxThread) -> some View {
+        switch thread {
+        case .dm(let dm):
+            let tint = Color(hexString: dm.accent)
+            let url = dm.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: dm.agentId) }
+            AgentAvatarView(url: url, fallbackTint: tint, size: 46)
+                .overlay(Circle().stroke(dm.unseenStories > 0 ? Color(hex: 0xA78BFA) : (dm.studioActive ? tint.opacity(0.8) : Color.clear), lineWidth: dm.unseenStories > 0 ? 2.2 : 1.6))
+        case .room(let room):
+            ZStack {
+                Circle().fill(SubcoreTheme.elevated).frame(width: 46, height: 46)
+                if room.members.isEmpty {
+                    Image(systemName: "person.2.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(SubcoreTheme.secondary)
+                } else {
+                    HStack(spacing: -8) {
+                        ForEach(Array(room.members.prefix(2))) { m in
+                            AgentAvatarView(url: m.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: m.id) }, fallbackTint: Color(hexString: m.accent), size: 26)
+                                .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewText(for thread: InboxThread) -> String {
+        switch thread {
+        case .dm(let dm):
+            if dm.chatInFlight { return "Typing…" }
+            if dm.studioActive { return "Working in studio…" }
+            let snippet = (dm.lastSnippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !snippet.isEmpty { return dm.lastRole == "user" ? "You: \(snippet)" : snippet }
+            return dm.tagline?.isEmpty == false ? dm.tagline! : dm.mood.capitalized
+        case .room(let room):
+            if let first = room.activeAgents.first { return "\(first.name) is replying…" }
+            let snippet = (room.lastSnippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !snippet.isEmpty else { return "\(room.members.count) in room" }
+            if let sender = room.lastSenderName, !sender.isEmpty { return "\(sender): \(snippet)" }
+            return snippet
+        }
+    }
+}
+
+private struct InboxComposeSheet: View {
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    let onCreatedRoom: (String) -> Void
+    let onCreatedAgent: (String) -> Void
+
+    @State private var mode = 0
+    @State private var name = ""
+    @State private var tagline = ""
+    @State private var selectedMembers: Set<String> = []
+    @State private var isSubmitting = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $mode) { Text("Room").tag(0); Text("Companion").tag(1) }.pickerStyle(.segmented)
+                Section(mode == 0 ? "Room" : "Companion") {
+                    TextField(mode == 0 ? "Room name" : "Name", text: $name)
+                    if mode == 1 { TextField("Tagline (optional)", text: $tagline) }
+                }
+                if mode == 0 && !hub.inboxDms.isEmpty {
+                    Section("Members") {
+                        ForEach(hub.inboxDms) { dm in
+                            let picked = selectedMembers.contains(dm.agentId)
+                            Button { if picked { selectedMembers.remove(dm.agentId) } else { selectedMembers.insert(dm.agentId) } } label: {
+                                HStack { Text(dm.name).foregroundStyle(SubcoreTheme.fg); Spacer(); if picked { Image(systemName: "checkmark").foregroundStyle(SubcoreTheme.accent) } }
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden).background(SubcoreTheme.canvas)
+            .navigationTitle(mode == 0 ? "New Room" : "New Companion").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create", action: submit).disabled(isSubmitting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            if mode == 0 {
+                let members = selectedMembers.isEmpty ? hub.inboxDms.map(\.agentId) : Array(selectedMembers)
+                if let room = await hub.createRoom(name: trimmed, memberIds: members) { onCreatedRoom(room.id) }
+            } else if let agentId = await hub.createAgent(name: trimmed, tagline: tagline, accent: nil) {
+                onCreatedAgent(agentId)
+            }
+        }
+    }
+}
