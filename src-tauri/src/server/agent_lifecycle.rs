@@ -410,6 +410,7 @@ mod tests {
         let mut cfg = SubcoreFileConfig::default();
         cfg.onboarding_completed = true;
         cfg.agent_name = Some("Primary".to_string());
+        cfg.tts_voice = Some(crate::core::voice_stream::DEFAULT_TTS_VOICE.to_string());
         cfg.mock_hardware = Some(true);
         cfg.sandboxes = sandboxes;
         crate::config::save_file_config(&root.join("subcore.config.json"), &cfg).unwrap();
