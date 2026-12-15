@@ -17,6 +17,7 @@ use crate::core::commitment::{
     revert_commitment_pending, save_commitments, select_next_dispatchable, CommitmentChannel,
     CommitmentSource, EnqueueCommitmentRequest, SubcortexTurnClassification, TurnClassifierInput,
 };
+use crate::core::studio_context::format_trigger_brief;
 use crate::core::studio_origin::StudioOrigin;
 use crate::core::task_trigger::TurnExecutionEvidence;
 use crate::cortex::small_model::SmallModel;
@@ -83,9 +84,18 @@ impl AppState {
                 .unwrap_or_else(|| "Working in studio…".to_string());
             let progress = parsed_studio.status_update.as_ref().and_then(|u| u.progress);
             let explicit_task_id = claimed_task.as_ref().map(|(id, _)| *id);
+            let prompt_context = if !trigger_text.trim().is_empty()
+                && goal
+                    .to_ascii_lowercase()
+                    .contains(&trigger_text.trim().to_ascii_lowercase())
+            {
+                None
+            } else {
+                format_trigger_brief(None, trigger_text, None)
+            };
             if !active_studio_running
                 && self.spawn_creative_studio_loop_with_origin(
-                    goal.clone(), title.clone(), phase.clone(), progress, execution_log, playable_urls, origin, explicit_task_id,
+                    goal.clone(), title.clone(), phase.clone(), progress, execution_log, playable_urls, origin, explicit_task_id, prompt_context.clone(),
                 ).await
             {
                 return true;
@@ -95,6 +105,7 @@ impl AppState {
                 title: queued_title.clone(), goal, phase, channel, room_id, peer_id, peer_name,
                 source: CommitmentSource::StudioDelegate,
                 linked_task_id: explicit_task_id,
+                prompt_context,
             });
             self.emit_activation("basal_ganglia", 0.82, 0.30, "Studio busy — commitment queued", queued_title).await;
             return true;
@@ -111,6 +122,7 @@ impl AppState {
                 channel, room_id, peer_id, peer_name,
                 source: CommitmentSource::TaskClaim,
                 linked_task_id: Some(tid),
+                prompt_context: format_trigger_brief(None, trigger_text, None),
             });
             if !active_studio_running {
                 let _ = self.try_dispatch_next_commitment().await;
@@ -184,7 +196,7 @@ impl AppState {
         };
 
         let spawned = self.spawn_creative_studio_loop_with_origin(
-            goal, Some(cand.title.clone()), cand.phase.clone(), Some(0.05), String::new(), Vec::new(), origin, cand.task_id,
+            goal, Some(cand.title.clone()), cand.phase.clone(), Some(0.05), String::new(), Vec::new(), origin, cand.task_id, cand.prompt_context,
         ).await;
         if !spawned {
             if let Some(cid) = cand.commitment_id {
@@ -236,6 +248,11 @@ impl AppState {
             match parse_subcortex_turn_classification(&raw, job.already_committed_or_spawned) {
                 SubcortexTurnClassification::CommitStudio { title, goal } => {
                     let mut q = load_commitments(&db);
+                    let prompt_context = format_trigger_brief(
+                        Some(&job.trigger_speaker),
+                        &job.trigger_text,
+                        Some(&job.reply_text),
+                    );
                     if let Some(cid) = enqueue_commitment(
                         &mut q,
                         EnqueueCommitmentRequest {
@@ -243,6 +260,7 @@ impl AppState {
                             channel: job.channel, room_id: job.room_id.clone(),
                             peer_id: job.peer_id.clone(), peer_name: job.peer_name.clone(),
                             source: CommitmentSource::SubcortexClassified, linked_task_id: None,
+                            prompt_context,
                         },
                         now_u,
                     ) {

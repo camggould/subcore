@@ -200,7 +200,7 @@ async fn busy_studio_delegate_queues_exact_origin_for_custom_room_and_peer_dm() 
             .apply_studio_tags_lifecycle(
                 parsed_room,
                 true,
-                "fix audio-lab filter",
+                "fix audio-lab filter and preserve transient gain staging",
                 String::new(),
                 Vec::new(),
                 StudioOrigin::backchannel("audio-lab"),
@@ -232,6 +232,11 @@ async fn busy_studio_delegate_queues_exact_origin_for_custom_room_and_peer_dm() 
 
     let first = select_next_dispatchable(&q, &[], "alpha", Utc::now()).unwrap();
     assert_eq!(first.channel, CommitmentChannel::Backchannel);
+    assert!(first
+        .prompt_context
+        .as_deref()
+        .unwrap_or("")
+        .contains("preserve transient gain staging"));
     assert_eq!(
         StudioOrigin::from_dispatch(
             "alpha",

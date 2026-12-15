@@ -57,6 +57,7 @@ pub struct SubcortexCommitment {
     pub updated_at: DateTime<Utc>,
     #[serde(default)] pub last_attempt_at: Option<DateTime<Utc>>,
     #[serde(default)] pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub prompt_context: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +73,7 @@ pub struct EnqueueCommitmentRequest {
     pub channel: CommitmentChannel, pub room_id: Option<String>,
     pub peer_id: Option<String>, pub peer_name: Option<String>,
     pub source: CommitmentSource, pub linked_task_id: Option<u64>,
+    pub prompt_context: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub struct DispatchCandidate {
     pub channel: CommitmentChannel, pub room_id: Option<String>,
     pub peer_id: Option<String>, pub peer_name: Option<String>,
     pub source: CommitmentSource,
+    pub prompt_context: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +191,10 @@ pub fn enqueue_commitment(
 
     let clean_peer_id = req.peer_id.map(|p| clean_text(&p, 64)).filter(|s| !s.is_empty());
     let clean_peer_name = req.peer_name.map(|p| clean_text(&p, 64)).filter(|s| !s.is_empty());
+    let clean_prompt_context = req
+        .prompt_context
+        .map(|p| p.trim().chars().take(900).collect::<String>())
+        .filter(|s| !s.is_empty());
 
     let candidate_sig = format!("{eff_title} {eff_goal}");
     for existing in &mut state.items {
@@ -204,6 +211,10 @@ pub fn enqueue_commitment(
                 existing.peer_name = clean_peer_name;
                 existing.updated_at = now;
             }
+            if existing.prompt_context.is_none() && clean_prompt_context.is_some() {
+                existing.prompt_context = clean_prompt_context;
+                existing.updated_at = now;
+            }
             return None;
         }
     }
@@ -217,6 +228,7 @@ pub fn enqueue_commitment(
         peer_name: clean_peer_name,
         source: req.source, linked_task_id: req.linked_task_id, status: CommitmentStatus::Pending,
         attempts: 0, created_at: now, updated_at: now, last_attempt_at: None, note: None,
+        prompt_context: clean_prompt_context,
     });
     prune_commitments(state, now);
     Some(id)
@@ -265,6 +277,7 @@ pub fn select_next_dispatchable(
             channel: item.channel, room_id: item.room_id.clone(),
             peer_id: item.peer_id.clone(), peer_name: item.peer_name.clone(),
             source: item.source,
+            prompt_context: item.prompt_context.clone(),
         });
     }
 
@@ -291,6 +304,7 @@ pub fn select_next_dispatchable(
             peer_id: None,
             peer_name: None,
             source: CommitmentSource::TaskClaim,
+            prompt_context: None,
         }
     })
 }
