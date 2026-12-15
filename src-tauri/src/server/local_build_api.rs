@@ -66,9 +66,28 @@ impl AgentHub {
             let outcome =
                 crate::core::ios_deploy::run_ios_build_and_install(validated, who.clone()).await;
             let report = match &outcome {
-                Ok(sha) => {
-                    info!("iOS deploy succeeded onto device ({sha}, triggered_by={who})");
-                    format!("iOS app updated to `{sha}` on your iPhone.")
+                Ok(res) if res.lan_installed => {
+                    info!("iOS deploy succeeded onto device ({}, triggered_by={who})", res.sha);
+                    match res.ota_page_url.as_deref() {
+                        Some(url) => format!("iOS app updated to `{}` on your iPhone (OTA: {url}).", res.sha),
+                        None => format!("iOS app updated to `{}` on your iPhone.", res.sha),
+                    }
+                }
+                Ok(res) => {
+                    info!("iOS build {} published via OTA (triggered_by={who})", res.sha);
+                    let msg = match res.ota_page_url.as_deref() {
+                        Some(url) => format!("iOS build `{}` ready over Tailscale OTA — install here: {url}", res.sha),
+                        None => format!("iOS build `{}` published over Tailscale OTA.", res.sha),
+                    };
+                    let _ = crate::actuators::push_apns::try_send_apns_push_with_kind(
+                        &hub_bg.primary_state.settings,
+                        &hub_bg.primary_state.db,
+                        "Subcore iOS Update",
+                        &msg,
+                        Some("ios_ota_update"),
+                    )
+                    .await;
+                    msg
                 }
                 Err(err) => {
                     warn!("iOS deploy did not finish: {err}");

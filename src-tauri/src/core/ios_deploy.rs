@@ -528,13 +528,34 @@ async fn run_cmd_tail(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IosDeployOutcome {
+    pub sha: String,
+    pub lan_installed: bool,
+    pub ota_page_url: Option<String>,
+    pub ota_install_url: Option<String>,
+}
+
+/// Optional external `tailwind` CLI discovery for Tailscale HTTPS OTA fallback.
+/// Returns `None` if the user has not installed Tailwind, preserving pure-Xcode LAN installs.
+pub fn resolve_tailwind_bin() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for dir in std::env::split_paths(&expanded_dev_path()) {
+        candidates.push(dir.join("tailwind"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(home).join(".local/bin/tailwind"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 /// Fast-forward pull `origin/main`, compile `ios/Subcore.xcodeproj` for the paired iPhone,
-/// and wirelessly install via `xcrun devicectl`. Safe on locked/unreachable phones: records
-/// `pending_sha` cleanly so a single tap installs once the phone is unlocked.
+/// and install via `xcrun devicectl` (or hand the `.xcarchive` to `tailwind push` when installed
+/// so away-from-home installs work over Tailscale HTTPS OTA).
 pub async fn run_ios_build_and_install(
     validated: ValidatedIosDeploy,
     triggered_by: String,
-) -> Result<String, String> {
+) -> Result<IosDeployOutcome, String> {
     let repo = validated.repo_dir;
     let who = Some(triggered_by);
 
@@ -566,6 +587,14 @@ pub async fn run_ios_build_and_install(
     )
     .await
     .unwrap_or_else(|_| validated.target_ios_sha.clone());
+    let ios_subject = run_cmd_tail(
+        "git",
+        &["log", "-1", "--format=%s", "HEAD", "--", "ios/"],
+        Some(&repo),
+        "git log ios subject",
+    )
+    .await
+    .unwrap_or_else(|_| format!("iOS build {ios_sha}"));
 
     set_ios_progress(
         "building",
@@ -580,8 +609,105 @@ pub async fn run_ios_build_and_install(
     let proj_s = repo.join("ios/Subcore.xcodeproj").to_string_lossy().to_string();
     let xcconfig_s = repo.join("ios/Signing.xcconfig").to_string_lossy().to_string();
 
-    // Always build against generic/platform=iOS so xcodebuild succeeds even while the paired
-    // iPhone's wireless CoreDevice tunnel is asleep; devicectl wakes the device during install.
+    // Optional Tailwind handoff: archive once and delegate both LAN devicectl + Tailscale OTA.
+    if let Some(tailwind_bin) = resolve_tailwind_bin() {
+        let archive_path = std::env::temp_dir().join("subcore-ios-archive.xcarchive");
+        let _ = std::fs::remove_dir_all(&archive_path);
+        let archive_s = archive_path.to_string_lossy().to_string();
+        let mut xb_args = vec![
+            "-project",
+            &proj_s,
+            "-scheme",
+            "Subcore",
+            "-configuration",
+            "Release",
+            "-destination",
+            "generic/platform=iOS",
+            "-derivedDataPath",
+            &derived_s,
+            "-archivePath",
+            &archive_s,
+            "-allowProvisioningUpdates",
+        ];
+        if repo.join("ios/Signing.xcconfig").is_file() {
+            xb_args.extend(["-xcconfig", &xcconfig_s]);
+        }
+        xb_args.push("archive");
+
+        if let Err(err) = run_cmd_tail("xcodebuild", &xb_args, Some(&repo), "xcodebuild archive").await {
+            persisted.last_error = Some(err.clone());
+            save_ios_state(&validated.root_data_dir, &persisted);
+            set_ios_progress("error", 0, err.clone(), who, Some(ios_sha));
+            return Err(err);
+        }
+
+        set_ios_progress(
+            "installing",
+            78,
+            format!("Publishing {ios_sha} via Tailwind (LAN + Tailscale OTA)…"),
+            who.clone(),
+            Some(ios_sha.clone()),
+        );
+
+        let tw_bin_s = tailwind_bin.to_string_lossy().to_string();
+        let tw_args = [
+            "push",
+            &archive_s,
+            "-app",
+            "subcore",
+            "-name",
+            "Subcore",
+            "-commit",
+            &ios_sha,
+            "-branch",
+            "main",
+            "-notes",
+            ios_subject.trim(),
+            "-device",
+            &validated.device_id,
+            "-json",
+        ];
+        let push_res = run_cmd_tail(&tw_bin_s, &tw_args, Some(&repo), "tailwind push").await;
+        let _ = std::fs::remove_dir_all(&archive_path);
+
+        match push_res {
+            Ok(raw) => {
+                let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+                let lan_installed = parsed.get("lan_installed").and_then(|v| v.as_bool()).unwrap_or(false);
+                let page_url = parsed.get("page_url").and_then(|v| v.as_str()).map(String::from);
+                let install_url = parsed.get("install_url").and_then(|v| v.as_str()).map(String::from);
+                persisted.last_deployed_sha = Some(ios_sha.clone());
+                persisted.pending_sha = None;
+                persisted.last_deployed_at = Some(Utc::now().to_rfc3339());
+                persisted.last_error = None;
+                save_ios_state(&validated.root_data_dir, &persisted);
+                let detail = if lan_installed {
+                    format!("Installed iOS {ios_sha} on iPhone (and published OTA).")
+                } else if let Some(ref url) = page_url {
+                    format!("Published iOS {ios_sha} over Tailscale OTA: {url}")
+                } else {
+                    format!("Published iOS {ios_sha} over Tailscale OTA.")
+                };
+                set_ios_progress("done", 100, detail, who, Some(ios_sha.clone()));
+                return Ok(IosDeployOutcome {
+                    sha: ios_sha,
+                    lan_installed,
+                    ota_page_url: page_url,
+                    ota_install_url: install_url,
+                });
+            }
+            Err(err) => {
+                persisted.pending_sha = Some(ios_sha.clone());
+                persisted.last_error = Some(err.clone());
+                save_ios_state(&validated.root_data_dir, &persisted);
+                set_ios_progress("error", 0, err.clone(), who, Some(ios_sha));
+                return Err(err);
+            }
+        }
+    }
+
+    // Standard LAN-only path (no external Tailwind binary installed):
+    // Build against generic/platform=iOS, wake CoreDevice tunnel, and install via devicectl.
     let mut xb_args = vec![
         "-project",
         &proj_s,
@@ -624,6 +750,15 @@ pub async fn run_ios_build_and_install(
         Some(ios_sha.clone()),
     );
 
+    // Wake sleeping wireless CoreDevice tunnel before invoking install.
+    let _ = run_cmd_tail(
+        "xcrun",
+        &["devicectl", "list", "devices", "--timeout", "6"],
+        None,
+        "devicectl wake",
+    )
+    .await;
+
     let app_s = app_bundle.to_string_lossy().to_string();
     match run_cmd_tail(
         "xcrun",
@@ -654,7 +789,12 @@ pub async fn run_ios_build_and_install(
                 who,
                 Some(ios_sha.clone()),
             );
-            Ok(ios_sha)
+            Ok(IosDeployOutcome {
+                sha: ios_sha,
+                lan_installed: true,
+                ota_page_url: None,
+                ota_install_url: None,
+            })
         }
         Err(err) => {
             let low = err.to_ascii_lowercase();
