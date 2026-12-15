@@ -1,5 +1,153 @@
 import SwiftUI
 
+// MARK: - Shared Rich Chat Element Descriptor Contract
+
+struct SubcoreChatElementStyle {
+    let icon: String
+    let tint: Color
+}
+
+struct SubcoreChatElementDescriptor: Equatable {
+    let kind: String
+    let icon: String
+    let title: String
+    let blurb: String
+    var style: SubcoreChatElementStyle { subcoreChatElementStyle(forKind: kind, icon: icon) }
+}
+
+protocol SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor { get }
+}
+
+func subcoreKindMeta(for kind: String) -> (icon: String, fallbackTitle: String) {
+    switch kind.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "device_deploy": return ("deploy", "Device deploy")
+    case "device_deploy_error": return ("warning", "Deploy paused")
+    case "studio_complete": return ("check", "Studio update")
+    case "studio_halt": return ("pause", "Studio paused")
+    case "music_play": return ("music_play", "Music")
+    case "music_queue", "playlist_add", "playlist_remove", "playlist_rename": return ("music", "Music")
+    case "totem_home": return ("lightbulb", "Home action")
+    case "camera_glance": return ("camera", "Camera glance")
+    case "schedule": return ("schedule", "Schedule")
+    case "bluesky_like": return ("heart", "Bluesky")
+    case "bluesky_repost": return ("repost", "Bluesky")
+    case "bluesky_follow": return ("user_plus", "Bluesky")
+    case "bluesky_unfollow": return ("user_minus", "Bluesky")
+    case "bluesky_post": return ("bluesky", "Bluesky post")
+    case "bluesky_profile", "bluesky_scroll": return ("bluesky", "Bluesky")
+    case "story_reply": return ("story", "Story reply")
+    case "image": return ("photo", "Photo")
+    case "graphic": return ("graphic", "Graphic")
+    case "peer_dm": return ("peer_dm", "Peer DM")
+    default: return ("action", "Action card")
+    }
+}
+
+func subcoreIconKey(forKind kind: String) -> String { subcoreKindMeta(for: kind).icon }
+func subcoreFallbackTitle(forKind kind: String) -> String { subcoreKindMeta(for: kind).fallbackTitle }
+
+func subcoreChatElementStyle(forKind kind: String, icon explicitIcon: String? = nil) -> SubcoreChatElementStyle {
+    let key = (explicitIcon?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? subcoreIconKey(forKind: kind)
+    switch key {
+    case "heart": return SubcoreChatElementStyle(icon: "heart.fill", tint: Color(hex: 0xF472B6))
+    case "repost": return SubcoreChatElementStyle(icon: "arrow.2.squarepath", tint: Color(hex: 0x34D399))
+    case "user_plus": return SubcoreChatElementStyle(icon: "person.badge.plus", tint: Color(hex: 0x38BDF8))
+    case "user_minus": return SubcoreChatElementStyle(icon: "person.badge.minus", tint: Color(hex: 0x94A3B8))
+    case "bluesky": return SubcoreChatElementStyle(icon: "bubble.left.and.text.bubble.right.fill", tint: Color(hex: 0x38BDF8))
+    case "music_play": return SubcoreChatElementStyle(icon: "play.circle.fill", tint: Color(hex: 0xFB7185))
+    case "music": return SubcoreChatElementStyle(icon: "music.note.list", tint: Color(hex: 0xF43F5E))
+    case "lightbulb": return SubcoreChatElementStyle(icon: "lightbulb.fill", tint: Color(hex: 0xFBBF24))
+    case "camera": return SubcoreChatElementStyle(icon: "camera.fill", tint: Color(hex: 0x22D3EE))
+    case "schedule": return SubcoreChatElementStyle(icon: "bell.badge.fill", tint: Color(hex: 0xA78BFA))
+    case "deploy": return SubcoreChatElementStyle(icon: "arrow.down.app.fill", tint: Color(hex: 0x38BDF8))
+    case "warning": return SubcoreChatElementStyle(icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xFBBF24))
+    case "check": return SubcoreChatElementStyle(icon: "checkmark.seal.fill", tint: Color(hex: 0x34D399))
+    case "pause": return SubcoreChatElementStyle(icon: "pause.circle.fill", tint: Color(hex: 0xFBBF24))
+    case "story": return SubcoreChatElementStyle(icon: "sparkles.rectangle.stack.fill", tint: Color(hex: 0xA78BFA))
+    case "photo", "graphic": return SubcoreChatElementStyle(icon: "photo.fill", tint: Color(hex: 0x38BDF8))
+    case "peer_dm": return SubcoreChatElementStyle(icon: "paperplane.fill", tint: Color(hex: 0x38BDF8))
+    default: return SubcoreChatElementStyle(icon: "bolt.fill", tint: Color(hex: 0x93C5FD))
+    }
+}
+
+func subcoreCollapseWS(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+func subcoreTruncate(_ text: String, _ maxLen: Int) -> String {
+    maxLen > 0 && text.count > maxLen ? String(text.prefix(max(1, maxLen - 1))).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
+}
+func subcoreJoinTitleBlurb(_ title: String, _ blurb: String, _ maxLen: Int) -> String {
+    let (t, b) = (subcoreCollapseWS(title), subcoreCollapseWS(blurb))
+    if b.isEmpty || b.caseInsensitiveCompare(t) == .orderedSame { return subcoreTruncate(t, maxLen) }
+    return subcoreTruncate(t.isEmpty ? b : "\(t) — \(b)", maxLen)
+}
+
+extension ActionCardPayload: SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor {
+        let k = kind.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normKind = k.isEmpty ? "action" : k
+        let t = subcoreCollapseWS(title)
+        let sub = (subtitle ?? "").replacingOccurrences(of: " · ", with: " — ")
+        let blurb = subcoreCollapseWS(!sub.isEmpty ? sub : (details.first ?? links.first?.label ?? ""))
+        let iconKey = icon.flatMap { $0.isEmpty ? nil : $0 } ?? subcoreIconKey(forKind: normKind)
+        return SubcoreChatElementDescriptor(kind: normKind, icon: iconKey, title: t.isEmpty ? subcoreFallbackTitle(forKind: normKind) : t, blurb: blurb)
+    }
+}
+
+extension BskyPostCardPayload: SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor {
+        let h = subcoreCollapseWS(handle.trimmingCharacters(in: CharacterSet(charactersIn: "@")))
+        let author = subcoreCollapseWS(authorName ?? "")
+        let title = !h.isEmpty ? "@\(h)" : (!author.isEmpty ? author : "Bluesky post")
+        return SubcoreChatElementDescriptor(kind: "bluesky_post", icon: "bluesky", title: title, blurb: subcoreCollapseWS(text))
+    }
+}
+
+extension PeerDmMetadata: SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor {
+        let peer = subcoreCollapseWS(peerName ?? peerId ?? "")
+        return SubcoreChatElementDescriptor(kind: "peer_dm", icon: "peer_dm", title: peer.isEmpty ? "Peer DM" : "DM with \(peer)", blurb: "")
+    }
+}
+
+struct SubcoreReplyPreviewDisplay: Equatable {
+    let kind: String?
+    let icon: String?
+    let title: String?
+    let blurb: String
+    let text: String
+}
+
+struct SubcoreReplyPreviewContentLine: View {
+    let display: SubcoreReplyPreviewDisplay
+    var fontSize: CGFloat = 11.5
+    var lineLimit: Int = 1
+
+    var body: some View {
+        if let kind = display.kind {
+            let style = subcoreChatElementStyle(forKind: kind, icon: display.icon)
+            HStack(alignment: .center, spacing: 5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous).fill(style.tint.opacity(0.16))
+                        .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(style.tint.opacity(0.32), lineWidth: 0.75))
+                        .frame(width: 16, height: 16)
+                    Image(systemName: style.icon).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(style.tint)
+                }
+                combinedText.font(.system(size: fontSize)).lineLimit(lineLimit).truncationMode(.tail)
+            }
+        } else {
+            Text(display.text).font(.system(size: fontSize)).foregroundStyle(SubcoreTheme.secondary).lineLimit(lineLimit).truncationMode(.tail)
+        }
+    }
+
+    private var combinedText: Text {
+        if let t = display.title, !t.isEmpty, !display.blurb.isEmpty {
+            return Text(t).fontWeight(.medium).foregroundStyle(SubcoreTheme.fg.opacity(0.92)) + Text(" — \(display.blurb)").foregroundStyle(SubcoreTheme.secondary)
+        }
+        if let t = display.title, !t.isEmpty { return Text(t).fontWeight(.medium).foregroundStyle(SubcoreTheme.fg.opacity(0.92)) }
+        return Text(display.blurb.isEmpty ? display.text : display.blurb).foregroundStyle(SubcoreTheme.secondary)
+    }
+}
+
 /// Upgrade plain-text Tailscale OTA ready & deploy kickoff lines into rich `device_deploy` cards.
 func subcoreExtractLegacyDeployCards(from text: String) -> (cleaned: String, actions: [ActionCardPayload]) {
     let lower = text.lowercased()

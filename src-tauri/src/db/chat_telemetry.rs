@@ -280,23 +280,7 @@ impl EpisodicDb {
                 },
             )
             .ok()
-            .map(|(id, r, c)| {
-                let cleaned = c
-                    .replace('\n', " ")
-                    .trim()
-                    .chars()
-                    .take(110)
-                    .collect::<String>();
-                crate::schemas::ReplyPreview {
-                    id,
-                    sender: r,
-                    snippet: if cleaned.is_empty() {
-                        "Image".to_string()
-                    } else {
-                        cleaned
-                    },
-                }
-            })
+            .map(|(id, r, c)| crate::core::chat_elements::build_reply_preview(id, r, &c))
         });
         let reply_preview_json = reply_preview
             .as_ref()

@@ -109,25 +109,7 @@ fn err_to_http(e: String) -> (StatusCode, String) {
 }
 
 fn snippet_preview(raw: &str) -> String {
-    let mut text = raw.trim();
-    if text.starts_with("[[peer_dm:") {
-        if let Some((_, rest)) = text.split_once('\n') { text = rest.trim(); }
-    }
-    let had_image = text.contains("[[image:");
-    let joined = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !(l.starts_with("[[image:") && l.ends_with("]]")))
-        .collect::<Vec<_>>()
-        .join(" ");
-    if joined.is_empty() {
-        return if had_image { "Photo".to_string() } else { String::new() };
-    }
-    if joined.chars().count() > 120 {
-        format!("{}…", joined.chars().take(119).collect::<String>())
-    } else {
-        joined
-    }
+    crate::core::chat_elements::summarize_message_for_preview(raw, 120).snippet
 }
 
 fn sort_dm_summaries(dms: &mut [DmThreadSummary]) {

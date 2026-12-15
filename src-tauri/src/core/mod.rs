@@ -26,6 +26,7 @@ pub mod peer_dms;
 pub mod permissions;
 pub mod plasticity;
 pub mod predictive;
+pub mod chat_elements;
 pub mod rooms;
 pub mod sandbox;
 pub mod sandbox_seatbelt;

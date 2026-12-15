@@ -1316,7 +1316,13 @@ function setDmReplyTarget(target) {
     return;
   }
   if (senderEl) senderEl.textContent = `Replying to ${dmPendingReply.sender || "message"}`;
-  if (snipEl) snipEl.textContent = dmPendingReply.snippet || "";
+  if (snipEl) {
+    if (window.SubcoreActionCards?.renderReplyPreviewLine) {
+      window.SubcoreActionCards.renderReplyPreviewLine(snipEl, dmPendingReply);
+    } else {
+      snipEl.textContent = dmPendingReply.snippet || "";
+    }
+  }
   banner.classList.remove("hidden");
   textInput?.focus();
 }

@@ -178,16 +178,14 @@ function maybeInsertTimeDivider(date) {
   lastRenderedTimestampMs = ms;
 }
 
-function extractBskyCards(rawText) {
-  const cards = [];
-  const cleaned = (rawText || "").replace(/\[\[bsky_post:(\{[^\n]*?\})\]\]/g, (_, jsonStr) => {
-    try {
-      const obj = JSON.parse(jsonStr);
-      if (obj && obj.text) cards.push(obj);
-    } catch (_) {}
-    return "";
-  }).trim();
-  return { cleaned, cards };
+function parseChatMessage(rawText, role = "assistant") {
+  if (window.SubcoreActionCards?.parseChatElements) {
+    return window.SubcoreActionCards.parseChatElements(rawText, {
+      role,
+      normalizeSvg: typeof normalizeSvgForDisplay === "function" ? normalizeSvgForDisplay : null,
+    });
+  }
+  return { cleaned: String(rawText || "").trim(), elements: [], peerDm: null, story: null, images: [], bskyCards: [], actions: [] };
 }
 
 function createBskyPostCard(post) {
@@ -728,25 +726,6 @@ function createChatMediaThumb(imgPath, label = "Shared image") {
   return wrap;
 }
 
-function extractStoryReply(rawText) {
-  const s = String(rawText || "");
-  const m1 = s.match(/\[\[story_reply:(\{[^\n]*?\})\]\]/);
-  if (m1) {
-    try {
-      const story = JSON.parse(m1[1]);
-      return { cleaned: s.replace(m1[0], "").trim(), story };
-    } catch {}
-  }
-  const m2 = s.match(/^\(replying to your story:\s*"([\s\S]*?)"\)\s*/i);
-  if (m2) {
-    return {
-      cleaned: s.slice(m2[0].length).trim(),
-      story: { caption: m2[1], mood_color: "#A78BFA" },
-    };
-  }
-  return { cleaned: s, story: null };
-}
-
 function createStoryReplyCard(story) {
   const accent = story.mood_color || "#A78BFA";
   const wrap = document.createElement("div");
@@ -797,32 +776,6 @@ function createStoryReplyCard(story) {
   return wrap;
 }
 
-function extractChatImages(rawText) {
-  const images = [];
-  let text = String(rawText || "");
-  // 1. Explicit [[image:/gallery/...]] or [[image:/sandbox/...]]
-  text = text.replace(/\[\[image:(\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+)\]\]/g, (_, path) => {
-    images.push(path);
-    return "";
-  });
-  // 2. Markdown linked or standalone images pointing to /gallery/ or /sandbox/ (incl. .svg)
-  text = text.replace(/\[!\[[^\]]*\]\((\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+\.(?:png|jpe?g|webp|gif|svg))\)\]\([^)]+\)/gi, (_, path) => {
-    images.push(path);
-    return "";
-  });
-  text = text.replace(/!\[[^\]]*\]\((\/(?:gallery|sandbox)\/[A-Za-z0-9._\-\/]+\.(?:png|jpe?g|webp|gif|svg))\)/gi, (_, path) => {
-    images.push(path);
-    return "";
-  });
-  // 3. Fenced or raw inline <svg ...>...</svg> promoted outside the bubble under the same media umbrella
-  text = text.replace(/(?:```(?:svg|xml|html)?\s*)?(<svg\b[\s\S]*?<\/svg>)(?:\s*```)?/gi, (_, svgRaw) => {
-    const normalized = normalizeSvgForDisplay(svgRaw);
-    images.push("data:image/svg+xml;charset=utf-8," + encodeURIComponent(normalized));
-    return "";
-  });
-  return { cleaned: text.trim(), images };
-}
-
 function createActionChip(action, opts = {}) {
   if (window.SubcoreActionCards?.createActionChip) {
     return window.SubcoreActionCards.createActionChip(action, opts);
@@ -834,18 +787,6 @@ function createActionChip(action, opts = {}) {
   chip.style.borderColor = style.border;
   chip.textContent = action.title || "";
   return chip;
-}
-
-function extractPeerDmMeta(rawText) {
-  const s = String(rawText || "");
-  const m = /^\[\[peer_dm:(\{[\s\S]*?\})\]\]\s*/.exec(s);
-  if (!m) return null;
-  try {
-    const meta = JSON.parse(m[1]);
-    return { meta, body: s.slice(m[0].length).trim() };
-  } catch {
-    return null;
-  }
 }
 
 const QUICK_REACT_EMOJIS = ["❤️", "😂", "🔥", "👍", "👀", "💀"];
@@ -863,7 +804,7 @@ function jumpToMessageElement(originEl, targetId) {
 }
 
 function createReplyQuoteChip(replyPreview, isUser) {
-  if (!replyPreview || !replyPreview.snippet) return null;
+  if (!replyPreview || (!replyPreview.snippet && !replyPreview.title && !replyPreview.kind)) return null;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "msg-reply-quote";
@@ -883,7 +824,11 @@ function createReplyQuoteChip(replyPreview, isUser) {
         : rawSender || "Reply";
   const snip = document.createElement("div");
   snip.className = "text-[11.5px] text-[#a7acb9] truncate";
-  snip.textContent = stripActionCardTokensForSnippet(replyPreview.snippet) || "Photo";
+  if (window.SubcoreActionCards?.renderReplyPreviewLine) {
+    window.SubcoreActionCards.renderReplyPreviewLine(snip, replyPreview);
+  } else {
+    snip.textContent = stripActionCardTokensForSnippet(replyPreview.snippet) || "Message";
+  }
   body.appendChild(who);
   body.appendChild(snip);
   btn.appendChild(bar);
@@ -1173,8 +1118,9 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     el.dataset.msgRaw = (text || "").trim();
   }
 
+  const parsedMsg = parseChatMessage(text, role);
   // Rich presence card for agent-to-agent Direct Messages inside a dedicated chat
-  const peerDm = extractPeerDmMeta(text);
+  const peerDm = parsedMsg.peerDm;
   if (peerDm && peerDm.meta) {
     const m = peerDm.meta;
     const isIncoming = m.direction !== "out";
@@ -1225,11 +1171,20 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     ? ((typeof currentUserName === "string" && currentUserName) ? currentUserName : "You")
     : (opts.sender ? opts.sender.name : currentAgentName);
   const triggerReply = canReply
-    ? () => opts.onReply({
-        id: opts.msgId,
-        sender: senderLabel,
-        snippet: stripActionCardTokensForSnippet(text).slice(0, 110) || "Photo",
-      })
+    ? () => {
+        const summary = window.SubcoreActionCards?.summarizeMessageForReply
+          ? window.SubcoreActionCards.summarizeMessageForReply(text, 110)
+          : { kind: null, title: null, blurb: "", snippet: stripActionCardTokensForSnippet(text).slice(0, 110) };
+        opts.onReply({
+          id: opts.msgId,
+          sender: senderLabel,
+          snippet: summary.snippet || summary.title || "Message",
+          kind: summary.kind || null,
+          icon: summary.icon || null,
+          title: summary.title || null,
+          blurb: summary.blurb || "",
+        });
+      }
     : null;
   const triggerReact = canReact ? (emoji) => opts.onReact(opts.msgId, emoji) : null;
 
@@ -1260,8 +1215,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       inner.appendChild(ts);
     }
 
-    const { cleaned: afterStory, story: storyRef } = extractStoryReply(text);
-    const { cleaned: userText, images: userImages } = extractChatImages(afterStory);
+    const { cleaned: userText, story: storyRef, images: userImages } = parsedMsg;
     const col = document.createElement("div");
     col.className = (opts.userColClass || "flex flex-col items-end gap-1.5 max-w-[82%]") + " min-w-0 relative";
     const quoteEl = createReplyQuoteChip(opts.replyPreview, true);
@@ -1337,9 +1291,8 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     const quoteEl = createReplyQuoteChip(opts.replyPreview, false);
     if (quoteEl) col.appendChild(quoteEl);
 
-    const { cleaned: withoutImgs, images: agentImages } = extractChatImages(text);
-    const { cleaned: withoutBsky, cards: bskyCards } = extractBskyCards(withoutImgs);
-    const { cleaned: proseText, actions: actionCards } = extractActionCards(withoutBsky);
+    const { cleaned: proseText, images: agentImages, bskyCards } = parsedMsg;
+    const actionElements = parsedMsg.elements.filter((item) => item.type === "action_card");
     const hasPrimaryContent = Boolean(proseText) || agentImages.length > 0 || bskyCards.length > 0;
     if (proseText) {
       const bubble = document.createElement("div");
@@ -1369,12 +1322,12 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
       col.appendChild(createBskyPostCard(cardData));
     }
     let belowChipsWrap = null;
-    if (actionCards.length > 0) {
+    if (actionElements.length > 0) {
       const chipsWrap = document.createElement("div");
       chipsWrap.className = "flex flex-wrap gap-1.5 pt-0.5 w-full min-w-0";
       const chipOpts = sender?.id ? { ownerAgentId: sender.id } : {};
-      for (const act of actionCards) {
-        chipsWrap.appendChild(createActionChip(act, chipOpts));
+      for (const actDesc of actionElements) {
+        chipsWrap.appendChild(createActionChip(actDesc, chipOpts));
       }
       if (hasPrimaryContent) {
         belowChipsWrap = chipsWrap;
