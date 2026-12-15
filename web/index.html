@@ -1202,7 +1202,7 @@
             <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 pt-5 select-text">
               <div id="bcMessagesList" class="space-y-2"></div>
             </div>
-            <div class="chat-composer-fade" aria-hidden="true"></div>
+            <div class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"></div>
           </div>
 
           <div class="bc-composer-dock relative px-6 max-sm:px-4 pt-1 pb-3 shrink-0">
@@ -1287,7 +1287,7 @@
 
     <!-- PRIMARY DM THREAD STAGE (repurposes #leftSidebar cleanly) -->
     <aside id="leftSidebar" class="inbox-dm-stage min-w-0 overflow-x-hidden h-full flex flex-col">
-      <div class="inbox-dm-top-drag" data-tauri-drag-region aria-hidden="true"></div>
+      <div class="edge-blur-fade edge-blur-fade-top inbox-dm-top-drag" data-tauri-drag-region aria-hidden="true"></div>
       <!-- Retained hidden for legacy snapshot hydration without duplicating top bar -->
       <div class="hidden">
         <button id="chatStoryAvatarTrigger" type="button"><img id="chatHeaderAvatar" src="" alt="" /><span id="chatHeaderAvatarFallback">S</span></button>
@@ -1303,7 +1303,7 @@
           </div>
           <div id="chatList" class="space-y-2 min-w-0 overflow-x-hidden"></div>
         </div>
-        <div class="chat-composer-fade" aria-hidden="true"></div>
+        <div class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"></div>
       </div>
 
       <!-- Continuous Hands-Free Local Voice Card with Reactive Plasma Orb -->

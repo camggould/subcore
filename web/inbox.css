@@ -1,7 +1,7 @@
 /* Subcore Inbox-First 2-Pane Messenger, Contact Card Drawer & Light/Dark Themes */
 :root, :root[data-theme="dark"] {
   --sc-top-bar-h: 48px; --sc-traffic-clearance: 82px; --sc-collapsed-clearance: 124px; --sc-rail-width: 288px;
-  --sc-composer-fade-h: 48px;
+  --sc-edge-fade-size: 48px; --sc-edge-fade-blur: 10px; --sc-composer-fade-h: var(--sc-edge-fade-size);
   --sc-bg: #0a0a0c; --sc-rail: #0d0d12; --sc-header: rgba(11,11,15,.94); --sc-surface: #14141b;
   --sc-surface-hover: rgba(255,255,255,.055); --sc-surface-active: rgba(59,130,246,.16);
   --sc-surface-active-border: rgba(96,165,250,.28); --sc-border: rgba(255,255,255,.075);
@@ -140,6 +140,93 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 #leftSidebar.inbox-dm-stage > #liveStudioCard,
 #leftSidebar.inbox-dm-stage > .inbox-dm-composer { width: 100%; max-width: 42rem; min-width: 0; margin-inline: auto; }
 
+/* Reusable progressive blur + surface gradient edge fade helper.
+   Configure per-instance via --edge-fade-color, --edge-fade-size,
+   --edge-fade-blur, and --edge-fade-dir (or edge direction modifiers). */
+.edge-blur-fade {
+  --edge-fade-color: var(--sc-bg);
+  --edge-fade-size: var(--sc-edge-fade-size, 48px);
+  --edge-fade-blur: var(--sc-edge-fade-blur, 10px);
+  --edge-fade-dir: to bottom;
+  position: absolute;
+  pointer-events: none;
+}
+.edge-blur-fade[data-tauri-drag-region] {
+  pointer-events: auto;
+}
+.edge-blur-fade-top {
+  --edge-fade-dir: to top;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--edge-fade-size);
+}
+.edge-blur-fade-bottom {
+  --edge-fade-dir: to bottom;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--edge-fade-size);
+}
+.edge-blur-fade-left {
+  --edge-fade-dir: to left;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--edge-fade-size);
+}
+.edge-blur-fade-right {
+  --edge-fade-dir: to right;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--edge-fade-size);
+}
+.edge-blur-fade::before,
+.edge-blur-fade::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.edge-blur-fade::after {
+  background: linear-gradient(
+    var(--edge-fade-dir),
+    color-mix(in srgb, var(--edge-fade-color) 0%, transparent) 0%,
+    color-mix(in srgb, var(--edge-fade-color) 16%, transparent) 24%,
+    color-mix(in srgb, var(--edge-fade-color) 52%, transparent) 52%,
+    color-mix(in srgb, var(--edge-fade-color) 88%, transparent) 76%,
+    color-mix(in srgb, var(--edge-fade-color) 98%, transparent) 90%,
+    var(--edge-fade-color) 100%
+  );
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and ((mask-image: linear-gradient(#000, transparent)) or (-webkit-mask-image: linear-gradient(#000, transparent))) {
+  .edge-blur-fade::before {
+    backdrop-filter: blur(var(--edge-fade-blur));
+    -webkit-backdrop-filter: blur(var(--edge-fade-blur));
+    mask-image: linear-gradient(
+      var(--edge-fade-dir),
+      transparent 0%,
+      rgba(0, 0, 0, 0.28) 32%,
+      rgba(0, 0, 0, 0.8) 70%,
+      #000 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      var(--edge-fade-dir),
+      transparent 0%,
+      rgba(0, 0, 0, 0.28) 32%,
+      rgba(0, 0, 0, 0.8) 70%,
+      #000 100%
+    );
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .edge-blur-fade::before {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 /* Soft blur + surface gradient fade at bottom of chat viewports above composer */
 .chat-scroll-stage {
   position: relative;
@@ -158,57 +245,8 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   padding-bottom: var(--sc-composer-fade-h, 48px);
 }
 .chat-composer-fade {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--sc-composer-fade-h, 48px);
-  pointer-events: none;
+  --edge-fade-size: var(--sc-composer-fade-h, 48px);
   z-index: 6;
-}
-.chat-composer-fade::before,
-.chat-composer-fade::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.chat-composer-fade::after {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--sc-bg) 0%, transparent) 0%,
-    color-mix(in srgb, var(--sc-bg) 16%, transparent) 24%,
-    color-mix(in srgb, var(--sc-bg) 52%, transparent) 52%,
-    color-mix(in srgb, var(--sc-bg) 88%, transparent) 76%,
-    color-mix(in srgb, var(--sc-bg) 98%, transparent) 90%,
-    var(--sc-bg) 100%
-  );
-}
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and ((mask-image: linear-gradient(#000, transparent)) or (-webkit-mask-image: linear-gradient(#000, transparent))) {
-  .chat-composer-fade::before {
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      rgba(0, 0, 0, 0.28) 32%,
-      rgba(0, 0, 0, 0.8) 70%,
-      #000 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      rgba(0, 0, 0, 0.28) 32%,
-      rgba(0, 0, 0, 0.8) 70%,
-      #000 100%
-    );
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .chat-composer-fade::before {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
 }
 #leftSidebar.inbox-dm-stage > #localVoiceBar,
 #leftSidebar.inbox-dm-stage > #chatReplyBanner,
@@ -360,8 +398,8 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 
   #leftSidebar.inbox-dm-stage { position: relative; }
   .inbox-dm-top-drag {
-    position: absolute; top: 0; left: 0; right: 0; height: var(--sc-top-bar-h); z-index: 10;
-    background: linear-gradient(to bottom, var(--sc-bg) 58%, transparent);
+    --edge-fade-size: var(--sc-top-bar-h);
+    z-index: 10;
   }
   #leftSidebar.inbox-dm-stage #chatScroll { padding-top: 52px; }
 

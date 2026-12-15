@@ -177,25 +177,56 @@ test("desktop chat CSS clamps reply quote boxes and studio indicators to compose
   assert.match(settingsJs, /disconnectBrainStream/);
 });
 
-test("DM and Backchannel chat scroll viewports render a theme-aware blur/gradient fade above the composer", () => {
+test("reusable edge-blur-fade helper drives DM top/bottom and Backchannel bottom fades", () => {
   const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
   const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
 
-  // Both DM (#chatScroll) and Backchannel (#bcMessagesScroll) are wrapped in .chat-scroll-stage with .chat-composer-fade
+  // DM top drag strip and both DM/Backchannel bottom composer fades share .edge-blur-fade
   assert.match(
     indexHtml,
-    /class="chat-scroll-stage chat-scroll-stage-dm[^"]*"[\s\S]*?id="chatScroll"[\s\S]*?class="chat-composer-fade" aria-hidden="true"/
+    /class="edge-blur-fade edge-blur-fade-top inbox-dm-top-drag"\s+data-tauri-drag-region\s+aria-hidden="true"/
   );
   assert.match(
     indexHtml,
-    /class="chat-scroll-stage chat-scroll-stage-bc[^"]*"[\s\S]*?id="bcMessagesScroll"[\s\S]*?class="chat-composer-fade" aria-hidden="true"/
+    /class="chat-scroll-stage chat-scroll-stage-dm[^"]*"[\s\S]*?id="chatScroll"[\s\S]*?class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"/
+  );
+  assert.match(
+    indexHtml,
+    /class="chat-scroll-stage chat-scroll-stage-bc[^"]*"[\s\S]*?id="bcMessagesScroll"[\s\S]*?class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"/
   );
 
-  // Fade overlay is non-interactive, theme-aware via --sc-bg, uses masked backdrop blur, and respects reduced transparency
-  assert.match(inboxCss, /\.chat-composer-fade\s*\{[^}]*pointer-events:\s*none;/s);
-  assert.match(inboxCss, /\.chat-composer-fade::after\s*\{[^}]*var\(--sc-bg\)/s);
-  assert.match(inboxCss, /\.chat-composer-fade::before\s*\{[^}]*backdrop-filter:\s*blur\(/s);
-  assert.match(inboxCss, /\.chat-composer-fade::before\s*\{[^}]*mask-image:\s*linear-gradient\(/s);
-  assert.match(inboxCss, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
+  // Reusable helper exposes configurable custom properties, four edge directions, and drag-region safety
+  assert.match(
+    inboxCss,
+    /\.edge-blur-fade\s*\{[^}]*--edge-fade-color:\s*var\(--sc-bg\);[^}]*--edge-fade-size:[^;]+;[^}]*--edge-fade-blur:[^;]+;[^}]*pointer-events:\s*none;/s
+  );
+  assert.match(
+    inboxCss,
+    /\.edge-blur-fade\[data-tauri-drag-region\]\s*\{[^}]*pointer-events:\s*auto;/s
+  );
+  assert.match(inboxCss, /\.edge-blur-fade-top\s*\{[^}]*--edge-fade-dir:\s*to top;/s);
+  assert.match(inboxCss, /\.edge-blur-fade-bottom\s*\{[^}]*--edge-fade-dir:\s*to bottom;/s);
+  assert.match(inboxCss, /\.edge-blur-fade-left\s*\{[^}]*--edge-fade-dir:\s*to left;/s);
+  assert.match(inboxCss, /\.edge-blur-fade-right\s*\{[^}]*--edge-fade-dir:\s*to right;/s);
+
+  // Shared helper implements theme-aware color-mix gradient, masked backdrop blur, and reduced transparency fallback
+  assert.match(
+    inboxCss,
+    /\.edge-blur-fade::after\s*\{[^}]*linear-gradient\(\s*var\(--edge-fade-dir\)[\s\S]*?color-mix\(in srgb,\s*var\(--edge-fade-color\)/s
+  );
+  assert.match(
+    inboxCss,
+    /\.edge-blur-fade::before\s*\{[^}]*backdrop-filter:\s*blur\(var\(--edge-fade-blur\)\)[\s\S]*?mask-image:\s*linear-gradient\(\s*var\(--edge-fade-dir\)/s
+  );
+  assert.match(
+    inboxCss,
+    /@media\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{\s*\.edge-blur-fade::before\s*\{[^}]*backdrop-filter:\s*none;/s
+  );
+
+  // Consumers stay thin: no duplicate flat gradient on .inbox-dm-top-drag, padding matches composer fade height
+  const topDragRule = inboxCss.match(/\.inbox-dm-top-drag\s*\{[^}]*\}/s)?.[0];
+  assert.ok(topDragRule, "expected .inbox-dm-top-drag rule in web/inbox.css");
+  assert.match(topDragRule, /--edge-fade-size:\s*var\(--sc-top-bar-h\)/);
+  assert.doesNotMatch(topDragRule, /linear-gradient/);
   assert.match(inboxCss, /#chatScroll,\s*\n#bcMessagesScroll\s*\{[^}]*padding-bottom:\s*var\(--sc-composer-fade-h/s);
 });
