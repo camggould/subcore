@@ -21,6 +21,7 @@ pub mod memory;
 pub mod monologue;
 pub mod plasticity;
 pub mod predictive;
+pub mod rooms;
 pub mod sandbox;
 pub mod sandbox_seatbelt;
 pub mod self_model;

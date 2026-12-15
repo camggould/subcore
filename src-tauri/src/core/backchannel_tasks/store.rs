@@ -68,6 +68,19 @@ pub fn list_tasks(root_data_dir: &Path) -> Vec<BackchannelTask> {
     tasks
 }
 
+pub fn list_tasks_for_room(root_data_dir: &Path, room_id: &str) -> Vec<BackchannelTask> {
+    let target = room_id.trim();
+    let target = if target.is_empty() {
+        crate::core::rooms::DEFAULT_ROOM_ID
+    } else {
+        target
+    };
+    list_tasks(root_data_dir)
+        .into_iter()
+        .filter(|t| t.effective_room_id() == target)
+        .collect()
+}
+
 pub fn create_task(
     root_data_dir: &Path,
     input: CreateTaskInput,
@@ -96,6 +109,8 @@ pub fn create_task(
     } else {
         None
     };
+    let room_id = clean_opt(input.room_id, 64)
+        .unwrap_or_else(|| crate::core::rooms::DEFAULT_ROOM_ID.to_string());
     let task = BackchannelTask {
         id,
         title,
@@ -104,6 +119,7 @@ pub fn create_task(
         assignee_id,
         assignee_name,
         note: clean_opt(input.note, MAX_NOTE_CHARS),
+        room_id: Some(room_id),
         created_by: clean_opt(Some(input.created_by), 64).unwrap_or_else(|| "User".to_string()),
         created_at: now.clone(),
         updated_at: now,

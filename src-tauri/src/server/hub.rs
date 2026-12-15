@@ -422,66 +422,90 @@ impl AgentHub {
     }
 
     fn spawn_backchannel_relay(hub: Arc<Self>) {
-        let mut rx = crate::core::backchannel::backchannel_bus().subscribe();
+        let mut rx = crate::core::rooms::room_bus().subscribe();
         let (queue_tx, mut queue_rx) =
-            tokio::sync::mpsc::unbounded_channel::<crate::core::backchannel::BackchannelMessage>();
+            tokio::sync::mpsc::unbounded_channel::<crate::core::rooms::RoomEvent>();
 
-        // Forward broadcast messages into an ordered worker queue so concurrent agent turns are
-        // never silently dropped while another agent is still thinking.
+        // Forward room broadcast events into an ordered worker queue so concurrent agent turns
+        // across rooms are never silently dropped while another agent is still thinking.
         tokio::spawn(async move {
-            while let Ok(msg) = rx.recv().await {
-                let _ = queue_tx.send(msg);
+            while let Ok(ev) = rx.recv().await {
+                let _ = queue_tx.send(ev);
             }
         });
 
         tokio::spawn(async move {
-            while let Some(mut trigger_msg) = queue_rx.recv().await {
-                // Coalesce burst arrivals: if newer messages already landed, handle the latest
-                // room state (while preserving any human message priority).
+            let mut deferred = std::collections::VecDeque::new();
+            loop {
+                let mut trigger_ev = match deferred.pop_front() {
+                    Some(ev) => ev,
+                    None => match queue_rx.recv().await {
+                        Some(ev) => ev,
+                        None => break,
+                    },
+                };
+                // Coalesce burst arrivals within the same room while preserving human priority
+                // and deferring events for other rooms.
                 while let Ok(newer) = queue_rx.try_recv() {
-                    if trigger_msg.sender_id == "user" && newer.sender_id != "user" {
+                    if newer.room_id != trigger_ev.room_id {
+                        deferred.push_back(newer);
                         continue;
                     }
-                    trigger_msg = newer;
+                    if trigger_ev.message.sender_id == "user" && newer.message.sender_id != "user" {
+                        continue;
+                    }
+                    trigger_ev = newer;
                 }
 
-                let state = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
-                if !state.auto_reply && trigger_msg.sender_id != "user" {
+                let Some(room) =
+                    crate::core::rooms::get_room_meta(&hub.root_data_dir, &trigger_ev.room_id)
+                else {
+                    continue;
+                };
+                if !room.auto_reply && trigger_ev.message.sender_id != "user" {
                     continue;
                 }
 
-                // No artificial turn limit! Only guard against exact duplicate echo loops.
-                if trigger_msg.sender_id != "user" {
-                    let norm = trigger_msg.content.trim().to_ascii_lowercase();
-                    let repeated_exact = state
+                // Guard against exact duplicate echo loops within the room.
+                if trigger_ev.message.sender_id != "user" {
+                    let log =
+                        crate::core::rooms::load_room_log(&hub.root_data_dir, &trigger_ev.room_id);
+                    let norm = trigger_ev.message.content.trim().to_ascii_lowercase();
+                    let repeated_exact = log
                         .messages
                         .iter()
                         .rev()
                         .take(8)
-                        .filter(|m| m.sender_id != "user" && m.content.trim().to_ascii_lowercase() == norm)
+                        .filter(|m| {
+                            m.sender_id != "user" && m.content.trim().to_ascii_lowercase() == norm
+                        })
                         .count();
                     if repeated_exact >= 3 {
                         continue;
                     }
                 }
 
-                // Natural pacing between turns so multi-agent exchanges feel readable
-                let pause_ms = if trigger_msg.sender_id == "user" { 650 } else { 1400 };
+                let pause_ms = if trigger_ev.message.sender_id == "user" { 650 } else { 1400 };
                 tokio::time::sleep(Duration::from_millis(pause_ms)).await;
-                hub.handle_backchannel_trigger(&trigger_msg).await;
+                hub.handle_room_trigger(&room, &trigger_ev.message).await;
             }
         });
     }
 
-    async fn handle_backchannel_trigger(&self, trigger: &crate::core::backchannel::BackchannelMessage) {
+    async fn handle_room_trigger(
+        &self,
+        room: &crate::core::rooms::RoomMeta,
+        trigger: &crate::core::backchannel::BackchannelMessage,
+    ) {
         let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
+        let eligible_ids =
+            crate::core::rooms::filter_room_candidate_ids(room, &order, &trigger.sender_id);
         let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>, String)> = self
             .entries
             .read()
             .map(|map| {
-                order
+                eligible_ids
                     .iter()
-                    .filter(|id| id.as_str() != trigger.sender_id.as_str())
                     .filter_map(|id| {
                         map.get(id).map(|e| {
                             let ident_name = crate::load_agent_identity(&e.state.db).name;
@@ -497,7 +521,7 @@ impl AgentHub {
 
         // Stage 1 (0 tokens): detect explicitly addressed agents (via @mention/name or direct reply_to)
         // vs uninvolved bystanders.
-        let bc_now = crate::core::backchannel::load_backchannel(&self.root_data_dir);
+        let bc_now = crate::core::rooms::load_room_log(&self.root_data_dir, &room.id);
         let id_name_pairs: Vec<(String, String)> = candidates
             .iter()
             .map(|(p, _, name)| (p.id.clone(), name.clone()))
@@ -620,6 +644,7 @@ impl AgentHub {
             .map(|map| {
                 order
                     .iter()
+                    .filter(|id| room.includes_agent(id))
                     .filter_map(|id| map.get(id).map(|e| crate::load_agent_identity(&e.state.db).name))
                     .collect()
             })
@@ -629,7 +654,7 @@ impl AgentHub {
         let mut remaining: std::collections::VecDeque<_> = plan.into();
         while responded < max_responders && !remaining.is_empty() {
             let batch_slots = (max_responders - responded).min(remaining.len());
-            let bc_messages = crate::core::backchannel::load_backchannel(&self.root_data_dir).messages;
+            let bc_messages = crate::core::rooms::load_room_log(&self.root_data_dir, &room.id).messages;
             let mut join_set = tokio::task::JoinSet::new();
 
             for _ in 0..batch_slots {
@@ -649,9 +674,10 @@ impl AgentHub {
                     peers_line
                 };
                 let msgs_snapshot = bc_messages.clone();
+                let room_id_owned = room.id.clone();
                 join_set.spawn(async move {
                     let res = st
-                        .compose_backchannel_reply(&peers_str, &msgs_snapshot, mode, &others)
+                        .compose_room_reply(&room_id_owned, &peers_str, &msgs_snapshot, mode, &others)
                         .await;
                     (prof, ident, res)
                 });
@@ -661,8 +687,9 @@ impl AgentHub {
                 match joined {
                     Ok((prof, ident, Ok(Some(reply_text)))) => {
                         if responded < max_responders
-                            && crate::core::backchannel::append_backchannel_message(
+                            && crate::core::rooms::append_room_message(
                                 &self.root_data_dir,
+                                &room.id,
                                 &prof.id,
                                 &ident.name,
                                 &prof.accent,

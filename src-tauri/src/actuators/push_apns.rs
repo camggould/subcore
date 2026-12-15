@@ -421,30 +421,40 @@ pub async fn try_send_apns_push(
     try_send_apns_push_with_kind(settings, db, title, body, None).await
 }
 
-/// Sends a native iOS APNs notification with an optional `subcore_kind` tag in `userInfo`
-/// (e.g. `"chat_reply"` so the iOS app suppresses foreground banners while still notifying
-/// when backgrounded or locked).
-pub async fn try_send_apns_push_with_kind(
-    settings: &Settings,
-    db: &EpisodicDb,
-    title: &str,
-    body: &str,
-    kind: Option<&str>,
-) -> Option<PushDeliveryResult> {
+/// Build an APNs alert payload with optional `subcore_kind`, `agent_id`, and `room_id` routing metadata.
+pub fn build_apns_alert_payload(
+    title: &str, body: &str, kind: Option<&str>, agent_id: Option<&str>, room_id: Option<&str>,
+) -> serde_json::Value {
     let mut payload = json!({
         "aps": {
-            "alert": {
-                "title": title,
-                "body": body,
-            },
+            "alert": { "title": title, "body": body },
             "sound": "default",
             "interruption-level": "active",
         }
     });
-    if let Some(k) = kind {
-        payload["subcore_kind"] = json!(k);
+    for (key, val) in [("subcore_kind", kind), ("agent_id", agent_id), ("room_id", room_id)] {
+        if let Some(clean) = val.map(str::trim).filter(|s| !s.is_empty()) {
+            payload[key] = json!(clean);
+        }
     }
+    payload
+}
+
+/// Sends an APNs alert notification with explicit `agent_id` / `room_id` routing fields.
+pub async fn try_send_apns_push_routed(
+    settings: &Settings, db: &EpisodicDb, title: &str, body: &str,
+    kind: Option<&str>, agent_id: Option<&str>, room_id: Option<&str>,
+) -> Option<PushDeliveryResult> {
+    let payload = build_apns_alert_payload(title, body, kind, agent_id, room_id);
     try_send_apns_custom_payload(settings, db, "alert", "10", payload, title).await
+}
+
+/// Sends an APNs alert with optional `subcore_kind` and auto-attached `settings.agent_id`.
+pub async fn try_send_apns_push_with_kind(
+    settings: &Settings, db: &EpisodicDb, title: &str, body: &str, kind: Option<&str>,
+) -> Option<PushDeliveryResult> {
+    let agent_id = (!settings.agent_id.trim().is_empty()).then_some(settings.agent_id.as_str());
+    try_send_apns_push_routed(settings, db, title, body, kind, agent_id, None).await
 }
 
 #[cfg(test)]
@@ -492,5 +502,17 @@ mod tests {
         assert_eq!(list2[0].environment, "production");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn apns_alert_payload_includes_agent_and_room_routing_metadata() {
+        let dm = build_apns_alert_payload("Alpha", "hi", Some("chat_reply"), Some("alpha"), None);
+        assert_eq!((&dm["subcore_kind"], &dm["agent_id"], dm.get("room_id")), (&json!("chat_reply"), &json!("alpha"), None));
+
+        let room = build_apns_alert_payload("Design", "ready", Some("room_message"), Some("alpha"), Some("design-critique"));
+        assert_eq!((&room["subcore_kind"], &room["agent_id"], &room["room_id"]), (&json!("room_message"), &json!("alpha"), &json!("design-critique")));
+
+        let bare = build_apns_alert_payload("Note", "ping", None, Some("  "), Some(""));
+        assert!(bare.get("subcore_kind").is_none() && bare.get("agent_id").is_none() && bare.get("room_id").is_none());
     }
 }
