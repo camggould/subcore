@@ -81,7 +81,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   font-size: 13px; font-weight: 600; color: var(--sc-fg);
 }
 .inbox-room-empty { background: var(--sc-surface); color: var(--sc-muted); font-weight: 700; font-size: 15px; }
-.inbox-ring-story { box-shadow: 0 0 0 2px var(--sc-rail), 0 0 0 3.5px #a78bfa; }
+.inbox-ring-story { box-shadow: 0 0 0 2px var(--sc-rail), 0 0 0 3.5px #a78bfa, 0 0 12px rgba(167, 139, 250, 0.55); cursor: pointer; }
 .inbox-ring-studio { box-shadow: 0 0 0 2px var(--sc-rail), 0 0 0 3.5px #38bdf8; }
 .inbox-collage { position: relative; display: inline-block; flex-shrink: 0; }
 .inbox-collage-a { position: absolute; top: 0; left: 0; }
@@ -143,12 +143,9 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   color: var(--sc-unread); font-size: 11px; font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background 120ms ease, transform 120ms ease;
 }
-.cc-story-badge {
-  position: absolute; top: 5px; right: 7px; min-width: 16px; height: 16px; padding: 0 4px;
-  border-radius: 999px; background: #8b5cf6; color: #ffffff; font-size: 10px; font-weight: 700;
-  line-height: 16px; text-align: center;
-}
-#contactCardAvatar .inbox-ring-story { box-shadow: 0 0 0 2.5px var(--sc-bg), 0 0 0 4.5px #a78bfa; }
+.cc-avatar-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; border-radius: 999px; transition: transform 120ms ease; }
+.cc-avatar-btn:active { transform: scale(.96); }
+#contactCardAvatar .inbox-ring-story { box-shadow: 0 0 0 2.5px var(--sc-bg), 0 0 0 4.5px #a78bfa, 0 0 16px rgba(167, 139, 250, 0.55); }
 .cc-action-btn:hover { background: var(--sc-surface-hover); }
 .cc-action-btn:active { transform: scale(.97); }
 
@@ -193,85 +190,30 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 :root[data-theme="light"] #hubWorkspace,
 :root[data-theme="light"] #agentStageContainer > .sticky,
 :root[data-theme="light"] #backchannelStageView { background: var(--sc-bg) !important; border-color: var(--sc-border) !important; }
-:root[data-theme="light"] .agent-bubble {
-  background: #eceef3; border-color: rgba(15,23,42,.07); color: #14161c;
-  box-shadow: 0 1px 4px rgba(15,23,42,.06);
-}
+:root[data-theme="light"] .agent-bubble { background: #eceef3; border-color: rgba(15,23,42,.07); color: #14161c; box-shadow: 0 1px 4px rgba(15,23,42,.06); }
 :root[data-theme="light"] .agent-bubble .md-prose { color: #14161c; }
-:root[data-theme="light"] .agent-bubble .md-prose strong,
-:root[data-theme="light"] .agent-bubble .md-prose b { color: #0c0e14; }
+:root[data-theme="light"] .agent-bubble .md-prose strong, :root[data-theme="light"] .agent-bubble .md-prose b { color: #0c0e14; }
 :root[data-theme="light"] .agent-bubble .md-prose code { background: rgba(15,23,42,.08); color: #111318; }
-:root[data-theme="light"] #storyUnseenPill { color: #6d28d9 !important; background: rgba(124,58,237,.11) !important; border-color: rgba(124,58,237,.25) !important; }
 :root[data-theme="light"] .story-ring-seen { background: rgba(15,23,42,.22); }
-:root[data-theme="light"] .chat-time-divider,
-:root[data-theme="light"] .msg-time-label { color: #7a8190 !important; }
-:root[data-theme="light"] #agentNameTitle,
-:root[data-theme="light"] #headerRoomTitle,
-:root[data-theme="light"] #bcRoomTitle,
-:root[data-theme="light"] #contactCardName,
-:root[data-theme="light"] #hubEnergyStateLabel,
-:root[data-theme="light"] .cc-hero h2 { color: var(--sc-fg) !important; }
-:root[data-theme="light"] #agentTagline,
-:root[data-theme="light"] #headerBackchannelMeta,
-:root[data-theme="light"] #contactCardTagline,
-:root[data-theme="light"] #contactCardMood { color: var(--sc-muted) !important; }
+:root[data-theme="light"] #agentAvatarImg { border-color: var(--sc-bg) !important; }
+:root[data-theme="light"] .inbox-ring-story { box-shadow: 0 0 0 2px var(--sc-rail), 0 0 0 3.5px #8b5cf6, 0 0 10px rgba(139, 92, 246, 0.42); }
+:root[data-theme="light"] #contactCardAvatar .inbox-ring-story { box-shadow: 0 0 0 2.5px var(--sc-bg), 0 0 0 4.5px #8b5cf6, 0 0 14px rgba(139, 92, 246, 0.45); }
+:root[data-theme="light"] .chat-time-divider, :root[data-theme="light"] .msg-time-label { color: #7a8190 !important; }
+:root[data-theme="light"] #agentNameTitle, :root[data-theme="light"] #headerRoomTitle, :root[data-theme="light"] #bcRoomTitle, :root[data-theme="light"] #contactCardName, :root[data-theme="light"] #hubEnergyStateLabel, :root[data-theme="light"] .cc-hero h2 { color: var(--sc-fg) !important; }
+:root[data-theme="light"] #agentTagline, :root[data-theme="light"] #headerBackchannelMeta, :root[data-theme="light"] #contactCardTagline, :root[data-theme="light"] #contactCardMood { color: var(--sc-muted) !important; }
 :root[data-theme="light"] #hubNav { background: #f1f3f7 !important; border-color: var(--sc-border) !important; }
 :root[data-theme="light"] .hub-tab-btn { color: #5b6270 !important; }
-:root[data-theme="light"] .hub-tab-btn.bg-\[\#1d1d27\] {
-  background: #ffffff !important; color: #111318 !important; box-shadow: 0 1px 2px rgba(15,23,42,.08);
-}
-:root[data-theme="light"] #agentStageContainer [data-grid-widget],
-:root[data-theme="light"] #connectionsStageView .rounded-2xl,
-:root[data-theme="light"] #bcMessagesList .rounded-2xl,
-:root[data-theme="light"] #roomModal > div,
-:root[data-theme="light"] #createAgentModal > div,
-:root[data-theme="light"] #settingsModal > div,
-:root[data-theme="light"] #bcTasksModal > div,
-:root[data-theme="light"] #bcStudioModal > div {
-  background: #f8f9fc !important; border-color: var(--sc-border) !important; color: var(--sc-fg) !important;
-}
-:root[data-theme="light"] #settingsModal .bg-\[\#0c0c10\],
-:root[data-theme="light"] #settingsModal .bg-\[\#16161d\] { background: #f1f3f8 !important; border-color: var(--sc-border) !important; }
-:root[data-theme="light"] #agentStageContainer [data-grid-widget] h2,
-:root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f0f0f2\],
-:root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f4f4f6\],
-:root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f4f4f8\],
-:root[data-theme="light"] #connectionsStageView h2,
-:root[data-theme="light"] #roomModal h3,
-:root[data-theme="light"] #createAgentModal h3,
-:root[data-theme="light"] #settingsModal h2,
-:root[data-theme="light"] #settingsModal .text-\[\#f4f4f6\],
-:root[data-theme="light"] #settingsModal .text-\[\#f0f0f2\] { color: #111318 !important; }
-:root[data-theme="light"] #roomModal input[type="text"],
-:root[data-theme="light"] #createAgentModal input[type="text"],
-:root[data-theme="light"] #bcRoomSettingsPopover,
-:root[data-theme="light"] #bcWorkspacePopover,
-:root[data-theme="light"] #bcRosterPopover,
-:root[data-theme="light"] #bcMentionPopover,
-:root[data-theme="light"] #chatReplyBanner,
-:root[data-theme="light"] #bcReplyBanner {
-  background: #ffffff !important; border-color: var(--sc-border) !important; color: #111318 !important;
-}
-:root[data-theme="light"] .ui-btn:not(.ui-btn-accent),
-:root[data-theme="light"] #btnBcTasksPill,
-:root[data-theme="light"] #btnBcWorkspacePill,
-:root[data-theme="light"] #btnBcRoomSettings {
-  background: #f2f4f8 !important; border-color: var(--sc-border) !important; color: #2d3340 !important;
-}
-:root[data-theme="light"] .ui-btn-accent {
-  background: #007AFF !important; border-color: #007AFF !important; color: #ffffff !important;
-}
+:root[data-theme="light"] .hub-tab-btn.bg-\[\#1d1d27\] { background: #ffffff !important; color: #111318 !important; box-shadow: 0 1px 2px rgba(15,23,42,.08); }
+:root[data-theme="light"] #agentStageContainer [data-grid-widget], :root[data-theme="light"] #connectionsStageView .rounded-2xl, :root[data-theme="light"] #bcMessagesList .rounded-2xl, :root[data-theme="light"] #roomModal > div, :root[data-theme="light"] #createAgentModal > div, :root[data-theme="light"] #settingsModal > div, :root[data-theme="light"] #bcTasksModal > div, :root[data-theme="light"] #bcStudioModal > div { background: #f8f9fc !important; border-color: var(--sc-border) !important; color: var(--sc-fg) !important; }
+:root[data-theme="light"] #settingsModal .bg-\[\#0c0c10\], :root[data-theme="light"] #settingsModal .bg-\[\#16161d\] { background: #f1f3f8 !important; border-color: var(--sc-border) !important; }
+:root[data-theme="light"] #agentStageContainer [data-grid-widget] h2, :root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f0f0f2\], :root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f4f4f6\], :root[data-theme="light"] #agentStageContainer [data-grid-widget] .text-\[\#f4f4f8\], :root[data-theme="light"] #connectionsStageView h2, :root[data-theme="light"] #roomModal h3, :root[data-theme="light"] #createAgentModal h3, :root[data-theme="light"] #settingsModal h2, :root[data-theme="light"] #settingsModal .text-\[\#f4f4f6\], :root[data-theme="light"] #settingsModal .text-\[\#f0f0f2\] { color: #111318 !important; }
+:root[data-theme="light"] #roomModal input[type="text"], :root[data-theme="light"] #createAgentModal input[type="text"], :root[data-theme="light"] #bcRoomSettingsPopover, :root[data-theme="light"] #bcWorkspacePopover, :root[data-theme="light"] #bcRosterPopover, :root[data-theme="light"] #bcMentionPopover, :root[data-theme="light"] #chatReplyBanner, :root[data-theme="light"] #bcReplyBanner { background: #ffffff !important; border-color: var(--sc-border) !important; color: #111318 !important; }
+:root[data-theme="light"] .ui-btn:not(.ui-btn-accent), :root[data-theme="light"] #btnBcTasksPill, :root[data-theme="light"] #btnBcWorkspacePill, :root[data-theme="light"] #btnBcRoomSettings { background: #f2f4f8 !important; border-color: var(--sc-border) !important; color: #2d3340 !important; }
+:root[data-theme="light"] .ui-btn-accent { background: #007AFF !important; border-color: #007AFF !important; color: #ffffff !important; }
 :root[data-theme="light"] [data-grid-widget] .text-white:not(.user-bubble) { color: #111318 !important; }
-:root[data-theme="light"] #widgetResonance .text-white,
-:root[data-theme="light"] #widgetMindField .text-white,
-:root[data-theme="light"] #widgetResonance h2,
-:root[data-theme="light"] #widgetMindField h2 { color: #f4f4f8 !important; }
+:root[data-theme="light"] #widgetResonance .text-white, :root[data-theme="light"] #widgetMindField .text-white, :root[data-theme="light"] #widgetResonance h2, :root[data-theme="light"] #widgetMindField h2 { color: #f4f4f8 !important; }
 :root[data-theme="light"] .bc-settings-item { color: #1c202a !important; }
 :root[data-theme="light"] .bc-settings-item:hover { background: rgba(15,23,42,.06) !important; }
 :root[data-theme="light"] .charge-aura { background: rgba(15,23,42,.04) !important; border-color: var(--sc-border) !important; }
-:root[data-theme="light"] #headerAvatarFallback {
-  background: #e5e8f0 !important; color: #1c202a !important; border-color: var(--sc-border) !important;
-}
-:root[data-theme="light"] .border-white\/\[0\.07\],
-:root[data-theme="light"] .border-white\/\[0\.06\],
-:root[data-theme="light"] .border-white\/\[0\.08\] { border-color: var(--sc-border) !important; }
+:root[data-theme="light"] #headerAvatarFallback { background: #e5e8f0 !important; color: #1c202a !important; border-color: var(--sc-border) !important; }
+:root[data-theme="light"] .border-white\/\[0\.07\], :root[data-theme="light"] .border-white\/\[0\.06\], :root[data-theme="light"] .border-white\/\[0\.08\] { border-color: var(--sc-border) !important; }

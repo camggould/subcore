@@ -67,6 +67,14 @@ export function persistThread(thread) {
 export const getDmSummary = (agentId) => inboxState.inbox.dms.find((d) => d.agent_id === agentId) || null;
 export const getRoomSummary = (roomId) => inboxState.inbox.rooms.find((r) => r.room_id === roomId) || null;
 
+export function setDmStoryState(agentId, unseenCount) {
+  const dm = getDmSummary(agentId);
+  const next = Math.max(0, Number(unseenCount || 0));
+  if (!dm || Number(dm.unseen_stories || 0) === next) return;
+  dm.unseen_stories = next;
+  notify();
+}
+
 export function markActiveThreadRead() {
   const { kind, id } = inboxState.activeThread;
   const item = kind === "dm" ? getDmSummary(id) : getRoomSummary(id);

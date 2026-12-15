@@ -3,7 +3,7 @@ import { mountInboxChrome } from "./chrome.js";
 import { mountInboxRail } from "./rail.js";
 import {
   applyTheme, inboxState, markActiveThreadRead, notify,
-  persistThread, refreshInbox, setMobilePane, subscribe,
+  persistThread, refreshInbox, setDmStoryState, setMobilePane, subscribe,
 } from "./store.js";
 
 function syncWorkspaceLayout(state) {
@@ -101,6 +101,12 @@ async function startFaceTime(agentId) {
   if (chip && chip.getAttribute("aria-pressed") !== "true") chip.click();
 }
 
+async function openStoryFor(agentId) {
+  if (!agentId) return;
+  await selectDm(agentId);
+  await globalThis.openStoryViewer?.({ refresh: true });
+}
+
 function bootInbox() {
   applyTheme(inboxState.theme, false);
 
@@ -112,6 +118,7 @@ function bootInbox() {
     closeContactCard,
     toggleContactCard: () => (inboxState.contactCard.open ? closeContactCard() : openContactCardFor(inboxState.activeThread.id)),
     startFaceTime,
+    openStoryFor,
     showMobileInbox: () => setMobilePane("inbox"),
     openNewRoom: () => chromeApi?.openRoomModal("create"),
     openNewAgent: () => {
@@ -152,6 +159,7 @@ function bootInbox() {
   });
 
   document.addEventListener("subcore:inbox-refresh", () => refreshInbox());
+  document.addEventListener("subcore:stories-updated", (e) => { if (e.detail?.agentId) setDmStoryState(e.detail.agentId, e.detail.unseenCount); });
   document.addEventListener("subcore:open-connections", () => {
     inboxState.connectionsOpen = true;
     inboxState.contactCard.open = false;

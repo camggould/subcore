@@ -37,7 +37,6 @@
           <div class="flex items-baseline gap-2 min-w-0">
             <span id="agentNameTitle" class="font-semibold tracking-tight text-[14.5px] text-[#f4f4f6] truncate">Subcore</span>
             <span id="agentTagline" class="text-[11.5px] text-[#7a7a85] truncate max-lg:hidden">quietly mutating</span>
-            <button id="storyUnseenPill" type="button" class="hidden text-[11px] font-medium text-violet-300 hover:text-violet-200 px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/25 cursor-pointer shrink-0 transition-colors"></button>
           </div>
         </div>
         <div id="hubEnergyAura" class="charge-aura shrink-0 max-sm:hidden" title="Vitality resonance">
@@ -122,7 +121,7 @@
         <div id="agentStageContainer">
           <div class="cc-hero">
             <button id="btnContactCardClose" type="button" aria-label="Close Contact Card" class="inbox-icon-btn cc-close-btn">✕</button>
-            <div id="contactCardAvatar"></div>
+            <button id="contactCardAvatar" type="button" class="cc-avatar-btn" aria-label="View Story"></button>
             <div>
               <h2 id="contactCardName" class="text-[19px] font-semibold tracking-tight text-[#f4f4f6]">Subcore</h2>
               <div id="contactCardTagline" class="text-[12.5px] text-[#8a8e9c] mt-0.5"></div>
@@ -132,7 +131,7 @@
               <button id="btnCcMessage" type="button" class="cc-action-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Message</span></button>
               <button id="btnCcFaceTime" type="button" class="cc-action-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg><span>Video Call</span></button>
               <button id="btnCcVoice" type="button" class="cc-action-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg><span>Voice</span></button>
-              <button id="btnCcStory" type="button" class="cc-action-btn"><span id="ccStoryBadge" class="hidden cc-story-badge" aria-label="Unseen stories"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span>Story</span></button>
+              <button id="btnCcStory" type="button" class="cc-action-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span>Story</span></button>
             </div>
           </div>
           <!-- Agent-Scoped Sticky Tab Bar -->

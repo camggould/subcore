@@ -1,6 +1,8 @@
 async function refreshSnapshot() {
+  const reqAgentId = typeof activeAgentId === "string" ? activeAgentId : null;
   try {
     const snap = await invoke("get_snapshot");
+    if (reqAgentId && typeof activeAgentId === "string" && activeAgentId !== reqAgentId) return;
     renderSnapshot(snap);
     fetchFabricSnapshot();
   } catch (err) {

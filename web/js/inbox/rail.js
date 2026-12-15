@@ -17,16 +17,17 @@ export function formatShortTime(iso) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export function renderAvatar(agent, sizePx = 40, ringClass = "") {
+export function renderAvatar(agent, sizePx = 40, ringClass = "", title = "") {
   const name = agent?.name || "S";
   const initial = name.trim().charAt(0).toUpperCase() || "S";
   const accent = agent?.accent || "#38bdf8";
   const src = agent?.avatar_url ? apiUrl(agent.avatar_url, agent.id || agent.agent_id) : "";
   const style = `width:${sizePx}px;height:${sizePx}px;background:${esc(accent)}28`;
+  const titleAttr = title ? ` title="${esc(title)}"` : "";
   if (src) {
-    return `<span class="inbox-avatar ${ringClass}" style="${style}"><img src="${esc(src)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="inbox-avatar-fallback" style="display:none">${esc(initial)}</span></span>`;
+    return `<span class="inbox-avatar ${ringClass}" style="${style}"${titleAttr}><img src="${esc(src)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="inbox-avatar-fallback" style="display:none">${esc(initial)}</span></span>`;
   }
-  return `<span class="inbox-avatar ${ringClass}" style="${style}"><span class="inbox-avatar-fallback">${esc(initial)}</span></span>`;
+  return `<span class="inbox-avatar ${ringClass}" style="${style}"${titleAttr}><span class="inbox-avatar-fallback">${esc(initial)}</span></span>`;
 }
 
 export function renderRoomCollage(members = [], size = 40) {
@@ -49,8 +50,10 @@ function buildRowHtml(item, state) {
 
   if (item.kind === "dm") {
     const d = item.data;
-    const ring = d.unseen_stories > 0 ? "inbox-ring-story" : d.studio_active ? "inbox-ring-studio" : "";
-    avatarHtml = renderAvatar({ id: d.agent_id, name: d.name, accent: d.accent, avatar_url: d.avatar_url }, 40, ring);
+    const hasNewStory = Number(d.unseen_stories || 0) > 0;
+    const ring = hasNewStory ? "inbox-ring-story" : d.studio_active ? "inbox-ring-studio" : "";
+    const avTitle = hasNewStory ? `View ${d.name || d.agent_id}'s Story` : "";
+    avatarHtml = renderAvatar({ id: d.agent_id, name: d.name, accent: d.accent, avatar_url: d.avatar_url }, 40, ring, avTitle);
     if (d.chat_in_flight) { previewText = "Replying…"; previewLive = true; }
     else if (d.studio_active) { previewText = "Working in studio"; previewLive = true; }
     else if (d.last_snippet) previewText = `${d.last_role === "user" ? "You: " : ""}${d.last_snippet}`;
@@ -106,8 +109,10 @@ export function mountInboxRail(actions) {
   listEl?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-inbox-kind]");
     if (!btn) return;
-    if (btn.dataset.inboxKind === "dm") actions.selectDm(btn.dataset.inboxId);
-    else if (btn.dataset.inboxKind === "room") actions.selectRoom(btn.dataset.inboxId);
+    if (btn.dataset.inboxKind === "dm") {
+      if (e.target.closest(".inbox-ring-story") && actions.openStoryFor) return actions.openStoryFor(btn.dataset.inboxId);
+      actions.selectDm(btn.dataset.inboxId);
+    } else if (btn.dataset.inboxKind === "room") actions.selectRoom(btn.dataset.inboxId);
   });
 
   let lastSig = "";

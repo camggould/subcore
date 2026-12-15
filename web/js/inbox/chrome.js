@@ -26,19 +26,14 @@ export function mountInboxChrome(actions) {
   document.getElementById("btnCcMessage")?.addEventListener("click", () => actions.selectDm(activeContactId(), { focusComposer: true }));
   document.getElementById("btnCcFaceTime")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
   document.getElementById("btnCcVoice")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
-  document.getElementById("btnCcStory")?.addEventListener("click", () => {
-    if (typeof globalThis.openStoryViewer === "function") globalThis.openStoryViewer();
-  });
-  document.getElementById("contactCardAvatar")?.addEventListener("click", () => {
-    if (typeof globalThis.openStoryViewer === "function") globalThis.openStoryViewer();
-  });
+  document.getElementById("btnCcStory")?.addEventListener("click", () => globalThis.openStoryViewer?.({ refresh: true }));
+  document.getElementById("contactCardAvatar")?.addEventListener("click", () => globalThis.openStoryViewer?.({ refresh: true }));
   document.getElementById("contactCardBackdrop")?.addEventListener("click", () => actions.closeContactCard());
   document.getElementById("inboxMobileBackBtn")?.addEventListener("click", () => actions.showMobileInbox());
 
   document.getElementById("headerAgentIdentity")?.addEventListener("click", (e) => {
-    if (e.target.closest("#storyUnseenPill")) return;
-    const avatarBtn = e.target.closest("#storyAvatarTrigger");
-    if (avatarBtn && (avatarBtn.classList.contains("story-ring-unseen") || avatarBtn.classList.contains("story-ring-seen"))) return;
+    const av = e.target.closest("#storyAvatarTrigger");
+    if (av && (av.classList.contains("story-ring-unseen") || av.classList.contains("story-ring-seen"))) return;
     actions.toggleContactCard();
   });
   document.getElementById("headerBackchannelContext")?.addEventListener("click", () => openRoomModal("info"));
@@ -199,7 +194,7 @@ export function mountInboxChrome(actions) {
     infoBtn?.classList.toggle("is-active", state.contactCard.open && !isConn);
     if (infoBtn) infoBtn.title = isRoom ? "Room Info" : (state.contactCard.open ? "Close Contact Card" : "Contact Card (⌘I)");
 
-    const ccAgentId = state.contactCard.agentId || (state.activeThread.kind === "dm" ? state.activeThread.id : null);
+    const ccAgentId = state.contactCard.open && state.contactCard.agentId ? state.contactCard.agentId : (state.activeThread.kind === "dm" ? state.activeThread.id : null);
     const dm = ccAgentId ? getDmSummary(ccAgentId) : null;
     if (dm) {
       const ccAvatar = document.getElementById("contactCardAvatar");
@@ -213,11 +208,20 @@ export function mountInboxChrome(actions) {
         ccAvatar.dataset.sig = avSig;
         ccAvatar.innerHTML = renderAvatar({ id: dm.agent_id, name: dm.name, accent: dm.accent, avatar_url: dm.avatar_url }, 64, avRing);
       }
-      if (ccAvatar) ccAvatar.style.cursor = unseenStories > 0 ? "pointer" : "";
-      const ccStoryBadge = document.getElementById("ccStoryBadge");
-      if (ccStoryBadge) {
-        ccStoryBadge.textContent = unseenStories > 0 ? String(unseenStories) : "";
-        ccStoryBadge.classList.toggle("hidden", unseenStories <= 0);
+      if (ccAvatar) {
+        ccAvatar.title = unseenStories > 0 ? `${unseenStories} new in ${dm.name}'s Story` : `View ${dm.name}'s Story`;
+        ccAvatar.style.cursor = unseenStories > 0 ? "pointer" : "";
+      }
+      const hdrTrigger = !isRoom && !isConn && dm.agent_id === state.activeThread.id ? document.getElementById("storyAvatarTrigger") : null;
+      if (hdrTrigger && unseenStories > 0 && !hdrTrigger.classList.contains("story-ring-unseen")) {
+        hdrTrigger.classList.remove("story-ring-seen", "cursor-default");
+        hdrTrigger.classList.add("story-ring-unseen", "cursor-pointer");
+        hdrTrigger.title = `${unseenStories} new in ${dm.name}'s Story`;
+      } else if (hdrTrigger && unseenStories === 0 && hdrTrigger.classList.contains("story-ring-unseen")) {
+        const hasSeen = hdrTrigger.dataset.storyAgent === dm.agent_id && Number(hdrTrigger.dataset.storyCount || 0) > 0;
+        hdrTrigger.classList.remove("story-ring-unseen", "cursor-pointer", "cursor-default");
+        hdrTrigger.classList.add(hasSeen ? "story-ring-seen" : "cursor-default", ...(hasSeen ? ["cursor-pointer"] : []));
+        hdrTrigger.title = hasSeen ? `View ${dm.name}'s Story` : dm.name;
       }
       if (ccName && ccName.textContent !== dm.name) ccName.textContent = dm.name;
       if (ccTagline) { ccTagline.textContent = dm.tagline || ""; ccTagline.classList.toggle("hidden", !dm.tagline); }
