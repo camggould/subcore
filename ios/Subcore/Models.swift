@@ -1819,3 +1819,15 @@ struct LiveVisionFrameResponse: Codable {
         case audioMime = "audio_mime"
     }
 }
+
+struct WorkspaceFileContent: Codable, Equatable {
+    let path: String
+    let name: String
+    let isMarkdown: Bool
+    let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case path, name, content
+        case isMarkdown = "is_markdown"
+    }
+}

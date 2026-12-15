@@ -57,6 +57,7 @@ struct ChatView: View {
     @State private var pendingImage: UIImage?
     @State private var pendingReply: ReplyPreview?
     @State private var activeSandbox: SandboxTarget?
+    @State private var activeFile: WorkspaceFileTarget?
     @State private var activeMedia: MediaTarget?
     @State private var showVoiceSheet = false
     @State private var showLiveVisionCall = false
@@ -95,6 +96,10 @@ struct ChatView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $activeSandbox) { target in
                 SandboxSheetView(title: target.title, url: target.url)
+            }
+            .sheet(item: $activeFile) { target in
+                WorkspaceFileSheetView(target: target)
+                    .environmentObject(hub)
             }
             .fullScreenCover(item: $activeMedia) { media in
                 MediaLightboxView(media: media)
@@ -854,11 +859,25 @@ struct ChatView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text(bodyText)
+            Group {
+                if let md = SubcoreMarkdownCache.attributedString(for: bodyText) {
+                    Text(md)
+                } else {
+                    Text(bodyText)
+                }
+            }
                 .font(.system(size: 14.5 * hub.chatTextScale))
                 .foregroundStyle(SubcoreTheme.fg)
+                .tint(Color(hex: 0x7DD3FC))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 32)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let action = SubcoreSandboxLinkHelper.parseLinkAction(from: url) else {
+                        return .systemAction
+                    }
+                    handleSandboxLink(action, ownerAgentId: meta.peerId)
+                    return .handled
+                })
         }
         .padding(13)
         .background(
@@ -899,7 +918,10 @@ struct ChatView: View {
                             text: parsedImgs.cleaned,
                             isUser: true,
                             userColor: hub.agentBubbleColor,
-                            textScale: hub.chatTextScale
+                            textScale: hub.chatTextScale,
+                            onOpenSandboxLink: { action in
+                                handleSandboxLink(action, ownerAgentId: nil)
+                            }
                         )
                     }
                     if !msg.reactions.isEmpty, let mid = msg.id {
@@ -952,7 +974,10 @@ struct ChatView: View {
                                 text: cleaned,
                                 isUser: false,
                                 userColor: hub.agentBubbleColor,
-                                textScale: hub.chatTextScale
+                                textScale: hub.chatTextScale,
+                                onOpenSandboxLink: { action in
+                                    handleSandboxLink(action, ownerAgentId: hub.activeAgentId)
+                                }
                             )
                         }
 
@@ -1328,20 +1353,23 @@ struct ChatView: View {
     }
 
     private func extractSandboxPaths(from text: String) -> [String] {
-        guard text.contains("/sandbox/"), let regex = ChatRegex.sandboxPath else {
-            return []
-        }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        var seen = Set<String>()
-        var out: [String] = []
-        for m in matches {
-            let path = ns.substring(with: m.range)
-            if seen.insert(path).inserted {
-                out.append(path)
+        SubcoreSandboxLinkHelper.extractPlayableSandboxPaths(from: text)
+    }
+
+    private func handleSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch action {
+        case .sandbox(let title, let path):
+            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+                activeSandbox = SandboxTarget(title: title, url: url)
             }
+        case .media(let title, let path):
+            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+                activeMedia = MediaTarget(url: url, svgMarkup: nil, filename: title)
+            }
+        case .file(let path):
+            activeFile = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
         }
-        return out
     }
 
     private var composerBar: some View {
@@ -2523,8 +2551,9 @@ private enum SubcoreMarkdownCache {
         if let hit = cache.object(forKey: key) {
             return hit.attributed
         }
+        let linked = SubcoreSandboxLinkHelper.autoLinkMarkdown(text)
         guard let parsed = try? AttributedString(
-            markdown: text,
+            markdown: linked,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else {
             return nil
@@ -2539,6 +2568,7 @@ private struct SubcoreMessageTextBubble: View {
     let isUser: Bool
     let userColor: Color
     let textScale: Double
+    var onOpenSandboxLink: ((SandboxLinkAction) -> Void)? = nil
 
     var body: some View {
         let fg: Color = isUser ? userColor.contrastingForeground : SubcoreTheme.fg
@@ -2546,6 +2576,8 @@ private struct SubcoreMessageTextBubble: View {
         Group {
             if !isUser, let md = SubcoreMarkdownCache.attributedString(for: text) {
                 Text(md)
+            } else if isUser, let userLinked = SubcoreSandboxLinkHelper.attributedUserText(text) {
+                Text(userLinked)
             } else {
                 Text(text)
             }
@@ -2555,8 +2587,16 @@ private struct SubcoreMessageTextBubble: View {
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(fg)
-        .tint(Color(hex: 0x7DD3FC))
+        .tint(isUser ? fg : Color(hex: 0x7DD3FC))
         .textSelection(.enabled)
+        .environment(\.openURL, OpenURLAction { url in
+            if let handler = onOpenSandboxLink,
+               let action = SubcoreSandboxLinkHelper.parseLinkAction(from: url) {
+                handler(action)
+                return .handled
+            }
+            return .systemAction
+        })
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
@@ -2706,6 +2746,8 @@ struct BackchannelRoomView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
     @State private var pendingImage: UIImage?
+    @State private var activeSandbox: SandboxTarget?
+    @State private var activeFile: WorkspaceFileTarget?
     @State private var activeMedia: MediaTarget?
     @State private var inspectedStudioParticipant: BackchannelParticipant?
     @State private var pendingStudioParticipant: BackchannelParticipant?
@@ -3010,6 +3052,13 @@ struct BackchannelRoomView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $activeMedia) { media in
             MediaLightboxView(media: media)
+        }
+        .sheet(item: $activeSandbox) { target in
+            SandboxSheetView(title: target.title, url: target.url)
+        }
+        .sheet(item: $activeFile) { target in
+            WorkspaceFileSheetView(target: target)
+                .environmentObject(hub)
         }
         .sheet(item: $inspectedStudioParticipant) { participant in
             let liveParticipant = hub.backchannelParticipants.first(where: { $0.id == participant.id }) ?? participant
@@ -3539,6 +3588,22 @@ struct BackchannelRoomView: View {
         }
     }
 
+    private func handleBackchannelSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch action {
+        case .sandbox(let title, let path):
+            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+                activeSandbox = SandboxTarget(title: title, url: url)
+            }
+        case .media(let title, let path):
+            if let url = hub.resolvedAssetURL(path, ownerAgentId: ownerAgentId) {
+                activeMedia = MediaTarget(url: url, svgMarkup: nil, filename: title)
+            }
+        case .file(let path):
+            activeFile = WorkspaceFileTarget(path: path, ownerAgentId: ownerAgentId)
+        }
+    }
+
     @ViewBuilder
     private func backchannelRow(_ msg: BackchannelMessageItem, date: Date?) -> some View {
         let clockStr = date.map { ChatTimeFormatter.shortClock(for: $0) } ?? ""
@@ -3561,7 +3626,10 @@ struct BackchannelRoomView: View {
                                 text: parsed.cleaned,
                                 isUser: true,
                                 userColor: hub.agentBubbleColor,
-                                textScale: hub.chatTextScale
+                                textScale: hub.chatTextScale,
+                                onOpenSandboxLink: { action in
+                                    handleBackchannelSandboxLink(action, ownerAgentId: nil)
+                                }
                             )
                         }
                         if !msg.reactions.isEmpty {
@@ -3616,7 +3684,10 @@ struct BackchannelRoomView: View {
                                     text: cleanedText,
                                     isUser: false,
                                     userColor: hub.agentBubbleColor,
-                                    textScale: hub.chatTextScale
+                                    textScale: hub.chatTextScale,
+                                    onOpenSandboxLink: { action in
+                                        handleBackchannelSandboxLink(action, ownerAgentId: msg.senderId)
+                                    }
                                 )
                             }
                             ForEach(parsed.paths, id: \.self) { path in

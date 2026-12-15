@@ -535,6 +535,7 @@ pub fn run() {
     let hub_bg = Arc::clone(&hub);
     tauri::Builder::default()
         .manage(app_state)
+        .manage(hub)
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
                 server::start_companion_hub_server(hub_http).await;

@@ -15,7 +15,11 @@ use crate::cortex::sleep_cycle::run_sleep_cycle;
 use crate::schemas::{
     IosIngestResponse, IosSignalPayload,
 };
-use crate::{read_workspace_file_inner, AppState};
+use crate::app::commands::{
+    open_local_path_with_sandboxes, read_workspace_file_with_sandboxes, SandboxLookupRoot,
+};
+use crate::AppState;
+use super::hub::AgentHub;
 
 #[derive(Deserialize)]
 pub(super) struct PageQuery {
@@ -64,6 +68,8 @@ pub(super) struct NotePayload {
 #[derive(Deserialize)]
 pub(super) struct FileQuery {
     pub(super) path: String,
+    #[serde(default)]
+    pub(super) agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -361,21 +367,67 @@ pub(super) async fn api_note(
 pub(super) struct OpenTargetPayload {
     path: Option<String>,
     url: Option<String>,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 pub(super) async fn api_file(
+    State(state): State<Arc<AppState>>,
     Query(q): Query<FileQuery>,
 ) -> Result<Json<crate::WorkspaceFileContent>, (StatusCode, String)> {
-    read_workspace_file_inner(&q.path)
+    let root = SandboxLookupRoot::from_state(&state);
+    read_workspace_file_with_sandboxes(&q.path, &[root])
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+pub(super) async fn api_hub_file(
+    State(hub): State<Arc<AgentHub>>,
+    Query(q): Query<FileQuery>,
+    headers: HeaderMap,
+) -> Result<Json<crate::WorkspaceFileContent>, (StatusCode, String)> {
+    let preferred = q
+        .agent
+        .as_deref()
+        .or_else(|| headers.get("x-subcore-agent").and_then(|v| v.to_str().ok()));
+    let roots = hub.sandbox_lookup_roots(preferred);
+    read_workspace_file_with_sandboxes(&q.path, &roots)
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn api_open_target(
+    State(state): State<Arc<AppState>>,
     Json(body): Json<OpenTargetPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     if let Some(p) = body.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        crate::app::commands::open_local_path_in_os(p)
+        let root = SandboxLookupRoot::from_state(&state);
+        open_local_path_with_sandboxes(p, &[root])
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        return Ok(Json(serde_json::json!({ "ok": true, "kind": "path" })));
+    }
+    if let Some(u) = body.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        crate::app::commands::open_external_url_in_os(u)
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        return Ok(Json(serde_json::json!({ "ok": true, "kind": "url" })));
+    }
+    Err((StatusCode::BAD_REQUEST, "Provide 'path' or 'url'".to_string()))
+}
+
+pub(super) async fn api_hub_open_target(
+    State(hub): State<Arc<AgentHub>>,
+    headers: HeaderMap,
+    Json(body): Json<OpenTargetPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if let Some(p) = body.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let preferred = body
+            .agent
+            .as_deref()
+            .or_else(|| headers.get("x-subcore-agent").and_then(|v| v.to_str().ok()));
+        let roots = hub.sandbox_lookup_roots(preferred);
+        open_local_path_with_sandboxes(p, &roots)
             .await
             .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         return Ok(Json(serde_json::json!({ "ok": true, "kind": "path" })));

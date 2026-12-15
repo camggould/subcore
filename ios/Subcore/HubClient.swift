@@ -351,6 +351,20 @@ final class HubClient: ObservableObject {
         }
     }
 
+    func fetchWorkspaceFile(path: String, agentId: String? = nil) async throws -> WorkspaceFileContent {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
+        let url = try endpoint("/api/file?path=\(encoded)", agentId: agentId)
+        let (data, resp) = try await session.data(from: url)
+        guard let http = resp as? HTTPURLResponse else {
+            throw HubError.server("Invalid response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw HubError.server(decodeError(data, status: http.statusCode))
+        }
+        return try await Self.decodeJSONUnchecked(WorkspaceFileContent.self, from: data)
+    }
+
     func refreshSnapshot() async {
         let targetAgentId = activeAgentId
         snapshotRefreshSeq += 1
