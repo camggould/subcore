@@ -11,10 +11,12 @@ async function refreshSnapshot() {
 }
 
 async function fetchFabricSnapshot() {
+  const reqAgentId = typeof activeAgentId === "string" ? activeAgentId : null;
   try {
     const r = await fetch(resolveHubAssetUrl("/api/fabric"));
     if (!r.ok) return;
     const fab = await r.json();
+    if (reqAgentId && typeof activeAgentId === "string" && activeAgentId !== reqAgentId) return;
     liveVisualState.fabric = fab;
     renderFabricViews(fab);
   } catch {}

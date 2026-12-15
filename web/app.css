@@ -115,12 +115,33 @@ html, body {
   height: 100% !important;
   margin: 0 !important;
 }
+#bcMessagesList {
+  overflow-x: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+#bcMessagesList > * {
+  min-width: 0;
+  max-width: 100%;
+}
 #bcMessagesList .agent-bubble {
   width: fit-content;
   max-width: min(68%, 580px);
 }
 #bcMessagesList .bc-user-col {
   max-width: min(68%, 580px);
+  min-width: 0;
+}
+#bcReplyBanner,
+#bcPendingImagePreview {
+  width: 100%;
+  max-width: 42rem;
+  min-width: 0;
+  margin-inline: auto;
+}
+#chatReplyBanner,
+#bcReplyBanner {
+  overflow: hidden;
 }
 .bc-mention-chip {
   display: inline-flex;
@@ -208,6 +229,8 @@ html, body {
 /* iMessage-style Swipe-to-Reply, Quoted Replies & Tapback Reactions */
 .msg-swipe-row {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   touch-action: pan-y;
 }
 .msg-swipe-indicator {
@@ -234,6 +257,9 @@ html, body {
   color: #ffffff;
 }
 .msg-swipe-inner {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   will-change: transform;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -260,7 +286,9 @@ html, body {
   display: inline-flex;
   align-items: stretch;
   gap: 7px;
+  min-width: 0;
   max-width: min(100%, 340px);
+  overflow: hidden;
   padding: 5px 10px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.045);
@@ -268,6 +296,12 @@ html, body {
   text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+.msg-bubble-row .msg-reply-quote {
+  max-width: min(84%, 340px);
+}
+#bcMessagesList .msg-bubble-row .msg-reply-quote {
+  max-width: min(68%, 340px);
 }
 .msg-reply-quote:hover {
   background: rgba(255, 255, 255, 0.085);
@@ -538,6 +572,10 @@ html, body {
 .flow-studio-shell {
   --flow-h: 206;
   position: relative;
+  width: 100%;
+  max-width: 42rem;
+  min-width: 0;
+  overflow: hidden;
   border-radius: 20px 20px 0 0;
   padding: 1px 1px 0 1px;
   margin-bottom: -18px;

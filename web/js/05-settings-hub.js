@@ -1090,26 +1090,54 @@ async function switchActiveAgent(nextId) {
   activeAgentId = nextId;
   localStorage.setItem("subcore_active_agent", activeAgentId);
   setHubEditMode(false);
-  try {
-    await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(nextId)}/activate`), { method: "POST" });
-  } catch {}
 
-  // Cleanly reset per-agent UI state so zero messages/memories bleed between agents
+  // Immediately clear per-agent chat DOM, live typing/burst state, and stale SSE stream
+  // before awaiting network calls so nothing from the previous agent can bleed in.
   chatList.innerHTML = "";
   renderedMsgIds.clear();
   lastRenderedMsgId = 0;
   oldestRenderedMsgId = null;
+  if (typeof lastRenderedTimestampMs !== "undefined") lastRenderedTimestampMs = null;
+  chatHasMoreOlder = true;
+  loadingOlderChat = false;
+  if (activeWorkingEl) {
+    activeWorkingEl.remove();
+    activeWorkingEl = null;
+  }
+  if (remoteWorkingEl) {
+    remoteWorkingEl.remove();
+    remoteWorkingEl = null;
+  }
+  isAnimatingBurst = false;
+  if (typeof clearDmReplyTarget === "function") clearDmReplyTarget();
   chatLoadMoreBanner?.classList.add("hidden");
+  document.getElementById("liveStudioCard")?.classList.add("hidden");
+  if (typeof stopStudioFlowAnimation === "function") stopStudioFlowAnimation();
+  if (typeof syncComposerBusyState === "function") syncComposerBusyState();
   if (typeof updateStoryRing === "function") updateStoryRing(null);
-  const feeds = await import("./js/feeds.js");
-  feeds.resetFeedsState();
   liveVisualState.fabric = null;
   selectedSandboxId = null;
   activeSandboxViewMode = "grid";
   openMindDetail("overview");
   openWorldDetail(null);
 
-  feeds.connectBrainStream();
+  const feedsPromise = import("./feeds.js")
+    .then((m) => {
+      m.disconnectBrainStream?.();
+      m.resetFeedsState();
+      return m;
+    })
+    .catch(() => null);
+
+  try {
+    await fetch(resolveHubAssetUrl(`/api/agents/${encodeURIComponent(nextId)}/activate`), { method: "POST" });
+  } catch {}
+  if (activeAgentId !== nextId) return;
+
+  const feeds = await feedsPromise;
+  if (activeAgentId !== nextId) return;
+  feeds?.connectBrainStream();
+
   await Promise.all([
     loadConnectionsAndWidgets(),
     refreshSnapshot(),
@@ -1118,6 +1146,7 @@ async function switchActiveAgent(nextId) {
     refreshSandboxesRegistry(true),
     loadCheckins(),
   ]);
+  if (activeAgentId !== nextId) return;
   fetchFabricSnapshot();
 }
 

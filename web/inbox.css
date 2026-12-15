@@ -130,12 +130,12 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   flex: 1 1 0%; width: auto !important; border-left: 0 !important;
   background: var(--sc-bg) !important; padding: 0 24px 16px !important;
 }
-#leftSidebar.inbox-dm-stage > #chatScroll,
+#leftSidebar.inbox-dm-stage > #chatScroll { width: 100%; max-width: 760px; min-width: 0; margin-inline: auto; }
 #leftSidebar.inbox-dm-stage > #localVoiceBar,
 #leftSidebar.inbox-dm-stage > #chatReplyBanner,
 #leftSidebar.inbox-dm-stage > #pendingImagePreview,
 #leftSidebar.inbox-dm-stage > #liveStudioCard,
-#leftSidebar.inbox-dm-stage > .inbox-dm-composer { width: 100%; max-width: 760px; margin-inline: auto; }
+#leftSidebar.inbox-dm-stage > .inbox-dm-composer { width: 100%; max-width: 42rem; min-width: 0; margin-inline: auto; }
 
 /* Contact Card Slide-Over Drawer */
 #contactCardBackdrop {

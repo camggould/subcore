@@ -135,7 +135,7 @@ function renderSnapshot(snap) {
           ? steps
               .map((st, idx) => {
                 const isLive = idx === steps.length - 1;
-                return `<div class="flex items-center gap-2.5"><span class="flow-step-pip ${isLive ? "live" : ""}"></span><span class="${isLive ? "text-[#f8f9fc] font-medium" : "text-[#dce2f4]/65"} truncate">${escapeHtml(st.phase)}</span></div>`;
+                return `<div class="flex items-center gap-2.5 min-w-0"><span class="flow-step-pip ${isLive ? "live" : ""}"></span><span class="${isLive ? "text-[#f8f9fc] font-medium" : "text-[#dce2f4]/65"} truncate">${escapeHtml(st.phase)}</span></div>`;
               })
               .join("")
           : "";
@@ -197,13 +197,15 @@ function renderSnapshot(snap) {
           </div>
         `;
         row.addEventListener("click", async () => {
+          const reqAgentId = activeAgentId;
           showIsland("busy", `Calibrating ${v.name}…`);
           try {
             const updated = await invoke("correct_vibe", { vibe: v.name });
+            if (!isCurrentAgent(reqAgentId)) return;
             renderSnapshot(updated);
             showIsland("done", `Calibrated`);
           } catch (_) {
-            showIsland("rest");
+            if (isCurrentAgent(reqAgentId)) showIsland("rest");
           }
         });
         vibeList.appendChild(row);
@@ -1081,11 +1083,12 @@ function setCorosSyncButtonsState(state, detail = "") {
 }
 
 async function triggerCorosSync() {
+  const reqAgentId = activeAgentId;
   clearTimeout(islandResetTimer);
   setCorosSyncButtonsState("busy");
   try {
     const snap = await invoke("sync_coros_now");
-    renderSnapshot(snap);
+    if (isCurrentAgent(reqAgentId)) renderSnapshot(snap);
     setCorosSyncButtonsState("done", "Synced just now");
     islandResetTimer = setTimeout(() => setCorosSyncButtonsState("rest"), 2400);
   } catch (err) {
@@ -1109,18 +1112,22 @@ plasticityToggle.addEventListener("click", async () => {
 });
 
 async function runDreamCycle() {
+  const reqAgentId = activeAgentId;
   showIsland("busy", "Dreaming…");
   try {
     const res = await invoke("trigger_sleep_cycle");
+    if (!isCurrentAgent(reqAgentId)) return;
     appendMessage("assistant", `Dream cycle complete (${res.events_processed} events → ${res.dreams_path}).\n\n${res.preview}`, "Dream");
     showIsland("done", "Dream saved");
   } catch (err) {
+    if (!isCurrentAgent(reqAgentId)) return;
     appendMessage("assistant", `Dream cycle failed: ${err}`);
     showIsland("rest", "Dream failed");
   }
 }
 
 async function runCuriosityForage(topic = null, mode = null) {
+  const reqAgentId = activeAgentId;
   const label = mode === "sandbox_tinker"
     ? (topic ? `Tinkering: ${topic}…` : "Tinkering in sandbox…")
     : mode === "visual_art"
@@ -1131,6 +1138,7 @@ async function runCuriosityForage(topic = null, mode = null) {
   showIsland("busy", label);
   try {
     const exp = await invoke("trigger_curiosity_forage", { topic, mode });
+    if (!isCurrentAgent(reqAgentId)) return;
     const linkBit = exp.url ? ` ([open](${exp.url}))` : "";
     const imgBit = exp.image_url ? `\n\n![${exp.title}](${exp.image_url})` : "";
     const prefix = exp.mode === "sandbox_tinker"
@@ -1148,6 +1156,7 @@ async function runCuriosityForage(topic = null, mode = null) {
     showIsland("done", exp.mode === "sandbox_tinker" ? "Sandbox ready" : "Find saved");
     refreshSnapshot();
   } catch (err) {
+    if (!isCurrentAgent(reqAgentId)) return;
     appendMessage("assistant", `Curiosity dive skipped: ${err}`);
     showIsland("rest", "Explore skipped");
   }
@@ -1209,11 +1218,12 @@ const studioStopBtn = document.getElementById("studioStopBtn");
 if (studioStopBtn) {
   studioStopBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
+    const reqAgentId = activeAgentId;
     studioStopBtn.disabled = true;
     studioStopBtn.textContent = "Halting…";
     try {
       await fetch(resolveHubAssetUrl("/api/studio/stop"), { method: "POST" });
-      refreshSnapshot();
+      if (isCurrentAgent(reqAgentId)) refreshSnapshot();
     } catch (_) {}
     setTimeout(() => {
       studioStopBtn.disabled = false;
@@ -1225,12 +1235,14 @@ if (studioStopBtn) {
 // Chat scroll-up pagination
 async function loadOlderChatMessages() {
   if (loadingOlderChat || !chatHasMoreOlder || oldestRenderedMsgId == null) return;
+  const reqAgentId = activeAgentId;
   loadingOlderChat = true;
   if (btnChatLoadOlder) btnChatLoadOlder.textContent = "Loading…";
   try {
     const res = await fetch(resolveHubAssetUrl(`/api/chat/messages?before_id=${oldestRenderedMsgId}&limit=40`));
     if (!res.ok) throw new Error(await res.text());
     const page = await res.json();
+    if (!isCurrentAgent(reqAgentId)) return;
     const older = Array.isArray(page.messages) ? page.messages : [];
     chatHasMoreOlder = !!page.has_more;
     if (older.length > 0) {
@@ -1275,7 +1287,7 @@ async function loadOlderChatMessages() {
   } catch (err) {
     console.error("loadOlderChatMessages failed:", err);
   } finally {
-    loadingOlderChat = false;
+    if (isCurrentAgent(reqAgentId)) loadingOlderChat = false;
     if (btnChatLoadOlder) btnChatLoadOlder.textContent = "Load older messages";
   }
 }
@@ -1317,14 +1329,16 @@ document.getElementById("btnClearChatReply")?.addEventListener("click", clearDmR
 
 async function reactToDmMessage(msgId, emoji) {
   if (msgId == null || !emoji) return;
+  const reqAgentId = activeAgentId;
   try {
     const r = await fetch(resolveHubAssetUrl("/api/chat/react"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message_id: Number(msgId), emoji }),
     });
-    if (!r.ok) return;
+    if (!r.ok || !isCurrentAgent(reqAgentId)) return;
     const data = await r.json();
+    if (!isCurrentAgent(reqAgentId)) return;
     const row = chatList.querySelector(`[data-msg-id="${CSS.escape(String(msgId))}"]`);
     const reactBar = row?.querySelector('[data-reactions-row="1"]');
     if (reactBar && Array.isArray(data.reactions)) {
@@ -1340,7 +1354,8 @@ async function reactToDmMessage(msgId, emoji) {
 
 textForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (textForm.classList.contains("is-busy")) return;
+  const reqAgentId = activeAgentId;
+  if (isAgentChatBusy(reqAgentId)) return;
   const text = textInput.value.trim();
   const imagePayload = pendingImagePayload;
   const replyTarget = dmPendingReply;
@@ -1353,6 +1368,7 @@ textForm.addEventListener("submit", async (e) => {
     fitPrompt();
     try {
       const t = await invoke("get_totem_status");
+      if (!isCurrentAgent(reqAgentId)) return;
       if (!t.running) {
         appendMessage("assistant", `Totem hub is not reachable (${t.detail}). Start \`totemd\` on your Mac.`, "Home");
       } else {
@@ -1365,7 +1381,7 @@ textForm.addEventListener("submit", async (e) => {
         );
       }
     } catch (err) {
-      appendMessage("assistant", `Totem status check failed: ${err}`, "Home");
+      if (isCurrentAgent(reqAgentId)) appendMessage("assistant", `Totem status check failed: ${err}`, "Home");
     }
     return;
   }
@@ -1420,10 +1436,11 @@ textForm.addEventListener("submit", async (e) => {
     fitPrompt();
     try {
       const msg = await invoke("log_note", { note: text.slice(6) });
+      if (!isCurrentAgent(reqAgentId)) return;
       appendMessage("assistant", msg, "Memory");
       refreshSnapshot();
     } catch (err) {
-      appendMessage("assistant", `Failed to log note: ${err}`);
+      if (isCurrentAgent(reqAgentId)) appendMessage("assistant", `Failed to log note: ${err}`);
     }
     return;
   }
@@ -1434,7 +1451,7 @@ textForm.addEventListener("submit", async (e) => {
     optWrap.dataset.optimisticImage = "1";
     optWrap.className = "group flex justify-end items-end gap-2";
     const col = document.createElement("div");
-    col.className = "flex flex-col items-end gap-1.5 max-w-[82%]";
+    col.className = "flex flex-col items-end gap-1.5 max-w-[82%] min-w-0";
     const img = document.createElement("img");
     img.src = imagePayload.image_base64;
     img.alt = "Shared photo";
@@ -1456,12 +1473,12 @@ textForm.addEventListener("submit", async (e) => {
     });
   }
 
-  textForm.classList.add("is-busy");
-  const peekWrap = document.getElementById("composerPeekWrap");
-  if (peekWrap) peekWrap.classList.add("is-thinking");
+  inFlightChatCounts.set(reqAgentId, (inFlightChatCounts.get(reqAgentId) || 0) + 1);
+  syncComposerBusyState();
   sendBtn.disabled = false;
 
   const workingEl = createImessageTypingRow();
+  workingEl.dataset.agentId = reqAgentId;
   chatList.appendChild(workingEl);
   chatScroll.scrollTop = chatScroll.scrollHeight;
   activeWorkingEl = workingEl;
@@ -1482,8 +1499,10 @@ textForm.addEventListener("submit", async (e) => {
       });
       if (!resp.ok) throw new Error(await resp.text());
       const data = await resp.json();
-      // Remove temporary optimistic preview so server canonical [[image:/gallery/...]] renders cleanly
-      chatList.querySelectorAll('[data-optimistic-image="1"]').forEach((n) => n.remove());
+      if (isCurrentAgent(reqAgentId)) {
+        // Remove temporary optimistic preview so server canonical [[image:/gallery/...]] renders cleanly
+        chatList.querySelectorAll('[data-optimistic-image="1"]').forEach((n) => n.remove());
+      }
       reply = data.reply;
     } else {
       reply = await invoke("send_message", {
@@ -1492,7 +1511,14 @@ textForm.addEventListener("submit", async (e) => {
       });
     }
     workingEl.remove();
-    activeWorkingEl = null;
+    if (activeWorkingEl === workingEl) activeWorkingEl = null;
+
+    // Never render agent A's reply inside agent B's thread if the user switched chats mid-reply
+    if (!isCurrentAgent(reqAgentId)) {
+      document.dispatchEvent(new CustomEvent("subcore:inbox-refresh"));
+      return;
+    }
+
     const bubbles = Array.isArray(reply?.bubbles) && reply.bubbles.length > 0
       ? reply.bubbles
       : (reply?.text?.trim() ? [reply.text.trim()] : []);
@@ -1517,6 +1543,7 @@ textForm.addEventListener("submit", async (e) => {
           appendMessage("assistant", bubbles[0], reply.policy?.mode, false, null, { optimistic: true });
         }
         for (let i = 1; i < bubbles.length; i++) {
+          if (!isCurrentAgent(reqAgentId)) break;
           if (hasRecentAssistantBubble(bubbles[i])) continue;
           const typingEl = createImessageTypingRow();
           chatList.appendChild(typingEl);
@@ -1524,22 +1551,27 @@ textForm.addEventListener("submit", async (e) => {
           const delayMs = Math.min(2100, Math.max(950, 800 + bubbles[i].length * 14));
           await new Promise((r) => setTimeout(r, delayMs));
           typingEl.remove();
+          if (!isCurrentAgent(reqAgentId)) break;
           appendMessage("assistant", bubbles[i], null, false, null, { optimistic: true });
         }
-        speak(bubbles.join(" "));
+        if (isCurrentAgent(reqAgentId)) speak(bubbles.join(" "));
       } finally {
-        isAnimatingBurst = false;
+        if (isCurrentAgent(reqAgentId)) isAnimatingBurst = false;
       }
     }
-    refreshSnapshot();
+    if (isCurrentAgent(reqAgentId)) refreshSnapshot();
   } catch (err) {
     workingEl.remove();
-    activeWorkingEl = null;
-    chatList.querySelectorAll('[data-optimistic-image="1"]').forEach((n) => n.remove());
-    appendMessage("assistant", `Error: ${err}`);
+    if (activeWorkingEl === workingEl) activeWorkingEl = null;
+    if (isCurrentAgent(reqAgentId)) {
+      chatList.querySelectorAll('[data-optimistic-image="1"]').forEach((n) => n.remove());
+      appendMessage("assistant", `Error: ${err}`);
+    }
   } finally {
-    textForm.classList.remove("is-busy");
-    if (peekWrap) peekWrap.classList.remove("is-thinking");
+    const rem = Math.max(0, (inFlightChatCounts.get(reqAgentId) || 1) - 1);
+    if (rem === 0) inFlightChatCounts.delete(reqAgentId);
+    else inFlightChatCounts.set(reqAgentId, rem);
+    syncComposerBusyState();
     fitPrompt();
   }
 });
