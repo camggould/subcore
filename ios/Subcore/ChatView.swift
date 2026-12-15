@@ -300,18 +300,7 @@ struct ChatView: View {
             }
         }
         .background {
-            // Crisp feathered veil so messages dissolve cleanly without clashing behind the composer
-            LinearGradient(
-                stops: [
-                    .init(color: SubcoreTheme.canvas.opacity(0.0), location: 0.0),
-                    .init(color: SubcoreTheme.canvas.opacity(0.88), location: 0.24),
-                    .init(color: SubcoreTheme.canvas.opacity(0.98), location: 0.50),
-                    .init(color: SubcoreTheme.canvas, location: 1.0),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(.container, edges: .bottom)
+            SubcoreComposerDockBackdrop()
         }
     }
 
@@ -637,7 +626,7 @@ struct ChatView: View {
                     }
 
                     Color.clear
-                        .frame(height: 10)
+                        .frame(height: 30)
                         .id("bottom-anchor")
                         .onAppear { isNearBottom = true }
                         .onDisappear { isNearBottom = false }
@@ -3015,13 +3004,14 @@ struct BackchannelRoomView: View {
                                 }
                             }
                             Color.clear
-                                .frame(height: 10)
+                                .frame(height: 40)
                                 .id("bc-bottom-anchor")
                                 .onAppear { isNearBottom = true }
                                 .onDisappear { isNearBottom = false }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 14)
+                        .padding(.top, 14)
+                        .padding(.bottom, 8)
                     }
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
@@ -3064,6 +3054,9 @@ struct BackchannelRoomView: View {
                             }
                         }
                     }
+
+                    SubcoreComposerEdgeFade()
+                        .frame(maxWidth: .infinity)
 
                     if !isNearBottom && !hub.backchannelMessages.isEmpty {
                         SubcoreScrollToBottomButton {
