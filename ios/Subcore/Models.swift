@@ -1751,3 +1751,25 @@ struct ConnectionsSnapshot: Codable {
         case agentId = "agent_id"
     }
 }
+
+struct LiveVisionFrameResponse: Codable {
+    let ok: Bool
+    let bufferedFrames: Int
+    let surpriseZ: Float
+    let triggered: Bool
+    let cooldownRemainingMs: UInt64
+    let replyText: String?
+    let audioBase64: String?
+    let audioMime: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case bufferedFrames = "buffered_frames"
+        case surpriseZ = "surprise_z"
+        case triggered
+        case cooldownRemainingMs = "cooldown_remaining_ms"
+        case replyText = "reply_text"
+        case audioBase64 = "audio_base64"
+        case audioMime = "audio_mime"
+    }
+}

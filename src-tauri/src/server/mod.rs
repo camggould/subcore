@@ -112,6 +112,10 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/vision/toggle", post(api_vision_toggle))
         .route("/api/vision/glance", post(api_vision_glance))
         .route("/api/vision/cameras", get(api_vision_cameras))
+        .route(
+            "/api/vision/live-frame",
+            post(api_live_vision_frame).delete(api_live_vision_clear),
+        )
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))
         .route("/api/brain/stream", get(api_brain_stream))

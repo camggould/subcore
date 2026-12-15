@@ -12,6 +12,7 @@ use tokio_stream::StreamExt;
 
 use crate::core::monologue::InternalMonologue;
 use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
+use crate::sensors::live_vision::{LiveVisionFrameRequest, LiveVisionFrameResponse};
 use crate::schemas::{
     AgentExperience, BasalGangliaSnapshot, BrainActivationEvent, CuriositySnapshot,
     MonologueEntry, MonologueSnapshot,
@@ -407,5 +408,59 @@ pub(super) async fn api_voice_turn(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+pub(super) async fn api_live_vision_frame(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<LiveVisionFrameRequest>,
+) -> Result<Json<LiveVisionFrameResponse>, (StatusCode, String)> {
+    let now = std::time::Instant::now();
+    let outcome = {
+        let mut ring = state.live_vision.lock().await;
+        ring.ingest(&body, now)
+            .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+    };
+
+    let mut reply_text = None;
+    let mut audio_base64 = None;
+    let mut audio_mime = None;
+
+    if outcome.triggered && !state.chat_in_flight.load(std::sync::atomic::Ordering::SeqCst) {
+        let prompt = "Something noticeably changed in the live camera frame. React briefly out loud in 1 natural sentence only if it is genuinely worth mentioning.".to_string();
+        if let Ok(turn) = state
+            .process_voice_turn(VoiceTurnRequest {
+                transcript: prompt,
+                pcm16_base64: None,
+                sample_rate: 16000,
+                speaker_name_hint: None,
+                voice: body.voice.clone(),
+                skip_tts: false,
+                include_live_frame: true,
+            })
+            .await
+        {
+            reply_text = Some(turn.reply_text);
+            audio_base64 = turn.audio_base64;
+            audio_mime = turn.audio_mime;
+        }
+    }
+
+    Ok(Json(LiveVisionFrameResponse {
+        ok: true,
+        buffered_frames: outcome.buffered_frames,
+        surprise_z: outcome.surprise_z,
+        triggered: outcome.triggered,
+        cooldown_remaining_ms: outcome.cooldown_remaining_ms,
+        reply_text,
+        audio_base64,
+        audio_mime,
+    }))
+}
+
+pub(super) async fn api_live_vision_clear(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    state.live_vision.lock().await.clear();
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 

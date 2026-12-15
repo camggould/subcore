@@ -49,7 +49,7 @@ impl AppState {
         text: &str,
         app: Option<tauri::AppHandle>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, None)
+        self.process_message_internal(text, app, None, None, false, None, None)
             .await
     }
 
@@ -59,7 +59,7 @@ impl AppState {
         app: Option<tauri::AppHandle>,
         reply_to_id: Option<i64>,
     ) -> Result<ChatReply, String> {
-        self.process_message_internal(text, app, None, None, false, reply_to_id)
+        self.process_message_internal(text, app, None, None, false, reply_to_id, None)
             .await
     }
 
@@ -155,8 +155,26 @@ impl AppState {
             .map(|m| m.label.as_str())
             .or(req.speaker_name_hint.as_deref());
 
+        let _ephemeral_live_frame = if req.include_live_frame {
+            let now = Instant::now();
+            let mut ring = self.live_vision.lock().await;
+            ring.note_user_speech(now);
+            ring.latest_jpeg_bytes(std::time::Duration::from_secs(6), now)
+                .and_then(|bytes| crate::sensors::live_vision::VolatileTempFrameGuard::write_ephemeral(&bytes).ok())
+        } else {
+            None
+        };
+
         let reply = self
-            .process_message_internal(&transcript, None, spk_key, spk_label, true, None)
+            .process_message_internal(
+                &transcript,
+                None,
+                spk_key,
+                spk_label,
+                true,
+                None,
+                _ephemeral_live_frame.as_ref().map(|g| g.path()),
+            )
             .await?;
 
         let reply_text = if reply.text.trim().is_empty() {
@@ -220,6 +238,7 @@ impl AppState {
         speaker_label: Option<&str>,
         voice_mode: bool,
         reply_to_id: Option<i64>,
+        ephemeral_live_frame: Option<&std::path::Path>,
     ) -> Result<ChatReply, String> {
         let user_text = text.trim();
         if user_text.is_empty() {
@@ -1093,7 +1112,10 @@ impl AppState {
             }
         }
 
-        let allow_tools = if fresh_camera_frame_path.is_some() || user_text.contains("[[image:/gallery/") {
+        let allow_tools = if fresh_camera_frame_path.is_some()
+            || ephemeral_live_frame.is_some()
+            || user_text.contains("[[image:/gallery/")
+        {
             true
         } else if voice_mode {
             false
@@ -1101,6 +1123,12 @@ impl AppState {
             matches!(routed_tier, ComputeTier::Tier3FullCortex)
         };
         let mut prompt = prompt;
+        if let Some(live_path) = ephemeral_live_frame {
+            prompt.push_str(&format!(
+                "\n\n[LIVE MOBILE CAMERA CALL FRAME]\nYou are on a live FaceTime-style video call with the user. An ephemeral current camera frame is at `{}`. Use `read_file` to look at it directly before replying concisely out loud.",
+                live_path.display()
+            ));
+        }
         if let Some(ref cam_path) = fresh_camera_frame_path {
             let abs_cam = std::fs::canonicalize(cam_path).unwrap_or_else(|_| cam_path.clone());
             prompt.push_str(&format!(

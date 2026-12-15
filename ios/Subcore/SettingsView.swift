@@ -48,6 +48,17 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        LiveVisionSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "video.fill",
+                            tint: Color(hex: 0x34D399),
+                            title: "Live Vision",
+                            value: "\(hub.liveVisionResolution)px"
+                        )
+                    }
+
+                    NavigationLink {
                         NotificationsSettingsView()
                     } label: {
                         settingsRow(
@@ -333,6 +344,36 @@ private struct AppearanceSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(SubcoreTheme.canvas)
         .navigationTitle("Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-screen: Live Vision
+
+private struct LiveVisionSettingsView: View {
+    @EnvironmentObject var hub: HubClient
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Frame Resolution", selection: $hub.liveVisionResolution) {
+                    Text("192 × 192").tag(192)
+                    Text("256 × 256").tag(256)
+                    Text("320 × 320").tag(320)
+                }
+
+                Toggle("Thermal Auto-Fallback", isOn: $hub.liveVisionThermalFallback)
+                    .tint(Color(hex: 0x34D399))
+
+                Toggle("Local / Tailscale Only", isOn: $hub.liveVisionLocalOnlyLock)
+                    .tint(Color(hex: 0x34D399))
+            } footer: {
+                Text("Frames stay strictly in volatile Mac RAM during an active call and are cleared immediately when you hang up or leave the app. Thermal fallback steps cadence from 8 Hz to 2 Hz to audio-only when the phone warms up.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(SubcoreTheme.canvas)
+        .navigationTitle("Live Vision")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

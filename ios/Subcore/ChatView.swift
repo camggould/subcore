@@ -55,6 +55,7 @@ struct ChatView: View {
     @State private var activeSandbox: SandboxTarget?
     @State private var activeMedia: MediaTarget?
     @State private var showVoiceSheet = false
+    @State private var showLiveVisionCall = false
     @State private var showStoryViewer = false
     @State private var timestampReveal: CGFloat = 0
     @FocusState private var composerFocused: Bool
@@ -106,6 +107,13 @@ struct ChatView: View {
             .sheet(isPresented: $showVoiceSheet) {
                 LocalVoiceSheetView(agentName: agentName)
                     .environmentObject(hub)
+            }
+            .fullScreenCover(isPresented: $showLiveVisionCall) {
+                LiveVisionCallView(
+                    agentName: agentName,
+                    agentAvatarURL: agentAvatarURL
+                )
+                .environmentObject(hub)
             }
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
@@ -396,6 +404,23 @@ struct ChatView: View {
             }
 
             Spacer()
+
+            if hub.isConfigured {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    composerFocused = false
+                    showLiveVisionCall = true
+                } label: {
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(SubcoreTheme.fg.opacity(0.92))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Start live video call with \(agentName)")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
