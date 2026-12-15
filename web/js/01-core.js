@@ -43,121 +43,40 @@ window.fetch = function(input, init) {
   return _origFetch(target, init);
 };
 
-// Dual-mode bridge: native Tauri IPC for OS actions / primary agent, HTTP /api/* for multi-agent & PWA
+// Native Tauri IPC only for OS shell actions; all data commands route over HTTP /api/*
 const NATIVE_ONLY_CMDS = new Set(["open_external_url", "open_workspace_file"]);
+const INVOKE_HTTP_ROUTES = {
+  get_snapshot: () => ["/api/snapshot"],
+  send_message: (a) => ["/api/message", "POST", { text: a.text, reply_to_id: a.replyToId ?? a.reply_to_id ?? null }],
+  sync_coros_now: () => ["/api/sync", "POST"],
+  toggle_plasticity: () => ["/api/plasticity", "POST", undefined, (j) => j.locked],
+  trigger_sleep_cycle: () => ["/api/dream", "POST"],
+  log_note: (a) => ["/api/note", "POST", { note: a.note }, (j) => j.message],
+  read_workspace_file: (a) => [`/api/file?path=${encodeURIComponent(a.path)}${a.agent ? `&agent=${encodeURIComponent(a.agent)}` : ""}`],
+  list_checkins: () => ["/api/checkins"],
+  upsert_checkin: (a) => ["/api/checkins", "POST", a.checkin],
+  delete_checkin: (a) => [`/api/checkins/${a.id}`, "DELETE", undefined, () => null],
+  correct_vibe: (a) => ["/api/vibe/correct", "POST", { vibe: a.vibe }, (j) => j.snapshot || j],
+  trigger_curiosity_forage: (a) => ["/api/curiosity/forage", "POST", { topic: a.topic || null, mode: a.mode || null }],
+  get_totem_status: () => ["/api/actuators/totem"],
+  trigger_totem_action: (a) => ["/api/actuators/totem", "POST", {
+    action: a.action, target: a.target, setting: a.setting || null, value: a.value || null, reason: a.reason || null,
+  }],
+};
 async function invoke(cmd, args = {}) {
-  if (window.__TAURI__?.core?.invoke && (NATIVE_ONLY_CMDS.has(cmd) || activeAgentId === "primary")) {
+  if (window.__TAURI__?.core?.invoke && NATIVE_ONLY_CMDS.has(cmd)) {
     return window.__TAURI__.core.invoke(cmd, args);
   }
-  const apiUrl = (p) => resolveHubAssetUrl(p);
-  if (cmd === "get_snapshot") {
-    const r = await fetch(apiUrl("/api/snapshot"));
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "send_message") {
-    const r = await fetch(apiUrl("/api/message"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: args.text,
-        reply_to_id: args.replyToId ?? args.reply_to_id ?? null,
-      }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "sync_coros_now") {
-    const r = await fetch(apiUrl("/api/sync"), { method: "POST" });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "toggle_plasticity") {
-    const r = await fetch(apiUrl("/api/plasticity"), { method: "POST" });
-    if (!r.ok) throw new Error(await r.text());
-    const j = await r.json();
-    return j.locked;
-  }
-  if (cmd === "trigger_sleep_cycle") {
-    const r = await fetch(apiUrl("/api/dream"), { method: "POST" });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "log_note") {
-    const r = await fetch(apiUrl("/api/note"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: args.note }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    const j = await r.json();
-    return j.message;
-  }
-  if (cmd === "read_workspace_file") {
-    const agentParam = args.agent ? `&agent=${encodeURIComponent(args.agent)}` : "";
-    const r = await fetch(apiUrl(`/api/file?path=${encodeURIComponent(args.path)}${agentParam}`));
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "list_checkins") {
-    const r = await fetch(apiUrl("/api/checkins"));
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "upsert_checkin") {
-    const r = await fetch(apiUrl("/api/checkins"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(args.checkin),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "delete_checkin") {
-    const r = await fetch(apiUrl(`/api/checkins/${args.id}`), { method: "DELETE" });
-    if (!r.ok) throw new Error(await r.text());
-    return null;
-  }
-  if (cmd === "correct_vibe") {
-    const r = await fetch("/api/vibe/correct", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vibe: args.vibe }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    const j = await r.json();
-    return j.snapshot || j;
-  }
-  if (cmd === "trigger_curiosity_forage") {
-    const r = await fetch("/api/curiosity/forage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topic: args.topic || null, mode: args.mode || null }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "get_totem_status") {
-    const r = await fetch("/api/actuators/totem");
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  if (cmd === "trigger_totem_action") {
-    const r = await fetch("/api/actuators/totem", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: args.action,
-        target: args.target,
-        setting: args.setting || null,
-        value: args.value || null,
-        reason: args.reason || null,
-      }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-  throw new Error(`Unsupported command in web mode: ${cmd}`);
+  const spec = INVOKE_HTTP_ROUTES[cmd];
+  if (!spec) throw new Error(`Unsupported command: ${cmd}`);
+  const [path, method = "GET", body, map] = spec(args);
+  const init = method === "GET" ? undefined : {
+    method,
+    ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  };
+  const r = await fetch(resolveHubAssetUrl(path), init);
+  if (!r.ok) throw new Error(await r.text());
+  return map ? map(method === "DELETE" ? null : await r.json()) : r.json();
 }
 
 const hubWorkspace = document.getElementById("hubWorkspace");

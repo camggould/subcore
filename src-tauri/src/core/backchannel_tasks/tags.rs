@@ -280,12 +280,6 @@ pub fn format_live_peer_work_summary(
     Some(items.join(", "))
 }
 
-/// Concise shared task block for Backchannel prompts (up to 8 open/active tasks).
-pub fn format_tasks_prompt_block(root_data_dir: &Path) -> String {
-    let live = snapshot_live_studio_work();
-    format_tasks_prompt_block_with_live_work(root_data_dir, &live, &[], None, Utc::now())
-}
-
 /// Room- and agent-aware shared task block exposing both open tasks and live peer work.
 pub fn format_tasks_prompt_block_for_agent(
     root_data_dir: &Path,
@@ -301,15 +295,6 @@ pub fn format_tasks_prompt_block_for_agent(
         Some(self_agent_id),
         Utc::now(),
     )
-}
-
-pub fn format_tasks_prompt_block_at(
-    root_data_dir: &Path,
-    live_studio_agents: &HashSet<String>,
-    now: DateTime<Utc>,
-) -> String {
-    let live_work = lifecycle::live_work_map_from_ids(live_studio_agents);
-    format_tasks_prompt_block_with_live_work(root_data_dir, &live_work, &[], None, now)
 }
 
 pub fn format_tasks_prompt_block_with_live_work(

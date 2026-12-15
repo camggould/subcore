@@ -23,12 +23,11 @@ use crate::core::vibe_learner::VibeLearner;
 use crate::cortex::agy::generate_with_agy;
 use crate::cortex::modulation::compute_modulation_policy;
 use crate::schemas::{
-    AgentExperience, BasalGangliaSnapshot, EnergySummary, LiveSnapshot, NowPlayingState,
+    AgentExperience, EnergySummary, LiveSnapshot, NowPlayingState,
 };
 
 use crate::{
-    AppState, BASAL_GANGLIA_KV_KEY, VIBE_LEARNER_KV_KEY,
-    STYLE_LEARNER_KV_KEY, CURIOSITY_STATE_KV_KEY,
+    AppState, VIBE_LEARNER_KV_KEY, CURIOSITY_STATE_KV_KEY,
     INSULA_STATE_KV_KEY, DMN_STATE_KV_KEY,
 };
 
@@ -729,45 +728,4 @@ impl AppState {
         let snap = self.build_snapshot().await?;
         Ok((msg, snap))
     }
-
-    pub async fn record_user_feedback(&self, positive: bool) -> Result<BasalGangliaSnapshot, String> {
-        let locked = self.plasticity_gate.is_locked();
-        let reward = if positive { 1.0 } else { -1.0 };
-        let active_vibe = self.current_policy.lock().await.mode.clone();
-
-        // 1. Update Basal Ganglia Go/No-Go bandit
-        let snap = {
-            let mut bg = self.basal_ganglia.lock().await;
-            bg.record_reward(None, reward, locked);
-            if let Ok(json) = serde_json::to_string(&bg.state) {
-                let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
-            }
-            bg.snapshot()
-        };
-        *self.current_bg.lock().await = snap.clone();
-
-        // 2. Update StyleLearner continuous dials
-        {
-            let mut sl = self.style_learner.lock().await;
-            sl.observe_feedback(positive, &active_vibe, locked);
-            if let Ok(json) = serde_json::to_string(&sl.state) {
-                let _ = self.db.set_kv(STYLE_LEARNER_KV_KEY, &json);
-            }
-        }
-
-        // 3. Score latest assistant turn for Voice Anchor selection + reinforce Insula learned policy
-        let _ = self
-            .db
-            .adjust_latest_assistant_engagement(if positive { 1.2 } else { -1.2 });
-        {
-            let mut ins = self.insula.lock().await;
-            ins.observe_action_outcome("reach_out", if positive { 0.85 } else { -0.75 }, locked);
-            if let Ok(json) = serde_json::to_string(&ins.state) {
-                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
-            }
-        }
-
-        Ok(snap)
-    }
-
 }

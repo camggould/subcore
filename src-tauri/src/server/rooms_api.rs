@@ -334,32 +334,16 @@ pub(super) async fn api_rooms_send(
 pub(super) fn send_room_image_inner(
     hub: &AgentHub, room_id: &str, body: RoomImagePayload,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
-    use base64::Engine as _;
     if get_room_meta(&hub.root_data_dir, room_id).is_none() {
         return Err((StatusCode::NOT_FOUND, format!("Room '{room_id}' not found.")));
     }
-    let raw_b64 = body.image_base64.split(',').last().unwrap_or(&body.image_base64).trim();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(raw_b64)
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid base64 image: {e}")))?;
-    if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
-        return Err((StatusCode::BAD_REQUEST, "Image must be between 1B and 12MB".to_string()));
-    }
-    let ext = match body.mime_type.as_deref().unwrap_or("image/jpeg").to_ascii_lowercase().as_str() {
-        "image/png" => "png", "image/webp" => "webp", "image/gif" => "gif", _ => "jpg",
-    };
-    let gallery_dir = &hub.primary_state.settings.gallery_dir;
-    let _ = std::fs::create_dir_all(gallery_dir);
-    let fname = format!("bc-{}.{ext}", Utc::now().timestamp_millis());
-    std::fs::write(gallery_dir.join(&fname), &bytes)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    let caption = body.caption.unwrap_or_default().trim().to_string();
-    let combined = if caption.is_empty() {
-        format!("[[image:/gallery/{fname}]]")
-    } else {
-        format!("[[image:/gallery/{fname}]]\n{caption}")
-    };
+    let combined = super::world_api::save_base64_gallery_image(
+        &hub.primary_state.settings.gallery_dir,
+        "bc",
+        &body.image_base64,
+        body.mime_type.as_deref(),
+        body.caption,
+    )?;
     let user_name = hub.primary_state.settings.effective_user_name();
     let msg = append_room_message(
         &hub.root_data_dir, room_id, "user", &user_name, "#e4e4e7", None, &combined, body.reply_to,

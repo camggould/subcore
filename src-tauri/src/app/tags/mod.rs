@@ -34,35 +34,22 @@ pub(crate) use smart_home::{
 pub(crate) use social::{detect_bluesky_scroll_tag, extract_and_apply_bluesky_tags};
 
 
+pub(crate) fn append_notes(mut text: String, notes: &[String]) -> String {
+    if !notes.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&notes.join("\n"));
+    }
+    text
+}
+
 pub(crate) fn extract_and_apply_speaker_tags(reply: &str, db: &EpisodicDb) -> String {
     let mut current = reply.to_string();
-    for _ in 0..3 {
-        let Some(start) = current.find("<name_speaker") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</name_speaker>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..body_start].to_string();
-        let new_name = current[body_start..body_start + rel_end].trim().to_string();
-        let key = parse_tag_attr(&header, "key").unwrap_or_default();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !key.is_empty() && !new_name.is_empty() {
-            let _ = AssociativeMemory::rename_speaker_prototype(db, &key, &new_name, Utc::now());
+    for tag in extract_xml_tags(&mut current, "name_speaker", 3, false, UnclosedTag::Truncate, "") {
+        let key = tag.attr("key").unwrap_or_default();
+        if !key.is_empty() && !tag.body.is_empty() {
+            let _ = AssociativeMemory::rename_speaker_prototype(db, &key, &tag.body, Utc::now());
         }
     }
     current
@@ -108,59 +95,22 @@ pub(crate) async fn extract_and_apply_playlist_tags(
     let mut notes: Vec<String> = Vec::new();
 
     // 1. <playlist_rename>New Name</playlist_rename>
-    if let Some(start) = current.find("<playlist_rename>") {
-        let body_start = start + "<playlist_rename>".len();
-        if let Some(rel_end) = current[body_start..].find("</playlist_rename>") {
-            let new_name = current[body_start..body_start + rel_end].trim().to_string();
-            let after = body_start + rel_end + "</playlist_rename>".len();
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[after..].trim_start()
-            )
-            .trim()
-            .to_string();
-            if !new_name.is_empty() {
-                if set_playlist_meta(db, &new_name, None).is_ok() {
-                    notes.push(format_action_card(
-                        "playlist_rename",
-                        &format!("Renamed playlist to \"{new_name}\""),
-                        Some("Apple Music"),
-                        None,
-                    ));
-                }
-            }
+    for tag in extract_xml_tags(&mut current, "playlist_rename", 1, false, UnclosedTag::Break, "") {
+        if !tag.body.is_empty() && set_playlist_meta(db, &tag.body, None).is_ok() {
+            notes.push(format_action_card(
+                "playlist_rename",
+                &format!("Renamed playlist to \"{}\"", tag.body),
+                Some("Apple Music"),
+                None,
+            ));
         }
     }
 
     // 2. <playlist_add note="...">Artist - Track</playlist_add>
-    for _ in 0..6 {
-        let Some(start) = current.find("<playlist_add") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</playlist_add>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..body_start].to_string();
-        let query = current[body_start..body_start + rel_end].trim().to_string();
-        let note = parse_tag_attr(&header, "note");
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !query.is_empty() {
-            match add_track_to_agent_playlist(settings, db, &query, note.as_deref()).await {
+    for tag in extract_xml_tags(&mut current, "playlist_add", 6, false, UnclosedTag::Truncate, "") {
+        let note = tag.attr("note");
+        if !tag.body.is_empty() {
+            match add_track_to_agent_playlist(settings, db, &tag.body, note.as_deref()).await {
                 Ok(t) => {
                     let sub = note
                         .as_deref()
@@ -176,7 +126,7 @@ pub(crate) async fn extract_and_apply_playlist_tags(
                 Err(_) => {
                     notes.push(format_action_card(
                         "playlist_add",
-                        &query,
+                        &tag.body,
                         Some("Queued for Apple Music playlist"),
                         None,
                     ));
@@ -186,44 +136,18 @@ pub(crate) async fn extract_and_apply_playlist_tags(
     }
 
     // 3. <playlist_remove>Song or Artist</playlist_remove>
-    for _ in 0..4 {
-        let Some(start) = current.find("<playlist_remove>") else {
-            break;
-        };
-        let body_start = start + "<playlist_remove>".len();
-        let close_tag = "</playlist_remove>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let query = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !query.is_empty() {
-            if remove_track_from_agent_playlist(db, &query).unwrap_or(0) > 0 {
-                notes.push(format_action_card(
-                    "playlist_remove",
-                    &query,
-                    Some("Removed from playlist · Apple Music"),
-                    None,
-                ));
-            }
+    for tag in extract_xml_tags(&mut current, "playlist_remove", 4, false, UnclosedTag::Truncate, "") {
+        if !tag.body.is_empty() && remove_track_from_agent_playlist(db, &tag.body).unwrap_or(0) > 0 {
+            notes.push(format_action_card(
+                "playlist_remove",
+                &tag.body,
+                Some("Removed from playlist · Apple Music"),
+                None,
+            ));
         }
     }
 
-    if !notes.is_empty() {
-        if !current.is_empty() {
-            current.push_str("\n\n");
-        }
-        current.push_str(&notes.join("\n"));
-    }
-    current
+    append_notes(current, &notes)
 }
 
 pub(crate) async fn extract_and_apply_music_tags(
@@ -235,37 +159,10 @@ pub(crate) async fn extract_and_apply_music_tags(
     let mut current = reply.to_string();
     let mut notes: Vec<String> = Vec::new();
 
-    for (open_prefix, close_tag, mode) in [
-        ("<music_queue", "</music_queue>", "queue_next"),
-        ("<music_play", "</music_play>", "play_now"),
-    ] {
-        for _ in 0..2 {
-            let Some(start) = current.find(open_prefix) else {
-                break;
-            };
-            let Some(rel_gt) = current[start..].find('>') else {
-                break;
-            };
-            let body_start = start + rel_gt + 1;
-            let Some(rel_end) = current[body_start..].find(close_tag) else {
-                break;
-            };
-            let body_end = body_start + rel_end;
-            let header = current[start..body_start].to_string();
-            let query = current[body_start..body_end].trim().to_string();
-
-            let note = header.find("note=\"").and_then(|i| {
-                let rest = &header[i + 6..];
-                rest.find('"').map(|j| rest[..j].trim().to_string())
-            });
-
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[body_end + close_tag.len()..].trim_start()
-            )
-            .trim()
-            .to_string();
+    for (tag_name, mode) in [("music_queue", "queue_next"), ("music_play", "play_now")] {
+        for tag in extract_xml_tags(&mut current, tag_name, 2, false, UnclosedTag::Break, "") {
+            let note = tag.attr("note");
+            let query = tag.body;
 
             if !query.is_empty() {
                 let res = dispatch_music_takeover(
@@ -334,62 +231,28 @@ pub(crate) async fn extract_and_apply_music_tags(
         }
     }
 
-    if !notes.is_empty() {
-        if !current.is_empty() {
-            current.push_str("\n\n");
-        }
-        current.push_str(&notes.join("\n"));
-    }
-    current
+    append_notes(current, &notes)
 }
 
 
 pub(crate) fn extract_and_apply_ping_later(reply: &str, db: &EpisodicDb) -> String {
     let mut current = reply.to_string();
     let mut notes = Vec::new();
-    let open_prefix = "<ping_later";
-    let close_tag = "</ping_later>";
 
-    for _ in 0..2 {
-        let Some(start) = current.find(open_prefix) else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let header = current[start..body_start].to_string();
-        let prompt_body = current[body_start..body_end].trim().to_string();
-
-        let mins: i64 = header
-            .find("in_minutes=\"")
-            .and_then(|i| {
-                let rest = &header[i + 12..];
-                rest.find('"').and_then(|j| rest[..j].trim().parse::<i64>().ok())
-            })
+    for tag in extract_xml_tags(&mut current, "ping_later", 2, false, UnclosedTag::Break, "") {
+        let mins = tag
+            .attr("in_minutes")
+            .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(45)
             .clamp(5, 1440);
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
-
-        if !prompt_body.is_empty() {
+        if !tag.body.is_empty() {
             let fire_at = Utc::now() + chrono::Duration::minutes(mins);
             let item = ScheduledCheckin {
                 id: None,
                 label: format!("Follow-up ({mins}m)"),
                 kind: "oneshot".to_string(),
                 trigger_key: fire_at.to_rfc3339(),
-                prompt: prompt_body,
+                prompt: tag.body,
                 cooldown_min: 1,
                 enabled: true,
                 last_fired_at: None,
@@ -405,13 +268,7 @@ pub(crate) fn extract_and_apply_ping_later(reply: &str, db: &EpisodicDb) -> Stri
         }
     }
 
-    if !notes.is_empty() {
-        if !current.is_empty() {
-            current.push_str("\n\n");
-        }
-        current.push_str(&notes.join("\n"));
-    }
-    current
+    append_notes(current, &notes)
 }
 
 pub(crate) fn extract_and_apply_identity_tags(
@@ -425,148 +282,74 @@ pub(crate) fn extract_and_apply_identity_tags(
     let mut notes = Vec::new();
 
     // 1. <set_avatar><svg ...>...</svg></set_avatar> -> saves to ./data/gallery/avatar-<ts>.svg
-    if let Some(start) = current.find("<set_avatar>") {
-        let body_start = start + "<set_avatar>".len();
-        if let Some(rel_end) = current[body_start..].find("</set_avatar>") {
-            let body_end = body_start + rel_end;
-            let svg = current[body_start..body_end].trim().to_string();
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[body_end + "</set_avatar>".len()..].trim_start()
-            )
-            .trim()
-            .to_string();
-
-            if svg.contains("<svg") && svg.len() <= 48 * 1024 {
-                let _ = crate::core::sandbox::ensure_dir(gallery_dir);
-                let fname = format!("avatar-{}.svg", Utc::now().timestamp());
-                if std::fs::write(gallery_dir.join(&fname), &svg).is_ok() {
-                    identity.avatar_url = Some(format!("/gallery/{fname}"));
-                    identity.updated_at = Utc::now();
-                    changed = true;
-                    notes.push(format!("_Updated PFP: `/gallery/{fname}`_"));
-                }
+    if let Some(tag) = extract_xml_tag_once(&mut current, "set_avatar", false, UnclosedTag::Truncate, "") {
+        if tag.body.contains("<svg") && tag.body.len() <= 48 * 1024 {
+            let _ = crate::core::sandbox::ensure_dir(gallery_dir);
+            let fname = format!("avatar-{}.svg", Utc::now().timestamp());
+            if std::fs::write(gallery_dir.join(&fname), &tag.body).is_ok() {
+                identity.avatar_url = Some(format!("/gallery/{fname}"));
+                identity.updated_at = Utc::now();
+                changed = true;
+                notes.push(format!("_Updated PFP: `/gallery/{fname}`_"));
             }
-        } else {
-            current = current[..start].trim_end().to_string();
         }
     }
 
     // 2. <set_identity name="..." tagline="..." avatar="/sandbox/pfp.png" />
-    if let Some(start) = current.find("<set_identity") {
-        if let Some(rel_end) = current[start..].find("/>") {
-            let tag_end = start + rel_end + 2;
-            let tag = current[start..tag_end].to_string();
-            let extract_attr = |attr: &str| -> Option<String> {
-                let needle = format!("{attr}=\"");
-                let i = tag.find(&needle)? + needle.len();
-                let j = tag[i..].find('"')?;
-                let v = tag[i..i + j].trim();
-                if v.is_empty() {
-                    None
-                } else {
-                    Some(v.to_string())
-                }
-            };
-            if let Some(new_name) = extract_attr("name") {
-                let clean: String = new_name.chars().take(32).collect();
-                if !clean.is_empty() {
-                    identity.name = clean.clone();
-                    changed = true;
-                    notes.push(format!("_Identity name set to **{clean}**_"));
-                }
-            }
-            if let Some(tag_bio) = extract_attr("tagline") {
-                identity.tagline = Some(tag_bio.chars().take(120).collect());
+    if let Some(tag) = extract_xml_tag_once(&mut current, "set_identity", false, UnclosedTag::Break, "") {
+        if let Some(new_name) = tag.attr("name") {
+            let clean: String = new_name.chars().take(32).collect();
+            if !clean.is_empty() {
+                identity.name = clean.clone();
                 changed = true;
+                notes.push(format!("_Identity name set to **{clean}**_"));
             }
-            if let Some(av) = extract_attr("avatar") {
-                if av.starts_with("/sandbox/") || av.starts_with("/gallery/") {
-                    identity.avatar_url = Some(av.clone());
-                    changed = true;
-                    notes.push(format!("_Updated PFP: `{av}`_"));
-                }
+        }
+        if let Some(tag_bio) = tag.attr("tagline") {
+            identity.tagline = Some(tag_bio.chars().take(120).collect());
+            changed = true;
+        }
+        if let Some(av) = tag.attr("avatar") {
+            if av.starts_with("/sandbox/") || av.starts_with("/gallery/") {
+                identity.avatar_url = Some(av.clone());
+                changed = true;
+                notes.push(format!("_Updated PFP: `{av}`_"));
             }
-            if changed {
-                identity.updated_at = Utc::now();
-            }
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[tag_end..].trim_start()
-            )
-            .trim()
-            .to_string();
+        }
+        if changed {
+            identity.updated_at = Utc::now();
         }
     }
 
     if changed {
         save_agent_identity(db, &identity);
     }
-    if !notes.is_empty() {
-        if !current.is_empty() {
-            current.push_str("\n\n");
-        }
-        current.push_str(&notes.join("\n"));
-    }
-    current
+    append_notes(current, &notes)
 }
 
 pub(crate) fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
-    let open_prefix = "<schedule_checkin";
-    let close_tag = "</schedule_checkin>";
-    let Some(start) = reply.find(open_prefix) else {
-        return reply.to_string();
+    let mut cleaned = reply.to_string();
+    let Some(tag) = extract_xml_tag_once(&mut cleaned, "schedule_checkin", false, UnclosedTag::Break, "") else {
+        return cleaned;
     };
-    let Some(rel_gt) = reply[start..].find('>') else {
-        return reply.to_string();
-    };
-    let tag_end = start + rel_gt + 1;
-    let Some(rel_close) = reply[tag_end..].find(close_tag) else {
-        return reply.to_string();
-    };
-    let close_start = tag_end + rel_close;
-    let header = &reply[start..tag_end];
-    let body_prompt = reply[tag_end..close_start].trim();
-
-    let extract_attr = |attr: &str| -> Option<String> {
-        let needle = format!("{attr}=\"");
-        let i = header.find(&needle)? + needle.len();
-        let j = header[i..].find('"')?;
-        Some(header[i..i + j].trim().to_string())
-    };
-
-    let label = extract_attr("label").unwrap_or_else(|| "Scheduled Check-in".to_string());
-    let time_str = extract_attr("time").unwrap_or_else(|| "20:00".to_string());
-
-    let mut cleaned = format!(
-        "{}{}",
-        reply[..start].trim_end(),
-        reply[close_start + close_tag.len()..].trim_start()
-    )
-    .trim()
-    .to_string();
-
-    if !body_prompt.is_empty() {
+    let label = tag.attr("label").unwrap_or_else(|| "Scheduled Check-in".to_string());
+    let time_str = tag.attr("time").unwrap_or_else(|| "20:00".to_string());
+    if !tag.body.is_empty() {
         let item = ScheduledCheckin {
             id: None,
             label: label.clone(),
             kind: "daily".to_string(),
             trigger_key: time_str.clone(),
-            prompt: body_prompt.to_string(),
+            prompt: tag.body,
             cooldown_min: 1440,
             enabled: true,
             last_fired_at: None,
         };
         if db.upsert_checkin(&item).is_ok() {
-            if !cleaned.is_empty() {
-                cleaned.push_str("\n\n");
-            }
-            cleaned.push_str(&format!(
-                "_Scheduled check-in: **{}** at `{}` (manage in Settings)_",
-                label, time_str
-            ));
+            return append_notes(
+                cleaned,
+                &[format!("_Scheduled check-in: **{}** at `{}` (manage in Settings)_", label, time_str)],
+            );
         }
     }
     cleaned
@@ -575,28 +358,10 @@ pub(crate) fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) 
 
 pub(crate) fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::path::Path) -> String {
     let mut current = reply.to_string();
-    let open_tag = "<private_note>";
-    let close_tag = "</private_note>";
-    for _ in 0..3 {
-        let Some(start) = current.find(open_tag) else {
-            break;
-        };
-        let body_start = start + open_tag.len();
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let note = current[body_start..body_end].trim().to_string();
-        if !note.is_empty() {
-            let _ = CuriosityEngine::append_inner_thought(notebook_path, &note);
+    for tag in extract_xml_tags(&mut current, "private_note", 3, false, UnclosedTag::Break, "") {
+        if !tag.body.is_empty() {
+            let _ = CuriosityEngine::append_inner_thought(notebook_path, &tag.body);
         }
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
     }
     current
 }
@@ -606,68 +371,30 @@ pub(crate) fn extract_and_apply_private_notes(reply: &str, notebook_path: &std::
 /// directly from user conversation.
 pub(crate) fn extract_and_apply_focus_interest_tags(reply: &str, db: &EpisodicDb) -> String {
     let mut current = reply.to_string();
-    for _ in 0..5 {
-        let Some(start) = current.find("<focus_interest") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</focus_interest>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let header = current[start..body_start].to_string();
-        let topic = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-
-        if !topic.is_empty() {
-            let cat = parse_tag_attr(&header, "category")
-                .map(|c| c.trim().to_ascii_lowercase())
+    for tag in extract_xml_tags(&mut current, "focus_interest", 5, false, UnclosedTag::Break, "") {
+        if !tag.body.is_empty() {
+            let cat = tag
+                .attr("category")
+                .map(|c| c.to_ascii_lowercase())
                 .filter(|c| !c.is_empty())
                 .unwrap_or_else(|| {
-                    if topic.starts_with("http://") || topic.starts_with("https://") {
+                    if tag.body.starts_with("http://") || tag.body.starts_with("https://") {
                         "docs".to_string()
                     } else {
-                        CuriosityEngine::categorize_topic(&topic).to_string()
+                        CuriosityEngine::categorize_topic(&tag.body).to_string()
                     }
                 });
-            let slug = CuriosityEngine::slugify(&topic);
+            let slug = CuriosityEngine::slugify(&tag.body);
             if !slug.is_empty() {
-                let _ = db.upsert_interest(&slug, &topic, &cat, 0.90);
+                let _ = db.upsert_interest(&slug, &tag.body, &cat, 0.90);
             }
         }
     }
 
-    for _ in 0..5 {
-        let Some(start) = current.find("<drop_interest>") else {
-            break;
-        };
-        let body_start = start + "<drop_interest>".len();
-        let close_tag = "</drop_interest>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let target = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !target.is_empty() {
-            let slug = CuriosityEngine::slugify(&target);
-            let _ = db.delete_interest(&target);
+    for tag in extract_xml_tags(&mut current, "drop_interest", 5, false, UnclosedTag::Break, "") {
+        if !tag.body.is_empty() {
+            let slug = CuriosityEngine::slugify(&tag.body);
+            let _ = db.delete_interest(&tag.body);
             if !slug.is_empty() {
                 let _ = db.delete_interest(&slug);
             }
@@ -680,41 +407,12 @@ pub(crate) fn extract_and_apply_focus_interest_tags(reply: &str, db: &EpisodicDb
 /// so substantive research done during chat or studio lands directly in Discoveries.
 pub(crate) fn extract_and_apply_save_discovery_tags(reply: &str, db: &EpisodicDb) -> String {
     let mut current = reply.to_string();
-    for _ in 0..4 {
-        let Some(start) = current.find("<save_discovery") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</save_discovery>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            break;
-        };
-        let header = current[start..body_start].to_string();
-        let summary = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-
-        let title = parse_tag_attr(&header, "title").unwrap_or_default().trim().to_string();
-        let url = parse_tag_attr(&header, "url")
-            .map(|u| u.trim().to_string())
-            .filter(|u| !u.is_empty());
-        let source = parse_tag_attr(&header, "source")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "research".to_string());
-        let topic = parse_tag_attr(&header, "topic")
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| title.clone());
+    for tag in extract_xml_tags(&mut current, "save_discovery", 4, false, UnclosedTag::Break, "") {
+        let title = tag.attr("title").unwrap_or_default();
+        let url = tag.attr("url");
+        let source = tag.attr("source").unwrap_or_else(|| "research".to_string());
+        let topic = tag.attr("topic").unwrap_or_else(|| title.clone());
+        let summary = tag.body;
 
         if !title.is_empty()
             && !summary.is_empty()
@@ -757,34 +455,13 @@ pub(crate) struct SandboxTagResult {
 pub(crate) fn extract_promote_skill_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
     let mut current = reply.to_string();
     let mut out = Vec::new();
-    for _ in 0..4 {
-        let Some(start) = current.find("<promote_skill") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let open_end = start + rel_gt + 1;
-        let header = current[start..open_end].to_string();
-        let name = parse_tag_attr(&header, "name")
-            .or_else(|| parse_tag_attr(&header, "slug"))
-            .unwrap_or_default();
-        let path = parse_tag_attr(&header, "path").unwrap_or_default();
-        let mut desc = parse_tag_attr(&header, "desc")
-            .or_else(|| parse_tag_attr(&header, "description"))
-            .unwrap_or_default();
-        let after_idx = if header.ends_with("/>") {
-            open_end
-        } else if let Some(rel_close) = current[open_end..].find("</promote_skill>") {
-            let body = current[open_end..open_end + rel_close].trim();
-            if desc.is_empty() && !body.is_empty() {
-                desc = body.to_string();
-            }
-            open_end + rel_close + "</promote_skill>".len()
-        } else {
-            open_end
-        };
+    for tag in extract_xml_tags(&mut current, "promote_skill", 4, false, UnclosedTag::OpenTagOnly, "") {
+        let name = tag.attr("name").or_else(|| tag.attr("slug")).unwrap_or_default();
+        let path = tag.attr("path").unwrap_or_default();
+        let desc = tag
+            .attr("desc")
+            .or_else(|| tag.attr("description"))
+            .unwrap_or(tag.body);
         let clean_slug = CuriosityEngine::slugify(&name);
         let clean_path = path.trim();
         if !clean_slug.is_empty()
@@ -804,13 +481,6 @@ pub(crate) fn extract_promote_skill_tags(reply: &str) -> (String, Vec<(String, S
                 },
             ));
         }
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after_idx..].trim_start()
-        )
-        .trim()
-        .to_string();
     }
     (current, out)
 }
@@ -826,24 +496,11 @@ pub(crate) async fn extract_and_run_skill_tags(
     let mut current = reply.to_string();
     let mut ran = Vec::new();
     for _ in 0..3 {
-        let Some(start) = current.find("<run_skill") else {
+        let Some(tag) = take_next_xml_tag(&mut current, "run_skill", false, UnclosedTag::OpenTagOnly) else {
             break;
         };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let open_end = start + rel_gt + 1;
-        let header = current[start..open_end].to_string();
-        let name = parse_tag_attr(&header, "name").unwrap_or_default();
-        let args = parse_tag_attr(&header, "args").unwrap_or_default();
-        let after_idx = if header.ends_with("/>") {
-            open_end
-        } else if let Some(rel_close) = current[open_end..].find("</run_skill>") {
-            open_end + rel_close + "</run_skill>".len()
-        } else {
-            open_end
-        };
+        let name = tag.attr("name").unwrap_or_default();
+        let args = tag.attr("args").unwrap_or_default();
         let slug = CuriosityEngine::slugify(&name);
         let skill_lookup = {
             let fab = fabric.lock().await;
@@ -908,67 +565,25 @@ pub(crate) async fn extract_and_run_skill_tags(
                 fab.save(db);
             }
             ran.push((slug.clone(), ok, out_snippet.clone()));
-            format_action_card(
-                "skill",
-                &format!("Skill: {slug}"),
-                Some(&out_snippet),
-                None,
+            format!(
+                "\n{}\n",
+                format_action_card("skill", &format!("Skill: {slug}"), Some(&out_snippet), None)
             )
         } else {
             String::new()
         };
-        current = format!(
-            "{}{}{}",
-            current[..start].trim_end(),
-            if card.is_empty() {
-                String::new()
-            } else {
-                format!("\n{card}\n")
-            },
-            current[after_idx..].trim_start()
-        )
-        .trim()
-        .to_string();
+        current = replace_span(&current, tag.start, tag.after, &card);
     }
     (current, ran)
 }
 
 pub(crate) fn extract_open_tension_tags(reply: &str) -> (String, Vec<String>) {
     let mut current = reply.to_string();
-    let mut out = Vec::new();
-    for _ in 0..3 {
-        let Some(start) = current.find("<open_tension") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let open_end = start + rel_gt + 1;
-        let (body, after_idx) = if current[start..open_end].ends_with("/>") {
-            (
-                parse_tag_attr(&current[start..open_end], "about").unwrap_or_default(),
-                open_end,
-            )
-        } else if let Some(rel_close) = current[open_end..].find("</open_tension>") {
-            (
-                current[open_end..open_end + rel_close].trim().to_string(),
-                open_end + rel_close + "</open_tension>".len(),
-            )
-        } else {
-            (String::new(), open_end)
-        };
-        if body.len() >= 6 {
-            out.push(body);
-        }
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after_idx..].trim_start()
-        )
-        .trim()
-        .to_string();
-    }
+    let out = extract_xml_tags(&mut current, "open_tension", 3, false, UnclosedTag::OpenTagOnly, "")
+        .into_iter()
+        .map(|tag| if tag.body.is_empty() { tag.attr("about").unwrap_or_default() } else { tag.body })
+        .filter(|body| body.len() >= 6)
+        .collect();
     (current, out)
 }
 
@@ -997,37 +612,14 @@ pub(crate) fn mentions_past_recall(text: &str) -> bool {
 }
 
 pub(crate) fn extract_search_chat_tag(reply: &str) -> (String, Option<String>) {
-    let Some(start) = reply.find("<search_chat") else {
-        return (reply.to_string(), None);
-    };
-    let Some(rel_gt) = reply[start..].find('>') else {
-        return (reply[..start].trim_end().to_string(), None);
-    };
-    let open_end = start + rel_gt + 1;
-    let header = &reply[start..open_end];
-    let mut query = parse_tag_attr(header, "query")
-        .or_else(|| parse_tag_attr(header, "q"))
-        .unwrap_or_default();
-    let after_idx = if header.ends_with("/>") {
-        open_end
-    } else if let Some(rel_close) = reply[open_end..].find("</search_chat>") {
-        let body = reply[open_end..open_end + rel_close].trim();
-        if query.is_empty() && !body.is_empty() {
-            query = body.to_string();
-        }
-        open_end + rel_close + "</search_chat>".len()
-    } else {
-        open_end
-    };
-    let cleaned = format!(
-        "{}{}",
-        reply[..start].trim_end(),
-        reply[after_idx..].trim_start()
-    )
-    .trim()
-    .to_string();
-    let q = query.trim().to_string();
-    (cleaned, if q.is_empty() { None } else { Some(q) })
+    let mut current = reply.to_string();
+    let q = extract_xml_tag_once(&mut current, "search_chat", false, UnclosedTag::OpenTagOnly, "")
+        .and_then(|tag| {
+            tag.attr("query")
+                .or_else(|| tag.attr("q"))
+                .or_else(|| (!tag.body.is_empty()).then_some(tag.body))
+        });
+    (current, q)
 }
 
 #[derive(Debug, Clone)]
@@ -1041,97 +633,37 @@ pub(crate) struct FollowPullCall {
 /// so the agent can arm cue-triggered Prospective Memory intentions directly inside `PatternFabric`.
 pub(crate) fn extract_intend_tags(reply: &str) -> (String, Vec<(String, String, String)>) {
     let mut current = reply.to_string();
-    let mut out = Vec::new();
-    for _ in 0..4 {
-        let Some(start) = current.find("<intend") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let open_end = start + rel_gt + 1;
-        let header = current[start..open_end].to_string();
-        let cue = parse_tag_attr(&header, "cue").unwrap_or_default();
-        let target = parse_tag_attr(&header, "target").unwrap_or_else(|| "chat".to_string());
-        let (payload, after_idx) = if header.ends_with("/>") {
-            let p = parse_tag_attr(&header, "do")
-                .or_else(|| parse_tag_attr(&header, "payload"))
-                .unwrap_or_default();
-            (p, open_end)
-        } else if let Some(rel_close) = current[open_end..].find("</intend>") {
-            let body = current[open_end..open_end + rel_close].trim().to_string();
-            (body, open_end + rel_close + "</intend>".len())
-        } else {
-            (String::new(), open_end)
-        };
-        if !cue.trim().is_empty() && !payload.trim().is_empty() {
-            out.push((cue.trim().to_string(), target.trim().to_string(), payload.trim().to_string()));
-        }
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after_idx..].trim_start()
-        )
-        .trim()
-        .to_string();
-    }
+    let out = extract_xml_tags(&mut current, "intend", 4, false, UnclosedTag::OpenTagOnly, "")
+        .into_iter()
+        .filter_map(|tag| {
+            let cue = tag.attr("cue")?;
+            let target = tag.attr("target").unwrap_or_else(|| "chat".to_string());
+            let payload = if tag.body.is_empty() {
+                tag.attr("do").or_else(|| tag.attr("payload"))?
+            } else {
+                tag.body
+            };
+            Some((cue, target, payload))
+        })
+        .collect();
     (current, out)
 }
 
 pub(crate) fn extract_follow_pull_tags(reply: &str) -> (String, Vec<FollowPullCall>) {
     let mut current = reply.to_string();
-    let mut pulls = Vec::new();
-    for _ in 0..4 {
-        let Some(start) = current.find("<follow_pull") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let end = start + rel_gt + 1;
-        let header = current[start..end].to_string();
-        let action = parse_tag_attr(&header, "action").unwrap_or_default();
-        let topic = parse_tag_attr(&header, "topic");
-        let intensity = parse_tag_attr(&header, "intensity")
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(0.55)
-            .clamp(0.15, 0.90);
-        if header.ends_with("/>") {
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[end..].trim_start()
-            )
-            .trim()
-            .to_string();
-        } else if let Some(rel_close) = current[end..].find("</follow_pull>") {
-            let after = end + rel_close + "</follow_pull>".len();
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[after..].trim_start()
-            )
-            .trim()
-            .to_string();
-        } else {
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[end..].trim_start()
-            )
-            .trim()
-            .to_string();
-        }
-        if !action.trim().is_empty() {
-            pulls.push(FollowPullCall {
-                action,
-                topic,
-                intensity,
-            });
-        }
-    }
+    let pulls = extract_xml_tags(&mut current, "follow_pull", 4, false, UnclosedTag::OpenTagOnly, "")
+        .into_iter()
+        .filter_map(|tag| {
+            let action = tag.attr("action")?;
+            let topic = tag.attr("topic");
+            let intensity = tag
+                .attr("intensity")
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(0.55)
+                .clamp(0.15, 0.90);
+            Some(FollowPullCall { action, topic, intensity })
+        })
+        .collect();
     (current, pulls)
 }
 
@@ -1140,47 +672,17 @@ pub(crate) fn extract_follow_pull_tags(reply: &str) -> (String, Vec<FollowPullCa
 /// iMessage-style emoji reactions onto user or peer messages.
 pub(crate) fn extract_react_tags(reply: &str) -> (String, Vec<(Option<i64>, String)>) {
     let mut current = reply.to_string();
-    let mut reacts = Vec::new();
-    for _ in 0..4 {
-        let Some(start) = current.find("<react") else {
-            break;
-        };
-        let next_ch = current[start + "<react".len()..].chars().next();
-        if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
-            break;
-        }
-        let Some(tag_end) = find_xml_tag_end(&current, start) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..tag_end].to_string();
-        let to_id = parse_tag_attr(&header, "to")
-            .or_else(|| parse_tag_attr(&header, "id"))
-            .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok());
-        let mut emoji = parse_tag_attr(&header, "emoji").unwrap_or_default();
-        let after = if header.trim_end().ends_with("/>") {
-            tag_end
-        } else if let Some(rel_close) = current[tag_end..].find("</react>") {
-            let body = current[tag_end..tag_end + rel_close].trim().to_string();
-            if emoji.is_empty() && !body.is_empty() {
-                emoji = body;
-            }
-            tag_end + rel_close + "</react>".len()
-        } else {
-            tag_end
-        };
-        current = format!(
-            "{} {}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        let clean = emoji.trim().to_string();
-        if !clean.is_empty() && clean.chars().count() <= 8 {
-            reacts.push((to_id, clean));
-        }
-    }
+    let reacts = extract_xml_tags(&mut current, "react", 4, false, UnclosedTag::OpenTagOnly, " ")
+        .into_iter()
+        .filter_map(|tag| {
+            let to_id = tag
+                .attr("to")
+                .or_else(|| tag.attr("id"))
+                .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok());
+            let emoji = tag.attr("emoji").unwrap_or(tag.body);
+            (!emoji.is_empty() && emoji.chars().count() <= 8).then_some((to_id, emoji))
+        })
+        .collect();
     (current, reacts)
 }
 
@@ -1210,56 +712,17 @@ fn extract_reason_action_tag(
     tag_name: &str,
     default_reason: &str,
 ) -> (String, Option<String>) {
-    let open_needle = format!("<{tag_name}");
-    let close_needle = format!("</{tag_name}>");
     let mut current = reply.to_string();
-    let mut found_reason: Option<String> = None;
-
-    for _ in 0..2 {
-        let Some(start) = current.find(&open_needle) else {
-            break;
-        };
-        let next_ch = current[start + open_needle.len()..].chars().next();
-        if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
-            break;
-        }
-        let rest = &current[start..];
-        let Some(open_end_rel) = rest.find('>') else {
-            break;
-        };
-        let open_tag = &rest[..=open_end_rel];
-        let is_self_closing = open_tag.trim_end().ends_with("/>");
-        let attr_reason = parse_tag_attr(open_tag, "reason");
-        let (after, body_reason) = if is_self_closing {
-            (start + open_end_rel + 1, None)
-        } else {
-            let after_open = start + open_end_rel + 1;
-            if let Some(close_rel) = current[after_open..].find(&close_needle) {
-                let body = current[after_open..after_open + close_rel].trim().to_string();
-                (
-                    after_open + close_rel + close_needle.len(),
-                    if body.is_empty() { None } else { Some(body) },
-                )
-            } else {
-                (after_open, None)
-            }
-        };
-
-        if found_reason.is_none() {
-            let r = attr_reason
-                .or(body_reason)
-                .unwrap_or_else(|| default_reason.to_string());
-            found_reason = Some(r.chars().take(180).collect());
-        }
-
-        current = format!(
-            "{} {}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-    }
-
+    let found_reason = extract_xml_tags(&mut current, tag_name, 2, false, UnclosedTag::OpenTagOnly, " ")
+        .into_iter()
+        .next()
+        .map(|tag| {
+            tag.attr("reason")
+                .or_else(|| (!tag.body.is_empty()).then_some(tag.body))
+                .unwrap_or_else(|| default_reason.to_string())
+                .chars()
+                .take(180)
+                .collect()
+        });
     (current, found_reason)
 }

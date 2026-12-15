@@ -45,13 +45,8 @@ fn write_cached_workspaces(key: WorkspaceCacheKey, items: Vec<WorkspaceActivity>
     }
 }
 
-use crate::core::rooms::{clear_room_messages, get_room_meta, update_room, RoomPatch, DEFAULT_ROOM_ID};
+use crate::core::rooms::{clear_room_messages, DEFAULT_ROOM_ID};
 use super::hub::AgentHub;
-use super::rooms_api::{
-    build_room_detail_json, react_room_message_inner, send_room_image_inner,
-    send_room_message_inner, spark_room_inner, RoomImagePayload, RoomReactPayload, RoomSendPayload,
-    RoomSparkPayload,
-};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(super) struct WorkspaceActivity {
@@ -240,69 +235,6 @@ pub(super) async fn collect_hub_workspaces(hub: &AgentHub) -> Vec<WorkspaceActiv
 }
 
 
-#[derive(Deserialize)]
-pub(super) struct BackchannelSettingsPayload {
-    auto_reply: bool,
-}
-
-pub(super) async fn api_backchannel_get(State(hub): State<Arc<AgentHub>>) -> Json<serde_json::Value> {
-    let room = get_room_meta(&hub.root_data_dir, DEFAULT_ROOM_ID).unwrap_or_else(|| {
-        crate::core::rooms::RoomMeta {
-            id: DEFAULT_ROOM_ID.to_string(),
-            name: "General".to_string(),
-            member_ids: Vec::new(),
-            auto_reply: true,
-            created_at: chrono::Utc::now().to_rfc3339(),
-            archived: false,
-        }
-    });
-    Json(build_room_detail_json(&hub, &room).await)
-}
-
-pub(super) async fn api_backchannel_send(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<RoomSendPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(send_room_message_inner(&hub, DEFAULT_ROOM_ID, &body)?))
-}
-
-pub(super) async fn api_backchannel_image(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<RoomImagePayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(send_room_image_inner(&hub, DEFAULT_ROOM_ID, body)?))
-}
-
-pub(super) async fn api_backchannel_react(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<RoomReactPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(react_room_message_inner(&hub, DEFAULT_ROOM_ID, &body)?))
-}
-
-pub(super) async fn api_backchannel_spark(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<RoomSparkPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    Ok(Json(spark_room_inner(&hub, DEFAULT_ROOM_ID, body).await?))
-}
-
-pub(super) async fn api_backchannel_settings(
-    State(hub): State<Arc<AgentHub>>,
-    Json(body): Json<BackchannelSettingsPayload>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let room = update_room(
-        &hub.root_data_dir,
-        DEFAULT_ROOM_ID,
-        RoomPatch {
-            auto_reply: Some(body.auto_reply),
-            ..Default::default()
-        },
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(serde_json::json!({ "ok": true, "auto_reply": room.auto_reply })))
-}
-
 pub(super) async fn api_backchannel_clear(
     State(hub): State<Arc<AgentHub>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
@@ -316,17 +248,19 @@ pub(super) struct BackchannelStudioSteerPayload {
     note: String,
 }
 
+fn lookup_hub_agent(hub: &AgentHub, agent_id: &str) -> Result<Arc<crate::AppState>, (StatusCode, String)> {
+    hub.entries
+        .read()
+        .ok()
+        .and_then(|m| m.get(agent_id).map(|e| Arc::clone(&e.state)))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))
+}
+
 pub(super) async fn api_backchannel_studio_stop(
     State(hub): State<Arc<AgentHub>>,
     AxumPath(agent_id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let state = hub
-        .entries
-        .read()
-        .ok()
-        .and_then(|m| m.get(&agent_id).map(|e| Arc::clone(&e.state)))
-        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))?;
-    state.stop_creative_studio_loop().await;
+    lookup_hub_agent(&hub, &agent_id)?.stop_creative_studio_loop().await;
     Ok(Json(serde_json::json!({ "ok": true, "agent_id": agent_id })))
 }
 
@@ -339,12 +273,7 @@ pub(super) async fn api_backchannel_studio_steer(
     if note.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "Steer note cannot be empty".to_string()));
     }
-    let state = hub
-        .entries
-        .read()
-        .ok()
-        .and_then(|m| m.get(&agent_id).map(|e| Arc::clone(&e.state)))
-        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))?;
+    let state = lookup_hub_agent(&hub, &agent_id)?;
     let active = state.studio_status.lock().await.active;
     if !active {
         return Err((StatusCode::CONFLICT, "Agent has no active Studio run".to_string()));

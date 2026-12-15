@@ -27,7 +27,6 @@ export async function apiFetch(path, { agentId = null, json = undefined, headers
 }
 
 export const fetchInbox = () => apiFetch("/api/inbox");
-export const fetchPeerDms = () => apiFetch("/api/peer-dms");
 export const fetchPeerDmThread = (threadId) =>
   apiFetch(`/api/peer-dms/${encodeURIComponent(threadId)}`);
 export const clearPeerDmThread = (threadId) =>

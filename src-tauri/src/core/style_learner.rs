@@ -241,6 +241,7 @@ impl StyleLearner {
     }
 
     /// Zero-token Conversational Closure Gate (backwards-compatible wrapper assuming no open question).
+    #[cfg(test)]
     pub fn is_terminal_closure(text: &str, had_recent_assistant_reply: bool) -> bool {
         Self::is_terminal_closure_with_context(text, had_recent_assistant_reply, false)
     }
@@ -575,29 +576,6 @@ impl StyleLearner {
         self.state.last_assistant_had_question = reply_text.trim_end().ends_with('?');
         self.state.last_assistant_at = Some(now);
         self.state.last_assistant_vibe = Some(active_vibe.to_string());
-    }
-
-    /// Update style dials from explicit feedback (`Helpful` vs `Too much`).
-    pub fn observe_feedback(&mut self, positive: bool, active_vibe: &str, plasticity_locked: bool) {
-        if plasticity_locked {
-            return;
-        }
-        let key = self
-            .state
-            .last_assistant_vibe
-            .clone()
-            .unwrap_or_else(|| active_vibe.to_string());
-        if let Some(dials) = self.state.per_vibe.get_mut(&key) {
-            if positive {
-                // Slight reinforcement toward current cadence
-                dials.samples += 1;
-            } else {
-                // Negative feedback ("Too much"): make replies tighter, calmer, and stop asking questions
-                dials.target_words = (dials.target_words - 6.0).max(14.0);
-                dials.question_rate = (dials.question_rate - 0.10).max(0.0);
-                dials.directness = (dials.directness * 0.85).clamp(-1.0, 1.0);
-            }
-        }
     }
 
     /// Compute the baseline continuous StylePolicySnapshot for the current state + active vibe.

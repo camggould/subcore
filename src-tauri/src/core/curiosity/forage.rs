@@ -245,15 +245,6 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
     /// - `essay_critique`: reads full cleaned essay prose from the open web and forms a sharp critique
     /// - `revisit`: returns to an older piece to see if it still hits
     /// - `sandbox_tinker`: builds a playable interactive toy inside `./data/sandbox/`
-    pub async fn forage_once(
-        &mut self,
-        db: &EpisodicDb,
-        settings: &Settings,
-        forced_topic: Option<&str>,
-    ) -> Result<AgentExperience, String> {
-        self.forage_with_mode(db, settings, forced_topic, None).await
-    }
-
     pub async fn forage_with_mode(
         &mut self,
         db: &EpisodicDb,

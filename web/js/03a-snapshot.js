@@ -1155,19 +1155,10 @@ async function runCuriosityForage(topic = null, mode = null) {
 
 let studioAnimRaf = null;
 let studioAnimStart = performance.now();
-const STUDIO_HUE_STOPS = [206, 188, 258, 308, 16, 206];
-function sampleStudioUnisonHue(phase01) {
-  const n = STUDIO_HUE_STOPS.length - 1;
-  const scaled = (((phase01 % 1) + 1) % 1) * n;
-  const i = Math.floor(scaled);
-  const f = scaled - i;
-  const s = f * f * (3 - 2 * f);
-  let h0 = STUDIO_HUE_STOPS[i], h1 = STUDIO_HUE_STOPS[i + 1];
-  let diff = h1 - h0;
-  if (diff > 180) diff -= 360;
-  if (diff < -180) diff += 360;
-  return ((h0 + diff * s) % 360 + 360) % 360;
-}
+let studioCanvasMod = null;
+import("./backchannel-studio-strip.js")
+  .then((m) => { studioCanvasMod = m; })
+  .catch(() => {});
 
 function renderStudioFlowFrame(now) {
   const card = document.getElementById("liveStudioCard");
@@ -1177,99 +1168,14 @@ function renderStudioFlowFrame(now) {
     studioAnimRaf = null;
     return;
   }
-  const t = (now - studioAnimStart) / 1000;
-  const hue = sampleStudioUnisonHue((t / 28) % 1);
-  card.style.setProperty("--flow-h", hue.toFixed(1));
-
-  const bgCtx = bgC.getContext("2d");
-  const w = bgC.width, h = bgC.height;
-  bgCtx.clearRect(0, 0, w, h);
-  bgCtx.save();
-  bgCtx.globalCompositeOperation = "lighter";
-  const cy = h * 0.77, amp = h * 0.21;
-  const bloom = bgCtx.createRadialGradient(w * 0.5, cy, 8, w * 0.5, cy, w * 0.5);
-  bloom.addColorStop(0, `hsla(${hue}, 96%, 62%, 0.28)`);
-  bloom.addColorStop(0.45, `hsla(${hue}, 90%, 48%, 0.13)`);
-  bloom.addColorStop(1, "rgba(0,0,0,0)");
-  bgCtx.fillStyle = bloom;
-  bgCtx.fillRect(0, 0, w, h);
-
-  const cols = 82, rows = 12;
-  for (let r = 0; r < rows; r++) {
-    const rn = r / (rows - 1);
-    const cw = Math.max(0, 1 - Math.abs(rn - 0.5) * 1.75);
-    const l = 54 + 26 * cw;
-    for (let c = 0; c < cols; c++) {
-      const xn = c / (cols - 1);
-      const env = Math.pow(Math.sin(xn * Math.PI), 1.6);
-      const y = cy + (Math.sin(xn * 6.4 - t * 1.35 + rn * 1.32) * 0.74 + Math.cos(xn * 10.6 + t * 0.85 - rn * 2.3) * 0.15) * amp * env + (rn - 0.5) * amp * 1.18 * Math.sin(xn * 4.2 + t * 0.72) * env;
-      bgCtx.fillStyle = `hsla(${hue}, 94%, ${l.toFixed(1)}%, ${((0.1 + 0.56 * env) * (0.35 + 0.65 * cw)).toFixed(3)})`;
-      bgCtx.beginPath();
-      bgCtx.arc(xn * w, y, 1.0 + 1.3 * env, 0, Math.PI * 2);
-      bgCtx.fill();
-    }
+  if (studioCanvasMod) {
+    const t = (now - studioAnimStart) / 1000;
+    const hue = studioCanvasMod.sampleUnisonHue((t / 28) % 1);
+    const isLight = studioCanvasMod.isLightTheme();
+    card.style.setProperty("--flow-h", hue.toFixed(1));
+    studioCanvasMod.drawWaveCanvas(bgC, t, hue, isLight);
+    studioCanvasMod.drawOrbCanvas(orbC, t, hue, isLight);
   }
-  for (const s of [{ l: 76, a: 0.8, ph: 0, f: 6.2, amp: 0.9, lw: 2.1 }, { l: 64, a: 0.42, ph: 1.4, f: 5.0, amp: 0.72, lw: 1.5 }]) {
-    bgCtx.beginPath();
-    for (let i = 0; i <= 90; i++) {
-      const xn = i / 90;
-      const env = Math.pow(Math.sin(xn * Math.PI), 1.65);
-      const y = cy + Math.sin(xn * s.f - t * 1.4 + s.ph) * amp * s.amp * env;
-      if (i === 0) bgCtx.moveTo(xn * w, y); else bgCtx.lineTo(xn * w, y);
-    }
-    bgCtx.strokeStyle = `hsla(${hue}, 98%, ${s.l}%, ${s.a})`;
-    bgCtx.lineWidth = s.lw;
-    bgCtx.shadowColor = `hsla(${hue}, 100%, 66%, 0.85)`;
-    bgCtx.shadowBlur = 15;
-    bgCtx.stroke();
-  }
-  bgCtx.restore();
-
-  const oCtx = orbC.getContext("2d");
-  const os = orbC.width, ocx = os / 2, ocy = os / 2, orad = os * 0.44, subH = (hue + 18) % 360;
-  oCtx.clearRect(0, 0, os, os);
-  oCtx.save();
-  oCtx.globalCompositeOperation = "lighter";
-  const core = oCtx.createRadialGradient(ocx, ocy, 2, ocx, ocy, orad * 1.05);
-  core.addColorStop(0, `hsla(${hue}, 100%, 72%, 0.34)`);
-  core.addColorStop(0.55, `hsla(${subH}, 92%, 52%, 0.16)`);
-  core.addColorStop(1, "rgba(0,0,0,0)");
-  oCtx.fillStyle = core;
-  oCtx.fillRect(0, 0, os, os);
-  for (const p of [{ a: 2, b: 3, d: 0.4, rot: t * 0.65, h: hue, l: 72, al: 0.68, lw: os * 0.022 }, { a: 3, b: 2, d: 1.3, rot: -t * 0.5, h: subH, l: 64, al: 0.52, lw: os * 0.018 }]) {
-    oCtx.save();
-    oCtx.translate(ocx, ocy);
-    oCtx.rotate(p.rot);
-    oCtx.beginPath();
-    const br = 0.78 + 0.14 * Math.sin(t * 1.5 + p.d);
-    for (let i = 0; i <= 80; i++) {
-      const th = (i / 80) * Math.PI * 2;
-      const px = Math.sin(p.a * th + t * 0.75) * orad * 0.72 * br;
-      const py = Math.sin(p.b * th + p.d) * orad * 0.72 * br;
-      if (i === 0) oCtx.moveTo(px, py); else oCtx.lineTo(px, py);
-    }
-    oCtx.closePath();
-    oCtx.strokeStyle = `hsla(${p.h}, 96%, ${p.l}%, ${p.al})`;
-    oCtx.lineWidth = p.lw;
-    oCtx.shadowColor = `hsla(${p.h}, 100%, 66%, 0.8)`;
-    oCtx.shadowBlur = os * 0.08;
-    oCtx.stroke();
-    oCtx.restore();
-  }
-  for (let k = 0; k < 2; k++) {
-    oCtx.beginPath();
-    for (let i = 0; i <= 56; i++) {
-      const u = i / 56;
-      const x = (u * 2 - 1) * orad * 1.02 + ocx;
-      const y = ocy + Math.sin(u * 6.8 - t * 1.9 + k * 2.1) * orad * (k === 0 ? 0.25 : 0.18) * Math.pow(Math.sin(u * Math.PI), 1.45);
-      if (i === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
-    }
-    oCtx.strokeStyle = `hsla(${k === 0 ? hue : subH}, 98%, ${k === 0 ? 80 : 68}%, ${k === 0 ? 0.88 : 0.56})`;
-    oCtx.lineWidth = os * (k === 0 ? 0.025 : 0.018);
-    oCtx.stroke();
-  }
-  oCtx.restore();
-
   studioAnimRaf = requestAnimationFrame(renderStudioFlowFrame);
 }
 

@@ -142,7 +142,6 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/stories/{id}/react", post(api_story_react))
         .route("/api/stories/{id}/reply", post(api_story_reply))
         .route("/api/fabric", get(api_fabric))
-        .route("/api/fabric/project", post(api_fabric_project))
         .route("/api/fabric/forget", post(api_fabric_forget))
         .route("/api/fabric/rem", post(api_fabric_rem))
         .route("/api/soundscape", get(api_soundscape))
@@ -155,7 +154,6 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/actuators", get(api_list_actuators))
         .route("/api/actuators/focus", post(api_actuator_focus))
         .route("/api/actuators/push", post(api_actuator_push))
-        .route("/api/actuators/wiz", post(api_actuator_wiz))
         .route(
             "/api/actuators/totem",
             get(api_actuator_totem_status).post(api_actuator_totem_exec),
@@ -183,7 +181,6 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
         .route("/api/connections/{id}/configure", post(api_configure_connection))
         .route("/api/connections/{id}/test", post(api_test_connection))
         .route("/api/config/test-cortex", post(api_test_cortex))
-        .route("/api/feedback", post(api_feedback))
         .route("/api/vibe/correct", post(api_vibe_correct))
         .route("/api/curiosity", get(api_curiosity))
         .route("/api/curiosity/forage", post(api_curiosity_forage))
@@ -203,7 +200,6 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             "/api/sandboxes/{id}/state",
             get(api_sandbox_state_get_by_id).post(api_sandbox_state_post_by_id),
         )
-        .route("/api/sandboxes/{id}/bench", post(api_sandbox_bench_by_id))
         .route("/api/studio/stop", post(api_studio_stop))
         .route("/sandbox-api/{port}", any(api_sandbox_proxy_root))
         .route("/sandbox-api/{port}/{*rest}", any(api_sandbox_proxy_path))
@@ -251,16 +247,6 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
         )
         .route("/api/rooms/{id}/react", post(api_rooms_react))
         .route("/api/rooms/{id}/spark", post(api_rooms_spark))
-        .route("/api/backchannel", get(api_backchannel_get))
-        .route("/api/backchannel/send", post(api_backchannel_send))
-        .route(
-            "/api/backchannel/image",
-            post(api_backchannel_image)
-                .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
-        )
-        .route("/api/backchannel/react", post(api_backchannel_react))
-        .route("/api/backchannel/spark", post(api_backchannel_spark))
-        .route("/api/backchannel/settings", post(api_backchannel_settings))
         .route("/api/backchannel/clear", post(api_backchannel_clear))
         .route("/api/backchannel/studio/{id}/stop", post(api_backchannel_studio_stop))
         .route("/api/backchannel/studio/{id}/steer", post(api_backchannel_studio_steer))

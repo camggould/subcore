@@ -93,7 +93,6 @@
   border-color: rgba(37, 99, 235, 0.42);
 }
 
-:root[data-theme="light"] :is(.chat-time-divider, .msg-time-label) { color: #6c7484 !important; }
 :root[data-theme="light"] .imessage-typing-bubble,
 :root[data-theme="light"] .imessage-typing-bubble::before { background: #eceef3; }
 :root[data-theme="light"] .imessage-typing-bubble { border-color: rgba(15, 23, 42, 0.08); }
@@ -201,10 +200,6 @@
   border-color: var(--sc-border) !important;
 }
 :root[data-theme="light"] .vibe-track { background: #e5e8f0; }
-:root[data-theme="light"] .skeleton-bar {
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.11) 50%, rgba(15, 23, 42, 0.05) 75%);
-  background-size: 200% 100%;
-}
 :root[data-theme="light"] .light-range { background: rgba(15, 23, 42, 0.14); }
 :root[data-theme="light"] .light-range::-webkit-slider-thumb {
   background: #ffffff;
@@ -338,7 +333,7 @@
 :root[data-theme="light"] #vibePhysiologyCard circle[stroke="rgba(255,255,255,0.08)"] { stroke: rgba(15, 23, 42, 0.1); }
 
 /* Soft Modal Backdrops (excluding dark full-screen media viewers) */
-:root[data-theme="light"] :is(#fileDrawer, #settingsModal, #sensesSettingsModal, #sandboxManageModal, #sandboxShareModal, #smartHomeModal, #onboardingModal, #widgetGalleryModal, #connectionSetupModal, #bcTasksModal, #bcStudioModal, #roomModal, #createAgentModal, #manageAgentModal) {
+:root[data-theme="light"] :is(#fileDrawer, #settingsModal, #sensesSettingsModal, #sandboxManageModal, #sandboxShareModal, #smartHomeModal, #onboardingModal, #widgetGalleryModal, #connectionSetupModal, #bcTasksModal, #bcStudioModal, #roomModal, #manageAgentModal) {
   background-color: rgba(15, 23, 42, 0.36) !important;
 }
 :root[data-theme="light"] #onboardingModal > div {

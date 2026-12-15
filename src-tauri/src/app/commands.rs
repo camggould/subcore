@@ -1,112 +1,9 @@
 use std::sync::Arc;
 
-use chrono::Utc;
 use serde::Serialize;
 use tauri::State;
 
-use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
-use crate::actuators::{ActuatorRequest, MotorCortex};
-use crate::cortex::sleep_cycle::{run_sleep_cycle, SleepCycleSummary};
-use crate::schemas::{
-    ActuatorActionLog, AgentExperience, LiveSnapshot, ScheduledCheckin,
-};
-
-use crate::{AppState, ChatReply};
-
-#[tauri::command]
-pub async fn get_snapshot(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
-    app_state.build_snapshot().await
-}
-
-#[tauri::command]
-pub async fn send_message(
-    text: String,
-    reply_to_id: Option<i64>,
-    app: tauri::AppHandle,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<ChatReply, String> {
-    app_state
-        .process_user_message_with_reply(&text, Some(app), reply_to_id)
-        .await
-}
-
-#[tauri::command]
-pub async fn sync_coros_now(app_state: State<'_, Arc<AppState>>) -> Result<LiveSnapshot, String> {
-    app_state.run_sensor_tick(true).await;
-    get_snapshot(app_state).await
-}
-
-#[tauri::command]
-pub async fn toggle_plasticity(app_state: State<'_, Arc<AppState>>) -> Result<bool, String> {
-    let locked = app_state.plasticity_gate.toggle();
-    app_state.current_state.lock().await.plasticity_locked = locked;
-    Ok(locked)
-}
-
-#[tauri::command]
-pub async fn correct_vibe(
-    vibe: String,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<LiveSnapshot, String> {
-    let (_, snap) = app_state.correct_vibe(&vibe).await?;
-    Ok(snap)
-}
-
-#[tauri::command]
-pub async fn trigger_curiosity_forage(
-    topic: Option<String>,
-    mode: Option<String>,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<AgentExperience, String> {
-    app_state
-        .trigger_curiosity_forage(topic.as_deref(), mode.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_totem_status(app_state: State<'_, Arc<AppState>>) -> Result<TotemHubSnapshot, String> {
-    let eff = app_state.settings.effective();
-    let mut snap = read_totem_snapshot(&eff).await;
-    crate::actuators::totem::apply_totem_aliases(&mut snap, &app_state.db);
-    Ok(snap)
-}
-
-#[tauri::command]
-pub async fn trigger_totem_action(
-    action: String,
-    target: String,
-    setting: Option<String>,
-    value: Option<String>,
-    reason: Option<String>,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<ActuatorActionLog, String> {
-    let eff = app_state.settings.effective();
-    Ok(MotorCortex::execute(
-        ActuatorRequest::TotemAction {
-            action,
-            target,
-            setting,
-            value,
-            reason: reason.unwrap_or_else(|| "manual trigger".to_string()),
-        },
-        &eff,
-        &app_state.db,
-    )
-    .await)
-}
-
-#[tauri::command]
-pub async fn trigger_sleep_cycle(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<SleepCycleSummary, String> {
-    let state = app_state.current_state.lock().await.clone();
-    {
-        let mut fab = app_state.fabric.lock().await;
-        let _ = fab.quiet_rem_replay(0.92, Utc::now());
-        fab.save(&app_state.db);
-    }
-    run_sleep_cycle(&app_state.settings, &app_state.db, &state).await
-}
+use crate::AppState;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceFileContent {
@@ -376,10 +273,6 @@ pub fn resolve_safe_local_path_with_sandboxes(
     Ok(canon)
 }
 
-pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::path::PathBuf, String> {
-    resolve_safe_local_path_with_sandboxes(raw_path, allow_dirs, &[])
-}
-
 pub fn read_workspace_file_with_sandboxes(
     path: &str,
     roots: &[SandboxLookupRoot],
@@ -441,20 +334,6 @@ pub fn read_workspace_file_with_sandboxes(
     })
 }
 
-pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, String> {
-    read_workspace_file_with_sandboxes(path, &[])
-}
-
-#[tauri::command]
-pub async fn read_workspace_file(
-    path: String,
-    agent: Option<String>,
-    hub: State<'_, Arc<crate::server::AgentHub>>,
-) -> Result<WorkspaceFileContent, String> {
-    let roots = hub.sandbox_lookup_roots(agent.as_deref());
-    read_workspace_file_with_sandboxes(&path, &roots)
-}
-
 pub async fn open_local_path_with_sandboxes(
     path: &str,
     roots: &[SandboxLookupRoot],
@@ -501,31 +380,6 @@ pub async fn open_workspace_file(
 #[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
     open_external_url_in_os(&url).await
-}
-
-#[tauri::command]
-pub async fn log_note(note: String, app_state: State<'_, Arc<AppState>>) -> Result<String, String> {
-    app_state.log_user_note(&note).await
-}
-
-#[tauri::command]
-pub async fn list_checkins(
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<Vec<ScheduledCheckin>, String> {
-    app_state.db.list_checkins()
-}
-
-#[tauri::command]
-pub async fn upsert_checkin(
-    checkin: ScheduledCheckin,
-    app_state: State<'_, Arc<AppState>>,
-) -> Result<ScheduledCheckin, String> {
-    app_state.db.upsert_checkin(&checkin)
-}
-
-#[tauri::command]
-pub async fn delete_checkin(id: i64, app_state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    app_state.db.delete_checkin(id)
 }
 
 #[cfg(test)]

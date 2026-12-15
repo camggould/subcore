@@ -132,338 +132,162 @@ pub(crate) fn parse_tag_attr(header: &str, attr: &str) -> Option<String> {
     None
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum UnclosedTag { Break, Truncate, OpenTagOnly, TailAsBody }
+
+pub(crate) struct XmlTagSpan {
+    pub(crate) start: usize,
+    pub(crate) after: usize,
+    pub(crate) header: String,
+    pub(crate) body: String,
+}
+
+impl XmlTagSpan {
+    pub(crate) fn attr(&self, name: &str) -> Option<String> { parse_tag_attr(&self.header, name) }
+}
+
+pub(crate) fn replace_span(s: &str, start: usize, after: usize, replacement: &str) -> String {
+    format!("{}{}{}", s[..start].trim_end(), replacement, s[after..].trim_start()).trim().to_string()
+}
+
+pub(crate) fn take_next_xml_tag(
+    current: &mut String,
+    tag_name: &str,
+    live_only: bool,
+    unclosed: UnclosedTag,
+) -> Option<XmlTagSpan> {
+    let open = format!("<{tag_name}");
+    let start = if live_only {
+        crate::core::task_trigger::find_live_xml_tag(current, &open)?
+    } else {
+        let mut from = 0;
+        loop {
+            let pos = from + current[from..].find(&open)?;
+            if matches!(current[pos + open.len()..].chars().next(), Some(' ' | '\t' | '\n' | '\r' | '>' | '/')) {
+                break pos;
+            }
+            from = pos + open.len();
+        }
+    };
+    let close = format!("</{tag_name}>");
+    let Some(tag_end) = find_xml_tag_end(current, start) else {
+        return match unclosed {
+            UnclosedTag::Break => None,
+            UnclosedTag::TailAsBody => {
+                let (header, after) = match current[start..].find(&close) {
+                    Some(rel) => (current[start..start + rel].to_string(), start + rel + close.len()),
+                    None => (current[start..].to_string(), current.len()),
+                };
+                Some(XmlTagSpan { start, after, header, body: String::new() })
+            }
+            UnclosedTag::Truncate | UnclosedTag::OpenTagOnly => {
+                *current = current[..start].trim_end().to_string();
+                None
+            }
+        };
+    };
+    let header = current[start..tag_end].to_string();
+    let (body, after) = if header.trim_end().ends_with("/>") {
+        (String::new(), tag_end)
+    } else if let Some(rel_close) = current[tag_end..].find(&close) {
+        (current[tag_end..tag_end + rel_close].trim().to_string(), tag_end + rel_close + close.len())
+    } else {
+        match unclosed {
+            UnclosedTag::Break => return None,
+            UnclosedTag::Truncate => { *current = current[..start].trim_end().to_string(); return None; }
+            UnclosedTag::OpenTagOnly => (String::new(), tag_end),
+            UnclosedTag::TailAsBody => (current[tag_end..].trim().to_string(), current.len()),
+        }
+    };
+    Some(XmlTagSpan { start, after, header, body })
+}
+
+pub(crate) fn extract_xml_tags(
+    current: &mut String, tag_name: &str, max: usize, live_only: bool, unclosed: UnclosedTag, sep: &str,
+) -> Vec<XmlTagSpan> {
+    let mut out = Vec::new();
+    for _ in 0..max {
+        let Some(tag) = take_next_xml_tag(current, tag_name, live_only, unclosed) else { break; };
+        *current = replace_span(current, tag.start, tag.after, sep);
+        out.push(tag);
+    }
+    out
+}
+
+pub(crate) fn extract_xml_tag_once(
+    current: &mut String, tag_name: &str, live_only: bool, unclosed: UnclosedTag, sep: &str,
+) -> Option<XmlTagSpan> {
+    extract_xml_tags(current, tag_name, 1, live_only, unclosed, sep).into_iter().next()
+}
+
 pub(crate) fn extract_studio_tags(reply: &str) -> StudioTagParse {
     let mut current = reply.to_string();
     let mut out = StudioTagParse::default();
 
-    // 1. <studio_status title="..." phase="..." progress="0.45" /> (or <studio_status ...>...</studio_status>)
-    for _ in 0..3 {
-        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_status")
-        else {
-            break;
-        };
-        let Some(tag_end) = find_xml_tag_end(&current, start) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..tag_end].to_string();
-        let is_self_closing = header.ends_with("/>");
-
+    // 1. <studio_status title="..." phase="..." progress="0.45" />
+    for tag in extract_xml_tags(&mut current, "studio_status", 3, true, UnclosedTag::Truncate, "") {
         let mut upd = out.status_update.clone().unwrap_or_default();
-        if let Some(t) = parse_tag_attr(&header, "title") {
-            upd.title = Some(t);
-        }
-        if let Some(p) = parse_tag_attr(&header, "phase") {
-            upd.phase = Some(p);
-        }
-        if let Some(pr) = parse_tag_attr(&header, "progress")
-            .and_then(|s| s.parse::<f32>().ok())
-        {
+        if let Some(t) = tag.attr("title") { upd.title = Some(t); }
+        if let Some(p) = tag.attr("phase") { upd.phase = Some(p); }
+        if let Some(pr) = tag.attr("progress").and_then(|s| s.parse::<f32>().ok()) {
             upd.progress = Some(pr.clamp(0.0, 1.0));
         }
-
-        if is_self_closing {
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[tag_end..].trim_start()
-            )
-            .trim()
-            .to_string();
-        } else if let Some(rel_close) = current[tag_end..].find("</studio_status>") {
-            let body = current[tag_end..tag_end + rel_close].trim().to_string();
-            if upd.phase.is_none() && !body.is_empty() {
-                upd.phase = Some(body);
-            }
-            let after = tag_end + rel_close + "</studio_status>".len();
-            current = format!(
-                "{}{}",
-                current[..start].trim_end(),
-                current[after..].trim_start()
-            )
-            .trim()
-            .to_string();
-        } else {
-            current = current[..start].trim_end().to_string();
-        }
+        if upd.phase.is_none() && !tag.body.is_empty() { upd.phase = Some(tag.body); }
         out.status_update = Some(upd);
     }
 
-    // 2. Explicit side-channel delegation: <studio_delegate title="..." goal="...">instructions</studio_delegate>
-    //    (also accepts <studio_start ...> as a compatible alias, skipping backticked prose mentions).
-    let delegate_match = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_delegate")
-        .map(|pos| (pos, "</studio_delegate>"))
-        .or_else(|| {
-            crate::core::task_trigger::find_live_xml_tag(&current, "<studio_start")
-                .map(|pos| (pos, "</studio_start>"))
-        });
-    if let Some((start, close_tag)) = delegate_match {
-        if let Some(tag_end) = find_xml_tag_end(&current, start) {
-            let header = current[start..tag_end].to_string();
-            let title = parse_tag_attr(&header, "title");
-            let goal = parse_tag_attr(&header, "goal");
-            if header.ends_with("/>") {
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[tag_end..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.delegate = Some(StudioDelegateCall {
-                    title,
-                    goal,
-                    instructions: String::new(),
-                });
-            } else if let Some(rel_close) = current[tag_end..].find(close_tag) {
-                let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                let after = tag_end + rel_close + close_tag.len();
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[after..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.delegate = Some(StudioDelegateCall {
-                    title,
-                    goal,
-                    instructions: body,
-                });
-            } else {
-                let body = current[tag_end..].trim().to_string();
-                current = current[..start].trim_end().to_string();
-                out.delegate = Some(StudioDelegateCall {
-                    title,
-                    goal,
-                    instructions: body,
-                });
-            }
-        }
+    // 2. Explicit side-channel delegation: <studio_delegate ...> or <studio_start ...>
+    let delegate_tag = extract_xml_tag_once(&mut current, "studio_delegate", true, UnclosedTag::TailAsBody, "")
+        .or_else(|| extract_xml_tag_once(&mut current, "studio_start", true, UnclosedTag::TailAsBody, ""));
+    if let Some(tag) = delegate_tag {
+        out.delegate = Some(StudioDelegateCall { title: tag.attr("title"), goal: tag.attr("goal"), instructions: tag.body });
     }
 
-    // 3. Non-interrupting mid-flight steering: <studio_steer>note for running worker</studio_steer>
-    for _ in 0..3 {
-        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_steer>")
-        else {
-            break;
-        };
-        let body_start = start + "<studio_steer>".len();
-        let close_tag = "</studio_steer>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let note = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !note.is_empty() {
-            out.steer_notes.push(note);
-        }
+    // 3. Non-interrupting mid-flight steering: <studio_steer>note</studio_steer>
+    for tag in extract_xml_tags(&mut current, "studio_steer", 3, true, UnclosedTag::Truncate, "") {
+        if !tag.body.is_empty() { out.steer_notes.push(tag.body); }
     }
 
     // 4. Reusable craft lessons: <craft_note>lesson learned</craft_note>
-    for _ in 0..4 {
-        let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<craft_note>")
-        else {
-            break;
-        };
-        let body_start = start + "<craft_note>".len();
-        let close_tag = "</craft_note>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let note = current[body_start..body_start + rel_end].trim().to_string();
-        let after = body_start + rel_end + close_tag.len();
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-        if !note.is_empty() {
-            out.craft_notes.push(note);
-        }
+    for tag in extract_xml_tags(&mut current, "craft_note", 4, true, UnclosedTag::Truncate, "") {
+        if !tag.body.is_empty() { out.craft_notes.push(tag.body); }
     }
 
-    // 5. Multi-session checkpoint: <studio_checkpoint arc="..." title="..." vision="..." dir="..." next="..." summary="..." draws_from="...">optional handoff / note</studio_checkpoint>
-    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_checkpoint")
-    {
-        // Quote-aware tag end: survives `>` and nested `<tags>` inside attributes!
-        let tag_end_opt = find_xml_tag_end(&current, start);
-        let close_tag_opt = current[start..].find("</studio_checkpoint>");
-        let (header, body, after_idx) = if let Some(tag_end) = tag_end_opt {
-            let hdr = current[start..tag_end].to_string();
-            if hdr.trim_end().ends_with("/>") {
-                (hdr, String::new(), tag_end)
-            } else if let Some(rel_close) = current[tag_end..].find("</studio_checkpoint>") {
-                let b = current[tag_end..tag_end + rel_close].trim().to_string();
-                (hdr, b, tag_end + rel_close + "</studio_checkpoint>".len())
-            } else {
-                let b = current[tag_end..].trim().to_string();
-                (hdr, b, current.len())
-            }
-        } else if let Some(rel_close) = close_tag_opt {
-            // Even if quotes inside attributes were completely unbalanced, strip cleanly up to </studio_checkpoint>
-            let end_all = start + rel_close + "</studio_checkpoint>".len();
-            (current[start..start + rel_close].to_string(), String::new(), end_all)
-        } else {
-            (current[start..].to_string(), String::new(), current.len())
-        };
-
-        let arc = parse_tag_attr(&header, "arc");
-        let title = parse_tag_attr(&header, "title");
-        let vision = parse_tag_attr(&header, "vision");
-        let dir = parse_tag_attr(&header, "dir");
-        let mut next = parse_tag_attr(&header, "next");
-        let summary = parse_tag_attr(&header, "summary");
-        let draws_from = parse_tag_attr(&header, "draws_from")
-            .map(|raw| {
-                raw.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            })
+    // 5. Multi-session checkpoint: <studio_checkpoint ...>optional handoff</studio_checkpoint>
+    if let Some(tag) = extract_xml_tag_once(&mut current, "studio_checkpoint", true, UnclosedTag::TailAsBody, "") {
+        let mut next = tag.attr("next");
+        let draws_from = tag
+            .attr("draws_from")
+            .map(|raw| raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
             .unwrap_or_default();
-
-        // If `next` attribute was omitted or truncated, check body for a `NEXT:` line or use body prose
-        if next.is_none() && !body.is_empty() {
-            let extracted_next = body
-                .lines()
-                .find_map(|l| {
-                    let t = l.trim();
-                    t.strip_prefix("NEXT:")
-                        .or_else(|| t.strip_prefix("Next:"))
-                        .or_else(|| t.strip_prefix("next:"))
-                        .map(|rest| rest.trim().to_string())
-                })
-                .filter(|s| !s.is_empty())
-                .or_else(|| Some(body.chars().take(240).collect()));
-            next = extracted_next;
+        if next.is_none() && !tag.body.is_empty() {
+            next = tag.body.lines().find_map(|l| {
+                let t = l.trim();
+                t.strip_prefix("NEXT:").or_else(|| t.strip_prefix("Next:")).or_else(|| t.strip_prefix("next:"))
+                    .map(|rest| rest.trim().to_string())
+            }).filter(|s| !s.is_empty()).or_else(|| Some(tag.body.chars().take(240).collect()));
         }
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after_idx..].trim_start()
-        )
-        .trim()
-        .to_string();
         out.checkpoint = Some(StudioCheckpointCall {
-            arc,
-            title,
-            vision,
-            dir,
-            next,
-            summary,
-            draws_from,
-            message: body,
+            arc: tag.attr("arc"), title: tag.attr("title"), vision: tag.attr("vision"),
+            dir: tag.attr("dir"), next, summary: tag.attr("summary"), draws_from, message: tag.body,
         });
     }
 
     // 6. Terminal tool call: <studio_finish arc="..." summary="...">final message</studio_finish>
-    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<studio_finish") {
-        if let Some(rel_gt) = current[start..].find('>') {
-            let tag_end = start + rel_gt + 1;
-            let header = current[start..tag_end].to_string();
-            let arc = parse_tag_attr(&header, "arc");
-            let summary = parse_tag_attr(&header, "summary");
-            if header.ends_with("/>") {
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[tag_end..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.finish = Some(StudioFinishCall {
-                    arc,
-                    summary,
-                    message: String::new(),
-                });
-            } else if let Some(rel_close) = current[tag_end..].find("</studio_finish>") {
-                let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                let after = tag_end + rel_close + "</studio_finish>".len();
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[after..].trim_start()
-                )
-                .trim()
-                .to_string();
-                out.finish = Some(StudioFinishCall {
-                    arc,
-                    summary,
-                    message: body,
-                });
-            } else {
-                let body = current[tag_end..].trim().to_string();
-                current = current[..start].trim_end().to_string();
-                out.finish = Some(StudioFinishCall {
-                    arc,
-                    summary,
-                    message: body,
-                });
-            }
-        }
+    if let Some(tag) = extract_xml_tag_once(&mut current, "studio_finish", true, UnclosedTag::TailAsBody, "") {
+        out.finish = Some(StudioFinishCall { arc: tag.attr("arc"), summary: tag.attr("summary"), message: tag.body });
     }
 
-    // 3. Backwards-compatible <continue_work>next step</continue_work>
-    if let Some(start) = crate::core::task_trigger::find_live_xml_tag(&current, "<continue_work") {
-        if let Some(rel_gt) = current[start..].find('>') {
-            let tag_end = start + rel_gt + 1;
-            let open_tag = &current[start..tag_end];
-            if open_tag.ends_with("/>") {
-                out.continue_note = Some("Continuing creative studio iteration".to_string());
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[tag_end..].trim_start()
-                )
-                .trim()
-                .to_string();
-            } else if let Some(rel_close) = current[tag_end..].find("</continue_work>") {
-                let body = current[tag_end..tag_end + rel_close].trim().to_string();
-                out.continue_note = Some(if body.is_empty() {
-                    "Continuing creative studio iteration".to_string()
-                } else {
-                    body
-                });
-                let after = tag_end + rel_close + "</continue_work>".len();
-                current = format!(
-                    "{}{}",
-                    current[..start].trim_end(),
-                    current[after..].trim_start()
-                )
-                .trim()
-                .to_string();
-            } else {
-                let tail = current[tag_end..].trim().to_string();
-                out.continue_note = Some(if tail.is_empty() {
-                    "Continuing creative studio iteration".to_string()
-                } else {
-                    tail.chars().take(160).collect()
-                });
-                current = current[..start].trim_end().to_string();
-            }
-        }
+    // 7. Backwards-compatible <continue_work>next step</continue_work>
+    if let Some(tag) = extract_xml_tag_once(&mut current, "continue_work", true, UnclosedTag::TailAsBody, "") {
+        out.continue_note = Some(if tag.body.is_empty() {
+            "Continuing creative studio iteration".to_string()
+        } else {
+            tag.body.chars().take(160).collect()
+        });
     }
 
-    current = current
-        .replace("<studio_done>", "")
-        .replace("</studio_done>", "")
-        .trim()
-        .to_string();
-
-    out.cleaned_reply = current;
+    out.cleaned_reply = current.replace("<studio_done>", "").replace("</studio_done>", "").trim().to_string();
     out
 }
 
@@ -554,43 +378,18 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
 ) -> (String, Vec<crate::config::SandboxAppConfig>) {
     let mut current = reply.to_string();
     let mut registered = Vec::new();
-    for _ in 0..3 {
-        let Some(start) = current.find("<sandbox_register") else {
-            break;
-        };
-        let Some(tag_end) = find_xml_tag_end(&current, start) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..tag_end].to_string();
-        let (body, after) = if header.ends_with("/>") {
-            (String::new(), tag_end)
-        } else if let Some(rel_close) = current[tag_end..].find("</sandbox_register>") {
-            let b = current[tag_end..tag_end + rel_close].trim().to_string();
-            (b, tag_end + rel_close + "</sandbox_register>".len())
-        } else {
-            (String::new(), tag_end)
-        };
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
-
+    for tag in extract_xml_tags(&mut current, "sandbox_register", 3, false, UnclosedTag::OpenTagOnly, "") {
         if !allow_register {
             warn!("Ignored unprompted <sandbox_register> tag (user did not request sandbox setup).");
             continue;
         }
-        let id = parse_tag_attr(&header, "id").unwrap_or_default();
-        let name = parse_tag_attr(&header, "name").unwrap_or_else(|| id.clone());
-        let dir = parse_tag_attr(&header, "dir").unwrap_or_else(|| id.clone());
-        let entry_url = parse_tag_attr(&header, "entry")
-            .or_else(|| parse_tag_attr(&header, "entry_url"))
-            .unwrap_or_default();
-        let repo = parse_tag_attr(&header, "repo");
-        let repos = parse_tag_attr(&header, "repos")
+        let id = tag.attr("id").unwrap_or_default();
+        let name = tag.attr("name").unwrap_or_else(|| id.clone());
+        let dir = tag.attr("dir").unwrap_or_else(|| id.clone());
+        let entry_url = tag.attr("entry").or_else(|| tag.attr("entry_url")).unwrap_or_default();
+        let repo = tag.attr("repo");
+        let repos = tag
+            .attr("repos")
             .map(|r| {
                 r.split(',')
                     .map(|s| s.trim().to_string())
@@ -598,10 +397,10 @@ pub(crate) fn extract_and_apply_sandbox_register_tags(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let bench_cmd = parse_tag_attr(&header, "bench").or_else(|| parse_tag_attr(&header, "bench_cmd"));
-        let tick_cmd = parse_tag_attr(&header, "tick").or_else(|| parse_tag_attr(&header, "tick_cmd"));
-        let description = parse_tag_attr(&header, "desc").or_else(|| parse_tag_attr(&header, "description"));
-        let instructions = if body.is_empty() { None } else { Some(body) };
+        let bench_cmd = tag.attr("bench").or_else(|| tag.attr("bench_cmd"));
+        let tick_cmd = tag.attr("tick").or_else(|| tag.attr("tick_cmd"));
+        let description = tag.attr("desc").or_else(|| tag.attr("description"));
+        let instructions = if tag.body.is_empty() { None } else { Some(tag.body) };
 
         let cfg = crate::config::SandboxAppConfig {
             id,
@@ -841,26 +640,9 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     }
 
     // 2. <sandbox_run lang="node|python|bash" filename="exp.js">...</sandbox_run>
-    for _ in 0..3 {
-        let Some(start) = current.find("<sandbox_run") else {
-            break;
-        };
-        let Some(rel_gt) = current[start..].find('>') else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_start = start + rel_gt + 1;
-        let close_tag = "</sandbox_run>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let header = current[start..body_start].to_string();
-        let body = current[body_start..body_end].trim().to_string();
-
-        let lang = parse_tag_attr(&header, "lang").unwrap_or_else(|| "node".to_string());
-        let fname = parse_tag_attr(&header, "filename").unwrap_or_else(|| {
+    for tag in extract_xml_tags(&mut current, "sandbox_run", 3, false, UnclosedTag::Truncate, "") {
+        let lang = tag.attr("lang").unwrap_or_else(|| "node".to_string());
+        let fname = tag.attr("filename").unwrap_or_else(|| {
             if lang.starts_with("py") {
                 "exp.py".to_string()
             } else if lang.starts_with("ba") || lang == "sh" {
@@ -869,14 +651,7 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
                 "exp.js".to_string()
             }
         });
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
+        let body = tag.body;
 
         if !body.is_empty() {
             had_actions = true;
@@ -908,26 +683,8 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     }
 
     // 3. <sandbox_exec>arbitrary command in isolated container microVM /workspace</sandbox_exec>
-    for _ in 0..4 {
-        let Some(start) = current.find("<sandbox_exec>") else {
-            break;
-        };
-        let body_start = start + "<sandbox_exec>".len();
-        let close_tag = "</sandbox_exec>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let shell_cmd = current[body_start..body_end].trim().to_string();
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
+    for tag in extract_xml_tags(&mut current, "sandbox_exec", 4, false, UnclosedTag::Truncate, "") {
+        let shell_cmd = tag.body;
 
         if !shell_cmd.is_empty() {
             had_actions = true;
@@ -1002,26 +759,8 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     }
 
     // 4. <sandbox_bg>command</sandbox_bg> — truly detached background daemon/server (`docker exec -d`)
-    for _ in 0..2 {
-        let Some(start) = current.find("<sandbox_bg>") else {
-            break;
-        };
-        let body_start = start + "<sandbox_bg>".len();
-        let close_tag = "</sandbox_bg>";
-        let Some(rel_end) = current[body_start..].find(close_tag) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let body_end = body_start + rel_end;
-        let bg_cmd = current[body_start..body_end].trim().to_string();
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[body_end + close_tag.len()..].trim_start()
-        )
-        .trim()
-        .to_string();
+    for tag in extract_xml_tags(&mut current, "sandbox_bg", 2, false, UnclosedTag::Truncate, "") {
+        let bg_cmd = tag.body;
 
         if !bg_cmd.is_empty() {
             had_actions = true;
@@ -1050,31 +789,9 @@ pub(crate) async fn extract_and_apply_sandbox_tags_with_log(
     }
 
     // 5. <sandbox_screenshot url="https://..." viewport="desktop|mobile|both" />
-    for _ in 0..3 {
-        let Some(start) = current.find("<sandbox_screenshot") else {
-            break;
-        };
-        let Some(tag_end) = find_xml_tag_end(&current, start) else {
-            current = current[..start].trim_end().to_string();
-            break;
-        };
-        let header = current[start..tag_end].to_string();
-        let url = parse_tag_attr(&header, "url").unwrap_or_default();
-        let viewport = parse_tag_attr(&header, "viewport").unwrap_or_else(|| "both".to_string());
-        let after = if header.ends_with("/>") {
-            tag_end
-        } else if let Some(rel_close) = current[tag_end..].find("</sandbox_screenshot>") {
-            tag_end + rel_close + "</sandbox_screenshot>".len()
-        } else {
-            tag_end
-        };
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            current[after..].trim_start()
-        )
-        .trim()
-        .to_string();
+    for tag in extract_xml_tags(&mut current, "sandbox_screenshot", 3, false, UnclosedTag::OpenTagOnly, "") {
+        let url = tag.attr("url").unwrap_or_default();
+        let viewport = tag.attr("viewport").unwrap_or_else(|| "both".to_string());
 
         if !url.is_empty() {
             had_actions = true;

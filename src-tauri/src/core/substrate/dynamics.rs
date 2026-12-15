@@ -157,6 +157,7 @@ impl CircadianHabitTrace {
         self.bins[next] = (self.bins[next] + weight * neighbor_spill).min(self.max_bin);
     }
 
+    #[cfg(test)]
     pub fn raw_at(&self, hour: usize) -> f64 {
         self.bins[hour % 24]
     }

@@ -9,12 +9,7 @@ struct PeerDmActiveAgent: Codable, Identifiable, Equatable {
 
     var id: String { agentId }
 
-    enum CodingKeys: String, CodingKey {
-        case name, accent
-        case agentId = "agent_id"
-        case avatarUrl = "avatar_url"
-        case updatedAtMs = "updated_at_ms"
-    }
+    enum CodingKeys: String, CodingKey { case name, accent, agentId, avatarUrl, updatedAtMs }
 
     init(
         agentId: String,
@@ -100,18 +95,7 @@ struct PeerDmThreadSummary: Codable, Identifiable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey {
-        case participants
-        case threadId = "thread_id"
-        case agentIds = "agent_ids"
-        case messageCount = "message_count"
-        case activeAgents = "active_agents"
-        case lastMessageId = "last_message_id"
-        case lastSenderId = "last_sender_id"
-        case lastSenderName = "last_sender_name"
-        case lastSnippet = "last_snippet"
-        case lastAt = "last_at"
-    }
+    enum CodingKeys: String, CodingKey { case participants, threadId, agentIds, messageCount, activeAgents, lastMessageId, lastSenderId, lastSenderName, lastSnippet, lastAt }
 
     init(
         threadId: String,
@@ -165,16 +149,7 @@ struct PeerDmMessageItem: Codable, Identifiable, Equatable {
     let hop: Int
     let timestamp: String
 
-    enum CodingKeys: String, CodingKey {
-        case id, content, hop, timestamp
-        case threadId = "thread_id"
-        case fromId = "from_id"
-        case fromName = "from_name"
-        case fromAccent = "from_accent"
-        case fromAvatarUrl = "from_avatar_url"
-        case toId = "to_id"
-        case toName = "to_name"
-    }
+    enum CodingKeys: String, CodingKey { case id, content, hop, timestamp, threadId, fromId, fromName, fromAccent, fromAvatarUrl, toId, toName }
 
     init(
         id: Int,
@@ -223,10 +198,6 @@ struct PeerDmListResponse: Codable {
     let agents: [InboxParticipantChip]?
     let serverTs: String?
 
-    enum CodingKeys: String, CodingKey {
-        case threads, agents
-        case serverTs = "server_ts"
-    }
 }
 
 struct PeerDmThreadResponse: Codable {
@@ -234,8 +205,4 @@ struct PeerDmThreadResponse: Codable {
     let messages: [PeerDmMessageItem]
     let activeAgents: [PeerDmActiveAgent]?
 
-    enum CodingKeys: String, CodingKey {
-        case thread, messages
-        case activeAgents = "active_agents"
-    }
 }

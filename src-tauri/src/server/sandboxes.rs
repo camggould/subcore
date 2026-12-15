@@ -341,47 +341,6 @@ async fn write_sandbox_state_json(
     Ok(Json(serde_json::json!({ "ok": true, "bytes": serialized.len() })))
 }
 
-async fn run_sandbox_bench_cmd(
-    state: &AppState,
-    id: &str,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let (cfg, dir) = resolve_registered_sandbox(state, id).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            format!("sandbox '{id}' is not registered in config"),
-        )
-    })?;
-    let bench_cmd = cfg.bench_cmd.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
-        (
-            StatusCode::BAD_REQUEST,
-            format!("sandbox '{}' has no bench_cmd configured", cfg.id),
-        )
-    })?;
-    if !dir.is_dir() {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!("sandbox directory {} not found", dir.display()),
-        ));
-    }
-    let mut cmd = tokio::process::Command::new("sh");
-    cmd.arg("-lc").arg(bench_cmd).current_dir(&dir).kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(20), cmd.output())
-        .await
-        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, format!("bench command timed out: {bench_cmd}")))?
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("failed running bench command: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let parsed: Option<serde_json::Value> = std::fs::read_to_string(dir.join("last_bench.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-    Ok(Json(serde_json::json!({
-        "passed": out.status.success(),
-        "bench": parsed,
-        "stdout": stdout,
-        "stderr": stderr,
-    })))
-}
-
 pub(super) async fn api_sandbox_state_get_by_id(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
@@ -395,13 +354,6 @@ pub(super) async fn api_sandbox_state_post_by_id(
     Json(body): Json<SandboxStatePostPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     write_sandbox_state_json(&state, &id, body).await
-}
-
-pub(super) async fn api_sandbox_bench_by_id(
-    State(state): State<Arc<AppState>>,
-    AxumPath(id): AxumPath<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    run_sandbox_bench_cmd(&state, &id).await
 }
 
 /// Same-origin reverse proxy for full-stack HTTP backends running inside `subcore-playground`
