@@ -221,7 +221,7 @@ function renderBcMentionPopover() {
       <button type="button" data-bc-pop-idx="${idx}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition-colors ${active ? "bg-white/[0.11] text-white" : "text-[#cfd3df] hover:bg-white/[0.06]"}">
         ${av}
         <div class="min-w-0 flex-1">
-          <div class="text-[12.5px] font-medium truncate" style="color:${active ? "#ffffff" : escapeHtml(accent)}">@${escapeHtml(p.name)}</div>
+          <div class="text-[12.5px] font-medium truncate" style="color:${active ? "var(--sc-fg, #ffffff)" : escapeHtml(accent)}">@${escapeHtml(p.name)}</div>
         </div>
         <span class="text-[10px] text-[#6e7280] shrink-0">${active ? "↵" : ""}</span>
       </button>`;

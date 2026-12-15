@@ -253,8 +253,8 @@ export function createActionChip(action, opts = {}) {
   chip.style.borderColor = style.border;
 
   const iconEl = document.createElement("span");
-  iconEl.className = "w-6 h-6 rounded-lg flex items-center justify-center shrink-0";
-  iconEl.style.background = "rgba(0, 0, 0, 0.28)";
+  iconEl.className = "action-card-icon w-6 h-6 rounded-lg flex items-center justify-center shrink-0";
+  iconEl.style.background = "var(--sc-action-icon-bg, rgba(0, 0, 0, 0.28))";
   iconEl.style.color = style.accent;
   iconEl.innerHTML = style.svg;
   chip.appendChild(iconEl);
@@ -262,12 +262,12 @@ export function createActionChip(action, opts = {}) {
   const textWrap = document.createElement("div");
   textWrap.className = "min-w-0 leading-snug";
   const titleEl = document.createElement("div");
-  titleEl.className = "text-[12px] font-semibold text-[#f2f4f8]";
+  titleEl.className = "action-card-title text-[12px] font-semibold text-[#f2f4f8]";
   titleEl.textContent = action.title;
   textWrap.appendChild(titleEl);
   if (action.subtitle) {
     const subEl = document.createElement("div");
-    subEl.className = "text-[10.5px] text-[#b4b7c4]";
+    subEl.className = "action-card-sub text-[10.5px] text-[#b4b7c4]";
     subEl.textContent = String(action.subtitle).replaceAll(" · ", " — ");
     textWrap.appendChild(subEl);
   }
@@ -275,7 +275,7 @@ export function createActionChip(action, opts = {}) {
 
   if (safeHref) {
     const ext = document.createElement("span");
-    ext.className = "text-[11px] shrink-0 pl-0.5";
+    ext.className = "action-card-ext text-[11px] shrink-0 pl-0.5";
     ext.style.color = style.accent;
     ext.textContent = "↗";
     chip.appendChild(ext);

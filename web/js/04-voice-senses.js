@@ -767,7 +767,7 @@ function renderScreenTimeCard(st) {
       } else {
         bar.style.background = b.minutes > 0
           ? (catColorById[b.top_category] || "#38bdf8")
-          : (b.is_future ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.07)");
+          : (b.is_future ? "var(--sc-bar-future, rgba(255,255,255,0.03))" : "var(--sc-bar-empty, rgba(255,255,255,0.07))");
       }
       const lbl = b.label || `${String(b.hour || 0).padStart(2, "0")}:00`;
       bar.title = `${lbl} — ${fmtMin(b.minutes || 0)} (${b.events || 0} actions)`;
