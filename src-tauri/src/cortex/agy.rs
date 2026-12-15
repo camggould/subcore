@@ -14,6 +14,18 @@ use crate::config::Settings;
 pub struct AgentProgressEvent {
     pub kind: String,  // "thinking" | "tool" | "delta" | "done"
     pub label: String, // e.g. "Thinking…", "Using coros:queryDailyHealthData…"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_text: Option<String>,
+}
+
+impl AgentProgressEvent {
+    fn status(kind: &str, label: impl Into<String>) -> Self {
+        Self { kind: kind.to_string(), label: label.into(), delta_text: None }
+    }
+
+    fn delta(text: Option<String>) -> Self {
+        Self { kind: "delta".to_string(), label: "Writing reply…".to_string(), delta_text: text }
+    }
 }
 
 pub fn resolve_cli_binary(name: &str) -> Option<PathBuf> {
@@ -290,35 +302,16 @@ fn parse_codex_jsonl_progress(val: &Value) -> (Option<AgentProgressEvent>, Optio
             } else {
                 format!("Using {name}…")
             };
-            Some(AgentProgressEvent {
-                kind: "tool".to_string(),
-                label,
-            })
+            Some(AgentProgressEvent::status("tool", label))
         }
-        "command_execution" => Some(AgentProgressEvent {
-            kind: "tool".to_string(),
-            label: if ev_type == "item.completed" {
-                "Finished command".to_string()
-            } else {
-                "Running command…".to_string()
-            },
-        }),
-        "file_change" => Some(AgentProgressEvent {
-            kind: "tool".to_string(),
-            label: "Updating files…".to_string(),
-        }),
-        "web_search" => Some(AgentProgressEvent {
-            kind: "tool".to_string(),
-            label: "Searching web…".to_string(),
-        }),
-        "reasoning" => Some(AgentProgressEvent {
-            kind: "thinking".to_string(),
-            label: "Reasoning…".to_string(),
-        }),
-        "agent_message" => Some(AgentProgressEvent {
-            kind: "delta".to_string(),
-            label: "Writing reply…".to_string(),
-        }),
+        "command_execution" => Some(AgentProgressEvent::status(
+            "tool",
+            if ev_type == "item.completed" { "Finished command" } else { "Running command…" },
+        )),
+        "file_change" => Some(AgentProgressEvent::status("tool", "Updating files…")),
+        "web_search" => Some(AgentProgressEvent::status("tool", "Searching web…")),
+        "reasoning" => Some(AgentProgressEvent::status("thinking", "Reasoning…")),
+        "agent_message" => Some(AgentProgressEvent::delta(extracted_text.clone())),
         _ => None,
     };
 
@@ -482,23 +475,17 @@ fn parse_claude_jsonl_progress(val: &Value) -> (Option<AgentProgressEvent>, Opti
                     }
                 }
             }
-            let progress = if let Some(tn) = tool_name {
-                Some(AgentProgressEvent {
-                    kind: "tool".to_string(),
-                    label: format!("Using {tn}…"),
-                })
-            } else if !text_parts.is_empty() {
-                Some(AgentProgressEvent {
-                    kind: "delta".to_string(),
-                    label: "Writing reply…".to_string(),
-                })
-            } else {
-                None
-            };
             let text = if text_parts.is_empty() {
                 None
             } else {
                 Some(text_parts.join("\n"))
+            };
+            let progress = if let Some(tn) = tool_name {
+                Some(AgentProgressEvent::status("tool", format!("Using {tn}…")))
+            } else if text.is_some() {
+                Some(AgentProgressEvent::delta(text.clone()))
+            } else {
+                None
             };
             (progress, text)
         }
@@ -802,10 +789,7 @@ fn parse_agy_stream_json_event(
 
             if let Some(delta) = su.get("text_delta").and_then(|v| v.as_str()) {
                 accumulated.push_str(delta);
-                Some(AgentProgressEvent {
-                    kind: "delta".to_string(),
-                    label: "Writing reply…".to_string(),
-                })
+                Some(AgentProgressEvent::delta(Some(delta.to_string())))
             } else if step_type != "user_input"
                 && step_type != "agent_response"
                 && !step_type.is_empty()
@@ -820,15 +804,9 @@ fn parse_agy_stream_json_event(
                 } else {
                     format!("Using {tool_name}…")
                 };
-                Some(AgentProgressEvent {
-                    kind: "tool".to_string(),
-                    label,
-                })
+                Some(AgentProgressEvent::status("tool", label))
             } else if step_type == "agent_response" && state == "ACTIVE" {
-                Some(AgentProgressEvent {
-                    kind: "thinking".to_string(),
-                    label: "Thinking…".to_string(),
-                })
+                Some(AgentProgressEvent::status("thinking", "Thinking…"))
             } else {
                 None
             }
@@ -928,10 +906,7 @@ where
     let mut final_response: Option<String> = None;
     let mut captured_conv_id: Option<String> = None;
 
-    on_progress(AgentProgressEvent {
-        kind: "thinking".to_string(),
-        label: "Thinking…".to_string(),
-    });
+    on_progress(AgentProgressEvent::status("thinking", "Thinking…"));
 
     let stderr_handle = spawn_stderr_drain(child.stderr.take());
     let started = Instant::now();
@@ -1024,10 +999,7 @@ where
         }
     }
 
-    on_progress(AgentProgressEvent {
-        kind: "done".to_string(),
-        label: "Done".to_string(),
-    });
+    on_progress(AgentProgressEvent::status("done", "Done"));
 
     if should_fail {
         let detail = if stderr.is_empty() { &text } else { &stderr };
@@ -1114,34 +1086,19 @@ where
     let timeout_sec = timeout_override_sec.unwrap_or(eff.agy_timeout_sec);
     match resolve_cortex_provider(&eff).as_str() {
         "openai_compat" => {
-            on_progress(AgentProgressEvent {
-                kind: "thinking".to_string(),
-                label: "Thinking…".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("thinking", "Thinking…"));
             let res = generate_with_openai_compat(prompt, &eff, timeout_sec).await;
-            on_progress(AgentProgressEvent {
-                kind: "done".to_string(),
-                label: "Done".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("done", "Done"));
             return res;
         }
         "anthropic" => {
-            on_progress(AgentProgressEvent {
-                kind: "thinking".to_string(),
-                label: "Thinking…".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("thinking", "Thinking…"));
             let res = generate_with_anthropic(prompt, &eff, timeout_sec).await;
-            on_progress(AgentProgressEvent {
-                kind: "done".to_string(),
-                label: "Done".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("done", "Done"));
             return res;
         }
         "codex_cli" => {
-            on_progress(AgentProgressEvent {
-                kind: "thinking".to_string(),
-                label: "Thinking…".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("thinking", "Thinking…"));
             let res = generate_with_codex_cli_streaming(
                 prompt,
                 &eff,
@@ -1150,17 +1107,11 @@ where
                 &mut on_progress,
             )
             .await;
-            on_progress(AgentProgressEvent {
-                kind: "done".to_string(),
-                label: "Done".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("done", "Done"));
             return res;
         }
         "claude_cli" => {
-            on_progress(AgentProgressEvent {
-                kind: "thinking".to_string(),
-                label: "Thinking…".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("thinking", "Thinking…"));
             let res = generate_with_claude_cli_streaming(
                 prompt,
                 &eff,
@@ -1169,10 +1120,7 @@ where
                 &mut on_progress,
             )
             .await;
-            on_progress(AgentProgressEvent {
-                kind: "done".to_string(),
-                label: "Done".to_string(),
-            });
+            on_progress(AgentProgressEvent::status("done", "Done"));
             return res;
         }
         _ => {}

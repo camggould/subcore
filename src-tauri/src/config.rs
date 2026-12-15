@@ -555,6 +555,8 @@ pub struct SubcoreFileConfig {
     pub agent_name: Option<String>,
     #[serde(default)]
     pub agent_tagline: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
     /// Cortical LLM backend: "auto" | "agy" | "openai_compat" | "anthropic"
     #[serde(default)]
     pub cortex_provider: Option<String>,
@@ -847,6 +849,7 @@ pub struct Settings {
     pub agy_bin: String,
     pub agy_model: String,
     pub agy_effort: String,
+    pub tts_voice: String,
     pub agy_timeout_sec: u64,
     pub ema_alpha: f64,
     // Stage 1: Phone-first ingest, solar anchoring, and Motor Cortex actuators
@@ -923,6 +926,7 @@ impl Default for Settings {
             agy_bin: "agy".to_string(),
             agy_model: String::new(),
             agy_effort: "low".to_string(),
+            tts_voice: crate::core::voice_stream::DEFAULT_TTS_VOICE.to_string(),
             agy_timeout_sec: 180,
             ema_alpha: 0.15,
             ios_ingest_token: None,
@@ -1122,6 +1126,10 @@ impl Settings {
         let agy_effort = clean_opt(&file_cfg.agy_effort)
             .or_else(|| non_empty_env("AGY_EFFORT"))
             .unwrap_or_else(|| "low".to_string());
+        let tts_voice = crate::core::voice_stream::resolve_tts_voice(
+            file_cfg.tts_voice.as_deref(),
+            None,
+        );
         let agy_timeout_sec = env::var("AGY_TIMEOUT_SEC")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -1244,6 +1252,7 @@ impl Settings {
             agy_bin,
             agy_model,
             agy_effort,
+            tts_voice,
             agy_timeout_sec,
             ema_alpha,
             ios_ingest_token,
@@ -1391,6 +1400,9 @@ impl Settings {
         }
         if let Some(v) = clean_opt(&rt.agy_effort) {
             s.agy_effort = v;
+        }
+        if let Some(v) = clean_opt(&rt.tts_voice) {
+            s.tts_voice = v;
         }
         if let Some(v) = clean_opt(&rt.small_llm_url) {
             s.small_llm_url = Some(v);

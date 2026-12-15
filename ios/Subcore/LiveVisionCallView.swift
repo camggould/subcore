@@ -255,6 +255,9 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     private let pcmLock = NSLock()
     private var pcmSamples: [Int16] = []
     private var audioPlayer: AVAudioPlayer?
+    private var audioQueue: [Data] = []
+    private var streamFinished = true
+    private var streamTask: Task<Void, Never>?
     private var isSpeakingOrThinking = false { didSet { isCompanionPulsing = isSpeakingOrThinking } }
 
     func startCall(hub: HubClient, agentId: String? = nil) {
@@ -295,6 +298,8 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         guard !hasCleanedUp else { return }
         hasCleanedUp = true; callActive = false; isSpeakingOrThinking = false
         tearDownMicCapture()
+        streamTask?.cancel(); streamTask = nil
+        audioQueue.removeAll(); streamFinished = true
         audioPlayer?.stop(); audioPlayer = nil
         motionManager.stopDeviceMotionUpdates()
 
@@ -476,18 +481,50 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         let pcmB64: String? = samples.count >= 4000 ? samples.withUnsafeBufferPointer { Data(buffer: $0).base64EncodedString() } : nil
 
         isSpeakingOrThinking = true
-        Task {
+        audioQueue.removeAll()
+        streamFinished = false
+        streamTask?.cancel()
+        streamTask = Task { [weak self] in
+            guard let self else { return }
             defer {
-                if self.audioPlayer?.isPlaying != true {
+                self.streamFinished = true
+                if self.audioPlayer?.isPlaying != true && self.audioQueue.isEmpty {
                     self.isSpeakingOrThinking = false
                     if self.callActive && !self.isMuted { self.startOpenMicIfAllowed() }
                 }
             }
-            if let res = try? await hub.sendVoiceTurn(transcript: tx, pcm16Base64: pcmB64, voice: hub.selectedVoice, includeLiveFrame: true, agentId: self.targetAgentId),
-               self.callActive, let b64 = res.audioBase64, let audioData = Data(base64Encoded: b64) {
-                self.playCompanionAudio(audioData)
+            try? await hub.streamVoiceTurn(
+                transcript: tx,
+                pcm16Base64: pcmB64,
+                voice: hub.selectedVoice,
+                includeLiveFrame: true,
+                agentId: self.targetAgentId
+            ) { [weak self] chunkData in
+                guard let self, self.callActive else { return }
+                self.enqueueCompanionAudio(chunkData)
             }
         }
+    }
+
+    private func enqueueCompanionAudio(_ audioData: Data) {
+        guard callActive else { return }
+        audioQueue.append(audioData)
+        if audioPlayer?.isPlaying != true {
+            playNextQueuedAudio()
+        }
+    }
+
+    private func playNextQueuedAudio() {
+        guard callActive else { audioQueue.removeAll(); return }
+        guard !audioQueue.isEmpty else {
+            if streamFinished {
+                isSpeakingOrThinking = false
+                if !isMuted { startOpenMicIfAllowed() }
+            }
+            return
+        }
+        let next = audioQueue.removeFirst()
+        playCompanionAudio(next)
     }
 
     private func playCompanionAudio(_ audioData: Data) {
@@ -500,15 +537,22 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
             let player = try AVAudioPlayer(data: audioData)
             player.delegate = self; audioPlayer = player; isSpeakingOrThinking = true; player.play()
         } catch {
-            isSpeakingOrThinking = false; startOpenMicIfAllowed()
+            playNextQueuedAudio()
         }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.audioPlayer = nil; self.isSpeakingOrThinking = false
-            guard self.callActive, !self.isMuted else { return }
+            self.audioPlayer = nil
+            guard self.callActive else { return }
+            if !self.audioQueue.isEmpty {
+                self.playNextQueuedAudio()
+                return
+            }
+            guard self.streamFinished else { return }
+            self.isSpeakingOrThinking = false
+            guard !self.isMuted else { return }
             try? await Task.sleep(nanoseconds: 220_000_000)
             if self.callActive && !self.isMuted && !self.isSpeakingOrThinking { self.startOpenMicIfAllowed() }
         }

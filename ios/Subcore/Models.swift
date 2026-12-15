@@ -453,15 +453,26 @@ struct TotemDevice: Codable, Identifiable {
 struct KokoroVoiceOption: Identifiable, Hashable {
     let id: String
     let label: String
+    let accent: String
 
     static let all: [KokoroVoiceOption] = [
-        .init(id: "am_michael", label: "Michael"),
-        .init(id: "am_fenrir", label: "Fenrir"),
-        .init(id: "bm_fable", label: "Fable"),
-        .init(id: "bm_george", label: "George"),
-        .init(id: "af_heart", label: "Heart"),
-        .init(id: "af_bella", label: "Bella"),
-        .init(id: "bf_emma", label: "Emma"),
+        .init(id: "am_puck", label: "Puck", accent: "US"),
+        .init(id: "am_liam", label: "Liam", accent: "US"),
+        .init(id: "am_eric", label: "Eric", accent: "US"),
+        .init(id: "am_echo", label: "Echo", accent: "US"),
+        .init(id: "am_michael", label: "Michael", accent: "US"),
+        .init(id: "am_fenrir", label: "Fenrir", accent: "US"),
+        .init(id: "af_heart", label: "Heart", accent: "US"),
+        .init(id: "af_bella", label: "Bella", accent: "US"),
+        .init(id: "af_nova", label: "Nova", accent: "US"),
+        .init(id: "af_sarah", label: "Sarah", accent: "US"),
+        .init(id: "af_sky", label: "Sky", accent: "US"),
+        .init(id: "bm_fable", label: "Fable", accent: "UK"),
+        .init(id: "bm_daniel", label: "Daniel", accent: "UK"),
+        .init(id: "bm_george", label: "George", accent: "UK"),
+        .init(id: "bf_emma", label: "Emma", accent: "UK"),
+        .init(id: "bf_alice", label: "Alice", accent: "UK"),
+        .init(id: "bf_lily", label: "Lily", accent: "UK"),
     ]
 
     static func label(for id: String) -> String {
@@ -836,6 +847,34 @@ struct VoiceTurnResponse: Codable {
         case audioMime = "audio_mime"
         case voiceName = "voice_name"
         case speechRateWpm = "speech_rate_wpm"
+    }
+}
+
+struct VoiceStreamFrame: Codable {
+    let type: String
+    let index: Int?
+    let text: String?
+    let audioBase64: String?
+    let replyText: String?
+    let error: String?
+    let activations: [BrainActivationEvent]?
+
+    enum CodingKeys: String, CodingKey {
+        case type, index, text, error, activations
+        case audioBase64 = "audio_base64"
+        case replyText = "reply_text"
+    }
+}
+
+struct VoicePreviewResponse: Codable {
+    let audioBase64: String
+    let audioMime: String
+    let voiceName: String
+
+    enum CodingKeys: String, CodingKey {
+        case audioBase64 = "audio_base64"
+        case audioMime = "audio_mime"
+        case voiceName = "voice_name"
     }
 }
 

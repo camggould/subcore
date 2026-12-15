@@ -1505,6 +1505,18 @@
               <button type="button" data-set-theme="light" class="theme-choice-btn">Light</button>
             </div>
           </div>
+          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 flex items-center justify-between gap-4">
+            <div>
+              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Voice</div>
+              <div class="text-[12px] text-[#8a8a94]">Local Kokoro voice for live calls.</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
+                <option value="am_michael">Michael</option>
+              </select>
+              <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
+            </div>
+          </div>
           <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-5 space-y-4">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
@@ -2381,5 +2393,6 @@
   <script defer src="./js/06-backchannel.js"></script>
   <script type="module" src="./js/inbox/index.js"></script>
   <script type="module" src="./js/ios-deploy.js"></script>
+  <script type="module" src="./js/voice-stream.js"></script>
 </body>
 </html>
