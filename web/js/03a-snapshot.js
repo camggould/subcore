@@ -192,7 +192,7 @@ function renderSnapshot(snap) {
               <span class="tabular text-[12px] ${isTop ? "text-[#f4f4f6] font-semibold" : "text-[#6e6e77]"}">${v.pct}%</span>
             </div>
             <div class="vibe-track">
-              <div class="vibe-fill" style="width: ${Math.max(3, v.pct)}%; background: ${isTop ? vm.color : "rgba(255,255,255,0.22)"}"></div>
+              <div class="vibe-fill" style="width: ${Math.max(3, v.pct)}%; background: ${isTop ? vm.color : "var(--sc-bar-idle, rgba(255,255,255,0.22))"}"></div>
             </div>
           </div>
         `;
@@ -670,7 +670,7 @@ function renderPlaylistTracklist(tracks) {
         const activeThreshold = (i + 1) / spans.length;
         const lit = eVal >= activeThreshold - 0.14;
         sp.style.height = `${Math.round(4 + heights[i] * 9 * (lit ? 1 : 0.45))}px`;
-        sp.style.background = lit ? auraColor : "rgba(255,255,255,0.16)";
+        sp.style.background = lit ? auraColor : "var(--sc-bar-idle, rgba(255,255,255,0.16))";
         sp.style.boxShadow = lit ? `0 0 8px ${auraColor}` : "none";
       });
     }

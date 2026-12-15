@@ -160,10 +160,7 @@ function createBskyPostCard(post) {
   const displayName = isSelf ? currentAgentName : (post.author_name || handle.split(".")[0]);
   const postUrl = post.url || `https://bsky.app/profile/${handle}`;
   const card = document.createElement("div");
-  card.className = "max-w-[88%] rounded-2xl overflow-hidden border border-sky-400/30 shadow-[0_8px_28px_rgba(0,133,255,0.14)]";
-  card.style.background = isSelf
-    ? "linear-gradient(135deg, rgba(0, 133, 255, 0.16) 0%, rgba(15, 20, 32, 0.96) 55%, rgba(13, 15, 24, 0.98) 100%)"
-    : "linear-gradient(135deg, rgba(14, 165, 233, 0.10) 0%, rgba(18, 20, 28, 0.96) 55%, rgba(13, 14, 20, 0.98) 100%)";
+  card.className = `bsky-post-card${isSelf ? " bsky-post-card-self" : ""} max-w-[88%] rounded-2xl overflow-hidden border border-sky-400/30 shadow-[0_8px_28px_rgba(0,133,255,0.14)]`;
 
   const header = document.createElement("div");
   header.className = "flex items-center justify-between gap-2 px-3.5 pt-3 pb-2";
@@ -725,7 +722,7 @@ function createStoryReplyCard(story) {
 
   const card = document.createElement("button");
   card.type = "button";
-  card.className = "w-full text-left flex items-stretch gap-2.5 px-3 py-2.5 rounded-2xl border bg-[#14151f] hover:brightness-110 transition cursor-pointer";
+  card.className = "story-reply-card w-full text-left flex items-stretch gap-2.5 px-3 py-2.5 rounded-2xl border bg-[#14151f] hover:brightness-110 transition cursor-pointer";
   card.style.borderColor = `${accent}44`;
   card.style.backgroundImage = `radial-gradient(circle at 0% 0%, ${accent}26, transparent 65%)`;
   card.addEventListener("click", () => {
@@ -1157,7 +1154,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
 
     el.className = "my-1";
     el.innerHTML = `
-      <div class="rounded-2xl p-3.5 space-y-2 transition-colors" style="background: linear-gradient(135deg, ${escapeHtml(accent)}14, #14141c 65%); border: 1px solid ${escapeHtml(accent)}3a;">
+      <div class="peer-dm-card rounded-2xl p-3.5 space-y-2 transition-colors" style="background: linear-gradient(135deg, ${escapeHtml(accent)}14, var(--sc-card, #14141c) 65%); border: 1px solid ${escapeHtml(accent)}3a;">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             ${avHtml}
