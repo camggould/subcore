@@ -1,6 +1,7 @@
 // Pub/sub store for the Inbox-first Web UI (threads, Contact Card drawer, Light/Dark theme).
 import { fetchInbox, isThreadUnread, loadReadMap, saveReadId } from "./api.js";
 import { formatPeerPairTitle } from "./peer-dms-meta.js";
+import { loadSidebarCollapsed, saveSidebarCollapsed } from "./sidebar.js";
 
 const THEME_KEY = "subcore_theme";
 const THREAD_KEY = "subcore_active_thread_v1";
@@ -36,6 +37,7 @@ export const inboxState = {
   connectionsOpen: false,
   searchQuery: "",
   mobilePane: "thread",
+  sidebarCollapsed: loadSidebarCollapsed(),
   theme: initialTheme(),
   readMap: loadReadMap(),
   loaded: false,
@@ -73,6 +75,17 @@ export function setRailTab(tab) {
 export function setMobilePane(pane) {
   inboxState.mobilePane = pane === "inbox" ? "inbox" : "thread";
   notify();
+}
+
+export function setSidebarCollapsed(collapsed, persist = true) {
+  const next = Boolean(collapsed);
+  inboxState.sidebarCollapsed = next;
+  if (persist) saveSidebarCollapsed(next);
+  notify();
+}
+
+export function toggleSidebarCollapsed() {
+  setSidebarCollapsed(!inboxState.sidebarCollapsed, true);
 }
 
 export function persistThread(thread) {

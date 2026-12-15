@@ -781,7 +781,7 @@ if (isNarrowViewport() && !document.getElementById("inboxShell")) {
 }
 const toggleSidebar = () => {
   if (document.getElementById("inboxShell")) {
-    document.dispatchEvent(new Event("subcore:toggle-contact-card"));
+    document.dispatchEvent(new Event("subcore:toggle-sidebar"));
     return;
   }
   if (isNarrowViewport()) {

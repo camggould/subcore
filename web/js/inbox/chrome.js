@@ -33,6 +33,7 @@ export function mountInboxChrome(actions) {
   document.getElementById("contactCardAvatar")?.addEventListener("click", () => globalThis.openStoryViewer?.({ refresh: true }));
   document.getElementById("contactCardBackdrop")?.addEventListener("click", () => actions.closeContactCard());
   document.getElementById("inboxMobileBackBtn")?.addEventListener("click", () => actions.showMobileInbox());
+  document.getElementById("btnSidebarToggle")?.addEventListener("click", () => actions.toggleSidebar?.());
 
   document.getElementById("headerAgentIdentity")?.addEventListener("click", (e) => {
     const av = e.target.closest("#storyAvatarTrigger");
