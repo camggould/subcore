@@ -13,10 +13,12 @@ use crate::core::sandbox::ensure_dir;
 use crate::AppState;
 
 mod agent_lifecycle;
+mod app_update_api;
 mod backchannel_api;
 mod backchannel_tasks_api;
 mod chat_api;
 mod config_api;
+mod connections_api;
 mod hub;
 mod local_build_api;
 mod mind_api;
@@ -28,10 +30,12 @@ mod world_api;
 pub use hub::AgentHub;
 
 use agent_lifecycle::*;
+use app_update_api::*;
 use backchannel_api::*;
 use backchannel_tasks_api::*;
 use chat_api::*;
 use config_api::*;
+use connections_api::*;
 use hub::*;
 use local_build_api::*;
 use mind_api::*;
