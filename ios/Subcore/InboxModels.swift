@@ -46,8 +46,13 @@ struct RoomThreadSummary: Codable, Identifiable, Equatable {
 struct InboxResponse: Codable {
     let dms: [DmThreadSummary]
     let rooms: [RoomThreadSummary]
+    let peerDms: [PeerDmThreadSummary]?
     let serverTs: String?
-    enum CodingKeys: String, CodingKey { case dms, rooms; case serverTs = "server_ts" }
+    enum CodingKeys: String, CodingKey {
+        case dms, rooms
+        case peerDms = "peer_dms"
+        case serverTs = "server_ts"
+    }
 }
 
 struct RoomMetaItem: Codable, Identifiable, Equatable {

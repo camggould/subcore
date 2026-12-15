@@ -23,6 +23,7 @@ struct SubcoreApp: App {
 private enum SubcoreRoute: Hashable {
     case chat(String)
     case room(String)
+    case peerDm(String)
     case vibe
     case settings
 }
@@ -68,12 +69,25 @@ struct RootTabView: View {
         Task { await hub.selectRoom(target) }
     }
 
+    private func openPeerDm(_ threadId: String) {
+        let target = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        if navPath.last != .peerDm(target) {
+            navPath.append(.peerDm(target))
+        }
+        if let thread = hub.peerDmSummary(for: target) {
+            hub.markThreadRead(kind: "peer_dm", id: target, messageId: thread.lastMessageId)
+        }
+        Task { await hub.selectPeerDm(target) }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             NavigationStack(path: $navPath) {
                 InboxView(
                     onOpenDm: openDm,
                     onOpenRoom: openRoom,
+                    onOpenPeerDm: openPeerDm,
                     onOpenSettings: {
                         if navPath.last != .settings {
                             navPath.append(.settings)
@@ -96,6 +110,8 @@ struct RootTabView: View {
                         )
                     case .room(let roomId):
                         BackchannelRoomView(roomId: roomId)
+                    case .peerDm(let threadId):
+                        PeerDmThreadView(threadId: threadId, onOpenDm: openDm)
                     case .vibe:
                         VibeView(
                             onOpenChat: { openDm(hub.activeAgentId) },
@@ -147,6 +163,8 @@ struct RootTabView: View {
                     switch activeRoute {
                     case .room(let roomId):
                         await hub.refreshRoom(roomId)
+                    case .peerDm(let threadId):
+                        await hub.refreshPeerDmThread(threadId)
                     case .chat, .vibe:
                         await hub.refreshSnapshot()
                     default:
@@ -166,7 +184,7 @@ struct RootTabView: View {
                 switch activeRoute {
                 case nil:
                     await hub.refreshInbox()
-                case .room, .settings:
+                case .room, .peerDm, .settings:
                     break
                 case .chat:
                     await hub.refreshSnapshot(chatOnlyDiff: true)
