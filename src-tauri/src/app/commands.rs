@@ -116,6 +116,23 @@ pub struct WorkspaceFileContent {
     pub content: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SandboxLookupRoot {
+    pub agent_id: String,
+    pub sandbox_dir: std::path::PathBuf,
+    pub sandboxes: Vec<crate::config::SandboxAppConfig>,
+}
+
+impl SandboxLookupRoot {
+    pub fn from_state(state: &AppState) -> Self {
+        Self {
+            agent_id: state.settings.agent_id.clone(),
+            sandbox_dir: state.settings.sandbox_dir.clone(),
+            sandboxes: state.settings.effective().sandboxes,
+        }
+    }
+}
+
 fn percent_decode_path(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -165,7 +182,78 @@ fn is_sensitive_path(canon: &std::path::Path) -> bool {
     false
 }
 
-pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::path::PathBuf, String> {
+fn strip_virtual_sandbox_prefix(cleaned: &str) -> Option<(&'static str, &str)> {
+    const PREFIXES: [&str; 6] = ["/sandbox", "/workspace", "./data/sandbox", "data/sandbox", "./sandbox", "sandbox"];
+    let trimmed = cleaned.trim_end_matches('/');
+    for p in PREFIXES {
+        if trimmed == p {
+            return Some((p, ""));
+        }
+        if let Some(rest) = cleaned.strip_prefix(p).and_then(|r| r.strip_prefix('/')) {
+            return Some((p, rest.trim_start_matches('/')));
+        }
+    }
+    None
+}
+
+fn has_unsafe_rel_segment(rel: &str) -> bool {
+    rel.contains('\\') || rel.contains('\0') || std::path::Path::new(rel).components().any(|c| {
+        matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+    })
+}
+
+fn resolve_virtual_sandbox_candidate(
+    rel: &str,
+    allow_dirs: bool,
+    roots: &[SandboxLookupRoot],
+) -> Result<Option<std::path::PathBuf>, String> {
+    if has_unsafe_rel_segment(rel) {
+        return Err("Invalid sandbox path".to_string());
+    }
+    let rel_clean = rel.trim_end_matches('/');
+    let preferred_agent = roots.first().map(|r| r.agent_id.as_str());
+    for root in roots {
+        let mut pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+        if rel_clean.is_empty() {
+            pairs.push((root.sandbox_dir.clone(), root.sandbox_dir.clone()));
+        } else {
+            let (first_seg, rest_seg) = rel_clean.split_once('/').unwrap_or((rel_clean, ""));
+            let push_base = |pairs: &mut Vec<(std::path::PathBuf, std::path::PathBuf)>, base: std::path::PathBuf| {
+                let cand = if rest_seg.is_empty() { base.clone() } else { base.join(rest_seg) };
+                pairs.push((base, cand));
+            };
+            for sb in &root.sandboxes {
+                if sb.dir == first_seg || sb.id == first_seg {
+                    if let Some(pref) = preferred_agent.filter(|id| *id != root.agent_id.as_str()) {
+                        push_base(&mut pairs, crate::core::contrib_worktree::resolve_agent_contrib_dir(sb, &root.sandbox_dir, pref));
+                    }
+                    push_base(&mut pairs, crate::core::contrib_worktree::resolve_agent_contrib_dir(sb, &root.sandbox_dir, &root.agent_id));
+                    push_base(&mut pairs, sb.resolve_dir(&root.sandbox_dir));
+                }
+            }
+            pairs.push((root.sandbox_dir.clone(), root.sandbox_dir.join(rel_clean)));
+        }
+
+        for (base_dir, candidate) in pairs {
+            let (Ok(canon), Ok(canon_base)) = (candidate.canonicalize(), base_dir.canonicalize()) else {
+                continue;
+            };
+            if !canon.starts_with(&canon_base) { continue; }
+            if is_sensitive_path(&canon) {
+                return Err("Refusing to open sensitive credential directory".to_string());
+            }
+            if !allow_dirs && !canon.is_file() { continue; }
+            return Ok(Some(canon));
+        }
+    }
+    Ok(None)
+}
+
+pub fn resolve_safe_local_path_with_sandboxes(
+    raw_path: &str,
+    allow_dirs: bool,
+    roots: &[SandboxLookupRoot],
+) -> Result<std::path::PathBuf, String> {
     let mut cleaned = raw_path
         .trim()
         .trim_start_matches("subcore-file://")
@@ -182,6 +270,15 @@ pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::
     let cleaned = strip_line_col_suffix(cleaned.trim()).trim().to_string();
     if cleaned.is_empty() {
         return Err("Empty file path".to_string());
+    }
+
+    if let Some((prefix, rel)) = strip_virtual_sandbox_prefix(&cleaned) {
+        if let Some(hit) = resolve_virtual_sandbox_candidate(rel, allow_dirs, roots)? {
+            return Ok(hit);
+        }
+        if prefix.starts_with("/sandbox") || prefix.starts_with("/workspace") {
+            return Err(format!("Sandbox path not found: {cleaned}"));
+        }
     }
 
     let expanded = if let Some(rest) = cleaned.strip_prefix("~/") {
@@ -202,6 +299,22 @@ pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::
     if expanded.is_absolute() {
         candidates.push(expanded);
     } else {
+        if !has_unsafe_rel_segment(&cleaned) {
+            if let Some(hit) = resolve_virtual_sandbox_candidate(&cleaned, allow_dirs, roots)? {
+                return Ok(hit);
+            }
+            for root in roots {
+                for sb in &root.sandboxes {
+                    let wt_base = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                        sb,
+                        &root.sandbox_dir,
+                        &root.agent_id,
+                    );
+                    candidates.push(wt_base.join(&expanded));
+                    candidates.push(sb.resolve_dir(&root.sandbox_dir).join(&expanded));
+                }
+            }
+        }
         if let Ok(cwd) = std::env::current_dir() {
             candidates.push(cwd.join(&expanded));
         }
@@ -231,6 +344,25 @@ pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::
             allowed_roots.push(ep);
         }
     }
+    for root in roots {
+        if let Ok(sb_canon) = root.sandbox_dir.canonicalize() {
+            allowed_roots.push(sb_canon);
+        }
+        for sb in &root.sandboxes {
+            if let Ok(d) = sb.resolve_dir(&root.sandbox_dir).canonicalize() {
+                allowed_roots.push(d);
+            }
+            if let Ok(wt) = crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                sb,
+                &root.sandbox_dir,
+                &root.agent_id,
+            )
+            .canonicalize()
+            {
+                allowed_roots.push(wt);
+            }
+        }
+    }
 
     if !allowed_roots.iter().any(|root| canon.starts_with(root)) {
         return Err("Access outside user/workspace directories is not allowed".to_string());
@@ -244,12 +376,19 @@ pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::
     Ok(canon)
 }
 
+pub fn resolve_safe_local_path(raw_path: &str, allow_dirs: bool) -> Result<std::path::PathBuf, String> {
+    resolve_safe_local_path_with_sandboxes(raw_path, allow_dirs, &[])
+}
+
 pub fn resolve_safe_workspace_path(raw_path: &str) -> Result<std::path::PathBuf, String> {
     resolve_safe_local_path(raw_path, false)
 }
 
-pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, String> {
-    let canon = resolve_safe_local_path(path, true)?;
+pub fn read_workspace_file_with_sandboxes(
+    path: &str,
+    roots: &[SandboxLookupRoot],
+) -> Result<WorkspaceFileContent, String> {
+    let canon = resolve_safe_local_path_with_sandboxes(path, true, roots)?;
     let name = canon
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -306,18 +445,34 @@ pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, Str
     })
 }
 
-#[tauri::command]
-pub async fn read_workspace_file(path: String) -> Result<WorkspaceFileContent, String> {
-    read_workspace_file_inner(&path)
+pub fn read_workspace_file_inner(path: &str) -> Result<WorkspaceFileContent, String> {
+    read_workspace_file_with_sandboxes(path, &[])
 }
 
-pub async fn open_local_path_in_os(path: &str) -> Result<(), String> {
-    let canon = resolve_safe_local_path(path, true)?;
+#[tauri::command]
+pub async fn read_workspace_file(
+    path: String,
+    agent: Option<String>,
+    hub: State<'_, Arc<crate::server::AgentHub>>,
+) -> Result<WorkspaceFileContent, String> {
+    let roots = hub.sandbox_lookup_roots(agent.as_deref());
+    read_workspace_file_with_sandboxes(&path, &roots)
+}
+
+pub async fn open_local_path_with_sandboxes(
+    path: &str,
+    roots: &[SandboxLookupRoot],
+) -> Result<(), String> {
+    let canon = resolve_safe_local_path_with_sandboxes(path, true, roots)?;
     tokio::process::Command::new("open")
         .arg(&canon)
         .spawn()
         .map_err(|e| format!("Failed to open path: {e}"))?;
     Ok(())
+}
+
+pub async fn open_local_path_in_os(path: &str) -> Result<(), String> {
+    open_local_path_with_sandboxes(path, &[]).await
 }
 
 pub async fn open_external_url_in_os(url: &str) -> Result<(), String> {
@@ -342,8 +497,13 @@ pub async fn open_external_url_in_os(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn open_workspace_file(path: String) -> Result<(), String> {
-    open_local_path_in_os(&path).await
+pub async fn open_workspace_file(
+    path: String,
+    agent: Option<String>,
+    hub: State<'_, Arc<crate::server::AgentHub>>,
+) -> Result<(), String> {
+    let roots = hub.sandbox_lookup_roots(agent.as_deref());
+    open_local_path_with_sandboxes(&path, &roots).await
 }
 
 #[tauri::command]
@@ -374,5 +534,63 @@ pub async fn upsert_checkin(
 #[tauri::command]
 pub async fn delete_checkin(id: i64, app_state: State<'_, Arc<AppState>>) -> Result<(), String> {
     app_state.db.delete_checkin(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SandboxAppConfig;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("subcore_cmd_test_{}_{}_{}", tag, std::process::id(), nanos));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn resolves_virtual_sandbox_and_workspace_paths() {
+        let base = make_temp_dir("virtual");
+        let (agent_a_sb, agent_b_sb, shared_sb) = (base.join("agent_a_sb"), base.join("agent_b_sb"), base.join("shared_filter"));
+        fs::create_dir_all(agent_a_sb.join("bench")).unwrap();
+        fs::create_dir_all(&agent_b_sb).unwrap();
+        fs::create_dir_all(&shared_sb).unwrap();
+        fs::write(agent_a_sb.join("bench/notes.md"), "# Bench Notes").unwrap();
+        fs::write(agent_b_sb.join("peer.txt"), "peer data").unwrap();
+        fs::write(shared_sb.join("README.md"), "# Shared Filter").unwrap();
+
+        let shared_cfg = SandboxAppConfig {
+            id: "noise-filter".into(), name: "Noise Filter".into(), dir: "noise-filter".into(),
+            shared_path: Some(shared_sb.display().to_string()), ..SandboxAppConfig::default()
+        };
+        let roots = vec![
+            SandboxLookupRoot { agent_id: "alpha".into(), sandbox_dir: agent_a_sb, sandboxes: vec![shared_cfg] },
+            SandboxLookupRoot { agent_id: "beta".into(), sandbox_dir: agent_b_sb, sandboxes: vec![] },
+        ];
+
+        let r1 = read_workspace_file_with_sandboxes("/workspace/bench/notes.md:12:4", &roots).unwrap();
+        assert!(r1.is_markdown && r1.content == "# Bench Notes");
+        assert_eq!(read_workspace_file_with_sandboxes("/sandbox/noise-filter/README.md#L1", &roots).unwrap().content, "# Shared Filter");
+        assert_eq!(read_workspace_file_with_sandboxes("subcore-file:///workspace/peer.txt", &roots).unwrap().content, "peer data");
+        assert_eq!(read_workspace_file_with_sandboxes("data/sandbox/noise-filter/README.md", &roots).unwrap().content, "# Shared Filter");
+        let dir_listing = read_workspace_file_with_sandboxes("/workspace/bench/", &roots).unwrap();
+        assert!(dir_listing.is_markdown && dir_listing.content.contains("subcore-file://") && dir_listing.content.contains("notes.md"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rejects_sandbox_traversal_and_missing_virtual_paths() {
+        let base = make_temp_dir("reject");
+        let sb_dir = base.join("sandbox");
+        fs::create_dir_all(&sb_dir).unwrap();
+        fs::write(base.join("secret.txt"), "outside").unwrap();
+        let roots = vec![SandboxLookupRoot { agent_id: "alpha".into(), sandbox_dir: sb_dir, sandboxes: vec![] }];
+        assert!(resolve_safe_local_path_with_sandboxes("/workspace/../secret.txt", true, &roots).is_err());
+        assert!(resolve_safe_local_path_with_sandboxes("/sandbox/../../etc/passwd", true, &roots).is_err());
+        assert!(resolve_safe_local_path_with_sandboxes("/workspace/does-not-exist.md", true, &roots).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
 }
 

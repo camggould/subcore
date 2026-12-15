@@ -1170,6 +1170,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
         </div>
         <div class="md-prose text-[13.5px] text-[#eceef6] leading-relaxed pl-8">${renderMarkdownHtml(peerDm.body)}</div>
       </div>`;
+    wireFileLinks(el, peerId || null);
     const jumpBtn = el.querySelector("[data-jump-peer]");
     if (jumpBtn) {
       jumpBtn.addEventListener("click", () => {
@@ -1238,11 +1239,18 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
     if (userText) {
       const bubble = document.createElement("div");
       bubble.className = "user-bubble max-w-full whitespace-pre-wrap break-words";
+      const linkedUserHtml = window.SubcoreSandboxLinks?.linkifyPlainTextSandboxPaths
+        ? window.SubcoreSandboxLinks.linkifyPlainTextSandboxPaths(userText, escapeHtml)
+        : escapeHtml(userText);
+      const hasHtmlLinks = linkedUserHtml.includes("<a ");
       if (opts.formatMentions && typeof formatBackchannelMentionsHtml === "function") {
-        bubble.innerHTML = formatBackchannelMentionsHtml(escapeHtml(userText), true);
+        bubble.innerHTML = formatBackchannelMentionsHtml(linkedUserHtml, true);
+      } else if (hasHtmlLinks) {
+        bubble.innerHTML = linkedUserHtml;
       } else {
         bubble.textContent = userText;
       }
+      if (hasHtmlLinks) wireFileLinks(bubble, null);
       col.appendChild(bubble);
     }
     const footer = document.createElement("div");
@@ -1296,7 +1304,7 @@ function buildMessageElement(role, text, mode, proactive = false, timestamp = nu
         opts.formatMentions && typeof formatBackchannelMentionsHtml === "function"
           ? formatBackchannelMentionsHtml(rendered, false)
           : rendered;
-      wireFileLinks(body);
+      wireFileLinks(body, sender?.id || null);
       bubble.appendChild(body);
       col.appendChild(bubble);
     }

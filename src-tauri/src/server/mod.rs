@@ -210,6 +210,8 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
     Router::new()
         .route("/gallery/{*path}", get(api_hub_gallery))
         .route("/sandbox/{*path}", get(api_hub_sandbox_file))
+        .route("/api/file", get(api_hub_file))
+        .route("/api/open", post(api_hub_open_target))
         .route(
             "/api/sandboxes",
             get(api_hub_sandboxes_list).post(api_hub_sandboxes_upsert),

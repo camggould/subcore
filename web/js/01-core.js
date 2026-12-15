@@ -94,7 +94,8 @@ async function invoke(cmd, args = {}) {
     return j.message;
   }
   if (cmd === "read_workspace_file") {
-    const r = await fetch(apiUrl(`/api/file?path=${encodeURIComponent(args.path)}`));
+    const agentParam = args.agent ? `&agent=${encodeURIComponent(args.agent)}` : "";
+    const r = await fetch(apiUrl(`/api/file?path=${encodeURIComponent(args.path)}${agentParam}`));
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   }
@@ -1062,6 +1063,7 @@ const drawerOpenBtn = document.getElementById("drawerOpenBtn");
 const drawerCloseBtn = document.getElementById("drawerCloseBtn");
 let activeDrawerPath = null;
 let activeDrawerUrl = null;
+let activeDrawerAgent = null;
 
 function resolveHubAssetUrl(path, ownerAgentId = null) {
   if (!path) return "";
@@ -1110,78 +1112,32 @@ function renderAgentAvatarHtml(agent, sizeClass = "w-7 h-7", textClass = "text-[
   return `<span class="${sizeClass} rounded-full ${extraClass} inline-flex items-center justify-center ${textClass} font-semibold text-white shrink-0" style="background:${escapeHtml(accent)}33">${escapeHtml(initial)}</span>`;
 }
 
-function isSandboxPreviewHref(href) {
-  return Boolean(href && /^\/sandbox\/[A-Za-z0-9._\-\/]+\.(html|svg)$/i.test(href.split("#")[0]));
-}
+const normalizeSandboxPreviewHref = (href) => window.SubcoreSandboxLinks?.normalizeSandboxPreviewHref?.(href) || null;
+const isSandboxPreviewHref = (href) => Boolean(normalizeSandboxPreviewHref(href));
+const normalizeSandboxImageHref = (href) => window.SubcoreSandboxLinks?.normalizeSandboxImageHref?.(href) || null;
+const isSandboxImageHref = (href) => Boolean(normalizeSandboxImageHref(href));
+const isLocalFileHref = (href) => Boolean(window.SubcoreSandboxLinks?.isLocalFileHref?.(href));
+const cleanLocalFileHref = (href) => window.SubcoreSandboxLinks?.cleanLocalFileHref?.(href) ?? String(href || "").trim();
 
-function isLocalFileHref(href) {
-  if (!href) return false;
-  if (href.startsWith("/sandbox/") || href.startsWith("/gallery/") || href.startsWith("/api/")) return false;
-  if (href.startsWith("subcore-file://") || href.startsWith("file://")) return true;
-  if (/^(https?|mailto|music|vscode|cursor|obsidian|tel):/i.test(href)) return false;
-  if (href.startsWith("/Users/") || href.startsWith("~/") || href.startsWith("./") || href.startsWith("/Applications/") || href.startsWith("/tmp/")) return true;
-  const base = href.split("#")[0].split("?")[0].replace(/:\d+(?::\d+)?$/, "");
-  return /\.(md|markdown|txt|json|jsonl|rs|toml|html|css|js|jsx|ts|tsx|py|rb|go|java|swift|c|cc|cpp|h|hpp|sh|zsh|yml|yaml|sql|csv|log|pdf|png|jpe?g|webp|svg|xml)$/i.test(
-    base
-  );
-}
-
-function cleanLocalFileHref(href) {
-  return String(href || "")
-    .replace(/^subcore-file:\/\//i, "")
-    .replace(/^file:\/\//i, "")
-    .trim();
-}
-
-function openLocalFileInOs(path) {
+function openLocalFileInOs(path, ownerAgentId = null) {
   if (!path) return;
-  if (window.__TAURI__?.core?.invoke) {
-    window.__TAURI__.core.invoke("open_workspace_file", { path }).catch(() => {
-      fetch(resolveHubAssetUrl("/api/open"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      }).catch(() => {});
-    });
-  } else {
+  const agent = ownerAgentId || activeAgentId || null;
+  const payload = agent ? { path, agent } : { path };
+  const postOpen = () =>
     fetch(resolveHubAssetUrl("/api/open"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify(payload),
     }).catch(() => {});
+  if (window.__TAURI__?.core?.invoke) {
+    window.__TAURI__.core.invoke("open_workspace_file", payload).catch(postOpen);
+  } else {
+    postOpen();
   }
 }
 
-function autoLinkWorkspacePaths(mdText) {
-  // Strip any legacy truncated <sandbox_...> dump so broken HTML never renders in chat
-  const stripped = String(mdText || "").replace(
-    /<sandbox_(?:create|write|run|exec)[\s\S]*$/i,
-    "\n\n_(Sandbox snippet was truncated before closing)_"
-  );
-  // Turn bare /sandbox/project/index.html paths into clickable live-preview links
-  const withSandbox = stripped.replace(
-    /(^|[\s(])(\/sandbox\/[A-Za-z0-9._\-\/]+\.(?:html|svg))/g,
-    (match, prefix, sbPath) => `${prefix}[${sbPath.replace(/^\/sandbox\//, "")}](${sbPath})`
-  );
-  // Turn bare file:///... URLs into clickable links
-  const withFileUrls = withSandbox.replace(
-    /(^|[\s(→])(file:\/\/\/[^\s<>)\]]+)/g,
-    (match, prefix, fileUrl) => {
-      const label = decodeURIComponent(fileUrl.replace(/^file:\/\//, "").split("/").pop() || fileUrl);
-      return `${prefix}[${label}](${fileUrl})`;
-    }
-  );
-  // Turn bare /Users/... or ~/... filesystem paths into clickable links
-  const withAbsPaths = withFileUrls.replace(
-    /(^|[\s(→])((?:\/Users\/|~\/)[A-Za-z0-9._\-\/]+(?::\d+(?::\d+)?)?)/g,
-    (match, prefix, absPath) => `${prefix}[${absPath}](subcore-file://${absPath})`
-  );
-  // Turn bare paths like ./data/dreams.md or data/dreams.md into clickable markdown links
-  return withAbsPaths.replace(
-    /(^|[\s(→])((?:\.\/)?(?:data|web|src-tauri)\/[A-Za-z0-9._\-\/]+\.(?:md|markdown|txt|json|jsonl|rs|toml|html|css|js|ts|py|sh|yml|yaml|log))/g,
-    (match, prefix, filePath) => `${prefix}[${filePath}](subcore-file://${filePath})`
-  );
-}
+const autoLinkWorkspacePaths = (mdText) =>
+  window.SubcoreSandboxLinks?.autoLinkWorkspacePaths?.(mdText) ?? String(mdText || "");
 
 function renderMarkdownHtml(rawText) {
   const linked = autoLinkWorkspacePaths(rawText);
@@ -1216,16 +1172,31 @@ document.addEventListener("click", (e) => {
   if (!anchor) return;
   const href = anchor.getAttribute("href") || "";
   if (!href || href === "#" || href.startsWith("javascript:")) return;
-  if (isSandboxPreviewHref(href)) {
+  const ownerAgentId = anchor.dataset.ownerAgent || null;
+  const previewHref = normalizeSandboxPreviewHref(href);
+  if (previewHref) {
     e.preventDefault();
     e.stopPropagation();
-    openSandboxDrawer(href);
+    openSandboxDrawer(previewHref, ownerAgentId);
+    return;
+  }
+  const imageHref = normalizeSandboxImageHref(href);
+  if (imageHref) {
+    e.preventDefault();
+    e.stopPropagation();
+    const resolved = resolveHubAssetUrl(imageHref, ownerAgentId);
+    const label = imageHref.split("/").pop() || "Image";
+    if (typeof openMediaLightbox === "function") {
+      openMediaLightbox(resolved, label);
+    } else {
+      openSandboxDrawer(imageHref, ownerAgentId);
+    }
     return;
   }
   if (isLocalFileHref(href)) {
     e.preventDefault();
     e.stopPropagation();
-    openFileDrawer(cleanLocalFileHref(href));
+    openFileDrawer(cleanLocalFileHref(href), ownerAgentId);
     return;
   }
   const isExternal = /^(https?|music|mailto|vscode|cursor|obsidian):/i.test(href);
@@ -1236,14 +1207,15 @@ document.addEventListener("click", (e) => {
   }
 }, true);
 
-function wireFileLinks(container) {
+function wireFileLinks(container, ownerAgentId = null) {
   container.querySelectorAll("a[href]").forEach((a) => {
     const href = a.getAttribute("href") || "";
-    if (isSandboxPreviewHref(href) || isLocalFileHref(href)) {
+    if (isSandboxPreviewHref(href) || isSandboxImageHref(href) || isLocalFileHref(href)) {
       a.classList.add("file-chip");
+      if (ownerAgentId) a.dataset.ownerAgent = ownerAgentId;
     } else {
       if (href.startsWith("/sandbox/") || href.startsWith("/gallery/")) {
-        a.setAttribute("href", resolveHubAssetUrl(href));
+        a.setAttribute("href", resolveHubAssetUrl(href, ownerAgentId));
       }
       a.setAttribute("target", "_blank");
       a.setAttribute("rel", "noopener noreferrer");
@@ -1251,23 +1223,27 @@ function wireFileLinks(container) {
   });
 }
 
-function openSandboxDrawer(sandboxHref) {
-  const fullUrl = resolveHubAssetUrl(sandboxHref);
-  activeDrawerPath = `./data${sandboxHref}`;
+function openSandboxDrawer(sandboxHref, ownerAgentId = null) {
+  const normalized = normalizeSandboxPreviewHref(sandboxHref) || sandboxHref;
+  const fullUrl = resolveHubAssetUrl(normalized, ownerAgentId);
+  activeDrawerPath = normalized;
   activeDrawerUrl = fullUrl;
+  activeDrawerAgent = ownerAgentId || activeAgentId || null;
   const shell = document.getElementById("readerModalShell");
   if (shell) shell.className = "w-full max-w-4xl h-[84vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden";
-  drawerFileName.textContent = sandboxHref.split("/").pop() || "Sandbox";
-  drawerFilePath.textContent = sandboxHref;
+  drawerFileName.textContent = normalized.split("/").pop() || "Sandbox";
+  drawerFilePath.textContent = normalized;
   drawerBody.classList.remove("p-6");
   drawerBody.classList.add("p-0");
   drawerBody.innerHTML = `<iframe src="${escapeHtml(fullUrl)}" title="Subcore Sandbox" class="w-full h-full border-0 bg-[#0a0a0d]" sandbox="allow-scripts allow-same-origin"></iframe>`;
   fileDrawer.classList.remove("hidden");
 }
 
-async function openFileDrawer(filePath) {
+async function openFileDrawer(filePath, ownerAgentId = null) {
+  const targetAgent = ownerAgentId || activeAgentId || null;
   activeDrawerPath = filePath;
   activeDrawerUrl = null;
+  activeDrawerAgent = targetAgent;
   const shell = document.getElementById("readerModalShell");
   if (shell) shell.className = "w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#111116] border border-white/[0.10] shadow-2xl flex flex-col overflow-hidden";
   drawerFileName.textContent = filePath.split("/").pop() || filePath;
@@ -1278,13 +1254,13 @@ async function openFileDrawer(filePath) {
   fileDrawer.classList.remove("hidden");
 
   try {
-    const file = await invoke("read_workspace_file", { path: filePath });
+    const file = await invoke("read_workspace_file", { path: filePath, agent: targetAgent });
     activeDrawerPath = file.path;
     drawerFileName.textContent = file.name;
     drawerFilePath.textContent = file.path;
     if (file.is_markdown) {
       drawerBody.innerHTML = `<div class="md-prose">${renderMarkdownHtml(file.content)}</div>`;
-      wireFileLinks(drawerBody);
+      wireFileLinks(drawerBody, targetAgent);
     } else {
       const pre = document.createElement("pre");
       pre.className = "text-[12px] font-mono text-[#d4d4d8] whitespace-pre-wrap leading-relaxed";
@@ -1293,12 +1269,13 @@ async function openFileDrawer(filePath) {
       drawerBody.appendChild(pre);
     }
   } catch (err) {
-    drawerBody.innerHTML = `<div class="text-[13px] text-rose-400">${err}</div>`;
+    drawerBody.innerHTML = `<div class="text-[13px] text-rose-400">${escapeHtml(err?.message || String(err))}</div>`;
   }
 }
 
 function closeReaderModal() {
   fileDrawer.classList.add("hidden");
+  activeDrawerAgent = null;
   if (activeDrawerUrl) {
     drawerBody.innerHTML = "";
     activeDrawerUrl = null;
@@ -1320,6 +1297,6 @@ drawerOpenBtn.addEventListener("click", () => {
   if (activeDrawerUrl) {
     openUrlExternally(activeDrawerUrl);
   } else if (activeDrawerPath) {
-    openLocalFileInOs(activeDrawerPath);
+    openLocalFileInOs(activeDrawerPath, activeDrawerAgent);
   }
 });

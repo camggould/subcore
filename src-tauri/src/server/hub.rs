@@ -103,6 +103,44 @@ impl AgentHub {
         hub
     }
 
+    pub fn sandbox_lookup_roots(
+        &self,
+        preferred_agent: Option<&str>,
+    ) -> Vec<crate::app::commands::SandboxLookupRoot> {
+        let preferred_id = preferred_agent
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| {
+                self.active_id
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| "primary".to_string())
+            });
+
+        let mut roots = Vec::new();
+        if let Ok(map) = self.entries.read() {
+            if let Some(pref) = map.get(&preferred_id) {
+                roots.push(crate::app::commands::SandboxLookupRoot::from_state(&pref.state));
+            }
+            let order = self.order.read().map(|g| g.clone()).unwrap_or_default();
+            for id in order {
+                if id == preferred_id {
+                    continue;
+                }
+                if let Some(entry) = map.get(&id) {
+                    roots.push(crate::app::commands::SandboxLookupRoot::from_state(&entry.state));
+                }
+            }
+        }
+        if roots.is_empty() {
+            roots.push(crate::app::commands::SandboxLookupRoot::from_state(
+                &self.primary_state,
+            ));
+        }
+        roots
+    }
+
     pub fn spawn_all_background_loops(self: &Arc<Self>) {
         let states: Vec<(String, bool, Arc<AppState>)> = self
             .entries

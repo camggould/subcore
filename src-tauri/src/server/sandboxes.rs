@@ -552,19 +552,32 @@ pub(super) async fn api_hub_sandbox_file(
     }
 
     let mut resolved: Option<PathBuf> = None;
-    // 1. Check registered sandboxes (including shared_path co-working sandboxes!)
+    // 1. Check registered sandboxes (including agent contrib worktrees and shared_path co-working sandboxes!)
     'outer: for st in &ordered_states {
         let eff = st.settings.effective();
         for sb in &eff.sandboxes {
             if sb.dir == first_seg || sb.id == first_seg {
-                let base = sb.resolve_dir(&st.settings.sandbox_dir);
-                let mut candidate = base.join(rest_seg);
-                if candidate.is_dir() {
-                    candidate = candidate.join("index.html");
-                }
-                if candidate.is_file() {
-                    resolved = Some(candidate);
-                    break 'outer;
+                let bases = [
+                    crate::core::contrib_worktree::resolve_agent_contrib_dir(
+                        sb,
+                        &st.settings.sandbox_dir,
+                        &st.settings.agent_id,
+                    ),
+                    sb.resolve_dir(&st.settings.sandbox_dir),
+                ];
+                for base in bases {
+                    let mut candidate = base.join(rest_seg);
+                    if candidate.is_dir() {
+                        candidate = candidate.join("index.html");
+                    }
+                    if let (Ok(canon), Ok(canon_base)) =
+                        (candidate.canonicalize(), base.canonicalize())
+                    {
+                        if canon.starts_with(&canon_base) && canon.is_file() {
+                            resolved = Some(canon);
+                            break 'outer;
+                        }
+                    }
                 }
             }
         }
@@ -573,9 +586,13 @@ pub(super) async fn api_hub_sandbox_file(
         if direct.is_dir() {
             direct = direct.join("index.html");
         }
-        if direct.is_file() {
-            resolved = Some(direct);
-            break 'outer;
+        if let (Ok(canon), Ok(canon_base)) =
+            (direct.canonicalize(), st.settings.sandbox_dir.canonicalize())
+        {
+            if canon.starts_with(&canon_base) && canon.is_file() {
+                resolved = Some(canon);
+                break 'outer;
+            }
         }
     }
 
