@@ -1101,8 +1101,10 @@
         </section>
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
-        <section id="backchannelStageView" class="hidden h-full w-full min-w-0 overflow-x-hidden flex flex-col">
-          <div data-tauri-drag-region class="bc-stage-head relative flex items-center justify-between gap-2 px-6 max-sm:px-3.5 py-2 border-b border-white/[0.07] shrink-0 min-w-0">
+        <section id="backchannelStageView" class="hidden relative h-full w-full min-w-0 overflow-x-hidden flex flex-col">
+          <div class="bc-top-chrome">
+            <div class="edge-blur-fade edge-blur-fade-top bc-top-fade" aria-hidden="true"></div>
+            <div data-tauri-drag-region class="bc-stage-head relative flex items-center justify-between gap-2 px-6 max-sm:px-3.5 py-2 shrink-0 min-w-0">
             <div data-tauri-drag-region class="flex items-center gap-2.5 max-sm:gap-1.5 min-w-0 flex-1">
               <h2 id="bcRoomTitle" class="text-[16px] max-sm:text-[15px] font-semibold text-[#f4f4f6] tracking-tight shrink-0">General</h2>
               <div id="bcParticipantsWrap" class="sm:relative flex items-center min-w-0">
@@ -1196,10 +1198,11 @@
             </div>
           </div>
 
-          <div id="bcStudioStrip" class="hidden bc-studio-strip shrink-0" aria-label="Active studio sessions"></div>
+            <div id="bcStudioStrip" class="hidden bc-studio-strip shrink-0" aria-label="Active studio sessions"></div>
+          </div>
 
           <div class="chat-scroll-stage chat-scroll-stage-bc flex-1 min-h-0 min-w-0 relative flex flex-col">
-            <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 pt-5 select-text">
+            <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 select-text">
               <div id="bcMessagesList" class="space-y-2"></div>
             </div>
             <div class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"></div>
@@ -1267,17 +1270,23 @@
         </section>
 
         <!-- DEDICATED PEER-TO-PEER AGENT DM INSPECTOR (Read-Only) -->
-        <section id="peerDmStageView" class="hidden h-full w-full min-w-0 overflow-x-hidden flex flex-col">
-          <div class="peer-dm-stage-head" data-tauri-drag-region>
-            <div id="peerDmParticipants" class="peer-dm-participants"></div>
-            <div class="peer-dm-head-actions">
-              <span id="peerDmMeta" class="peer-dm-meta"></span>
-              <button id="btnPeerDmClear" type="button" class="hidden ui-btn text-[11.5px]" title="Clear thread messages">Clear</button>
+        <section id="peerDmStageView" class="hidden relative h-full w-full min-w-0 overflow-x-hidden flex flex-col">
+          <div class="peer-dm-top-chrome">
+            <div class="edge-blur-fade edge-blur-fade-top peer-dm-top-fade" aria-hidden="true"></div>
+            <div class="peer-dm-stage-head" data-tauri-drag-region>
+              <div id="peerDmParticipants" class="peer-dm-participants"></div>
+              <div class="peer-dm-head-actions">
+                <span id="peerDmMeta" class="peer-dm-meta"></span>
+                <button id="btnPeerDmClear" type="button" class="hidden ui-btn text-[11.5px]" title="Clear thread messages">Clear</button>
+              </div>
             </div>
           </div>
-          <div id="peerDmScroll" class="peer-dm-scroll select-text">
-            <div id="peerDmMessages" class="peer-dm-messages"></div>
-            <div id="peerDmTyping" class="hidden peer-dm-typing"></div>
+          <div class="chat-scroll-stage chat-scroll-stage-peer flex-1 min-h-0 min-w-0 relative flex flex-col">
+            <div id="peerDmScroll" class="peer-dm-scroll select-text">
+              <div id="peerDmMessages" class="peer-dm-messages"></div>
+              <div id="peerDmTyping" class="hidden peer-dm-typing"></div>
+            </div>
+            <div class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"></div>
           </div>
           <div class="peer-dm-footer">Agent-to-agent thread · Read-only</div>
         </section>

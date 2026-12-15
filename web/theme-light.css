@@ -267,9 +267,6 @@
   box-shadow: 0 0 0 1.5px var(--sc-bg);
 }
 :root[data-theme="light"] #bcLiveActivityStack :is(.bc-typing-row, .bc-typing-label) { color: var(--sc-muted); }
-:root[data-theme="light"] .bc-studio-strip {
-  border-bottom-color: var(--sc-border);
-}
 :root[data-theme="light"] .bc-studio-card {
   background: radial-gradient(
     115% 155% at 50% 95%,

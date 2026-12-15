@@ -230,3 +230,36 @@ test("reusable edge-blur-fade helper drives DM top/bottom and Backchannel bottom
   assert.doesNotMatch(topDragRule, /linear-gradient/);
   assert.match(inboxCss, /#chatScroll,\s*\n#bcMessagesScroll\s*\{[^}]*padding-bottom:\s*var\(--sc-composer-fade-h/s);
 });
+
+test("Backchannel top chrome + studio strip and Peer DM reuse .edge-blur-fade without duplicate fade helpers or hard borders", () => {
+  const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
+  const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
+  const appCss = readFileSync(join(WEB_DIR, "app.css"), "utf8");
+  const lightCss = readFileSync(join(WEB_DIR, "theme-light.css"), "utf8");
+
+  // Single shared helper: no duplicate .chat-edge-fade rules
+  assert.doesNotMatch(inboxCss, /\.chat-edge-fade\b/);
+  assert.match(inboxCss, /\.edge-blur-fade\s*\{[^}]*--edge-fade-ramp:\s*100%;/s);
+
+  // Backchannel embeds header + #bcStudioStrip inside .bc-top-chrome backed by .edge-blur-fade-top without hard borders
+  assert.match(
+    indexHtml,
+    /id="backchannelStageView"[^>]*class="[^"]*\brelative\b[^"]*"[\s\S]*?<div class="bc-top-chrome">\s*<div class="edge-blur-fade edge-blur-fade-top bc-top-fade" aria-hidden="true"><\/div>[\s\S]*?class="bc-stage-head[^"]*"[\s\S]*?id="bcStudioStrip"/
+  );
+  const bcHeadTag = indexHtml.match(/<div[^>]*class="bc-stage-head[^"]*"[^>]*>/);
+  assert.ok(bcHeadTag, "bc-stage-head element must exist");
+  assert.doesNotMatch(bcHeadTag[0], /\bborder-b\b/);
+  assert.match(appCss, /\.bc-studio-strip\s*\{[^}]*border-bottom:\s*0;/s);
+  assert.doesNotMatch(lightCss, /\.bc-studio-strip\s*\{[^}]*border-bottom-color/s);
+
+  // Peer DM reuses .edge-blur-fade top and bottom without hard dividers
+  assert.match(
+    indexHtml,
+    /id="peerDmStageView"[^>]*class="[^"]*\brelative\b[^"]*"[\s\S]*?<div class="peer-dm-top-chrome">\s*<div class="edge-blur-fade edge-blur-fade-top peer-dm-top-fade" aria-hidden="true"><\/div>[\s\S]*?id="peerDmScroll"[\s\S]*?class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"/
+  );
+
+  // Top chrome fades override --edge-fade-ramp and studio strip expands Backchannel top inset
+  assert.match(inboxCss, /\.bc-top-chrome\s*>\s*\.bc-top-fade,\s*\n\.peer-dm-top-chrome\s*>\s*\.peer-dm-top-fade\s*\{[^}]*--edge-fade-ramp:\s*var\(--sc-top-fade-ramp/s);
+  assert.match(inboxCss, /#backchannelStageView:has\(#bcStudioStrip:not\(\.hidden\)\)/);
+  assert.match(inboxCss, /#backchannelStageView\[data-studio-strip-active="true"\]/);
+});

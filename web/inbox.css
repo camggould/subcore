@@ -142,11 +142,12 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 
 /* Reusable progressive blur + surface gradient edge fade helper.
    Configure per-instance via --edge-fade-color, --edge-fade-size,
-   --edge-fade-blur, and --edge-fade-dir (or edge direction modifiers). */
+   --edge-fade-blur, --edge-fade-ramp, and --edge-fade-dir (or edge direction modifiers). */
 .edge-blur-fade {
   --edge-fade-color: var(--sc-bg);
   --edge-fade-size: var(--sc-edge-fade-size, 48px);
   --edge-fade-blur: var(--sc-edge-fade-blur, 10px);
+  --edge-fade-ramp: 100%;
   --edge-fade-dir: to bottom;
   position: absolute;
   pointer-events: none;
@@ -193,10 +194,11 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   background: linear-gradient(
     var(--edge-fade-dir),
     color-mix(in srgb, var(--edge-fade-color) 0%, transparent) 0%,
-    color-mix(in srgb, var(--edge-fade-color) 16%, transparent) 24%,
-    color-mix(in srgb, var(--edge-fade-color) 52%, transparent) 52%,
-    color-mix(in srgb, var(--edge-fade-color) 88%, transparent) 76%,
-    color-mix(in srgb, var(--edge-fade-color) 98%, transparent) 90%,
+    color-mix(in srgb, var(--edge-fade-color) 16%, transparent) calc(var(--edge-fade-ramp) * 0.24),
+    color-mix(in srgb, var(--edge-fade-color) 52%, transparent) calc(var(--edge-fade-ramp) * 0.52),
+    color-mix(in srgb, var(--edge-fade-color) 88%, transparent) calc(var(--edge-fade-ramp) * 0.76),
+    color-mix(in srgb, var(--edge-fade-color) 98%, transparent) calc(var(--edge-fade-ramp) * 0.90),
+    var(--edge-fade-color) var(--edge-fade-ramp),
     var(--edge-fade-color) 100%
   );
 }
@@ -207,15 +209,17 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
     mask-image: linear-gradient(
       var(--edge-fade-dir),
       transparent 0%,
-      rgba(0, 0, 0, 0.28) 32%,
-      rgba(0, 0, 0, 0.8) 70%,
+      rgba(0, 0, 0, 0.28) calc(var(--edge-fade-ramp) * 0.32),
+      rgba(0, 0, 0, 0.8) calc(var(--edge-fade-ramp) * 0.70),
+      #000 var(--edge-fade-ramp),
       #000 100%
     );
     -webkit-mask-image: linear-gradient(
       var(--edge-fade-dir),
       transparent 0%,
-      rgba(0, 0, 0, 0.28) 32%,
-      rgba(0, 0, 0, 0.8) 70%,
+      rgba(0, 0, 0, 0.28) calc(var(--edge-fade-ramp) * 0.32),
+      rgba(0, 0, 0, 0.8) calc(var(--edge-fade-ramp) * 0.70),
+      #000 var(--edge-fade-ramp),
       #000 100%
     );
   }
@@ -244,9 +248,46 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 #bcMessagesScroll {
   padding-bottom: var(--sc-composer-fade-h, 48px);
 }
+#bcMessagesScroll {
+  padding-top: var(--bc-top-inset, calc(var(--sc-top-bar-h, 48px) + 18px));
+}
+#backchannelStageView:has(#bcStudioStrip:not(.hidden)),
+#backchannelStageView[data-studio-strip-active="true"] {
+  --bc-top-inset: calc(var(--sc-top-bar-h, 48px) + var(--bc-studio-strip-h, 48px) + 18px);
+  --sc-top-fade-ramp: 56px;
+}
 .chat-composer-fade {
   --edge-fade-size: var(--sc-composer-fade-h, 48px);
   z-index: 6;
+}
+.bc-top-chrome,
+.peer-dm-top-chrome {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.bc-top-chrome > .bc-stage-head,
+.peer-dm-top-chrome > .peer-dm-stage-head {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+}
+.bc-top-chrome > .bc-studio-strip {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.bc-top-chrome > .bc-top-fade,
+.peer-dm-top-chrome > .peer-dm-top-fade {
+  bottom: calc(-1 * var(--sc-top-fade-tail, 24px));
+  height: auto;
+  --edge-fade-ramp: var(--sc-top-fade-ramp, 44px);
+  z-index: 0;
 }
 #leftSidebar.inbox-dm-stage > #localVoiceBar,
 #leftSidebar.inbox-dm-stage > #chatReplyBanner,
@@ -313,7 +354,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 /* Dedicated Peer-to-Peer Agent DM Stage */
 .peer-dm-stage-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 10px 24px; border-bottom: 1px solid var(--sc-border); flex-shrink: 0; min-width: 0;
+  padding: 10px 24px; flex-shrink: 0; min-width: 0;
 }
 .peer-dm-participants { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; }
 .peer-dm-chip {
@@ -326,7 +367,10 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 .peer-dm-sep { font-size: 12px; color: var(--sc-faint); flex-shrink: 0; }
 .peer-dm-head-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .peer-dm-meta { font-size: 11.5px; color: var(--sc-faint); font-variant-numeric: tabular-nums; }
-.peer-dm-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 20px; }
+.peer-dm-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: calc(var(--sc-top-bar-h, 48px) + 16px) 24px var(--sc-composer-fade-h, 48px);
+}
 .peer-dm-messages {
   width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 4px;
 }
@@ -359,7 +403,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   font-size: 11.5px; font-weight: 500; color: var(--sc-unread);
 }
 .peer-dm-footer {
-  flex-shrink: 0; padding: 10px 24px; border-top: 1px solid var(--sc-border);
+  position: relative; z-index: 8; flex-shrink: 0; padding: 8px 24px 10px;
   text-align: center; font-size: 11.5px; color: var(--sc-faint);
 }
 
