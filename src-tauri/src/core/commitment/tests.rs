@@ -29,7 +29,8 @@ fn sample_task(
     BackchannelTask {
         id, title: title.into(), status, priority,
         assignee_id: assignee.map(str::to_string), assignee_name: assignee.map(str::to_string),
-        note: None, room_id: Some("general".into()),
+        note: None, spec: None, acceptance_criteria: Vec::new(), context_refs: Vec::new(),
+        room_id: Some("general".into()),
         claimed_at: (status == TaskStatus::Active).then(|| now.clone()),
         completed_at: None, pr_url: pr_url.map(str::to_string),
         execution: exec_state.map(|s| TaskExecutionLink {
@@ -172,6 +173,7 @@ fn external_active_assignment_notifies_task_wake_bus() {
         assignee_id: Some("alpha".into()), assignee_name: Some("Alpha".into()),
         note: None, pr_url: None, room_id: Some("general".into()),
         created_by: "Alpha".into(), actor: TaskActor::Agent("alpha".into()),
+        ..Default::default()
     }).unwrap();
     assert!(rx.try_recv().is_err(), "self-assignment must not emit external wake");
 
@@ -180,6 +182,7 @@ fn external_active_assignment_notifies_task_wake_bus() {
         assignee_id: Some("beta".into()), assignee_name: Some("Beta".into()),
         note: None, pr_url: None, room_id: Some("general".into()),
         created_by: "User".into(), actor: TaskActor::Human,
+        ..Default::default()
     }).unwrap();
     assert_eq!(rx.try_recv().ok().as_deref(), Some("beta"));
     let _ = std::fs::remove_dir_all(&dir);

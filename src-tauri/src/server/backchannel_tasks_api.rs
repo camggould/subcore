@@ -23,6 +23,8 @@ pub(super) struct CreateBackchannelTaskPayload {
     #[serde(default)] priority: Option<String>,
     #[serde(default)] assignee_id: Option<String>,
     #[serde(default)] note: Option<String>,
+    #[serde(default)] spec: Option<String>,
+    #[serde(default)] acceptance_criteria: Option<Vec<String>>,
     #[serde(default)] pr_url: Option<String>,
     #[serde(default)] room_id: Option<String>,
 }
@@ -35,6 +37,8 @@ pub(super) struct UpdateBackchannelTaskPayload {
     #[serde(default)] assignee_id: Option<String>,
     #[serde(default)] clear_assignee: bool,
     #[serde(default)] note: Option<String>,
+    #[serde(default)] spec: Option<String>,
+    #[serde(default)] acceptance_criteria: Option<Vec<String>>,
     #[serde(default)] pr_url: Option<String>,
     #[serde(default)] clear_pr_url: bool,
 }
@@ -161,6 +165,8 @@ pub(super) async fn api_backchannel_tasks_create(
         .unwrap_or((None, None));
     let task = create_task(&hub.root_data_dir, CreateTaskInput {
         title: body.title, status, priority, assignee_id, assignee_name, note: body.note,
+        spec: body.spec,
+        acceptance_criteria: body.acceptance_criteria,
         pr_url: body.pr_url,
         room_id: body.room_id,
         created_by: hub.primary_state.settings.effective_user_name(),
@@ -208,6 +214,8 @@ pub(super) async fn api_backchannel_tasks_update(
             assignee_id,
             assignee_name,
             note: body.note.map(Some),
+            spec: body.spec.map(Some),
+            acceptance_criteria: body.acceptance_criteria,
             pr_url,
             actor: TaskActor::Human,
         },

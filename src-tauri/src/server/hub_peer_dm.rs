@@ -94,7 +94,7 @@ impl AgentHub {
         let (target_prof, target_state, stored) = self.persist_peer_dm(&ev)?;
         let clean_body = stored.content.as_str();
         let target_ident = crate::load_agent_identity(&target_state.db);
-        let recent_thread = load_peer_dm_recent(&self.root_data_dir, &ev.from_id, &target_prof.id, 10);
+        let recent_thread = load_peer_dm_recent(&self.root_data_dir, &ev.from_id, &target_prof.id, 40);
         let is_echo_loop = ev.hop >= 6 && clean_body.len() < 120
             && recent_thread.iter().rev().take(5).filter(|m| m.content.contains(clean_body)).count() >= 3;
 

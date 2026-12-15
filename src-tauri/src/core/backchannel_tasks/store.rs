@@ -29,6 +29,53 @@ fn clean_opt(raw: Option<String>, max_chars: usize) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn clean_criteria(raw: Option<Vec<String>>) -> Vec<String> {
+    let Some(items) = raw else {
+        return Vec::new();
+    };
+    let joined = items.join("\n");
+    crate::core::short_term_memory::parse_criteria_list(&joined)
+}
+
+fn collect_task_refs(
+    title: &str,
+    spec: Option<&str>,
+    note: Option<&str>,
+    criteria: &[String],
+    existing: &[String],
+) -> Vec<String> {
+    let mut combined = String::from(title);
+    if let Some(s) = spec {
+        combined.push('\n');
+        combined.push_str(s);
+    }
+    if let Some(n) = note {
+        combined.push('\n');
+        combined.push_str(n);
+    }
+    for c in criteria {
+        combined.push('\n');
+        combined.push_str(c);
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for r in crate::core::short_term_memory::extract_technical_refs(
+        &combined,
+        crate::core::short_term_memory::MAX_TASK_CONTEXT_REFS,
+    )
+    .into_iter()
+    .chain(existing.iter().cloned())
+    {
+        if seen.insert(r.to_ascii_lowercase()) {
+            out.push(r);
+            if out.len() >= crate::core::short_term_memory::MAX_TASK_CONTEXT_REFS {
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn sort_tasks(tasks: &mut [BackchannelTask]) {
     tasks.sort_by(|a, b| {
         a.status
@@ -111,12 +158,18 @@ pub fn create_task(
         None
     };
     let note = clean_opt(input.note, MAX_NOTE_CHARS);
+    let spec = clean_opt(input.spec, crate::core::short_term_memory::MAX_TASK_SPEC_CHARS);
+    let acceptance_criteria = clean_criteria(input.acceptance_criteria);
+    let context_refs = collect_task_refs(&title, spec.as_deref(), note.as_deref(), &acceptance_criteria, &[]);
     let pr_url = match clean_opt(input.pr_url, MAX_PR_URL_CHARS) {
         Some(raw) => Some(
             normalize_pr_url(&raw)
                 .ok_or_else(|| format!("Invalid PR URL '{raw}'. Expected an http(s) pull request or commit URL."))?,
         ),
-        None => note.as_deref().and_then(extract_first_pr_url),
+        None => note
+            .as_deref()
+            .and_then(extract_first_pr_url)
+            .or_else(|| spec.as_deref().and_then(extract_first_pr_url)),
     };
     if status == TaskStatus::Active && assignee_id.is_none() {
         return Err("Active tasks require an assignee.".to_string());
@@ -138,6 +191,9 @@ pub fn create_task(
         assignee_id,
         assignee_name,
         note,
+        spec,
+        acceptance_criteria,
+        context_refs,
         room_id: Some(room_id),
         claimed_at: (status == TaskStatus::Active).then(|| now.clone()),
         completed_at: (status == TaskStatus::Done).then(|| now.clone()),
@@ -212,6 +268,22 @@ pub fn update_task_with_live(
         Some(note_opt) => clean_opt(note_opt, MAX_NOTE_CHARS),
         None => task.note.clone(),
     };
+    let next_spec = match input.spec {
+        Some(spec_opt) => clean_opt(spec_opt, crate::core::short_term_memory::MAX_TASK_SPEC_CHARS),
+        None => task.spec.clone(),
+    };
+    let next_criteria = match input.acceptance_criteria {
+        Some(items) => clean_criteria(Some(items)),
+        None => task.acceptance_criteria.clone(),
+    };
+    let eff_title_for_refs = next_title.as_deref().unwrap_or(&task.title);
+    let next_refs = collect_task_refs(
+        eff_title_for_refs,
+        next_spec.as_deref(),
+        next_note.as_deref(),
+        &next_criteria,
+        &task.context_refs,
+    );
     let next_pr_url = match input.pr_url {
         Some(Some(raw)) if !raw.trim().is_empty() => Some(
             normalize_pr_url(&raw)
@@ -221,7 +293,8 @@ pub fn update_task_with_live(
         None => task
             .pr_url
             .clone()
-            .or_else(|| next_note.as_deref().and_then(extract_first_pr_url)),
+            .or_else(|| next_note.as_deref().and_then(extract_first_pr_url))
+            .or_else(|| next_spec.as_deref().and_then(extract_first_pr_url)),
     };
 
     let next_status = match input.status {
@@ -255,6 +328,9 @@ pub fn update_task_with_live(
     task.assignee_id = next_assignee_id;
     task.assignee_name = next_assignee_name;
     task.note = next_note;
+    task.spec = next_spec;
+    task.acceptance_criteria = next_criteria;
+    task.context_refs = next_refs;
     task.pr_url = next_pr_url;
 
     match next_status {

@@ -427,7 +427,7 @@ pub(crate) fn load_recent_channel_context(
             let transcript = if room_log.messages.is_empty() {
                 "(Backchannel is quiet.)".to_string()
             } else {
-                room_log
+                let tail = room_log
                     .messages
                     .iter()
                     .rev()
@@ -440,7 +440,15 @@ pub(crate) fn load_recent_channel_context(
                         format!("[{}] {}", m.sender_name, body)
                     })
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join("\n");
+                match crate::core::short_term_memory::format_room_digest_block(
+                    &room_log.messages,
+                    &room_log.archived_digest,
+                    8,
+                ) {
+                    Some(digest) => format!("{digest}\n\n{tail}"),
+                    None => tail,
+                }
             };
             let room_name = room_meta
                 .filter(|m| m.id != DEFAULT_ROOM_ID)
@@ -464,26 +472,31 @@ pub(crate) fn load_recent_channel_context(
                 .map(|a| a.name.clone())
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| peer_name.clone());
-            let recent = load_peer_dm_recent(&root_data_dir, &settings.agent_id, peer_id, 8);
+            let recent_all = load_peer_dm_recent(&root_data_dir, &settings.agent_id, peer_id, 24);
+            let recent_tail = &recent_all[recent_all.len().saturating_sub(8)..];
             recent_self_msgs.extend(
-                recent
+                recent_tail
                     .iter()
                     .filter(|m| m.from_id == settings.agent_id)
                     .rev()
                     .take(5)
                     .map(|m| m.content.clone()),
             );
-            let transcript = if recent.is_empty() {
+            let transcript = if recent_tail.is_empty() {
                 "(No prior peer DM messages.)".to_string()
             } else {
-                recent
+                let tail = recent_tail
                     .iter()
                     .map(|m| {
                         let body: String = m.content.replace('\n', " ").chars().take(240).collect();
                         format!("[{}] {}", m.from_name, body)
                     })
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join("\n");
+                match crate::core::short_term_memory::format_peer_dm_digest_block(&recent_all, 8) {
+                    Some(digest) => format!("{digest}\n\n{tail}"),
+                    None => tail,
+                }
             };
             (
                 ChannelPromptContext::PeerDm {
@@ -495,11 +508,12 @@ pub(crate) fn load_recent_channel_context(
         }
         StudioOrigin::Dm => {
             let uname = settings.effective_user_name();
-            let recent = db.get_recent_messages(8).unwrap_or_default();
-            let transcript = if recent.is_empty() {
+            let recent_all = db.get_recent_messages(24).unwrap_or_default();
+            let recent_tail = &recent_all[recent_all.len().saturating_sub(8)..];
+            let transcript = if recent_tail.is_empty() {
                 "(No recent messages.)".to_string()
             } else {
-                recent
+                let tail = recent_tail
                     .iter()
                     .map(|m| {
                         let who = if m.role == "user" { uname.as_str() } else { "You" };
@@ -507,7 +521,11 @@ pub(crate) fn load_recent_channel_context(
                         format!("- {who}: {body}")
                     })
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join("\n");
+                match crate::core::short_term_memory::format_dm_digest_block(&recent_all, &uname, 8) {
+                    Some(digest) => format!("{digest}\n\n{tail}"),
+                    None => tail,
+                }
             };
             (ChannelPromptContext::Dm { transcript }, recent_self_msgs)
         }

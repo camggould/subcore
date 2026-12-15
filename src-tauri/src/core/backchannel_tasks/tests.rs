@@ -494,3 +494,91 @@ fn exposes_live_work_in_task_views_and_prompt_without_duplicates() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn task_tags_persist_pinned_spec_criteria_and_room_scoping_without_clobbering_spec() {
+    let dir = temp_dir("pinned_spec");
+    let raw = r#"Tracking this cleanly.
+<task action="add" title="Fix context amnesia" owner="Alpha" priority="high" status="active" spec="Inject rolling room digest in src-tauri/src/app/peer_chat.rs" criteria="No persistent LLM sessions; Pass ./scripts/verify_agent_pr.sh" />"#;
+    let (clean, cmds) = extract_task_tags(raw);
+    assert_eq!(clean, "Tracking this cleanly.");
+    assert_eq!(cmds.len(), 1);
+    assert_eq!(
+        cmds[0].spec.as_deref(),
+        Some("Inject rolling room digest in src-tauri/src/app/peer_chat.rs")
+    );
+    assert_eq!(
+        cmds[0].acceptance_criteria.as_ref().map(Vec::len),
+        Some(2)
+    );
+
+    let outcomes = apply_task_tags_in_room(&dir, &cmds, "alpha", "Alpha", "User", Some("memory-lab"));
+    assert_eq!(outcomes.len(), 1);
+    let task_id = outcomes[0].task_id;
+
+    // Add a task in another room owned by someone else to verify room scoping.
+    let _other = create_task(
+        &dir,
+        CreateTaskInput {
+            title: "Unrelated design task".into(),
+            status: Some(TaskStatus::Active),
+            assignee_id: Some("beta".into()),
+            assignee_name: Some("Beta".into()),
+            room_id: Some("design".into()),
+            created_by: "User".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let prompt = format_tasks_prompt_block_with_live_work_in_room(
+        &dir,
+        Some("memory-lab"),
+        &HashMap::new(),
+        &[],
+        Some("alpha"),
+        Utc::now(),
+    );
+    assert!(prompt.contains("Fix context amnesia"));
+    assert!(prompt.contains("spec: Inject rolling room digest in src-tauri/src/app/peer_chat.rs"));
+    assert!(prompt.contains("criteria: No persistent LLM sessions; Pass ./scripts/verify_agent_pr.sh"));
+    assert!(prompt.contains("refs: src-tauri/src/app/peer_chat.rs"));
+    assert!(!prompt.contains("Unrelated design task"));
+
+    // 1-on-1 DM pinned task block surfaces this agent's active task spec, criteria, and refs.
+    let dm_pinned = format_pinned_agent_tasks_block(&dir, "alpha").expect("pinned active task");
+    assert!(dm_pinned.contains("YOUR PINNED ACTIVE TASKS"));
+    assert!(dm_pinned.contains("[#memory-lab · high] Fix context amnesia"));
+    assert!(dm_pinned.contains("spec: Inject rolling room digest in src-tauri/src/app/peer_chat.rs"));
+    assert!(dm_pinned.contains("criteria: No persistent LLM sessions; Pass ./scripts/verify_agent_pr.sh"));
+    assert!(dm_pinned.contains("refs: src-tauri/src/app/peer_chat.rs"));
+    assert!(format_pinned_agent_tasks_block(&dir, "gamma").is_none());
+
+    // Completing Studio run writes summary to `note` while preserving pinned `spec` and `acceptance_criteria`.
+    let closed = reconcile_studio_run_end(
+        &dir,
+        StudioEndContext {
+            linked_task_id: Some(task_id),
+            agent_id: "alpha",
+            finished_title: "Fix context amnesia",
+            completed_cleanly: true,
+            checkpointed_cleanly: false,
+            halted_by_user: false,
+            fatigue_aborted: false,
+            wrote_any_files: true,
+            final_summary: Some("Shipped rolling digest and tests"),
+            final_message: None,
+            step_ledger: &[],
+        },
+    )
+    .expect("reconciled task");
+    assert_eq!(closed.status, TaskStatus::Done);
+    assert_eq!(closed.note.as_deref(), Some("Shipped rolling digest and tests"));
+    assert_eq!(
+        closed.spec.as_deref(),
+        Some("Inject rolling room digest in src-tauri/src/app/peer_chat.rs")
+    );
+    assert_eq!(closed.acceptance_criteria.len(), 2);
+
+    let _ = fs::remove_dir_all(dir);
+}

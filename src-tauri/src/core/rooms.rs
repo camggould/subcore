@@ -49,10 +49,20 @@ pub struct RoomIndex { pub rooms: Vec<RoomMeta> }
 pub struct RoomLog {
     pub next_id: u64,
     pub messages: Vec<BackchannelMessage>,
+    /// Compact deterministic digest of high-salience specs/decisions folded from messages
+    /// evicted past `MAX_ROOM_MESSAGES`, so founding context survives ring-buffer rotation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived_digest: Vec<String>,
 }
 
 impl Default for RoomLog {
-    fn default() -> Self { Self { next_id: 1, messages: Vec::new() } }
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            messages: Vec::new(),
+            archived_digest: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,7 +173,11 @@ fn ensure_index_unlocked(root: &Path) -> RoomIndex {
             .and_then(|raw| serde_json::from_str::<BackchannelState>(&raw).ok())
             .unwrap_or_default();
         let idx = RoomIndex { rooms: vec![default_general_meta(legacy.auto_reply)] };
-        let log = RoomLog { next_id: legacy.next_id.max(1), messages: legacy.messages };
+        let log = RoomLog {
+            next_id: legacy.next_id.max(1),
+            messages: legacy.messages,
+            archived_digest: Vec::new(),
+        };
         let _ = write_json_file(&index_path, &idx);
         let _ = write_json_file(&room_log_path(root, DEFAULT_ROOM_ID), &log);
         return idx;
@@ -305,6 +319,7 @@ pub fn clear_room_messages(root: &Path, room_id: &str) -> Result<(), String> {
     ensure_active_room(&index, room_id)?;
     let mut log = load_log_unlocked(root, room_id);
     log.messages.clear();
+    log.archived_digest.clear();
     write_json_file(&room_log_path(root, room_id), &log)
 }
 
@@ -349,6 +364,10 @@ pub fn append_room_message(
         log.messages.push(msg.clone());
         if log.messages.len() > MAX_ROOM_MESSAGES {
             let drop_n = log.messages.len() - MAX_ROOM_MESSAGES;
+            log.archived_digest = crate::core::short_term_memory::summarize_evicted_messages(
+                &log.messages[..drop_n],
+                &log.archived_digest,
+            );
             log.messages.drain(0..drop_n);
         }
         write_json_file(&room_log_path(root, room_id), &log)?;

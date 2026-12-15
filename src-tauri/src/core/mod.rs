@@ -32,6 +32,7 @@ pub mod sandbox;
 pub mod sandbox_seatbelt;
 pub mod screenshot;
 pub mod self_model;
+pub mod short_term_memory;
 pub mod social_rhythm;
 pub mod studio_origin;
 pub mod style_learner;
