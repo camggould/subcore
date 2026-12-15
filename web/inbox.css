@@ -1,6 +1,7 @@
 /* Subcore Inbox-First 2-Pane Messenger, Contact Card Drawer & Light/Dark Themes */
 :root, :root[data-theme="dark"] {
   --sc-top-bar-h: 48px; --sc-traffic-clearance: 82px; --sc-collapsed-clearance: 124px; --sc-rail-width: 288px;
+  --sc-composer-fade-h: 48px;
   --sc-bg: #0a0a0c; --sc-rail: #0d0d12; --sc-header: rgba(11,11,15,.94); --sc-surface: #14141b;
   --sc-surface-hover: rgba(255,255,255,.055); --sc-surface-active: rgba(59,130,246,.16);
   --sc-surface-active-border: rgba(96,165,250,.28); --sc-border: rgba(255,255,255,.075);
@@ -132,12 +133,89 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   flex: 1 1 0%; width: auto !important; border-left: 0 !important;
   background: var(--sc-bg) !important; padding: 0 24px 16px !important;
 }
-#leftSidebar.inbox-dm-stage > #chatScroll { width: 100%; max-width: 760px; min-width: 0; margin-inline: auto; }
+#leftSidebar.inbox-dm-stage #chatScroll { width: 100%; max-width: 760px; min-width: 0; margin-inline: auto; }
 #leftSidebar.inbox-dm-stage > #localVoiceBar,
 #leftSidebar.inbox-dm-stage > #chatReplyBanner,
 #leftSidebar.inbox-dm-stage > #pendingImagePreview,
 #leftSidebar.inbox-dm-stage > #liveStudioCard,
 #leftSidebar.inbox-dm-stage > .inbox-dm-composer { width: 100%; max-width: 42rem; min-width: 0; margin-inline: auto; }
+
+/* Soft blur + surface gradient fade at bottom of chat viewports above composer */
+.chat-scroll-stage {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+.chat-scroll-stage-dm { margin-bottom: -16px; }
+.chat-scroll-stage-bc { margin-bottom: -8px; }
+#chatScroll,
+#bcMessagesScroll {
+  padding-bottom: var(--sc-composer-fade-h, 48px);
+}
+.chat-composer-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--sc-composer-fade-h, 48px);
+  pointer-events: none;
+  z-index: 6;
+}
+.chat-composer-fade::before,
+.chat-composer-fade::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.chat-composer-fade::after {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--sc-bg) 0%, transparent) 0%,
+    color-mix(in srgb, var(--sc-bg) 16%, transparent) 24%,
+    color-mix(in srgb, var(--sc-bg) 52%, transparent) 52%,
+    color-mix(in srgb, var(--sc-bg) 88%, transparent) 76%,
+    color-mix(in srgb, var(--sc-bg) 98%, transparent) 90%,
+    var(--sc-bg) 100%
+  );
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and ((mask-image: linear-gradient(#000, transparent)) or (-webkit-mask-image: linear-gradient(#000, transparent))) {
+  .chat-composer-fade::before {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      rgba(0, 0, 0, 0.28) 32%,
+      rgba(0, 0, 0, 0.8) 70%,
+      #000 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      rgba(0, 0, 0, 0.28) 32%,
+      rgba(0, 0, 0, 0.8) 70%,
+      #000 100%
+    );
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .chat-composer-fade::before {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+#leftSidebar.inbox-dm-stage > #localVoiceBar,
+#leftSidebar.inbox-dm-stage > #chatReplyBanner,
+#leftSidebar.inbox-dm-stage > #pendingImagePreview { position: relative; z-index: 10; }
+#leftSidebar.inbox-dm-stage > #liveStudioCard { z-index: 3; }
+#leftSidebar.inbox-dm-stage > .inbox-dm-composer { position: relative; z-index: 4; }
+.bc-composer-dock { position: relative; z-index: 8; }
 
 /* Contact Card Slide-Over Drawer */
 #contactCardBackdrop {
@@ -285,7 +363,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
     position: absolute; top: 0; left: 0; right: 0; height: var(--sc-top-bar-h); z-index: 10;
     background: linear-gradient(to bottom, var(--sc-bg) 58%, transparent);
   }
-  #leftSidebar.inbox-dm-stage > #chatScroll { padding-top: 52px; }
+  #leftSidebar.inbox-dm-stage #chatScroll { padding-top: 52px; }
 
   .bc-stage-head {
     min-height: var(--sc-top-bar-h); padding: 8px 92px 8px 24px !important;

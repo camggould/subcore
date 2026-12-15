@@ -176,3 +176,26 @@ test("desktop chat CSS clamps reply quote boxes and studio indicators to compose
   assert.match(settingsJs, /import\("\.\/feeds\.js"\)/);
   assert.match(settingsJs, /disconnectBrainStream/);
 });
+
+test("DM and Backchannel chat scroll viewports render a theme-aware blur/gradient fade above the composer", () => {
+  const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
+  const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
+
+  // Both DM (#chatScroll) and Backchannel (#bcMessagesScroll) are wrapped in .chat-scroll-stage with .chat-composer-fade
+  assert.match(
+    indexHtml,
+    /class="chat-scroll-stage chat-scroll-stage-dm[^"]*"[\s\S]*?id="chatScroll"[\s\S]*?class="chat-composer-fade" aria-hidden="true"/
+  );
+  assert.match(
+    indexHtml,
+    /class="chat-scroll-stage chat-scroll-stage-bc[^"]*"[\s\S]*?id="bcMessagesScroll"[\s\S]*?class="chat-composer-fade" aria-hidden="true"/
+  );
+
+  // Fade overlay is non-interactive, theme-aware via --sc-bg, uses masked backdrop blur, and respects reduced transparency
+  assert.match(inboxCss, /\.chat-composer-fade\s*\{[^}]*pointer-events:\s*none;/s);
+  assert.match(inboxCss, /\.chat-composer-fade::after\s*\{[^}]*var\(--sc-bg\)/s);
+  assert.match(inboxCss, /\.chat-composer-fade::before\s*\{[^}]*backdrop-filter:\s*blur\(/s);
+  assert.match(inboxCss, /\.chat-composer-fade::before\s*\{[^}]*mask-image:\s*linear-gradient\(/s);
+  assert.match(inboxCss, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
+  assert.match(inboxCss, /#chatScroll,\s*\n#bcMessagesScroll\s*\{[^}]*padding-bottom:\s*var\(--sc-composer-fade-h/s);
+});

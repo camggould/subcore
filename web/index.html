@@ -1198,11 +1198,14 @@
 
           <div id="bcStudioStrip" class="hidden bc-studio-strip shrink-0" aria-label="Active studio sessions"></div>
 
-          <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 py-5 select-text">
-            <div id="bcMessagesList" class="space-y-2"></div>
+          <div class="chat-scroll-stage chat-scroll-stage-bc flex-1 min-h-0 min-w-0 relative flex flex-col">
+            <div id="bcMessagesScroll" class="flex-1 min-h-0 overflow-y-auto px-6 max-sm:px-4 pt-5 select-text">
+              <div id="bcMessagesList" class="space-y-2"></div>
+            </div>
+            <div class="chat-composer-fade" aria-hidden="true"></div>
           </div>
 
-          <div class="relative px-6 max-sm:px-4 pt-1 pb-3 shrink-0">
+          <div class="bc-composer-dock relative px-6 max-sm:px-4 pt-1 pb-3 shrink-0">
             <!-- Live @mention autocomplete popover -->
             <div id="bcMentionPopover" class="hidden absolute left-6 max-sm:left-4 bottom-full mb-2 w-64 max-h-56 overflow-y-auto rounded-xl bg-[#14141c]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl shadow-black/60 p-1.5 z-30"></div>
 
@@ -1291,13 +1294,16 @@
         <span id="chatHeaderName">Subcore</span>
       </div>
 
-      <div id="chatScroll" class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-1 py-3 select-text">
-        <div id="chatLoadMoreBanner" class="hidden pb-3 text-center">
-          <button id="btnChatLoadOlder" type="button" class="text-[11px] px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#9a9aa6] cursor-pointer">
-            Load older messages
-          </button>
+      <div class="chat-scroll-stage chat-scroll-stage-dm flex-1 min-h-0 min-w-0 relative flex flex-col">
+        <div id="chatScroll" class="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-1 pt-3 select-text">
+          <div id="chatLoadMoreBanner" class="hidden pb-3 text-center">
+            <button id="btnChatLoadOlder" type="button" class="text-[11px] px-3 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#9a9aa6] cursor-pointer">
+              Load older messages
+            </button>
+          </div>
+          <div id="chatList" class="space-y-2 min-w-0 overflow-x-hidden"></div>
         </div>
-        <div id="chatList" class="space-y-2 min-w-0 overflow-x-hidden"></div>
+        <div class="chat-composer-fade" aria-hidden="true"></div>
       </div>
 
       <!-- Continuous Hands-Free Local Voice Card with Reactive Plasma Orb -->
