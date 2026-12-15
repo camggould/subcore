@@ -280,15 +280,7 @@ pub(super) async fn api_backchannel_studio_stop(
         .ok()
         .and_then(|m| m.get(&agent_id).map(|e| Arc::clone(&e.state)))
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown agent '{agent_id}'")))?;
-    state
-        .studio_cancel
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    {
-        let mut st = state.studio_status.lock().await;
-        if st.active {
-            st.phase = Some("Stopping studio…".to_string());
-        }
-    }
+    state.stop_creative_studio_loop().await;
     Ok(Json(serde_json::json!({ "ok": true, "agent_id": agent_id })))
 }
 

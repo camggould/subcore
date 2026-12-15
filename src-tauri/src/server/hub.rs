@@ -1238,6 +1238,7 @@ impl AgentHub {
                 if studio.active {
                     st.studio_cancel
                         .store(true, std::sync::atomic::Ordering::SeqCst);
+                    st.studio_cancel_notify.notify_waiters();
                     interrupted_studios.push(crate::core::local_rebuild::InterruptedStudio {
                         agent_id: prof.id.clone(),
                         agent_name: crate::load_agent_identity(&st.db).name,

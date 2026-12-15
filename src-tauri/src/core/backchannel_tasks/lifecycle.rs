@@ -267,8 +267,8 @@ fn extract_task_id_hint(text: &str) -> Option<u64> {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut i = 0;
-    while i + 5 < bytes.len() {
-        if lower[i..].starts_with("task") {
+    while i + 5 <= bytes.len() {
+        if bytes[i..].starts_with(b"task") {
             let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
             if prev_ok {
                 let mut j = i + 4;
@@ -280,8 +280,10 @@ fn extract_task_id_hint(text: &str) -> Option<u64> {
                     j += 1;
                 }
                 if j > start {
-                    if let Ok(id) = lower[start..j].parse::<u64>() {
-                        return Some(id);
+                    if let Ok(id_str) = std::str::from_utf8(&bytes[start..j]) {
+                        if let Ok(id) = id_str.parse::<u64>() {
+                            return Some(id);
+                        }
                     }
                 }
             }
@@ -349,7 +351,10 @@ pub fn link_studio_run_to_task(
                     store.tasks[idx].execution.is_none() && store.tasks[idx].pr_url.is_none()
                 })
                 .collect();
-            (unlinked.len() == 1).then_some(unlinked[0])
+            match unlinked.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
         })
     }?;
 

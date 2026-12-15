@@ -105,13 +105,57 @@ pub(crate) fn sanitize_studio_chat_message(raw: &str) -> String {
     }
 }
 
+/// Panic-safe RAII guard ensuring an agent's Studio slot can NEVER remain stuck `active = true`
+/// if startup, task linking, or a background step panics or exits unexpectedly.
+struct StudioActiveGuard {
+    armed: bool,
+    agent_id: String,
+    studio_status: Arc<tokio::sync::Mutex<StudioLoopStatus>>,
+}
+
+impl StudioActiveGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StudioActiveGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        crate::core::backchannel_tasks::register_live_studio(&self.agent_id, false);
+        if let Ok(mut st) = self.studio_status.try_lock() {
+            if st.active {
+                st.active = false;
+                st.phase = Some("Interrupted".to_string());
+                st.last_note = Some("Studio stopped unexpectedly — ready for next run.".to_string());
+            }
+        } else {
+            let status = Arc::clone(&self.studio_status);
+            let _ = tokio::runtime::Handle::try_current().map(|h| {
+                h.spawn(async move {
+                    let mut st = status.lock().await;
+                    if st.active {
+                        st.active = false;
+                        st.phase = Some("Interrupted".to_string());
+                        st.last_note = Some("Studio stopped unexpectedly — ready for next run.".to_string());
+                    }
+                });
+            });
+        }
+    }
+}
+
 impl AppState {
     pub async fn stop_creative_studio_loop(&self) -> bool {
         let mut st = self.studio_status.lock().await;
         let was_active = st.active;
         if was_active {
             self.studio_cancel.store(true, Ordering::SeqCst);
-            st.last_note = Some("Stopping after current step…".to_string());
+            self.studio_cancel_notify.notify_waiters();
+            st.phase = Some("Stopping studio…".to_string());
+            st.last_note = Some("Stopping studio…".to_string());
         }
         was_active
     }
@@ -180,6 +224,13 @@ impl AppState {
             };
         }
 
+        let active_guard = StudioActiveGuard {
+            armed: true,
+            agent_id: self.settings.agent_id.clone(),
+            studio_status: Arc::clone(&self.studio_status),
+        };
+        crate::core::backchannel_tasks::register_live_studio(&self.settings.agent_id, true);
+
         let bc_root_for_tasks = origin_backchannel
             .as_ref()
             .map(|o| o.root_data_dir.clone())
@@ -190,7 +241,6 @@ impl AppState {
             .as_ref()
             .map(|o| o.agent_name.clone())
             .unwrap_or_else(|| load_agent_identity(&self.db).name);
-        crate::core::backchannel_tasks::register_live_studio(&self.settings.agent_id, true);
         let linked_task_id = crate::core::backchannel_tasks::link_studio_run_to_task(
             &bc_root_for_tasks,
             origin_backchannel.as_ref().and_then(|o| o.task_id),
@@ -213,6 +263,7 @@ impl AppState {
         let settings = self.settings.clone();
         let studio_status = Arc::clone(&self.studio_status);
         let studio_cancel = Arc::clone(&self.studio_cancel);
+        let studio_cancel_notify = Arc::clone(&self.studio_cancel_notify);
         let studio_inbox = Arc::clone(&self.studio_inbox);
         let studio_notes = Arc::clone(&self.studio_notes);
         let insula_arc = Arc::clone(&self.insula);
@@ -227,10 +278,12 @@ impl AppState {
         let mut finished_arc_slug: Option<String> = None;
         let mut final_summary: Option<String> = None;
         tokio::spawn(async move {
+            let mut _active_guard = active_guard;
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
                 warn!("Creative studio loop failed to open SQLite DB");
                 studio_status.lock().await.active = false;
                 crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
+                _active_guard.disarm();
                 return;
             };
 
@@ -613,56 +666,78 @@ impl AppState {
                 } else {
                     full_step_prompt.len()
                 };
-                let step_call_res = if let Some(ref cid) = studio_conv_id {
-                    match generate_with_agy_session(
-                        &delta_step_prompt,
-                        &settings,
-                        allow_studio_tools,
-                        Some(&effort),
-                        Some(timeout_sec),
-                        Some(cid),
-                        false,
-                    )
-                    .await
-                    {
-                        Ok(res) => Ok(res),
-                        Err(err) => {
-                            let is_timeout = err.contains("DEADLINE_EXCEEDED")
-                                || err.contains("print_timeout")
-                                || err.contains("timed out");
-                            if is_timeout {
-                                Err(err)
-                            } else {
-                                warn!(
-                                    "Creative studio --resume failed on step {step} ({err}); falling back to fresh session with full rolling trace"
-                                );
-                                cleanup_agy_conversation(&settings, cid);
-                                studio_conv_id = None;
-                                used_prompt_len = full_step_prompt.len();
-                                generate_with_agy_session(
-                                    &full_step_prompt,
-                                    &settings,
-                                    allow_studio_tools,
-                                    Some(&effort),
-                                    Some(timeout_sec),
-                                    None,
-                                    false,
-                                )
-                                .await
+                let step_fut = async {
+                    if let Some(ref cid) = studio_conv_id {
+                        match generate_with_agy_session(
+                            &delta_step_prompt,
+                            &settings,
+                            allow_studio_tools,
+                            Some(&effort),
+                            Some(timeout_sec),
+                            Some(cid),
+                            false,
+                        )
+                        .await
+                        {
+                            Ok(res) => Ok(res),
+                            Err(err) => {
+                                let is_timeout = err.contains("DEADLINE_EXCEEDED")
+                                    || err.contains("print_timeout")
+                                    || err.contains("timed out");
+                                if is_timeout {
+                                    Err(err)
+                                } else {
+                                    warn!(
+                                        "Creative studio --resume failed on step {step} ({err}); falling back to fresh session with full rolling trace"
+                                    );
+                                    cleanup_agy_conversation(&settings, cid);
+                                    studio_conv_id = None;
+                                    used_prompt_len = full_step_prompt.len();
+                                    generate_with_agy_session(
+                                        &full_step_prompt,
+                                        &settings,
+                                        allow_studio_tools,
+                                        Some(&effort),
+                                        Some(timeout_sec),
+                                        None,
+                                        false,
+                                    )
+                                    .await
+                                }
                             }
                         }
+                    } else {
+                        generate_with_agy_session(
+                            &full_step_prompt,
+                            &settings,
+                            allow_studio_tools,
+                            Some(&effort),
+                            Some(timeout_sec),
+                            None,
+                            false,
+                        )
+                        .await
                     }
-                } else {
-                    generate_with_agy_session(
-                        &full_step_prompt,
-                        &settings,
-                        allow_studio_tools,
-                        Some(&effort),
-                        Some(timeout_sec),
-                        None,
-                        false,
-                    )
-                    .await
+                };
+
+                let step_call_res = tokio::select! {
+                    biased;
+                    _ = async {
+                        loop {
+                            let notified = studio_cancel_notify.notified();
+                            tokio::pin!(notified);
+                            notified.as_mut().enable();
+                            if studio_cancel.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            notified.await;
+                        }
+                    } => {
+                        info!("Creative studio loop cancelled mid-step {step}");
+                        halted_by_user = true;
+                        break;
+                    }
+                    res = step_fut => res,
                 };
 
                 let raw_step = match step_call_res {
@@ -1163,6 +1238,7 @@ impl AppState {
                 (t, s, art, all_arts)
             };
             crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
+            _active_guard.disarm();
 
             // If fatigue or max_steps ended a run before `<studio_finish>`, record a stall-aware
             // checkpoint (NEVER overwriting `vision` with recursive goal wrappers, and auto-pausing

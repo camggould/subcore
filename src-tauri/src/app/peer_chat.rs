@@ -558,6 +558,9 @@ impl AppState {
         playable_urls: Vec<String>,
         origin_backchannel: Option<super::studio::StudioBackchannelOrigin>,
     ) -> bool {
+        if active_studio_running && parsed_studio.finish.is_some() {
+            self.stop_creative_studio_loop().await;
+        }
         if !parsed_studio.steer_notes.is_empty() {
             let mut inbox = self.studio_inbox.lock().await;
             for note in parsed_studio.steer_notes {

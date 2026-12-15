@@ -795,6 +795,7 @@ pub async fn generate_with_agy_session(
     })?;
 
     let mut cmd = Command::new(&agy_path);
+    cmd.kill_on_drop(true);
     cmd.arg("-p")
         .arg(prompt)
         .arg("--disable-slash-commands")
@@ -957,6 +958,7 @@ where
     let (workdir, _) = resolve_cli_workspace_dirs(&eff);
 
     let mut cmd = Command::new(&agy_path);
+    cmd.kill_on_drop(true);
     cmd.arg("-p")
         .arg(prompt)
         .arg("--disable-slash-commands")

@@ -303,3 +303,50 @@ fn surfaces_stale_claims_and_pr_tags_in_prompt() {
     assert_eq!(saved[0].pr_url.as_deref(), Some("https://github.com/org/repo/pull/77"));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn link_studio_run_handles_empty_tasks_and_multibyte_utf8_without_panicking() {
+    let dir = temp_dir("utf8_and_empty");
+
+    // 0 active tasks + plain ASCII goal (previously panicked on eager `unlinked[0]` in `then_some`)
+    let linked_none = link_studio_run_to_task(
+        &dir,
+        None,
+        "alpha",
+        "Alpha",
+        Some("iOS Inbox Layout"),
+        "Port web inbox layout to SwiftUI and open a draft PR.",
+    );
+    assert_eq!(linked_none, None);
+
+    // Multi-byte UTF-8 characters (em-dash, ellipsis, curly quotes, emoji) in title & goal
+    let linked_utf8_none = link_studio_run_to_task(
+        &dir,
+        None,
+        "alpha",
+        "Alpha",
+        Some("World-Model Design — Phase 2…"),
+        "Re-run motion gate benchmark — isolate jitter variance under 120Hz modulation ✨",
+    );
+    assert_eq!(linked_utf8_none, None);
+
+    // Explicit `task #N` hint appearing AFTER multi-byte UTF-8 characters still links cleanly
+    let t = create_task(&dir, CreateTaskInput {
+        title: "Polish light mode tokens".into(),
+        status: Some(TaskStatus::Active),
+        assignee_id: Some("alpha".into()),
+        assignee_name: Some("Alpha".into()),
+        created_by: "User".into(),
+        ..Default::default()
+    }).unwrap();
+    let linked_utf8_hit = link_studio_run_to_task(
+        &dir,
+        None,
+        "alpha",
+        "Alpha",
+        Some("Light Mode — Sweep…"),
+        &format!("Audit surfaces — match tokens for task #{}", t.id),
+    );
+    assert_eq!(linked_utf8_hit, Some(t.id));
+    let _ = fs::remove_dir_all(dir);
+}
