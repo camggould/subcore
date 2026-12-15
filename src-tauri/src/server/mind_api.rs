@@ -436,6 +436,7 @@ pub(super) async fn api_live_vision_frame(
                 voice: body.voice.clone(),
                 skip_tts: false,
                 include_live_frame: true,
+                bypass_reflex: true,
             })
             .await
         {

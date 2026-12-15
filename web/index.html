@@ -1660,16 +1660,39 @@
             </label>
           </div>
 
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="text-[13px] font-semibold text-[#f0f0f2]">Companion Voice</div>
-              <div class="text-[11.5px] text-[#8a8a94]">Voice used by this companion on live calls.</div>
+          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-[13px] font-semibold text-[#f0f0f2]">Companion Voice</div>
+                <div class="text-[11.5px] text-[#8a8a94]">Voice used by this companion on live calls.</div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
+                  <option value="am_michael">Michael</option>
+                </select>
+                <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
+              </div>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
-                <option value="am_michael">Michael</option>
-              </select>
-              <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
+            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
+              <div class="flex items-center justify-between gap-4">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[12.5px] font-medium text-[#e4e6ee]">Fast Voice Reflex</div>
+                  <div id="cfgVoiceReflexLabel" class="text-[11px] text-[#8a8a94] break-words">Off — all live voice turns go directly to the main brain.</div>
+                </div>
+                <button id="cfgVoiceReflexToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Fast voice reflex front-end">
+                  <span></span>
+                </button>
+              </div>
+              <div id="cfgVoiceReflexFields" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label class="flex flex-col gap-1 min-w-0">
+                  <span class="text-[11px] font-medium text-[#c8ccd8]">Reflex Server URL (optional)</span>
+                  <input id="cfgVoiceReflexUrl" type="text" placeholder="Blank uses Layer-2 Reflex Model" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                </label>
+                <label class="flex flex-col gap-1 min-w-0">
+                  <span class="text-[11px] font-medium text-[#c8ccd8]">Reflex Model (optional)</span>
+                  <input id="cfgVoiceReflexModel" type="text" placeholder="e.g. qwen2.5:3b" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                </label>
+              </div>
             </div>
           </div>
 

@@ -1014,6 +1014,7 @@ final class HubClient: ObservableObject {
         voice: String? = nil,
         includeLiveFrame: Bool = false,
         agentId: String? = nil,
+        onHandoff: (@MainActor (String?, String?) -> Void)? = nil,
         onAudioChunk: @escaping @MainActor (Data) -> Void
     ) async throws {
         var req = URLRequest(url: try endpoint("/api/voice/turn/stream", agentId: agentId))
@@ -1047,7 +1048,9 @@ final class HubClient: ObservableObject {
             guard !jsonStr.isEmpty, jsonStr != "keep-alive",
                   let payload = jsonStr.data(using: .utf8),
                   let frame = try? decoder.decode(VoiceStreamFrame.self, from: payload) else { continue }
-            if frame.type == "audio", let b64 = frame.audioBase64, let audioData = Data(base64Encoded: b64) {
+            if frame.type == "handoff" {
+                onHandoff?(frame.bridgeText, frame.reason)
+            } else if frame.type == "audio", let b64 = frame.audioBase64, let audioData = Data(base64Encoded: b64) {
                 onAudioChunk(audioData)
             } else if frame.type == "done" {
                 Task { await self.refreshSnapshot() }

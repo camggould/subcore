@@ -44,6 +44,11 @@ struct LiveVisionCallView: View {
 
                 CompanionPresenceTile(avatarURL: agentAvatarURL, fallbackTint: SubcoreTheme.accent, isPulsing: controller.isCompanionPulsing)
                     .accessibilityLabel(agentName)
+                    .accessibilityHint(controller.isCompanionPulsing ? "Tap to interrupt" : "")
+                    .onTapGesture {
+                        wakeControls()
+                        if controller.isCompanionPulsing { controller.interruptCompanion() }
+                    }
                     .gesture(
                         DragGesture(coordinateSpace: .named("liveVisionGlass"))
                             .onChanged { value in pipDragOffset = value.translation; wakeControls() }
@@ -294,6 +299,19 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         else if !isSpeakingOrThinking { startOpenMicIfAllowed() }
     }
 
+    /// Barge-in interrupt: cancel any in-flight reflex/cortex SSE stream, stop playback, and reopen mic.
+    func interruptCompanion() {
+        guard callActive, isSpeakingOrThinking else { return }
+        streamTask?.cancel()
+        streamTask = nil
+        audioQueue.removeAll()
+        streamFinished = true
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isSpeakingOrThinking = false
+        if !isMuted { startOpenMicIfAllowed() }
+    }
+
     func endCall(hub: HubClient? = nil) {
         guard !hasCleanedUp else { return }
         hasCleanedUp = true; callActive = false; isSpeakingOrThinking = false
@@ -514,10 +532,12 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         streamTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                self.streamFinished = true
-                if self.audioPlayer?.isPlaying != true && self.audioQueue.isEmpty {
-                    self.isSpeakingOrThinking = false
-                    if self.callActive && !self.isMuted { self.startOpenMicIfAllowed() }
+                if !Task.isCancelled {
+                    self.streamFinished = true
+                    if self.audioPlayer?.isPlaying != true && self.audioQueue.isEmpty {
+                        self.isSpeakingOrThinking = false
+                        if self.callActive && !self.isMuted { self.startOpenMicIfAllowed() }
+                    }
                 }
             }
             try? await hub.streamVoiceTurn(
@@ -527,7 +547,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
                 includeLiveFrame: true,
                 agentId: self.targetAgentId
             ) { [weak self] chunkData in
-                guard let self, self.callActive else { return }
+                guard let self, self.callActive, !Task.isCancelled else { return }
                 self.enqueueCompanionAudio(chunkData)
             }
         }
