@@ -821,7 +821,7 @@ impl EpisodicDb {
         })
     }
 
-    pub fn get_story(&self, id: i64) -> Result<Option<crate::schemas::AgentStory>, String> {
+    fn get_story(&self, id: i64) -> Result<Option<crate::schemas::AgentStory>, String> {
         let conn = self.conn.lock().map_err(|e| format!("db lock: {e}"))?;
         let mut stmt = conn
             .prepare(

@@ -289,15 +289,6 @@ pub fn evaluate_task_health_with_work(
     }
 }
 
-pub fn list_task_views(
-    root_data_dir: &Path,
-    live_studio_agents: &HashSet<String>,
-    now: DateTime<Utc>,
-) -> Vec<BackchannelTaskView> {
-    let live_work = live_work_map_from_ids(live_studio_agents);
-    list_task_views_with_work(root_data_dir, &live_work, now)
-}
-
 pub fn list_task_views_with_work(
     root_data_dir: &Path,
     live_studio_work: &HashMap<String, LiveStudioWork>,

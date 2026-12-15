@@ -3,7 +3,6 @@ import Foundation
 struct InboxParticipantChip: Codable, Identifiable, Equatable, Hashable {
     let id, name, accent: String
     let avatarUrl: String?
-    enum CodingKeys: String, CodingKey { case id, name, accent; case avatarUrl = "avatar_url" }
 }
 
 struct DmThreadSummary: Codable, Identifiable, Equatable {
@@ -16,13 +15,6 @@ struct DmThreadSummary: Codable, Identifiable, Equatable {
     var id: String { agentId }
     var isPrimaryAgent: Bool { isPrimary ?? (agentId == "primary") }
 
-    enum CodingKeys: String, CodingKey {
-        case name, accent, tagline, mood
-        case agentId = "agent_id", isPrimary = "is_primary", avatarUrl = "avatar_url", ttsVoice = "tts_voice", energyState = "energy_state"
-        case studioActive = "studio_active", chatInFlight = "chat_in_flight"
-        case lastMessageId = "last_message_id", lastSnippet = "last_snippet"
-        case lastRole = "last_role", lastAt = "last_at", unseenStories = "unseen_stories"
-    }
 }
 
 struct RoomThreadSummary: Codable, Identifiable, Equatable {
@@ -35,12 +27,6 @@ struct RoomThreadSummary: Codable, Identifiable, Equatable {
     let lastSnippet, lastSenderName, lastAt: String?
     var id: String { roomId }
 
-    enum CodingKeys: String, CodingKey {
-        case name, members
-        case roomId = "room_id", memberIds = "member_ids", autoReply = "auto_reply"
-        case activeAgents = "active_agents", lastMessageId = "last_message_id"
-        case lastSnippet = "last_snippet", lastSenderName = "last_sender_name", lastAt = "last_at"
-    }
 }
 
 struct InboxResponse: Codable {
@@ -48,11 +34,6 @@ struct InboxResponse: Codable {
     let rooms: [RoomThreadSummary]
     let peerDms: [PeerDmThreadSummary]?
     let serverTs: String?
-    enum CodingKeys: String, CodingKey {
-        case dms, rooms
-        case peerDms = "peer_dms"
-        case serverTs = "server_ts"
-    }
 }
 
 struct RoomMetaItem: Codable, Identifiable, Equatable {
@@ -61,10 +42,6 @@ struct RoomMetaItem: Codable, Identifiable, Equatable {
     let autoReply: Bool
     let createdAt: String?
     let archived: Bool?
-    enum CodingKeys: String, CodingKey {
-        case id, name, archived
-        case memberIds = "member_ids", autoReply = "auto_reply", createdAt = "created_at"
-    }
 }
 
 struct RoomMutationResponse: Codable { let ok: Bool?; let room: RoomMetaItem? }
@@ -74,10 +51,6 @@ struct AgentDeleteResponse: Codable {
     let removed: String?
     let activeId: String?
     let purgedData: Bool?
-    enum CodingKeys: String, CodingKey {
-        case ok, removed
-        case activeId = "active_id", purgedData = "purged_data"
-    }
 }
 
 enum InboxThread: Identifiable, Equatable {

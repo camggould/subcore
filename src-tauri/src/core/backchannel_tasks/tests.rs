@@ -96,7 +96,8 @@ fn skips_backticked_and_fenced_task_tag_examples() {
 #[test]
 fn formats_prompt_block_compactly() {
     let dir = temp_dir("prompt");
-    assert!(format_tasks_prompt_block(&dir).contains("no open tasks"));
+    let empty_work = HashMap::new();
+    assert!(format_tasks_prompt_block_with_live_work(&dir, &empty_work, &[], None, Utc::now()).contains("no open tasks"));
     create_task(&dir, CreateTaskInput {
         title: "Trim sidebar clutter".into(),
         priority: Some(TaskPriority::High),
@@ -105,7 +106,7 @@ fn formats_prompt_block_compactly() {
         assignee_name: Some("Alpha".into()),
         ..Default::default()
     }).unwrap();
-    assert!(format_tasks_prompt_block(&dir).contains("#1 [active · @Alpha · high] Trim sidebar clutter"));
+    assert!(format_tasks_prompt_block_with_live_work(&dir, &empty_work, &[], None, Utc::now()).contains("#1 [active · @Alpha · high] Trim sidebar clutter"));
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -225,10 +226,11 @@ fn links_studio_run_tracks_live_health_and_reconciles_completion() {
 
     let mut live = HashSet::new();
     live.insert("primary".to_string());
+    let live_work = lifecycle::live_work_map_from_ids(&live);
     let now = Utc::now();
-    let views = list_task_views(&dir, &live, now + chrono::Duration::minutes(30));
+    let views = list_task_views_with_work(&dir, &live_work, now + chrono::Duration::minutes(30));
     assert!(views[0].studio_live && !views[0].is_stale_claim && views[0].execution_state == "running");
-    assert!(format_tasks_prompt_block_at(&dir, &live, now).contains("[studio live]"));
+    assert!(format_tasks_prompt_block_with_live_work(&dir, &live_work, &[], None, now).contains("[studio live]"));
 
     let ledger = vec!["Opened draft PR https://github.com/org/repo/pull/99".to_string()];
     let reconciled = reconcile_studio_run_end(&dir, StudioEndContext {
@@ -290,7 +292,7 @@ fn surfaces_stale_claims_and_pr_tags_in_prompt() {
         actor: TaskActor::Agent("alpha".into()),
         ..Default::default()
     }).unwrap();
-    let prompt = format_tasks_prompt_block_at(&dir, &HashSet::new(), Utc::now() + chrono::Duration::minutes(22));
+    let prompt = format_tasks_prompt_block_with_live_work(&dir, &HashMap::new(), &[], None, Utc::now() + chrono::Duration::minutes(22));
     assert!(prompt.contains("[STALE 22m unstarted]"));
     assert!(prompt.contains(&format!("STALE CLAIMS (#{})", t.id)));
 

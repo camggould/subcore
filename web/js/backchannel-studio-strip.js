@@ -59,7 +59,7 @@ export function buildStudioStripItems(participants) {
   return items;
 }
 
-function sampleUnisonHue(phase01) {
+export function sampleUnisonHue(phase01) {
   const n = UNISON_HUE_STOPS.length - 1;
   const scaled = (((phase01 % 1) + 1) % 1) * n;
   const i = Math.min(n - 1, Math.max(0, Math.floor(scaled)));
@@ -73,7 +73,7 @@ function sampleUnisonHue(phase01) {
   return (((h0 + diff * s) % 360) + 360) % 360;
 }
 
-function isLightTheme() {
+export function isLightTheme() {
   return (
     typeof document !== "undefined" &&
     document.documentElement?.getAttribute("data-theme") === "light"
@@ -98,7 +98,7 @@ function isStripVisible() {
   return strip.querySelectorAll(".bc-studio-card").length > 0;
 }
 
-function drawWaveCanvas(canvas, t, hue, isLight) {
+export function drawWaveCanvas(canvas, t, hue, isLight) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const w = canvas.width;
@@ -170,7 +170,7 @@ function drawWaveCanvas(canvas, t, hue, isLight) {
   ctx.restore();
 }
 
-function drawOrbCanvas(canvas, t, hue, isLight) {
+export function drawOrbCanvas(canvas, t, hue, isLight) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const size = canvas.width;

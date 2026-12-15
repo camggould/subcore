@@ -5,7 +5,9 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::core::local_rebuild::{expanded_dev_path, AGENT_REBUILD_COOLDOWN_SECS};
+use crate::core::local_rebuild::{
+    expanded_dev_path, run_cmd_checked as run_cmd_tail, run_git_sync, AGENT_REBUILD_COOLDOWN_SECS,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairedIosDevice {
@@ -159,19 +161,6 @@ pub fn ios_cooldown_remaining_secs(root_data_dir: &Path) -> i64 {
     };
     let elapsed = Utc::now().timestamp() - ts;
     (AGENT_REBUILD_COOLDOWN_SECS - elapsed).max(0)
-}
-
-fn run_git_sync(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(repo_dir)
-        .env("PATH", expanded_dev_path())
-        .output()
-        .map_err(|e| format!("git {} failed: {e}", args.join(" ")))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Returns true when any commit between `from_sha` and `to_sha` modified files under `ios/`.
@@ -472,60 +461,6 @@ pub fn validate_ios_deploy_request(
             .unwrap_or_else(|| "main".to_string()),
         commits_summary: status.recent_ios_commits,
     })
-}
-
-async fn run_cmd_tail(
-    program: &str,
-    args: &[&str],
-    cwd: Option<&Path>,
-    label: &str,
-) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args).env("PATH", expanded_dev_path());
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    let out = cmd
-        .output()
-        .await
-        .map_err(|e| format!("{label} failed to launch ({program}): {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let err_lines: Vec<&str> = stderr
-            .lines()
-            .chain(stdout.lines())
-            .filter(|l| {
-                let low = l.to_ascii_lowercase();
-                low.contains("error:") || low.contains("error ") || low.contains("failed")
-            })
-            .collect();
-        let tail = if !err_lines.is_empty() {
-            err_lines
-                .into_iter()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join(" | ")
-        } else {
-            stderr
-                .lines()
-                .chain(stdout.lines())
-                .rev()
-                .filter(|l| !l.trim().is_empty())
-                .take(5)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join(" | ")
-        };
-        return Err(format!("{label} failed: {tail}"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

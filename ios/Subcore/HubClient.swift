@@ -299,23 +299,67 @@ final class HubClient: ObservableObject {
         _ path: String,
         method: String = "POST",
         body: [String: Any]? = nil,
+        rawBody: Data? = nil,
         scopedToAgent: Bool = true,
         agentId: String? = nil,
-        bearerAuth: Bool = false
+        bearerAuth: Bool = false,
+        timeout: TimeInterval? = nil
     ) throws -> URLRequest {
         var req = URLRequest(url: try endpoint(path, scopedToAgent: scopedToAgent, agentId: agentId))
         req.httpMethod = method
+        if let timeout { req.timeoutInterval = timeout }
         if bearerAuth {
             let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tok.isEmpty {
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            }
+            if !tok.isEmpty { req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization") }
         }
-        if let body {
+        if let rawBody {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = rawBody
+        } else if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         return req
+    }
+
+    @discardableResult
+    private func requestData(
+        _ path: String,
+        method: String = "POST",
+        body: [String: Any]? = nil,
+        rawBody: Data? = nil,
+        scopedToAgent: Bool = true,
+        agentId: String? = nil,
+        bearerAuth: Bool = false,
+        timeout: TimeInterval? = nil
+    ) async throws -> Data {
+        let req = try makeJSONRequest(
+            path, method: method, body: body, rawBody: rawBody,
+            scopedToAgent: scopedToAgent, agentId: agentId, bearerAuth: bearerAuth, timeout: timeout
+        )
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.server(decodeError(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0))
+        }
+        return data
+    }
+
+    private func requestJSON<T: Decodable>(
+        _ path: String,
+        as type: T.Type,
+        method: String = "POST",
+        body: [String: Any]? = nil,
+        rawBody: Data? = nil,
+        scopedToAgent: Bool = true,
+        agentId: String? = nil,
+        bearerAuth: Bool = false,
+        timeout: TimeInterval? = nil
+    ) async throws -> T {
+        let data = try await requestData(
+            path, method: method, body: body, rawBody: rawBody,
+            scopedToAgent: scopedToAgent, agentId: agentId, bearerAuth: bearerAuth, timeout: timeout
+        )
+        return try SubcoreJSON.decoder.decode(type, from: data)
     }
 
     private func fetchDecoded<T: Decodable>(
@@ -324,38 +368,28 @@ final class HubClient: ObservableObject {
         scopedToAgent: Bool = true,
         agentId: String? = nil
     ) async -> T? {
-        guard let url = try? endpoint(path, scopedToAgent: scopedToAgent, agentId: agentId),
-              let (data, resp) = try? await session.data(from: url),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode)
-        else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        try? await requestJSON(path, as: type, method: "GET", scopedToAgent: scopedToAgent, agentId: agentId)
     }
 
     private func postJSON(
         _ path: String,
         method: String = "POST",
         body: [String: Any]? = nil,
+        rawBody: Data? = nil,
         scopedToAgent: Bool = true,
         agentId: String? = nil,
-        bearerAuth: Bool = false
+        bearerAuth: Bool = false,
+        timeout: TimeInterval? = nil
     ) async -> Bool {
-        guard let req = try? makeJSONRequest(
-            path,
-            method: method,
-            body: body,
-            scopedToAgent: scopedToAgent,
-            agentId: agentId,
-            bearerAuth: bearerAuth
-        ),
-              let (_, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse
-        else { return false }
-        return (200..<300).contains(http.statusCode)
+        (try? await requestData(
+            path, method: method, body: body, rawBody: rawBody,
+            scopedToAgent: scopedToAgent, agentId: agentId, bearerAuth: bearerAuth, timeout: timeout
+        )) != nil
     }
 
     private nonisolated static func decodeJSONUnchecked<T: Decodable>(_ type: T.Type, from data: Data) async throws -> T {
         try await Task.detached(priority: .userInitiated) {
-            try JSONDecoder().decode(type, from: data)
+            try SubcoreJSON.decoder.decode(type, from: data)
         }.value
     }
 
@@ -419,18 +453,10 @@ final class HubClient: ObservableObject {
     }
 
     func deleteSandbox(id: String) async -> Bool {
-        do {
-            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-            let url = try endpoint("/api/sandboxes/\(encoded)")
-            var req = URLRequest(url: url)
-            req.httpMethod = "DELETE"
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            await refreshSandboxes()
-            return ok
-        } catch {
-            return false
-        }
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let ok = await postJSON("/api/sandboxes/\(encoded)", method: "DELETE")
+        await refreshSandboxes()
+        return ok
     }
 
     func saveSandbox(
@@ -441,42 +467,24 @@ final class HubClient: ObservableObject {
         repo: String?,
         benchCmd: String?
     ) async -> Bool {
-        do {
-            let url = try endpoint("/api/sandboxes")
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let body: [String: Any?] = [
-                "id": id.isEmpty ? name : id,
-                "name": name,
-                "dir": id.isEmpty ? name : id,
-                "entry_url": entryUrl,
-                "description": (description?.isEmpty == false) ? description : nil,
-                "repo": (repo?.isEmpty == false) ? repo : nil,
-                "bench_cmd": (benchCmd?.isEmpty == false) ? benchCmd : nil,
-            ]
-            let compact = body.compactMapValues { $0 }
-            req.httpBody = try JSONSerialization.data(withJSONObject: compact)
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
-            await refreshSandboxes()
-            return true
-        } catch {
-            return false
-        }
+        let body: [String: Any?] = [
+            "id": id.isEmpty ? name : id,
+            "name": name,
+            "dir": id.isEmpty ? name : id,
+            "entry_url": entryUrl,
+            "description": (description?.isEmpty == false) ? description : nil,
+            "repo": (repo?.isEmpty == false) ? repo : nil,
+            "bench_cmd": (benchCmd?.isEmpty == false) ? benchCmd : nil,
+        ]
+        guard await postJSON("/api/sandboxes", body: body.compactMapValues { $0 }) else { return false }
+        await refreshSandboxes()
+        return true
     }
 
     func fetchWorkspaceFile(path: String, agentId: String? = nil) async throws -> WorkspaceFileContent {
         let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
         let encoded = path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
-        let url = try endpoint("/api/file?path=\(encoded)", agentId: agentId)
-        let (data, resp) = try await session.data(from: url)
-        guard let http = resp as? HTTPURLResponse else {
-            throw HubError.server("Invalid response")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw HubError.server(decodeError(data, status: http.statusCode))
-        }
+        let data = try await requestData("/api/file?path=\(encoded)", method: "GET", agentId: agentId)
         return try await Self.decodeJSONUnchecked(WorkspaceFileContent.self, from: data)
     }
 
@@ -544,15 +552,7 @@ final class HubClient: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            var req = URLRequest(url: try endpoint("/api/sync"))
-            req.httpMethod = "POST"
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
-            self.snapshot = decoded
+            self.snapshot = try await requestJSON("/api/sync", as: LiveSnapshot.self)
             self.isConnected = true
             self.lastError = nil
             flashStatus("Sensors synced")
@@ -621,22 +621,9 @@ final class HubClient: ObservableObject {
         }
 
         do {
-            var req = URLRequest(url: try endpoint("/api/message", agentId: targetAgentId))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            var payload: [String: Any] = [
-                "text": trimmed,
-                "source": "ios",
-            ]
-            if let replyToId {
-                payload["reply_to_id"] = replyToId
-            }
-            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
+            var payload: [String: Any] = ["text": trimmed, "source": "ios"]
+            if let replyToId { payload["reply_to_id"] = replyToId }
+            let data = try await requestData("/api/message", body: payload, agentId: targetAgentId)
             let reply = try await Self.decodeJSONUnchecked(ChatReply.self, from: data)
             if reply.silentClosure == true {
                 flashStatus("Seen · 0 tokens")
@@ -660,72 +647,33 @@ final class HubClient: ObservableObject {
 
     func logNote(_ note: String) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/note"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode(["note": note])
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
+            try await requestData("/api/note", body: ["note": note])
             flashStatus("Episodic note logged")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func triggerDreamCycle() async {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            var req = URLRequest(url: try endpoint("/api/dream"))
-            req.httpMethod = "POST"
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let summary = try JSONDecoder().decode(SleepCycleSummary.self, from: data)
+            let summary = try await requestJSON("/api/dream", as: SleepCycleSummary.self)
             flashStatus("Dream saved (\(summary.eventsProcessed) events)")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func togglePlasticity() async {
         do {
-            var req = URLRequest(url: try endpoint("/api/plasticity"))
-            req.httpMethod = "POST"
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw HubError.server("Failed to toggle plasticity")
-            }
+            try await requestData("/api/plasticity")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func sendIosSignal(_ payload: IosSignalPayload) async {
         do {
-            let enriched = IosTelemetryBridge.enrich(payload)
-            var req = URLRequest(url: try endpoint("/api/ingest/ios"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tok.isEmpty {
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            }
-            req.httpBody = try JSONEncoder().encode(enriched)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let res = try JSONDecoder().decode(IosIngestResponse.self, from: data)
+            let rawBody = try SubcoreJSON.encoder.encode(IosTelemetryBridge.enrich(payload))
+            let res = try await requestJSON("/api/ingest/ios", as: IosIngestResponse.self, rawBody: rawBody, bearerAuth: true)
             let fired = res.triggeredActions.count
             if res.plasticityAutoLocked {
                 flashStatus("Travel lock enabled")
@@ -736,33 +684,13 @@ final class HubClient: ObservableObject {
             }
             await refreshSnapshot()
             await refreshActuators()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func registerApnsDeviceToken(_ token: String, environment: String, deviceName: String) async -> Bool {
-        do {
-            var req = URLRequest(url: try endpoint("/api/ios/device-token"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tok.isEmpty {
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            }
-            req.httpBody = try JSONEncoder().encode([
-                "device_token": token,
-                "environment": environment,
-                "device_name": deviceName,
-            ])
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return false
-            }
-            return true
-        } catch {
-            return false
-        }
+        await postJSON("/api/ios/device-token", body: [
+            "device_token": token, "environment": environment, "device_name": deviceName,
+        ], bearerAuth: true)
     }
 
     func reportIosMusicState(
@@ -772,39 +700,16 @@ final class HubClient: ObservableObject {
         album: String?,
         auxMode: String
     ) async {
-        do {
-            var req = URLRequest(url: try endpoint("/api/ios/music-state"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tok.isEmpty {
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            }
-            var body: [String: Any] = [
-                "is_playing": isPlaying,
-                "aux_mode": auxMode,
-            ]
-            if let title, !title.isEmpty { body["title"] = title }
-            if let artist, !artist.isEmpty { body["artist"] = artist }
-            if let album, !album.isEmpty { body["album"] = album }
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            _ = try await session.data(for: req)
-        } catch {}
+        var body: [String: Any] = ["is_playing": isPlaying, "aux_mode": auxMode]
+        if let title, !title.isEmpty { body["title"] = title }
+        if let artist, !artist.isEmpty { body["artist"] = artist }
+        if let album, !album.isEmpty { body["album"] = album }
+        _ = await postJSON("/api/ios/music-state", body: body, bearerAuth: true)
     }
 
     func markPlaylistSynced(_ trackIds: [String]) async {
         guard !trackIds.isEmpty else { return }
-        do {
-            var req = URLRequest(url: try endpoint("/api/playlist/mark-synced"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let tok = iosIngestToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tok.isEmpty {
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            }
-            req.httpBody = try JSONEncoder().encode(["track_ids": trackIds])
-            _ = try await session.data(for: req)
-        } catch {}
+        _ = await postJSON("/api/playlist/mark-synced", body: ["track_ids": trackIds], bearerAuth: true)
     }
 
     func syncAgentPlaylistIfNeeded(_ playlist: AgentPlaylistSnapshot?) async {
@@ -830,28 +735,17 @@ final class HubClient: ObservableObject {
 
     func upsertCheckin(_ item: ScheduledCheckin) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/checkins"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode(item)
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let rawBody = try SubcoreJSON.encoder.encode(item)
+            try await requestData("/api/checkins", rawBody: rawBody)
             await refreshCheckins()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func deleteCheckin(id: Int) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/checkins/\(id)"))
-            req.httpMethod = "DELETE"
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/checkins/\(id)", method: "DELETE")
             await refreshCheckins()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func refreshActuators() async {
@@ -868,29 +762,14 @@ final class HubClient: ObservableObject {
 
     func triggerTotemAction(action: String, target: String, setting: String? = nil, value: String? = nil) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/actuators/totem"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            var body: [String: Any] = [
-                "action": action,
-                "target": target,
-                "reason": "Subcore iOS app",
-            ]
+            var body: [String: Any] = ["action": action, "target": target, "reason": "Subcore iOS app"]
             if let setting { body["setting"] = setting }
             if let value { body["value"] = value }
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let log = try JSONDecoder().decode(ActuatorActionLog.self, from: data)
+            let log = try await requestJSON("/api/actuators/totem", as: ActuatorActionLog.self, body: body)
             flashStatus("\(log.summary) (\(log.status))")
             await refreshTotem()
             await refreshActuators()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func triggerCuriosityForage(topic: String?, mode: String?) async {
@@ -899,39 +778,21 @@ final class HubClient: ObservableObject {
         defer { isExploring = false }
         flashStatus(mode == "sandbox_tinker" ? "Tinkering in sandbox…" : "Exploring curiosity…")
         do {
-            var req = URLRequest(url: try endpoint("/api/curiosity/forage"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var body: [String: Any] = [:]
             if let topic, !topic.isEmpty { body["topic"] = topic }
             if let mode, !mode.isEmpty { body["mode"] = mode }
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
-            let exp = try JSONDecoder().decode(AgentExperience.self, from: data)
+            let exp = try await requestJSON("/api/curiosity/forage", as: AgentExperience.self, body: body)
             flashStatus(exp.mode == "sandbox_tinker" ? "Built \(exp.title)" : "Saved: \(exp.title)")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func correctVibe(_ vibe: String) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/vibe/correct"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode(["vibe": vibe])
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/vibe/correct", body: ["vibe": vibe])
             flashStatus("Vibe trained → \(vibe)")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func triggerDmnWander() async {
@@ -940,27 +801,18 @@ final class HubClient: ObservableObject {
         defer { isExploring = false }
         flashStatus("DMN drifting across memories…")
         do {
-            var req = URLRequest(url: try endpoint("/api/dmn/wander"))
-            req.httpMethod = "POST"
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/dmn/wander")
             flashStatus("DMN synthesis saved")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func stopStudioLoop() async {
         do {
-            let req = try makeJSONRequest("/api/studio/stop")
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/studio/stop")
             flashStatus("Stopping studio after current step…")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func triggerMonologueThink() async {
@@ -969,15 +821,10 @@ final class HubClient: ObservableObject {
         defer { isExploring = false }
         flashStatus("Inner monologue thinking (local 3B)…")
         do {
-            var req = URLRequest(url: try endpoint("/api/monologue/think"))
-            req.httpMethod = "POST"
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/monologue/think")
             flashStatus("New internal thought logged")
             await refreshSnapshot()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func sendVoiceTurn(
@@ -989,30 +836,15 @@ final class HubClient: ObservableObject {
         includeLiveFrame: Bool = false,
         agentId: String? = nil
     ) async throws -> VoiceTurnResponse {
-        var req = URLRequest(url: try endpoint("/api/voice/turn", agentId: agentId))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
             "transcript": transcript,
             "sample_rate": sampleRate,
             "voice": voice ?? self.voice(for: agentId),
         ]
-        if let pcm = pcm16Base64, !pcm.isEmpty {
-            body["pcm16_base64"] = pcm
-        }
-        if let hint = speakerHint, !hint.isEmpty {
-            body["speaker_name_hint"] = hint
-        }
-        if includeLiveFrame {
-            body["include_live_frame"] = true
-        }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, resp) = try await session.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            throw HubError.server(decodeError(data, status: code))
-        }
-        let decoded = try JSONDecoder().decode(VoiceTurnResponse.self, from: data)
+        if let pcm = pcm16Base64, !pcm.isEmpty { body["pcm16_base64"] = pcm }
+        if let hint = speakerHint, !hint.isEmpty { body["speaker_name_hint"] = hint }
+        if includeLiveFrame { body["include_live_frame"] = true }
+        let decoded = try await requestJSON("/api/voice/turn", as: VoiceTurnResponse.self, body: body, agentId: agentId)
         Task { await self.refreshSnapshot() }
         return decoded
     }
@@ -1027,10 +859,6 @@ final class HubClient: ObservableObject {
         onHandoff: (@MainActor (String?, String?) -> Void)? = nil,
         onAudioChunk: @escaping @MainActor (Data) -> Void
     ) async throws {
-        var req = URLRequest(url: try endpoint("/api/voice/turn/stream", agentId: agentId))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         var body: [String: Any] = [
             "transcript": transcript,
             "sample_rate": sampleRate,
@@ -1038,7 +866,8 @@ final class HubClient: ObservableObject {
         ]
         if let pcm = pcm16Base64, !pcm.isEmpty { body["pcm16_base64"] = pcm }
         if includeLiveFrame { body["include_live_frame"] = true }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var req = try makeJSONRequest("/api/voice/turn/stream", body: body, agentId: agentId)
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
         let (bytes, resp) = try await session.bytes(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -1050,14 +879,13 @@ final class HubClient: ObservableObject {
             return
         }
 
-        let decoder = JSONDecoder()
         for try await rawLine in bytes.lines {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard line.hasPrefix("data:") else { continue }
             let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             guard !jsonStr.isEmpty, jsonStr != "keep-alive",
                   let payload = jsonStr.data(using: .utf8),
-                  let frame = try? decoder.decode(VoiceStreamFrame.self, from: payload) else { continue }
+                  let frame = try? SubcoreJSON.decoder.decode(VoiceStreamFrame.self, from: payload) else { continue }
             if frame.type == "handoff" {
                 onHandoff?(frame.bridgeText, frame.reason)
             } else if frame.type == "audio", let b64 = frame.audioBase64, let audioData = Data(base64Encoded: b64) {
@@ -1069,16 +897,7 @@ final class HubClient: ObservableObject {
     }
 
     func previewVoice(_ voiceId: String, agentId: String? = nil) async throws -> Data {
-        var req = URLRequest(url: try endpoint("/api/voice/preview", agentId: agentId))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["voice": voiceId])
-        let (data, resp) = try await session.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            throw HubError.server(decodeError(data, status: code))
-        }
-        let decoded = try JSONDecoder().decode(VoicePreviewResponse.self, from: data)
+        let decoded = try await requestJSON("/api/voice/preview", as: VoicePreviewResponse.self, body: ["voice": voiceId], agentId: agentId)
         guard let audioData = Data(base64Encoded: decoded.audioBase64) else {
             throw HubError.server("Invalid preview audio")
         }
@@ -1087,26 +906,15 @@ final class HubClient: ObservableObject {
 
     func refreshVoiceSetting(for agentId: String? = nil) async {
         let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
-        guard let url = try? endpoint("/api/voice/voices", agentId: target) else { return }
-        do {
-            let (data, resp) = try await session.data(from: url)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(VoiceCatalogResponse.self, from: data)
-            let resolvedId = decoded.agentId ?? target
-            setVoice(decoded.selectedVoice, for: resolvedId)
-        } catch {}
+        if let decoded = await fetchDecoded("/api/voice/voices", as: VoiceCatalogResponse.self, agentId: target) {
+            setVoice(decoded.selectedVoice, for: decoded.agentId ?? target)
+        }
     }
 
     func saveVoiceSetting(_ voiceId: String, for agentId: String? = nil) async {
         let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
         setVoice(voiceId, for: target)
-        guard let url = try? endpoint("/api/config", agentId: target) else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["tts_voice": voiceId])
-        if let (_, resp) = try? await session.data(for: req),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+        if await postJSON("/api/config", body: ["tts_voice": voiceId], agentId: target) {
             await refreshAgents()
         }
     }
@@ -1123,10 +931,6 @@ final class HubClient: ObservableObject {
         if liveVisionLocalOnlyLock && !isHubLocalOrTailscale {
             throw HubError.server("Live Vision is restricted to local Wi-Fi or Tailscale networks in Settings.")
         }
-        var req = URLRequest(url: try endpoint("/api/vision/live-frame", agentId: agentId))
-        req.httpMethod = "POST"
-        req.timeoutInterval = 35
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = [
             "jpeg_base64": jpegData.base64EncodedString(),
             "imu_header_base64": imuHeaderData.base64EncodedString(),
@@ -1136,21 +940,11 @@ final class HubClient: ObservableObject {
             "thermal_mode": thermalMode,
             "voice": self.voice(for: agentId),
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, resp) = try await session.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            throw HubError.server(decodeError(data, status: code))
-        }
-        return try JSONDecoder().decode(LiveVisionFrameResponse.self, from: data)
+        return try await requestJSON("/api/vision/live-frame", as: LiveVisionFrameResponse.self, body: body, agentId: agentId, timeout: 35)
     }
 
     func clearLiveVisionBuffer(agentId: String? = nil) async {
-        guard let url = try? endpoint("/api/vision/live-frame", agentId: agentId) else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "DELETE"
-        req.timeoutInterval = 5
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/vision/live-frame", method: "DELETE", agentId: agentId, timeout: 5)
     }
 
     func isConnectionEnabled(_ key: String) -> Bool {
@@ -1189,24 +983,14 @@ final class HubClient: ObservableObject {
     }
 
     func triggerBlueskyPulse() async {
-        guard let url = try? endpoint("/api/bluesky/pulse") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/bluesky/pulse")
         await refreshWorldSenses()
         await refreshSnapshot()
         flashStatus("Bluesky pulse complete")
     }
 
     func toggleAutonomic(_ enabled: Bool) async {
-        guard let url = try? endpoint("/api/autonomic/toggle") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
-        if let (data, resp) = try? await session.data(for: req),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(AutonomicSnapshot.self, from: data) {
+        if let decoded = try? await requestJSON("/api/autonomic/toggle", as: AutonomicSnapshot.self, body: ["enabled": enabled]) {
             self.autonomic = decoded
         }
     }
@@ -1217,27 +1001,17 @@ final class HubClient: ObservableObject {
         intervalSec: Int? = nil,
         deviceIndex: String? = nil
     ) async {
-        guard let url = try? endpoint("/api/vision/toggle") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["enabled": enabled]
         if let allowLlmGlances { body["allow_llm_glances"] = allowLlmGlances }
         if let intervalSec { body["interval_sec"] = intervalSec }
         if let deviceIndex { body["device_index"] = deviceIndex }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        if let (data, resp) = try? await session.data(for: req),
-           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let decoded = try? JSONDecoder().decode(VisionStateSnapshot.self, from: data) {
+        if let decoded = try? await requestJSON("/api/vision/toggle", as: VisionStateSnapshot.self, body: body) {
             self.vision = decoded
         }
     }
 
     func triggerVisionGlance() async {
-        guard let url = try? endpoint("/api/vision/glance") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        _ = try? await session.data(for: req)
+        _ = await postJSON("/api/vision/glance")
         await refreshWorldSenses()
     }
 
@@ -1275,22 +1049,11 @@ final class HubClient: ObservableObject {
         }
 
         do {
-            var req = URLRequest(url: try endpoint("/api/chat/image", agentId: targetAgentId))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try await Self.buildImageRequestBody(
-                imageData: imageData,
-                mimeType: mimeType,
-                source: "ios",
-                caption: cleanCaption,
-                replyToKey: "reply_to_id",
-                replyToId: replyToId
+            let rawBody = try await Self.buildImageRequestBody(
+                imageData: imageData, mimeType: mimeType, source: "ios",
+                caption: cleanCaption, replyToKey: "reply_to_id", replyToId: replyToId
             )
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                throw HubError.server(decodeError(data, status: code))
-            }
+            let data = try await requestData("/api/chat/image", rawBody: rawBody, agentId: targetAgentId)
             _ = try? await Self.decodeJSONUnchecked(ChatImageUploadResponse.self, from: data)
             if activeAgentId == targetAgentId {
                 lastSnapshotData = nil
@@ -1316,11 +1079,7 @@ final class HubClient: ObservableObject {
         }
         isLoadingOlderChat = true
         defer { isLoadingOlderChat = false }
-        do {
-            let url = try endpoint("/api/chat/messages?before_id=\(oldestId)&limit=40")
-            let (data, resp) = try await session.data(from: url)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let page = try JSONDecoder().decode(ChatMessagesPage.self, from: data)
+        if let page = await fetchDecoded("/api/chat/messages?before_id=\(oldestId)&limit=40", as: ChatMessagesPage.self) {
             self.hasMoreChatHistory = page.hasMore
             if !page.messages.isEmpty {
                 let existingIds = Set(olderChatMessages.compactMap(\.id))
@@ -1330,25 +1089,15 @@ final class HubClient: ObservableObject {
                 }
                 self.olderChatMessages = fresh + self.olderChatMessages
             }
-        } catch {}
+        }
     }
 
     func renameTotemDevice(deviceName: String, alias: String) async {
         do {
-            var req = URLRequest(url: try endpoint("/api/actuators/totem/rename"))
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode([
-                "device_name": deviceName,
-                "alias": alias,
-            ])
-            let (_, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            try await requestData("/api/actuators/totem/rename", body: ["device_name": deviceName, "alias": alias])
             flashStatus("Light renamed")
             await refreshTotem()
-        } catch {
-            self.lastError = error.localizedDescription
-        }
+        } catch { self.lastError = error.localizedDescription }
     }
 
     func fetchMonologuePage(beforeId: Int?) async -> MonologuePage? {
@@ -1398,23 +1147,16 @@ final class HubClient: ObservableObject {
     }
 
     func refreshAgents() async {
-        guard let url = try? endpoint("/api/agents", scopedToAgent: false) else { return }
-        do {
-            let (data, resp) = try await session.data(from: url)
-            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
-            let decoded = try JSONDecoder().decode(AgentsListResponse.self, from: data)
-            agents = decoded.agents
-            for ag in decoded.agents {
-                if let v = ag.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
-                    if voicesByAgent[ag.id] != v {
-                        voicesByAgent[ag.id] = v
-                    }
-                }
+        guard let decoded = await fetchDecoded("/api/agents", as: AgentsListResponse.self, scopedToAgent: false) else { return }
+        agents = decoded.agents
+        for ag in decoded.agents {
+            if let v = ag.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty, voicesByAgent[ag.id] != v {
+                voicesByAgent[ag.id] = v
             }
-            if !agents.isEmpty && !agents.contains(where: { $0.id == activeAgentId }) {
-                activeAgentId = decoded.activeId ?? agents[0].id
-            }
-        } catch {}
+        }
+        if !agents.isEmpty && !agents.contains(where: { $0.id == activeAgentId }) {
+            activeAgentId = decoded.activeId ?? agents[0].id
+        }
     }
 
     var switchableAgents: [(id: String, name: String, accent: String)] {
@@ -1646,45 +1388,32 @@ final class HubClient: ObservableObject {
     }
 
     func createRoom(name: String, memberIds: [String]) async -> RoomMetaItem? {
-        guard let url = try? endpoint("/api/rooms", scopedToAgent: false) else { return nil }
-        var req = URLRequest(url: url); req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["name": name, "member_ids": memberIds])
-        guard let (data, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
-              let decoded = try? JSONDecoder().decode(RoomMutationResponse.self, from: data) else { return nil }
+        guard let decoded = try? await requestJSON(
+            "/api/rooms", as: RoomMutationResponse.self,
+            body: ["name": name, "member_ids": memberIds], scopedToAgent: false
+        ) else { return nil }
         lastInboxData = nil; await refreshInbox()
         return decoded.room
     }
 
     func updateRoom(roomId: String, name: String? = nil, memberIds: [String]? = nil, autoReply: Bool? = nil) async -> Bool {
         let enc = roomId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? roomId
-        guard let url = try? endpoint("/api/rooms/\(enc)", scopedToAgent: false) else { return false }
-        var req = URLRequest(url: url); req.httpMethod = "PATCH"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [:]
         if let name { body["name"] = name }
         if let memberIds { body["member_ids"] = memberIds }
         if let autoReply { body["auto_reply"] = autoReply }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (_, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
+        guard await postJSON("/api/rooms/\(enc)", method: "PATCH", body: body, scopedToAgent: false) else { return false }
         lastInboxData = nil; lastBackchannelData = nil; await refreshInbox()
         if activeRoomId == roomId { await refreshRoom(roomId) }
         return true
     }
 
     func createAgent(name: String, tagline: String?, accent: String?) async -> String? {
-        guard let url = try? endpoint("/api/agents", scopedToAgent: false) else { return nil }
-        var req = URLRequest(url: url); req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["name": name]
         if let tagline, !tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["tagline"] = tagline }
         if let accent, !accent.isEmpty { body["accent"] = accent }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (data, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return nil }
-        let decoded = try? JSONDecoder().decode(AgentCreateResponse.self, from: data)
+        guard let data = try? await requestData("/api/agents", body: body, scopedToAgent: false) else { return nil }
+        let decoded = try? SubcoreJSON.decoder.decode(AgentCreateResponse.self, from: data)
         lastInboxData = nil; await refreshAgents(); await refreshInbox()
         return decoded?.agent?.id
     }
@@ -1693,11 +1422,11 @@ final class HubClient: ObservableObject {
         let target = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty, target != "primary" else { return false }
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        guard let url = try? endpoint("/api/agents/\(enc)?purge_data=\(purgeData ? "true" : "false")", scopedToAgent: false) else { return false }
-        var req = URLRequest(url: url); req.httpMethod = "DELETE"
-        guard let (data, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return false }
-        let decoded = try? JSONDecoder().decode(AgentDeleteResponse.self, from: data)
+        guard let data = try? await requestData(
+            "/api/agents/\(enc)?purge_data=\(purgeData ? "true" : "false")",
+            method: "DELETE", scopedToAgent: false
+        ) else { return false }
+        let decoded = try? SubcoreJSON.decoder.decode(AgentDeleteResponse.self, from: data)
         snapshotCache.removeValue(forKey: target)
         lastInboxData = nil
         await refreshAgents()
@@ -1738,30 +1467,17 @@ final class HubClient: ObservableObject {
     ) async -> Bool {
         let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
         let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        guard let url = try? endpoint("/api/rooms/\(enc)/image", scopedToAgent: false) else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            req.httpBody = try await Self.buildImageRequestBody(
-                imageData: imageData,
-                mimeType: mimeType,
-                source: nil,
-                caption: cleanCaption,
-                replyToKey: "reply_to",
-                replyToId: replyTo
-            )
-            let (_, resp) = try await session.data(for: req)
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok {
-                lastBackchannelData = nil
-                await refreshRoom(target)
-            }
-            return ok
-        } catch {
-            return false
+        guard let rawBody = try? await Self.buildImageRequestBody(
+            imageData: imageData, mimeType: mimeType, source: nil,
+            caption: cleanCaption, replyToKey: "reply_to", replyToId: replyTo
+        ) else { return false }
+        let ok = await postJSON("/api/rooms/\(enc)/image", rawBody: rawBody, scopedToAgent: false)
+        if ok {
+            lastBackchannelData = nil
+            await refreshRoom(target)
         }
+        return ok
     }
 
     func reactToBackchannelMessage(messageId: Int, emoji: String, roomId: String? = nil) async {
@@ -1786,19 +1502,9 @@ final class HubClient: ObservableObject {
 
     @discardableResult
     private func mutateBackchannelTasks(path: String, method: String, body: [String: Any]? = nil) async -> String? {
-        guard let url = try? endpoint(path, scopedToAgent: false) else { return "Hub URL not configured." }
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        if let body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        }
         do {
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return decodeError(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
-            }
-            if let decoded = try? JSONDecoder().decode(BackchannelTasksResponse.self, from: data),
+            let data = try await requestData(path, method: method, body: body, scopedToAgent: false)
+            if let decoded = try? SubcoreJSON.decoder.decode(BackchannelTasksResponse.self, from: data),
                let allTasks = decoded.tasks {
                 let roomTarget = activeRoomId.isEmpty ? "general" : activeRoomId
                 backchannelTasks = allTasks.filter { $0.effectiveRoomId == roomTarget }

@@ -48,7 +48,7 @@ use crate::sensors::soundscape::AmbientSoundscape;
 use crate::sensors::vision::AmbientVision;
 
 
-pub use app::commands::{read_workspace_file_inner, WorkspaceFileContent};
+pub use app::commands::WorkspaceFileContent;
 pub use app::tags::{load_agent_identity, save_agent_identity, vision_latest_frame_path};
 
 pub(crate) const LEARNED_STATE_KV_KEY: &str = "learned_pattern_state_v1";
@@ -546,22 +546,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app::commands::get_snapshot,
-            app::commands::send_message,
-            app::commands::sync_coros_now,
-            app::commands::toggle_plasticity,
-            app::commands::trigger_sleep_cycle,
-            app::commands::log_note,
-            app::commands::read_workspace_file,
             app::commands::open_workspace_file,
             app::commands::open_external_url,
-            app::commands::list_checkins,
-            app::commands::upsert_checkin,
-            app::commands::delete_checkin,
-            app::commands::correct_vibe,
-            app::commands::trigger_curiosity_forage,
-            app::commands::get_totem_status,
-            app::commands::trigger_totem_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Subcore desktop app")

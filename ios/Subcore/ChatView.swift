@@ -25,11 +25,71 @@ private struct StoryReplyCardPayload: Decodable {
     let caption: String
     let mediaPath: String?
     let moodColor: String?
+}
 
-    enum CodingKeys: String, CodingKey {
-        case id, kind, title, caption
-        case mediaPath = "media_path"
-        case moodColor = "mood_color"
+struct StoryRingStrokeView: View {
+    let hasUnseen: Bool; let size, unseenLineWidth, seenLineWidth, shadowRadius: CGFloat
+    var body: some View {
+        let colors: [Color] = hasUnseen
+            ? [Color(hex: 0x38BDF8), Color(hex: 0xA78BFA), Color(hex: 0xF472B6), Color(hex: 0xF59E0B), Color(hex: 0x38BDF8)]
+            : [Color.white.opacity(0.30), Color.white.opacity(0.18)]
+        Circle()
+            .strokeBorder(AngularGradient(colors: colors, center: .center), lineWidth: hasUnseen ? unseenLineWidth : seenLineWidth)
+            .frame(width: size, height: size)
+            .shadow(color: hasUnseen ? Color(hex: 0xA78BFA).opacity(0.45) : .clear, radius: shadowRadius)
+    }
+}
+
+private struct SubcoreChatMediaButton: View {
+    @EnvironmentObject var hub: HubClient
+    let item: ExtractedChatMedia; let maxDim: CGFloat; @Binding var activeMedia: MediaTarget?
+    var body: some View {
+        let target: MediaTarget? = switch item {
+        case .assetPath(let p): hub.resolvedAssetURL(p).map { MediaTarget(url: $0, svgMarkup: nil, filename: (p as NSString).lastPathComponent) }
+        case .inlineSVG(let svg): MediaTarget(url: nil, svgMarkup: svg, filename: "diagram.svg")
+        }
+        if let target {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeMedia = target
+            } label: { ChatMediaThumbnailView(url: target.url, svgMarkup: target.svgMarkup, maxDim: maxDim) }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct SubcorePhotoPickerButton: View {
+    @Binding var selection: PhotosPickerItem?
+    let hasAttachment: Bool; let accentColor: Color; let accessibilityLabel: String
+    var body: some View {
+        PhotosPicker(selection: $selection, matching: .images) {
+            Image(systemName: "plus").font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(hasAttachment ? accentColor : SubcoreTheme.secondary)
+                .frame(width: 34, height: 34).background(SubcoreTheme.elevated, in: Circle())
+        }.accessibilityLabel(accessibilityLabel)
+    }
+}
+
+private extension View {
+    func subcoreChatAttachments(
+        hub: HubClient, activeSandbox: Binding<SandboxTarget?>, activeFile: Binding<WorkspaceFileTarget?>,
+        activeMedia: Binding<MediaTarget?>, selectedPhotoItem: Binding<PhotosPickerItem?>,
+        pendingImageData: Binding<Data?>, pendingImage: Binding<UIImage?>, reportErrors: Bool = false
+    ) -> some View {
+        self.sheet(item: activeSandbox) { SandboxSheetView(title: $0.title, url: $0.url) }
+            .sheet(item: activeFile) { WorkspaceFileSheetView(target: $0).environmentObject(hub) }
+            .fullScreenCover(item: activeMedia) { MediaLightboxView(media: $0) }
+            .onChange(of: selectedPhotoItem.wrappedValue) { _, item in
+                guard let item else { return }
+                Task {
+                    do {
+                        if let (jpeg, preview) = try await SubcorePhotoAttachmentLoader.loadAndDownscale(item) {
+                            pendingImageData.wrappedValue = jpeg; pendingImage.wrappedValue = preview
+                        } else if reportErrors { hub.lastError = "Could not load selected photo." }
+                    } catch { if reportErrors { hub.lastError = "Photo load failed: \(error.localizedDescription)" } }
+                    selectedPhotoItem.wrappedValue = nil
+                }
+            }
     }
 }
 
@@ -92,17 +152,12 @@ struct ChatView: View {
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $activeSandbox) { target in
-                SandboxSheetView(title: target.title, url: target.url)
-            }
-            .sheet(item: $activeFile) { target in
-                WorkspaceFileSheetView(target: target)
-                    .environmentObject(hub)
-            }
-            .fullScreenCover(item: $activeMedia) { media in
-                MediaLightboxView(media: media)
-            }
-            .fullScreenCover(isPresented: $showStoryViewer) {
+        .subcoreChatAttachments(
+            hub: hub, activeSandbox: $activeSandbox, activeFile: $activeFile, activeMedia: $activeMedia,
+            selectedPhotoItem: $selectedPhotoItem, pendingImageData: $pendingImageData, pendingImage: $pendingImage,
+            reportErrors: true
+        )
+        .fullScreenCover(isPresented: $showStoryViewer) {
                 StoryViewerSheet(
                     agentName: agentName,
                     agentAvatarURL: agentAvatarURL,
@@ -127,22 +182,6 @@ struct ChatView: View {
             .task(id: agentId) {
                 if let target = agentId, !target.isEmpty, target != hub.activeAgentId {
                     await hub.switchActiveAgent(to: target)
-                }
-            }
-            .onChange(of: selectedPhotoItem) { _, item in
-                guard let item else { return }
-                Task {
-                    do {
-                        if let (jpeg, preview) = try await SubcorePhotoAttachmentLoader.loadAndDownscale(item) {
-                            pendingImageData = jpeg
-                            pendingImage = preview
-                        } else {
-                            hub.lastError = "Could not load selected photo."
-                        }
-                    } catch {
-                        hub.lastError = "Photo load failed: \(error.localizedDescription)"
-                    }
-                    selectedPhotoItem = nil
                 }
             }
     }
@@ -325,27 +364,7 @@ struct ChatView: View {
                 } label: {
                     ZStack {
                         if !activeStories.isEmpty {
-                            Circle()
-                                .strokeBorder(
-                                    unseenStories > 0
-                                        ? AngularGradient(
-                                            colors: [
-                                                Color(hex: 0x38BDF8),
-                                                Color(hex: 0xA78BFA),
-                                                Color(hex: 0xF472B6),
-                                                Color(hex: 0xF59E0B),
-                                                Color(hex: 0x38BDF8)
-                                            ],
-                                            center: .center
-                                        )
-                                        : AngularGradient(
-                                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.18)],
-                                            center: .center
-                                        ),
-                                    lineWidth: unseenStories > 0 ? 2.2 : 1.4
-                                )
-                                .frame(width: 39, height: 39)
-                                .shadow(color: unseenStories > 0 ? Color(hex: 0xA78BFA).opacity(0.45) : .clear, radius: 7)
+                            StoryRingStrokeView(hasUnseen: unseenStories > 0, size: 39, unseenLineWidth: 2.2, seenLineWidth: 1.4, shadowRadius: 7)
                         } else {
                             Circle()
                                 .stroke(
@@ -855,7 +874,7 @@ struct ChatView: View {
                         storyReplyCardView(storyRef)
                     }
                     ForEach(parsed.images) { mediaItem in
-                        chatMediaButton(mediaItem, maxDim: 230)
+                        SubcoreChatMediaButton(item: mediaItem, maxDim: 230, activeMedia: $activeMedia)
                     }
                     if !parsed.cleaned.isEmpty {
                         SubcoreMessageTextBubble(
@@ -923,7 +942,7 @@ struct ChatView: View {
                         }
 
                         ForEach(parsed.images) { mediaItem in
-                            chatMediaButton(mediaItem, maxDim: 270)
+                            SubcoreChatMediaButton(item: mediaItem, maxDim: 270, activeMedia: $activeMedia)
                         }
 
                         ForEach(bskyCards) { card in
@@ -1069,31 +1088,6 @@ struct ChatView: View {
         }
     }
 
-    @ViewBuilder
-    private func chatMediaButton(_ item: ExtractedChatMedia, maxDim: CGFloat) -> some View {
-        switch item {
-        case .assetPath(let imgPath):
-            if let imgURL = hub.resolvedAssetURL(imgPath) {
-                let fname = (imgPath as NSString).lastPathComponent
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    activeMedia = MediaTarget(url: imgURL, svgMarkup: nil, filename: fname)
-                } label: {
-                    ChatMediaThumbnailView(url: imgURL, svgMarkup: nil, maxDim: maxDim)
-                }
-                .buttonStyle(.plain)
-            }
-        case .inlineSVG(let svgRaw):
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeMedia = MediaTarget(url: nil, svgMarkup: svgRaw, filename: "diagram.svg")
-            } label: {
-                ChatMediaThumbnailView(url: nil, svgMarkup: svgRaw, maxDim: maxDim)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     private func blueskyPostCardView(_ card: BskyPostCardPayload) -> some View {
         let handle = card.handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
         let ownHandle = (hub.bluesky?.handle ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@")).lowercased()
@@ -1230,15 +1224,12 @@ struct ChatView: View {
                 isHighlighted: isAgentThinking,
                 onSubmit: submit,
                 leading: {
-                    let attachTint = pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(attachTint)
-                            .frame(width: 34, height: 34)
-                            .background(SubcoreTheme.elevated, in: Circle())
-                    }
-                    .accessibilityLabel("Share a photo")
+                    SubcorePhotoPickerButton(
+                        selection: $selectedPhotoItem,
+                        hasAttachment: pendingImageData != nil,
+                        accentColor: hub.agentBubbleColor,
+                        accessibilityLabel: "Share a photo"
+                    )
                 },
                 idleTrailing: {
                     if hub.isConfigured {
@@ -1365,7 +1356,7 @@ private enum ChatRegex {
     static let salvagedActionCardTitle = try? NSRegularExpression(pattern: #""title"\s*:\s*("((?:\\.|[^"\\])+)")"#, options: [])
 }
 
-private let subcoreJSONDecoder = JSONDecoder()
+private let subcoreJSONDecoder = SubcoreJSON.decoder
 
 private struct ParsedDMMessage {
     let peerDm: (meta: PeerDmMetadata, body: String)?
@@ -3166,15 +3157,12 @@ struct BackchannelRoomView: View {
                     textScale: hub.chatTextScale,
                     onSubmit: submitBackchannel,
                     leading: {
-                        let bcAttachTint = pendingImageData != nil ? hub.agentBubbleColor : SubcoreTheme.secondary
-                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(bcAttachTint)
-                                .frame(width: 34, height: 34)
-                                .background(SubcoreTheme.elevated, in: Circle())
-                        }
-                        .accessibilityLabel("Share a photo in Backchannel")
+                        SubcorePhotoPickerButton(
+                            selection: $selectedPhotoItem,
+                            hasAttachment: pendingImageData != nil,
+                            accentColor: hub.agentBubbleColor,
+                            accessibilityLabel: "Share a photo in Backchannel"
+                        )
                     },
                     idleTrailing: { EmptyView() }
                 )
@@ -3187,16 +3175,10 @@ struct BackchannelRoomView: View {
         .animation(.easeOut(duration: 0.2), value: liveWork)
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(item: $activeMedia) { media in
-            MediaLightboxView(media: media)
-        }
-        .sheet(item: $activeSandbox) { target in
-            SandboxSheetView(title: target.title, url: target.url)
-        }
-        .sheet(item: $activeFile) { target in
-            WorkspaceFileSheetView(target: target)
-                .environmentObject(hub)
-        }
+        .subcoreChatAttachments(
+            hub: hub, activeSandbox: $activeSandbox, activeFile: $activeFile, activeMedia: $activeMedia,
+            selectedPhotoItem: $selectedPhotoItem, pendingImageData: $pendingImageData, pendingImage: $pendingImage
+        )
         .sheet(item: $inspectedStudioParticipant) { participant in
             let liveParticipant = hub.backchannelParticipants.first(where: { $0.id == participant.id }) ?? participant
             backchannelStudioSheet(liveParticipant)
@@ -3218,16 +3200,6 @@ struct BackchannelRoomView: View {
                 .environmentObject(hub)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        }
-        .onChange(of: selectedPhotoItem) { _, item in
-            guard let item else { return }
-            Task {
-                if let (jpeg, preview) = try? await SubcorePhotoAttachmentLoader.loadAndDownscale(item) {
-                    pendingImageData = jpeg
-                    pendingImage = preview
-                }
-                selectedPhotoItem = nil
-            }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -3645,20 +3617,6 @@ struct BackchannelRoomView: View {
         .background(SubcoreTheme.canvas)
     }
 
-    @ViewBuilder
-    private func backchannelMediaButton(_ imgPath: String, maxDim: CGFloat) -> some View {
-        if let imgURL = hub.resolvedAssetURL(imgPath) {
-            let fname = (imgPath as NSString).lastPathComponent
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                activeMedia = MediaTarget(url: imgURL, svgMarkup: nil, filename: fname)
-            } label: {
-                ChatMediaThumbnailView(url: imgURL, svgMarkup: nil, maxDim: maxDim)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     private func handleBackchannelSandboxLink(_ action: SandboxLinkAction, ownerAgentId: String?) {
         subcoreDispatchSandboxLink(
             action,
@@ -3685,7 +3643,7 @@ struct BackchannelRoomView: View {
                             SubcoreQuotedReplyChip(preview: quote, agentName: "", alignTrailing: true)
                         }
                         ForEach(parsed.paths, id: \.self) { path in
-                            backchannelMediaButton(path, maxDim: 220)
+                            SubcoreChatMediaButton(item: .assetPath(path), maxDim: 220, activeMedia: $activeMedia)
                         }
                         if !parsed.cleaned.isEmpty {
                             SubcoreMessageTextBubble(
@@ -3755,7 +3713,7 @@ struct BackchannelRoomView: View {
                                 )
                             }
                             ForEach(parsed.paths, id: \.self) { path in
-                                backchannelMediaButton(path, maxDim: 250)
+                                SubcoreChatMediaButton(item: .assetPath(path), maxDim: 250, activeMedia: $activeMedia)
                             }
                             if !hasPrimaryContent && !actionCards.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {

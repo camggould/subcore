@@ -140,23 +140,6 @@ async fn non_note_memory_fts5_topics_skills_and_energy_api() {
         .unwrap();
     assert!(skills.len() >= 2);
 
-    // /api/feedback (Basal Ganglia reward)
-    // Simulate one Go decision first so last_nudge_context exists
-    {
-        let mut bg = app.basal_ganglia.lock().await;
-        bg.decide_proactive_wake("workout_completed", &snap.state, &snap.thalamus, 5.0, chrono::Utc::now());
-    }
-    let bg_resp: serde_json::Value = client
-        .post(format!("{base}/api/feedback"))
-        .json(&serde_json::json!({ "positive": true }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bg_resp["positive_rewards"], 1);
-
     // /api/vibe/correct trains online LVQ VibeLearner & persists correction count
     let vibe_resp: serde_json::Value = client
         .post(format!("{base}/api/vibe/correct"))

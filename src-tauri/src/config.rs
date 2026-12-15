@@ -701,6 +701,7 @@ pub fn remove_runtime_config_for_path(path: &Path) {
     }
 }
 
+#[cfg(test)]
 pub fn clear_runtime_config_cache() {
     set_runtime_config(SubcoreFileConfig::default());
     if let Ok(mut map) = runtime_by_path_lock().write() {

@@ -480,8 +480,6 @@ let cachedConnectionsState = null;
 let cachedConnectionItems = [];
 let cachedHubLayout = TAB_GRID_SPECS.overview.defaultLayout.map((p) => ({ ...p }));
 const cachedTabLayouts = {};
-let newAgentPreset = "researcher";
-let newAgentAccent = "#38bdf8";
 
 let bcRailWasHidden = null;
 
@@ -1123,71 +1121,6 @@ async function switchActiveAgent(nextId) {
   fetchFabricSnapshot();
 }
 
-document.getElementById("createAgentCloseBtn")?.addEventListener("click", () => {
-  document.getElementById("createAgentModal")?.classList.add("hidden");
-});
-document.getElementById("createAgentModal")?.addEventListener("click", (e) => {
-  if (e.target.id === "createAgentModal") e.target.classList.add("hidden");
-});
-document.querySelectorAll(".agent-preset-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    newAgentPreset = btn.dataset.agentPreset || "researcher";
-    document.querySelectorAll(".agent-preset-btn").forEach((b) => {
-      const act = b.dataset.agentPreset === newAgentPreset;
-      b.className = act
-        ? "agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer"
-        : "agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer";
-    });
-  });
-});
-document.querySelectorAll(".agent-accent-dot").forEach((dot) => {
-  dot.addEventListener("click", () => {
-    newAgentAccent = dot.dataset.agentAccent || "#38bdf8";
-    document.querySelectorAll(".agent-accent-dot").forEach((d) => {
-      const act = d.dataset.agentAccent === newAgentAccent;
-      d.classList.toggle("ring-2", act);
-      d.classList.toggle("ring-white", act);
-      d.classList.toggle("opacity-70", !act);
-    });
-  });
-});
-document.getElementById("createAgentForm")?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const errEl = document.getElementById("createAgentError");
-  const subBtn = document.getElementById("btnCreateAgentSubmit");
-  errEl?.classList.add("hidden");
-  const name = (document.getElementById("newAgentName")?.value || "").trim();
-  const tagline = (document.getElementById("newAgentTagline")?.value || "").trim() || null;
-  if (!name) return;
-  if (subBtn) { subBtn.disabled = true; subBtn.textContent = "Creating…"; }
-  try {
-    const r = await fetch(resolveHubAssetUrl("/api/agents"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        tagline,
-        accent: newAgentAccent,
-        preset: newAgentPreset,
-        activate: true,
-      }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    const res = await r.json();
-    document.getElementById("createAgentModal")?.classList.add("hidden");
-    setGlobalStage("agent");
-    await loadAgentsRegistry();
-    if (res.agent?.id) await switchActiveAgent(res.agent.id);
-    document.dispatchEvent(new CustomEvent("subcore:agent-created", { detail: { agentId: res.agent?.id || null } }));
-  } catch (err) {
-    if (errEl) {
-      errEl.textContent = String(err.message || err);
-      errEl.classList.remove("hidden");
-    }
-  } finally {
-    if (subBtn) { subBtn.disabled = false; subBtn.textContent = "Create"; }
-  }
-});
 document.getElementById("btnRemoveActiveAgentInline")?.addEventListener("click", () => {
   if (activeAgentId === "primary") return;
   document.dispatchEvent(new CustomEvent("subcore:open-manage-agent", { detail: { agentId: activeAgentId } }));

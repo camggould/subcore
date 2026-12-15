@@ -263,7 +263,7 @@ pub fn take_restart_handoff(root_data_dir: &Path) -> Option<RestartHandoff> {
     serde_json::from_str(&raw).ok()
 }
 
-fn run_git_sync(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git_sync(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new("git")
         .args(args)
         .current_dir(repo_dir)
@@ -505,7 +505,7 @@ pub fn validate_rebuild_request(
     })
 }
 
-async fn run_cmd_checked(
+pub(crate) async fn run_cmd_checked(
     program: &str,
     args: &[&str],
     cwd: Option<&Path>,
@@ -523,17 +523,26 @@ async fn run_cmd_checked(
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let tail = stderr
+        let err_lines: Vec<&str> = stderr
             .lines()
             .chain(stdout.lines())
-            .rev()
-            .filter(|l| !l.trim().is_empty())
-            .take(4)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" | ");
+            .filter(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("error:") || low.contains("error ") || low.contains("failed")
+            })
+            .collect();
+        let chosen: Vec<&str> = if !err_lines.is_empty() {
+            err_lines.into_iter().rev().take(4).collect()
+        } else {
+            stderr
+                .lines()
+                .chain(stdout.lines())
+                .rev()
+                .filter(|l| !l.trim().is_empty())
+                .take(5)
+                .collect()
+        };
+        let tail = chosen.into_iter().rev().collect::<Vec<_>>().join(" | ");
         return Err(format!("{label} failed: {tail}"));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())

@@ -4,7 +4,7 @@ use crate::config::Settings;
 use crate::db::EpisodicDb;
 use crate::sensors::vision::AmbientVision;
 
-use super::super::studio_tags::{find_xml_tag_end, parse_tag_attr};
+use super::super::studio_tags::{extract_xml_tags, replace_span, take_next_xml_tag, UnclosedTag};
 
 pub fn vision_latest_frame_path(settings: &Settings) -> std::path::PathBuf {
     settings
@@ -97,46 +97,15 @@ pub(crate) async fn extract_and_apply_send_image_tags(
     let mut emitted_markers: Vec<String> = Vec::new();
     let _ = std::fs::create_dir_all(&settings.gallery_dir);
 
-    for img_idx in 0..4 {
-        let Some(start) = current.find("<send_image") else {
-            break;
-        };
-        let after_open = &current[start..];
-        let Some(gt_rel) = after_open.find('>') else {
-            break;
-        };
-        let open_tag = after_open[..=gt_rel].to_string();
-        let is_self_closing = open_tag.trim_end().ends_with("/>");
-
-        let (inner_body, full_end) = if is_self_closing {
-            (String::new(), start + gt_rel + 1)
-        } else {
-            let body_start = start + gt_rel + 1;
-            let Some(close_rel) = current[body_start..].find("</send_image>") else {
-                break;
-            };
-            (
-                current[body_start..body_start + close_rel].trim().to_string(),
-                body_start + close_rel + "</send_image>".len(),
-            )
-        };
-
-        let path_attr = parse_tag_attr(&open_tag, "path");
-        let url_attr = parse_tag_attr(&open_tag, "url");
-        let cam_attr = parse_tag_attr(&open_tag, "camera");
-        let caption_attr = parse_tag_attr(&open_tag, "caption");
-
-        current = format!(
-            "{}{}",
-            current[..start].trim_end(),
-            if current[full_end..].trim_start().is_empty() {
-                String::new()
-            } else {
-                format!("\n{}", current[full_end..].trim_start())
-            }
-        )
-        .trim()
-        .to_string();
+    for (img_idx, tag) in extract_xml_tags(&mut current, "send_image", 4, false, UnclosedTag::Break, "\n")
+        .into_iter()
+        .enumerate()
+    {
+        let path_attr = tag.attr("path");
+        let url_attr = tag.attr("url");
+        let cam_attr = tag.attr("camera");
+        let caption_attr = tag.attr("caption");
+        let inner_body = tag.body;
 
         let stamp = Utc::now().timestamp_millis();
         let idx_suffix = if img_idx == 0 {
@@ -530,43 +499,18 @@ pub(crate) async fn extract_and_apply_meme_tags(
 ) -> String {
     let mut current = reply.to_string();
     let mut seq = 0usize;
-    for tag_name in ["<meme", "<reaction_meme"] {
+    for tag_name in ["meme", "reaction_meme"] {
         for _ in 0..2 {
-            let Some(start) = current.find(tag_name) else {
+            let Some(tag) = take_next_xml_tag(&mut current, tag_name, false, UnclosedTag::OpenTagOnly) else {
                 break;
             };
-            let next_ch = current[start + tag_name.len()..].chars().next();
-            if !matches!(next_ch, Some(' ' | '\t' | '\n' | '>' | '/')) {
-                break;
-            }
-            let Some(tag_end) = find_xml_tag_end(&current, start) else {
-                current = current[..start].trim_end().to_string();
-                break;
-            };
-            let header = current[start..tag_end].to_string();
-            let close_tag = if tag_name == "<meme" {
-                "</meme>"
-            } else {
-                "</reaction_meme>"
-            };
-            let (body, after) = if header.trim_end().ends_with("/>") {
-                (String::new(), tag_end)
-            } else if let Some(rel_close) = current[tag_end..].find(close_tag) {
-                (
-                    current[tag_end..tag_end + rel_close].trim().to_string(),
-                    tag_end + rel_close + close_tag.len(),
-                )
-            } else {
-                (String::new(), tag_end)
-            };
-
-            let query = parse_tag_attr(&header, "query")
-                .or_else(|| parse_tag_attr(&header, "q"))
-                .or_else(|| parse_tag_attr(&header, "template"))
-                .filter(|s| !s.is_empty())
-                .unwrap_or(body);
-            let top = parse_tag_attr(&header, "top");
-            let bottom = parse_tag_attr(&header, "bottom");
+            let top = tag.attr("top");
+            let bottom = tag.attr("bottom");
+            let query = tag
+                .attr("query")
+                .or_else(|| tag.attr("q"))
+                .or_else(|| tag.attr("template"))
+                .unwrap_or(tag.body);
 
             let replacement = if !query.trim().is_empty() {
                 if let Some((bytes, ext)) =
@@ -588,14 +532,7 @@ pub(crate) async fn extract_and_apply_meme_tags(
                 String::new()
             };
 
-            current = format!(
-                "{}{}{}",
-                current[..start].trim_end(),
-                replacement,
-                current[after..].trim_start()
-            )
-            .trim()
-            .to_string();
+            current = replace_span(&current, tag.start, tag.after, &replacement);
         }
     }
     current

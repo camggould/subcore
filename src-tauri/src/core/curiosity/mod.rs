@@ -597,7 +597,7 @@ mod tests {
 
         let mut engine = CuriosityEngine::new(None);
         let exp = engine
-            .forage_once(&db, &settings, Some("bioluminescent deep sea"))
+            .forage_with_mode(&db, &settings, Some("bioluminescent deep sea"), None)
             .await
             .unwrap();
         assert!(exp.id.is_some());

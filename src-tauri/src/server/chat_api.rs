@@ -108,11 +108,6 @@ pub(super) struct PlaylistSyncedPayload {
 }
 
 #[derive(Deserialize)]
-pub(super) struct FeedbackPayload {
-    pub(super) positive: bool,
-}
-
-#[derive(Deserialize)]
 pub(super) struct VibeCorrectPayload {
     pub(super) vibe: String,
 }
@@ -121,13 +116,6 @@ pub(super) struct VibeCorrectPayload {
 pub(super) struct ForagePayload {
     pub(super) topic: Option<String>,
     pub(super) mode: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct WizPayload {
-    pub(super) brightness: i64,
-    pub(super) colortemp: i64,
-    pub(super) reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -293,30 +281,7 @@ pub(super) async fn api_message(
             .process_user_message_with_reply(&text, None, reply_to_id)
             .await;
         if let Ok(ref reply) = res {
-            if from_ios && !reply.silent_closure {
-                let raw_preview = if !reply.bubbles.is_empty() {
-                    reply.bubbles.join("\n")
-                } else {
-                    reply.text.clone()
-                };
-                let preview = raw_preview.trim();
-                if !preview.is_empty() {
-                    let clipped: String = if preview.chars().count() > 220 {
-                        format!("{}…", preview.chars().take(219).collect::<String>())
-                    } else {
-                        preview.to_string()
-                    };
-                    let agent_name = crate::load_agent_identity(&state_bg.db).name;
-                    let _ = try_send_apns_push_with_kind(
-                        &state_bg.settings,
-                        &state_bg.db,
-                        &agent_name,
-                        &clipped,
-                        Some("chat_reply"),
-                    )
-                    .await;
-                }
-            }
+            maybe_push_ios_reply(&state_bg, from_ios, reply).await;
         }
         res
     });
@@ -328,6 +293,39 @@ pub(super) async fn api_message(
             format!("Message task panicked: {join_err}"),
         )),
     }
+}
+
+pub(super) async fn maybe_push_ios_reply(
+    state: &AppState,
+    from_ios: bool,
+    reply: &crate::ChatReply,
+) {
+    if !from_ios || reply.silent_closure {
+        return;
+    }
+    let raw_preview = if !reply.bubbles.is_empty() {
+        reply.bubbles.join("\n")
+    } else {
+        reply.text.clone()
+    };
+    let preview = raw_preview.trim();
+    if preview.is_empty() {
+        return;
+    }
+    let clipped: String = if preview.chars().count() > 220 {
+        format!("{}…", preview.chars().take(219).collect::<String>())
+    } else {
+        preview.to_string()
+    };
+    let agent_name = crate::load_agent_identity(&state.db).name;
+    let _ = try_send_apns_push_with_kind(
+        &state.settings,
+        &state.db,
+        &agent_name,
+        &clipped,
+        Some("chat_reply"),
+    )
+    .await;
 }
 
 pub(super) async fn api_chat_react(

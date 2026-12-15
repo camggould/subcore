@@ -2410,44 +2410,6 @@
     </div>
   </div>
 
-  <div id="createAgentModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
-        <h3 class="text-[15px] font-semibold text-[#f4f4f6]">New Agent</h3>
-        <button id="createAgentCloseBtn" type="button" class="ui-btn text-[12px]">Cancel</button>
-      </div>
-      <form id="createAgentForm" class="p-5 space-y-4">
-        <label class="block space-y-1.5">
-          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Name</span>
-          <input id="newAgentName" type="text" required maxlength="40" placeholder="e.g. Atlas" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
-        </label>
-        <label class="block space-y-1.5">
-          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Focus / Role</span>
-          <input id="newAgentTagline" type="text" maxlength="64" placeholder="e.g. systems research" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
-        </label>
-        <div class="space-y-1.5">
-          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Starting Connections</span>
-          <div class="grid grid-cols-3 gap-2">
-            <button type="button" data-agent-preset="researcher" class="agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer">Research</button>
-            <button type="button" data-agent-preset="companion" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Companion</button>
-            <button type="button" data-agent-preset="minimal" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Minimal</button>
-          </div>
-        </div>
-        <div class="flex items-center justify-between pt-1">
-          <div class="flex items-center gap-2" id="newAgentAccentRow">
-            <button type="button" data-agent-accent="#38bdf8" class="agent-accent-dot w-5 h-5 rounded-full bg-[#38bdf8] ring-2 ring-white cursor-pointer"></button>
-            <button type="button" data-agent-accent="#a78bfa" class="agent-accent-dot w-5 h-5 rounded-full bg-[#a78bfa] opacity-70 cursor-pointer"></button>
-            <button type="button" data-agent-accent="#34d399" class="agent-accent-dot w-5 h-5 rounded-full bg-[#34d399] opacity-70 cursor-pointer"></button>
-            <button type="button" data-agent-accent="#f59e0b" class="agent-accent-dot w-5 h-5 rounded-full bg-[#f59e0b] opacity-70 cursor-pointer"></button>
-            <button type="button" data-agent-accent="#fb7185" class="agent-accent-dot w-5 h-5 rounded-full bg-[#fb7185] opacity-70 cursor-pointer"></button>
-          </div>
-          <button id="btnCreateAgentSubmit" type="submit" class="ui-btn ui-btn-accent px-4">Create</button>
-        </div>
-        <div id="createAgentError" class="hidden text-[12px] text-rose-300"></div>
-      </form>
-    </div>
-  </div>
-
   <div id="manageAgentModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
       <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
@@ -2457,13 +2419,21 @@
       <form id="manageAgentForm" class="p-5 space-y-4">
         <label class="block space-y-1.5">
           <span class="text-[11.5px] font-medium text-[#b8bcc8]">Name</span>
-          <input id="manageAgentName" type="text" required maxlength="40" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] focus:outline-none focus:border-sky-400" />
+          <input id="manageAgentName" type="text" required maxlength="40" placeholder="e.g. Atlas" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
         </label>
         <label class="block space-y-1.5">
           <span class="text-[11.5px] font-medium text-[#b8bcc8]">Focus / Role</span>
-          <input id="manageAgentTagline" type="text" maxlength="80" placeholder="Optional" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
+          <input id="manageAgentTagline" type="text" maxlength="80" placeholder="e.g. systems research" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#555768] focus:outline-none focus:border-sky-400" />
         </label>
-        <div class="space-y-1.5">
+        <div id="manageAgentPresetRow" class="hidden space-y-1.5">
+          <span class="text-[11.5px] font-medium text-[#b8bcc8]">Starting Connections</span>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" data-agent-preset="researcher" class="agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer">Research</button>
+            <button type="button" data-agent-preset="companion" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Companion</button>
+            <button type="button" data-agent-preset="minimal" class="agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer">Minimal</button>
+          </div>
+        </div>
+        <div id="manageAgentVoiceRow" class="space-y-1.5">
           <span class="text-[11.5px] font-medium text-[#b8bcc8]">Voice</span>
           <div class="flex items-center gap-2">
             <select id="manageAgentVoice" aria-label="Companion voice" class="flex-1 min-w-0 bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] cursor-pointer focus:outline-none focus:border-sky-400">

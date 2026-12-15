@@ -358,27 +358,7 @@ struct VibeView: View {
                 } label: {
                     ZStack {
                         if !activeStories.isEmpty {
-                            Circle()
-                                .strokeBorder(
-                                    unseenStories > 0
-                                        ? AngularGradient(
-                                            colors: [
-                                                Color(hex: 0x38BDF8),
-                                                Color(hex: 0xA78BFA),
-                                                Color(hex: 0xF472B6),
-                                                Color(hex: 0xF59E0B),
-                                                Color(hex: 0x38BDF8)
-                                            ],
-                                            center: .center
-                                        )
-                                        : AngularGradient(
-                                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.18)],
-                                            center: .center
-                                        ),
-                                    lineWidth: unseenStories > 0 ? 2.5 : 1.6
-                                )
-                                .frame(width: 55, height: 55)
-                                .shadow(color: unseenStories > 0 ? Color(hex: 0xA78BFA).opacity(0.45) : .clear, radius: 8)
+                            StoryRingStrokeView(hasUnseen: unseenStories > 0, size: 55, unseenLineWidth: 2.5, seenLineWidth: 1.6, shadowRadius: 8)
                         }
                         AgentAvatarView(
                             url: agentAvatarURL,

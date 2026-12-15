@@ -1,5 +1,5 @@
 // Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
-import { createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
+import { apiFetch, createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
 import { ensureVoiceCatalog, populateVoiceSelect, previewVoiceById, syncAgentVoiceSelection } from "../voice-stream.js";
 import { formatPeerPairTitle } from "./peer-dms-meta.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
@@ -165,6 +165,8 @@ export function mountInboxChrome(actions) {
   const manageForm = document.getElementById("manageAgentForm");
   const manageNameInput = document.getElementById("manageAgentName");
   const manageTaglineInput = document.getElementById("manageAgentTagline");
+  const managePresetRow = document.getElementById("manageAgentPresetRow");
+  const manageVoiceRow = document.getElementById("manageAgentVoiceRow");
   const manageVoiceSelect = document.getElementById("manageAgentVoice");
   const manageVoicePreviewBtn = document.getElementById("btnPreviewManageVoice");
   const manageDangerZone = document.getElementById("manageAgentDangerZone");
@@ -172,10 +174,24 @@ export function mountInboxChrome(actions) {
   const manageDeleteBtn = document.getElementById("btnManageAgentDelete");
   const manageSaveBtn = document.getElementById("btnManageAgentSave");
   const manageError = document.getElementById("manageAgentError");
+  let manageMode = "edit";
   let manageTargetId = null;
   let manageAccent = "#38bdf8";
+  let managePreset = "researcher";
 
   const closeManageModal = () => manageModal?.classList.add("hidden");
+  const syncManagePresetBtns = (preset) => {
+    managePreset = preset || "researcher";
+    document.querySelectorAll(".agent-preset-btn").forEach((b) => {
+      const act = b.dataset.agentPreset === managePreset;
+      b.className = act
+        ? "agent-preset-btn px-3 py-2 rounded-xl border border-sky-400/60 bg-sky-500/12 text-[12px] font-medium text-[#f4f4f6] cursor-pointer"
+        : "agent-preset-btn px-3 py-2 rounded-xl border border-white/[0.09] bg-[#14141c] text-[12px] font-medium text-[#9a9aa8] hover:text-[#e4e4e7] cursor-pointer";
+    });
+  };
+  document.querySelectorAll(".agent-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => syncManagePresetBtns(btn.dataset.agentPreset));
+  });
   const syncManageAccentDots = (accent) => {
     manageAccent = accent || "#38bdf8";
     document.querySelectorAll(".manage-accent-dot").forEach((dot) => {
@@ -194,12 +210,32 @@ export function mountInboxChrome(actions) {
     previewVoiceById(voiceId, manageVoicePreviewBtn, manageTargetId);
   });
 
+  function openCreateAgentModal() {
+    manageMode = "create";
+    manageTargetId = null;
+    manageError?.classList.add("hidden");
+    manageForm?.reset();
+    if (manageTitle) manageTitle.textContent = "New Agent";
+    if (manageSaveBtn) manageSaveBtn.textContent = "Create";
+    managePresetRow?.classList.remove("hidden");
+    manageVoiceRow?.classList.add("hidden");
+    manageDangerZone?.classList.add("hidden");
+    syncManagePresetBtns("researcher");
+    syncManageAccentDots("#38bdf8");
+    manageModal?.classList.remove("hidden");
+    setTimeout(() => manageNameInput?.focus(), 40);
+  }
+
   function openManageAgentModal(agentId) {
     const dm = agentId ? getDmSummary(agentId) : null;
     if (!dm) return;
+    manageMode = "edit";
     manageTargetId = dm.agent_id;
     manageError?.classList.add("hidden");
     if (manageTitle) manageTitle.textContent = dm.name ? `Edit ${dm.name}` : "Edit Agent";
+    if (manageSaveBtn) manageSaveBtn.textContent = "Save";
+    managePresetRow?.classList.add("hidden");
+    manageVoiceRow?.classList.remove("hidden");
     if (manageNameInput) manageNameInput.value = dm.name || "";
     if (manageTaglineInput) manageTaglineInput.value = dm.tagline || "";
     syncManageAccentDots(dm.accent || "#38bdf8");
@@ -224,10 +260,30 @@ export function mountInboxChrome(actions) {
 
   manageForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!manageTargetId) return;
     const name = (manageNameInput?.value || "").trim();
     if (!name) return;
     const tagline = (manageTaglineInput?.value || "").trim() || null;
+    if (manageMode === "create") {
+      if (manageSaveBtn) { manageSaveBtn.disabled = true; manageSaveBtn.textContent = "Creating…"; }
+      manageError?.classList.add("hidden");
+      try {
+        const res = await apiFetch("/api/agents", {
+          method: "POST",
+          json: { name, tagline, accent: manageAccent, preset: managePreset, activate: true },
+        });
+        closeManageModal();
+        globalThis.setGlobalStage?.("agent");
+        await globalThis.loadAgentsRegistry?.();
+        if (res.agent?.id) await globalThis.switchActiveAgent?.(res.agent.id);
+        document.dispatchEvent(new CustomEvent("subcore:agent-created", { detail: { agentId: res.agent?.id || null } }));
+      } catch (err) {
+        if (manageError) { manageError.textContent = String(err.message || err); manageError.classList.remove("hidden"); }
+      } finally {
+        if (manageSaveBtn) { manageSaveBtn.disabled = false; manageSaveBtn.textContent = "Create"; }
+      }
+      return;
+    }
+    if (!manageTargetId) return;
     const ttsVoice = (manageVoiceSelect?.value || "").trim() || null;
     if (manageSaveBtn) manageSaveBtn.disabled = true;
     manageError?.classList.add("hidden");
@@ -356,5 +412,5 @@ export function mountInboxChrome(actions) {
     }
   }
 
-  return { renderChrome, openRoomModal, openManageAgentModal };
+  return { renderChrome, openRoomModal, openCreateAgentModal, openManageAgentModal };
 }

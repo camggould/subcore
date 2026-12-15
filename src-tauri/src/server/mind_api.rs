@@ -14,22 +14,10 @@ use crate::core::monologue::InternalMonologue;
 use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
 use crate::sensors::live_vision::{LiveVisionFrameRequest, LiveVisionFrameResponse};
 use crate::schemas::{
-    AgentExperience, BasalGangliaSnapshot, BrainActivationEvent, CuriositySnapshot,
-    MonologueEntry, MonologueSnapshot,
+    AgentExperience, BrainActivationEvent, CuriositySnapshot, MonologueEntry, MonologueSnapshot,
 };
 use crate::AppState;
 use super::chat_api::*;
-
-pub(super) async fn api_feedback(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<FeedbackPayload>,
-) -> Result<Json<BasalGangliaSnapshot>, (StatusCode, String)> {
-    state
-        .record_user_feedback(body.positive)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
 
 pub(super) async fn api_vibe_correct(
     State(state): State<Arc<AppState>>,
@@ -233,26 +221,6 @@ pub(super) async fn api_fabric(
         &ins_snap.felt_texture,
         now,
     ))
-}
-
-pub(super) async fn api_fabric_project(
-    State(state): State<Arc<AppState>>,
-) -> Json<crate::core::fabric::DayHorizonProjection> {
-    let now = chrono::Utc::now();
-    let (ins_snap, action_scores) = {
-        let ins = state.insula.lock().await;
-        (ins.snapshot(now), ins.score_actions())
-    };
-    let proj = {
-        let mut fab = state.fabric.lock().await;
-        let p = fab.simulate_day_horizon(&ins_snap, &action_scores, chrono::Local::now(), now);
-        fab.save(&state.db);
-        p
-    };
-    state
-        .emit_activation("fabric", 0.78, 0.30, "Day horizon projected", proj.summary.clone())
-        .await;
-    Json(proj)
 }
 
 #[derive(Deserialize)]

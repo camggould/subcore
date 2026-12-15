@@ -1,5 +1,18 @@
 import Foundation
 
+enum SubcoreJSON {
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return e
+    }()
+}
+
 struct TelemetryTick: Codable {
     let timestamp: String
     let source: String
@@ -21,23 +34,8 @@ struct TelemetryTick: Codable {
     let focusStreakMin: Double?
 
     enum CodingKeys: String, CodingKey {
-        case timestamp, source
-        case hrBpm = "hr_bpm"
-        case hrvMs = "hrv_ms"
-        case hrv7dBaselineMs = "hrv_7d_baseline_ms"
-        case stressScore = "stress_score"
-        case sleepScore = "sleep_score"
-        case sleepHours = "sleep_hours"
-        case recoveryPct = "recovery_pct"
-        case trainingLoad = "training_load"
-        case lastWorkoutId = "last_workout_id"
-        case lastWorkoutSummary = "last_workout_summary"
-        case wizPowerOn = "wiz_power_on"
-        case wizBrightness = "wiz_brightness"
-        case wizColorTemp = "wiz_color_temp"
-        case macIdleSec = "mac_idle_sec"
-        case macAppCategory = "mac_app_category"
-        case focusStreakMin = "focus_streak_min"
+        case timestamp, source, hrBpm, hrvMs, stressScore, sleepScore, sleepHours, recoveryPct, trainingLoad, lastWorkoutId, lastWorkoutSummary, wizPowerOn, wizBrightness, wizColorTemp, macIdleSec, macAppCategory, focusStreakMin
+        case hrv7dBaselineMs = "hrv7DBaselineMs"
     }
 }
 
@@ -49,10 +47,6 @@ struct StateVector: Codable {
     let friction: Double
     let plasticityLocked: Bool
 
-    enum CodingKeys: String, CodingKey {
-        case timestamp, familiarity, energy, surprise, friction
-        case plasticityLocked = "plasticity_locked"
-    }
 }
 
 struct VibeScore: Codable, Identifiable {
@@ -75,32 +69,8 @@ struct ModulationPolicy: Codable {
     let learnedHours: Int
 
     enum CodingKeys: String, CodingKey {
-        case mode, effort, tone, rationale, directives, vibes
-        case maxSentences = "max_sentences"
-        case hrvDeltaPct = "hrv_delta_pct"
-        case focusStreakMin = "focus_streak_min"
-        case contextSwitches10m = "context_switches_10m"
-        case learnedHours = "learned_hours"
-    }
-}
-
-struct EpisodicEvent: Codable, Identifiable {
-    let id: Int?
-    let timestamp: String
-    let eventType: String
-    let payloadJson: String
-    let processedInSleep: Bool
-
-    var stableId: String {
-        if let id { return "\(id)" }
-        return "\(timestamp)-\(eventType)"
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id, timestamp
-        case eventType = "event_type"
-        case payloadJson = "payload_json"
-        case processedInSleep = "processed_in_sleep"
+        case mode, effort, tone, rationale, directives, vibes, maxSentences, hrvDeltaPct, focusStreakMin, learnedHours
+        case contextSwitches10m = "contextSwitches10M"
     }
 }
 
@@ -127,11 +97,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     let replyPreview: ReplyPreview?
     let reactions: [MessageReaction]
 
-    enum CodingKeys: String, CodingKey {
-        case id, timestamp, role, content, mode, proactive, reactions
-        case replyToId = "reply_to_id"
-        case replyPreview = "reply_preview"
-    }
+    enum CodingKeys: String, CodingKey { case id, timestamp, role, content, mode, proactive, reactions, replyToId, replyPreview }
 
     init(
         id: Int?,
@@ -184,12 +150,6 @@ struct ScheduledCheckin: Codable, Identifiable {
     var enabled: Bool
     var lastFiredAt: String?
 
-    enum CodingKeys: String, CodingKey {
-        case id, label, kind, prompt, enabled
-        case triggerKey = "trigger_key"
-        case cooldownMin = "cooldown_min"
-        case lastFiredAt = "last_fired_at"
-    }
 }
 
 struct IosState: Codable {
@@ -205,19 +165,6 @@ struct IosState: Codable {
     let lastEventType: String
     let updatedAt: String
 
-    enum CodingKeys: String, CodingKey {
-        case locationContext = "location_context"
-        case etaHomeMin = "eta_home_min"
-        case focusMode = "focus_mode"
-        case carplayConnected = "carplay_connected"
-        case isCharging = "is_charging"
-        case batteryPct = "battery_pct"
-        case stepsToday = "steps_today"
-        case activeEnergyKcal = "active_energy_kcal"
-        case mindfulMinutes = "mindful_minutes"
-        case lastEventType = "last_event_type"
-        case updatedAt = "updated_at"
-    }
 }
 
 struct SalienceDelta: Codable, Identifiable {
@@ -228,10 +175,6 @@ struct SalienceDelta: Codable, Identifiable {
     let direction: String
     let detail: String
 
-    enum CodingKeys: String, CodingKey {
-        case channel, label, direction, detail
-        case zScore = "z_score"
-    }
 }
 
 struct ThalamusSnapshot: Codable {
@@ -249,21 +192,6 @@ struct ThalamusSnapshot: Codable {
     let fusionCount: Int
     let lastFusionAt: String
 
-    enum CodingKeys: String, CodingKey {
-        case fusedHr = "fused_hr"
-        case fusedHrv = "fused_hrv"
-        case fusedStress = "fused_stress"
-        case fusedSleep = "fused_sleep"
-        case fusedRecovery = "fused_recovery"
-        case fusedEnergy = "fused_energy"
-        case fusedStrain = "fused_strain"
-        case solarElevationDeg = "solar_elevation_deg"
-        case solarPhase = "solar_phase"
-        case topSalience = "top_salience"
-        case iosState = "ios_state"
-        case fusionCount = "fusion_count"
-        case lastFusionAt = "last_fusion_at"
-    }
 }
 
 struct ActuatorActionLog: Codable, Identifiable, Equatable {
@@ -289,46 +217,6 @@ struct ActuatorActionLog: Codable, Identifiable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, timestamp, actuator, tier, summary, status, reversible
-        case payloadJson = "payload_json"
-    }
-}
-
-struct StylePolicySnapshot: Codable {
-    let targetWords: Int
-    let directness: Double
-    let casualRegister: Double
-    let questionRate: Double
-    let allowQuestion: Bool
-    let turnsObserved: Int
-    let turnRegister: String?
-
-    enum CodingKeys: String, CodingKey {
-        case directness
-        case targetWords = "target_words"
-        case casualRegister = "casual_register"
-        case questionRate = "question_rate"
-        case allowQuestion = "allow_question"
-        case turnsObserved = "turns_observed"
-        case turnRegister = "turn_register"
-    }
-}
-
-struct SocialRhythmSnapshot: Codable {
-    let totalChatsObserved: Int
-    let daysObserved: Int
-    let peakHours: [Int]
-    let currentHourExpectation: Double
-    let lastInstinctSummary: String?
-
-    enum CodingKeys: String, CodingKey {
-        case totalChatsObserved = "total_chats_observed"
-        case daysObserved = "days_observed"
-        case peakHours = "peak_hours"
-        case currentHourExpectation = "current_hour_expectation"
-        case lastInstinctSummary = "last_instinct_summary"
-    }
 }
 
 struct InterestRecord: Codable, Identifiable {
@@ -349,11 +237,6 @@ struct SandboxArtifact: Codable, Identifiable {
 
     var id: String { filename }
 
-    enum CodingKeys: String, CodingKey {
-        case filename, bytes
-        case previewUrl = "preview_url"
-        case isPlayable = "is_playable"
-    }
 }
 
 struct AgentExperience: Codable, Identifiable {
@@ -375,13 +258,6 @@ struct AgentExperience: Codable, Identifiable {
         return "\(createdAt)-\(title.prefix(20))"
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, source, mode, title, url, excerpt, reflection, shareability
-        case createdAt = "created_at"
-        case topicSlug = "topic_slug"
-        case imageUrl = "image_url"
-        case sharedAt = "shared_at"
-    }
 }
 
 struct CuriositySnapshot: Codable {
@@ -397,19 +273,6 @@ struct CuriositySnapshot: Codable {
     let notebookEntries: Int?
     let sandboxArtifacts: [SandboxArtifact]?
 
-    enum CodingKeys: String, CodingKey {
-        case curiosityPressure = "curiosity_pressure"
-        case foragesToday = "forages_today"
-        case dailyCap = "daily_cap"
-        case unsharedFinds = "unshared_finds"
-        case topInterests = "top_interests"
-        case recentExperiences = "recent_experiences"
-        case lastForageTopic = "last_forage_topic"
-        case impulseChecksTotal = "impulse_checks_total"
-        case quietDecisionsTotal = "quiet_decisions_total"
-        case notebookEntries = "notebook_entries"
-        case sandboxArtifacts = "sandbox_artifacts"
-    }
 }
 
 struct TotemDevice: Codable, Identifiable {
@@ -443,11 +306,6 @@ struct TotemDevice: Codable, Identifiable {
         return isOn ? 100 : 50
     }
 
-    enum CodingKeys: String, CodingKey {
-        case name, room, state, kind, path, on, brightness, hue, saturation, capabilities
-        case displayName = "display_name"
-        case colorTempKelvin = "color_temp_kelvin"
-    }
 }
 
 struct KokoroVoiceOption: Identifiable, Hashable, Codable {
@@ -493,14 +351,6 @@ struct TotemHubSnapshot: Codable {
     let scenes: [String]
     let detail: String
 
-    enum CodingKeys: String, CodingKey {
-        case installed, running, version, devices, scenes, detail
-        case hubUrl = "hub_url"
-        case deviceCount = "device_count"
-        case roomCount = "room_count"
-        case integrationsRunning = "integrations_running"
-        case approvalsWaiting = "approvals_waiting"
-    }
 }
 
 struct AgentIdentity: Codable, Equatable {
@@ -508,10 +358,6 @@ struct AgentIdentity: Codable, Equatable {
     let tagline: String?
     let avatarUrl: String?
 
-    enum CodingKeys: String, CodingKey {
-        case name, tagline
-        case avatarUrl = "avatar_url"
-    }
 }
 
 struct StudioStepLog: Codable, Identifiable, Equatable {
@@ -537,13 +383,6 @@ struct StudioLoopStatus: Codable, Equatable {
     let recentSteps: [StudioStepLog]?
     let artifacts: [String]?
 
-    enum CodingKeys: String, CodingKey {
-        case active, title, phase, progress, goal, step, effort, artifacts
-        case maxSteps = "max_steps"
-        case lastNote = "last_note"
-        case startedAt = "started_at"
-        case recentSteps = "recent_steps"
-    }
 }
 
 struct AgentPlaylistTrack: Codable, Identifiable {
@@ -561,12 +400,6 @@ struct AgentPlaylistTrack: Codable, Identifiable {
         return trackId
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, title, artist, album, note
-        case trackId = "track_id"
-        case addedAt = "added_at"
-        case syncedToIos = "synced_to_ios"
-    }
 }
 
 struct AgentPlaylistSnapshot: Codable {
@@ -575,10 +408,6 @@ struct AgentPlaylistSnapshot: Codable {
     let tracks: [AgentPlaylistTrack]
     let unsyncedTrackIds: [String]
 
-    enum CodingKeys: String, CodingKey {
-        case name, description, tracks
-        case unsyncedTrackIds = "unsynced_track_ids"
-    }
 }
 
 struct EndocrineSnapshot: Codable {
@@ -598,16 +427,6 @@ struct EndocrineSnapshot: Codable {
     let inwardDmnGain: Double
     let outwardActionBias: Double
 
-    enum CodingKeys: String, CodingKey {
-        case drive, strain, bonding, quiet, agitation, valence, arousal, dominance
-        case emotionLabel = "emotion_label"
-        case driveSensitivity = "drive_sensitivity"
-        case strainSensitivity = "strain_sensitivity"
-        case tideLabel = "tide_label"
-        case plasticityGain = "plasticity_gain"
-        case inwardDmnGain = "inward_dmn_gain"
-        case outwardActionBias = "outward_action_bias"
-    }
 }
 
 struct InsulaSnapshot: Codable {
@@ -630,23 +449,6 @@ struct InsulaSnapshot: Codable {
     let feltTexture: String
     let endocrine: EndocrineSnapshot?
 
-    enum CodingKeys: String, CodingKey {
-        case energy, boredom, stamina, endocrine
-        case energyState = "energy_state"
-        case energySpentToday = "energy_spent_today"
-        case comfortWarmth = "comfort_warmth"
-        case muscleStrengths = "muscle_strengths"
-        case preferredAction = "preferred_action"
-        case policyUpdates = "policy_updates"
-        case creativeItch = "creative_itch"
-        case curiosityDebt = "curiosity_debt"
-        case socialSaturation = "social_saturation"
-        case boredomAnnoyance = "boredom_annoyance"
-        case studioUrge = "studio_urge"
-        case impulsePaceMultiplier = "impulse_pace_multiplier"
-        case dominantDrive = "dominant_drive"
-        case feltTexture = "felt_texture"
-    }
 }
 
 struct MemoryVitalitySnapshot: Codable {
@@ -657,14 +459,6 @@ struct MemoryVitalitySnapshot: Codable {
     let avgEmotionalWeight: Double
     let reconsolidationsTotal: Int
 
-    enum CodingKeys: String, CodingKey {
-        case totalTraces = "total_traces"
-        case vividCount = "vivid_count"
-        case blurredCount = "blurred_count"
-        case fadedCount = "faded_count"
-        case avgEmotionalWeight = "avg_emotional_weight"
-        case reconsolidationsTotal = "reconsolidations_total"
-    }
 }
 
 struct DmnThread: Codable, Identifiable {
@@ -680,14 +474,6 @@ struct DmnThread: Codable, Identifiable {
 
     var id: String { slug }
 
-    enum CodingKeys: String, CodingKey {
-        case slug, thesis, status, conviction
-        case emotionalCharge = "emotional_charge"
-        case revisionCount = "revision_count"
-        case stanceHistory = "stance_history"
-        case createdAt = "created_at"
-        case updatedAt = "updated_at"
-    }
 }
 
 struct DmnSnapshot: Codable {
@@ -698,75 +484,6 @@ struct DmnSnapshot: Codable {
     let activeThreads: [DmnThread]
     let evolvedThreads: [DmnThread]
 
-    enum CodingKeys: String, CodingKey {
-        case totalWanderings = "total_wanderings"
-        case mindChangesTotal = "mind_changes_total"
-        case lastWanderAt = "last_wander_at"
-        case lastSynthesis = "last_synthesis"
-        case activeThreads = "active_threads"
-        case evolvedThreads = "evolved_threads"
-    }
-}
-
-struct WorkingThread: Codable, Identifiable {
-    let source: String
-    let gist: String
-    let salience: Double
-    let updatedAt: String
-
-    var id: String { "\(source)-\(gist.prefix(24))" }
-
-    enum CodingKeys: String, CodingKey {
-        case source, gist, salience
-        case updatedAt = "updated_at"
-    }
-}
-
-struct WorkingMemorySnapshot: Codable {
-    let activeTopic: String?
-    let activeSpeakers: [String]
-    let openThreads: [WorkingThread]
-    let emotionalClimate: String
-    let turnCountInSession: Int
-
-    enum CodingKeys: String, CodingKey {
-        case activeTopic = "active_topic"
-        case activeSpeakers = "active_speakers"
-        case openThreads = "open_threads"
-        case emotionalClimate = "emotional_climate"
-        case turnCountInSession = "turn_count_in_session"
-    }
-}
-
-struct AssociativePrototype: Codable, Identifiable {
-    let key: String
-    let kind: String
-    let label: String
-    let familiarityCount: Int
-    let valence: Double
-    let arousal: Double
-    let trust: Double
-
-    var id: String { key }
-
-    enum CodingKeys: String, CodingKey {
-        case key, kind, label, valence, arousal, trust
-        case familiarityCount = "familiarity_count"
-    }
-}
-
-struct AssociativeSnapshot: Codable {
-    let totalEngrams: Int
-    let graduatedCoreMemories: Int
-    let knownSpeakers: [AssociativePrototype]
-    let sourceTrust: [AssociativePrototype]
-
-    enum CodingKeys: String, CodingKey {
-        case totalEngrams = "total_engrams"
-        case graduatedCoreMemories = "graduated_core_memories"
-        case knownSpeakers = "known_speakers"
-        case sourceTrust = "source_trust"
-    }
 }
 
 struct MonologueEntry: Codable, Identifiable {
@@ -783,12 +500,6 @@ struct MonologueEntry: Codable, Identifiable {
         return "\(timestamp)-\(content.prefix(18))"
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, timestamp, kind, content
-        case driveContext = "drive_context"
-        case impulseAction = "impulse_action"
-        case actedOn = "acted_on"
-    }
 }
 
 struct MonologueSnapshot: Codable {
@@ -796,11 +507,6 @@ struct MonologueSnapshot: Codable {
     let lastThoughtAt: String?
     let recentEntries: [MonologueEntry]
 
-    enum CodingKeys: String, CodingKey {
-        case totalEntries = "total_entries"
-        case lastThoughtAt = "last_thought_at"
-        case recentEntries = "recent_entries"
-    }
 }
 
 struct SpeakerMatchResult: Codable {
@@ -813,11 +519,6 @@ struct SpeakerMatchResult: Codable {
     let arousal: Double
     let trust: Double
 
-    enum CodingKeys: String, CodingKey {
-        case key, label, similarity, valence, arousal, trust
-        case isNovel = "is_novel"
-        case familiarityCount = "familiarity_count"
-    }
 }
 
 struct VoiceTurnResponse: Codable {
@@ -828,14 +529,6 @@ struct VoiceTurnResponse: Codable {
     let speechRateWpm: Int
     let speaker: SpeakerMatchResult?
 
-    enum CodingKeys: String, CodingKey {
-        case speaker
-        case replyText = "reply_text"
-        case audioBase64 = "audio_base64"
-        case audioMime = "audio_mime"
-        case voiceName = "voice_name"
-        case speechRateWpm = "speech_rate_wpm"
-    }
 }
 
 struct VoiceStreamFrame: Codable {
@@ -849,12 +542,6 @@ struct VoiceStreamFrame: Codable {
     let bridgeText: String?
     let reason: String?
 
-    enum CodingKeys: String, CodingKey {
-        case type, index, text, error, tier, reason
-        case audioBase64 = "audio_base64"
-        case replyText = "reply_text"
-        case bridgeText = "bridge_text"
-    }
 }
 
 struct VoicePreviewResponse: Codable {
@@ -862,11 +549,6 @@ struct VoicePreviewResponse: Codable {
     let audioMime: String
     let voiceName: String
 
-    enum CodingKeys: String, CodingKey {
-        case audioBase64 = "audio_base64"
-        case audioMime = "audio_mime"
-        case voiceName = "voice_name"
-    }
 }
 
 struct VoiceCatalogResponse: Codable {
@@ -875,12 +557,6 @@ struct VoiceCatalogResponse: Codable {
     let kokoroReachable: Bool
     let voices: [KokoroVoiceOption]
 
-    enum CodingKeys: String, CodingKey {
-        case voices
-        case agentId = "agent_id"
-        case selectedVoice = "selected_voice"
-        case kokoroReachable = "kokoro_reachable"
-    }
 }
 
 struct AgentStory: Codable, Identifiable, Equatable {
@@ -898,14 +574,6 @@ struct AgentStory: Codable, Identifiable, Equatable {
     let reaction: String?
     let replied: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case id, kind, caption, title, source, url, reaction, replied
-        case createdAt = "created_at"
-        case expiresAt = "expires_at"
-        case mediaPath = "media_path"
-        case moodColor = "mood_color"
-        case viewedAt = "viewed_at"
-    }
 }
 
 struct StoriesSnapshot: Codable, Equatable {
@@ -913,25 +581,17 @@ struct StoriesSnapshot: Codable, Equatable {
     let unseenCount: Int
     let totalPosted: Int
 
-    enum CodingKeys: String, CodingKey {
-        case activeStories = "active_stories"
-        case unseenCount = "unseen_count"
-        case totalPosted = "total_posted"
-    }
 }
 
 struct LiveSnapshot: Codable {
     let state: StateVector
     let policy: ModulationPolicy
     let latestTick: TelemetryTick?
-    let recentEvents: [EpisodicEvent]
     let chatHistory: [ChatMessage]
     let corosStatus: String
     let thalamus: ThalamusSnapshot
     let recentActions: [ActuatorActionLog]
-    let style: StylePolicySnapshot?
     let vibeCorrections: Int?
-    let socialRhythm: SocialRhythmSnapshot?
     let curiosity: CuriositySnapshot?
     let identity: AgentIdentity?
     let studio: StudioLoopStatus?
@@ -939,25 +599,9 @@ struct LiveSnapshot: Codable {
     let insula: InsulaSnapshot?
     let memoryVitality: MemoryVitalitySnapshot?
     let dmn: DmnSnapshot?
-    let workingMemory: WorkingMemorySnapshot?
-    let associative: AssociativeSnapshot?
     let monologue: MonologueSnapshot?
     let stories: StoriesSnapshot?
     let chatInFlight: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case state, policy, thalamus, style, curiosity, identity, studio, playlist, insula, dmn, associative, monologue, stories
-        case chatInFlight = "chat_in_flight"
-        case workingMemory = "working_memory"
-        case memoryVitality = "memory_vitality"
-        case latestTick = "latest_tick"
-        case recentEvents = "recent_events"
-        case chatHistory = "chat_history"
-        case corosStatus = "coros_status"
-        case recentActions = "recent_actions"
-        case vibeCorrections = "vibe_corrections"
-        case socialRhythm = "social_rhythm"
-    }
 
     /// True only when fields rendered by `ChatView` changed, letting background polling skip
     /// telemetry-only churn (e.g. `energy.avg_total_mw`) that would otherwise re-diff the scroll list every 2s.
@@ -981,10 +625,6 @@ struct ChatReply: Codable {
     let policy: ModulationPolicy
     let silentClosure: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case text, bubbles, state, policy
-        case silentClosure = "silent_closure"
-    }
 }
 
 struct SleepCycleSummary: Codable {
@@ -994,12 +634,6 @@ struct SleepCycleSummary: Codable {
     let plasticityLocked: Bool
     let preview: String
 
-    enum CodingKeys: String, CodingKey {
-        case timestamp, preview
-        case eventsProcessed = "events_processed"
-        case dreamsPath = "dreams_path"
-        case plasticityLocked = "plasticity_locked"
-    }
 }
 
 struct IosSignalPayload: Codable {
@@ -1015,19 +649,6 @@ struct IosSignalPayload: Codable {
     var mindfulMinutes: Double? = nil
     var moodNote: String? = nil
 
-    enum CodingKeys: String, CodingKey {
-        case eventType = "event_type"
-        case locationContext = "location_context"
-        case etaHomeMin = "eta_home_min"
-        case focusMode = "focus_mode"
-        case carplayConnected = "carplay_connected"
-        case isCharging = "is_charging"
-        case batteryPct = "battery_pct"
-        case stepsToday = "steps_today"
-        case activeEnergyKcal = "active_energy_kcal"
-        case mindfulMinutes = "mindful_minutes"
-        case moodNote = "mood_note"
-    }
 }
 
 struct IosIngestResponse: Codable {
@@ -1038,11 +659,6 @@ struct IosIngestResponse: Codable {
     let policy: ModulationPolicy
     let triggeredActions: [ActuatorActionLog]
 
-    enum CodingKeys: String, CodingKey {
-        case status, thalamus, state, policy
-        case plasticityAutoLocked = "plasticity_auto_locked"
-        case triggeredActions = "triggered_actions"
-    }
 }
 
 struct BskyPostCardPayload: Codable, Identifiable {
@@ -1054,12 +670,6 @@ struct BskyPostCardPayload: Codable, Identifiable {
     let createdAt: String?
     let isSelf: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case handle, text, url
-        case authorName = "author_name"
-        case createdAt = "created_at"
-        case isSelf = "is_self"
-    }
 }
 
 struct BskyRecentPost: Codable, Identifiable {
@@ -1070,12 +680,6 @@ struct BskyRecentPost: Codable, Identifiable {
     let createdAt: String
 
     var id: String { uri }
-
-    enum CodingKeys: String, CodingKey {
-        case uri, cid, text
-        case replyToHandle = "reply_to_handle"
-        case createdAt = "created_at"
-    }
 
     func webURL(handle: String) -> URL? {
         let parts = uri.split(separator: "/")
@@ -1100,19 +704,6 @@ struct BskySnapshot: Codable {
     let hijackAttemptsBlocked: Int
     let recentPosts: [BskyRecentPost]?
 
-    enum CodingKeys: String, CodingKey {
-        case configured, enabled, handle, did
-        case profileUrl = "profile_url"
-        case postsTotal = "posts_total"
-        case repliesTotal = "replies_total"
-        case likesGivenTotal = "likes_given_total"
-        case repostsGivenTotal = "reposts_given_total"
-        case followsTotal = "follows_total"
-        case unfollowsTotal = "unfollows_total"
-        case engagementReceivedTotal = "engagement_received_total"
-        case hijackAttemptsBlocked = "hijack_attempts_blocked"
-        case recentPosts = "recent_posts"
-    }
 }
 
 struct AutonomicSnapshot: Codable {
@@ -1123,14 +714,6 @@ struct AutonomicSnapshot: Codable {
     let policyUpdates: Int
     let lastReflexSummary: String?
 
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case reflexesFiredTotal = "reflexes_fired_total"
-        case overridesLearned = "overrides_learned"
-        case confirmationsLearned = "confirmations_learned"
-        case policyUpdates = "policy_updates"
-        case lastReflexSummary = "last_reflex_summary"
-    }
 }
 
 struct VisionStateSnapshot: Codable {
@@ -1145,18 +728,6 @@ struct VisionStateSnapshot: Codable {
     let lastSceneCue: String?
     let lastError: String?
 
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case allowLlmGlances = "allow_llm_glances"
-        case intervalSec = "interval_sec"
-        case deviceIndex = "device_index"
-        case lastGlanceAt = "last_glance_at"
-        case lastLuma = "last_luma"
-        case lastWarmth = "last_warmth"
-        case lastMotion = "last_motion"
-        case lastSceneCue = "last_scene_cue"
-        case lastError = "last_error"
-    }
 }
 
 struct ActionCardPayload: Codable, Identifiable {
@@ -1174,9 +745,7 @@ struct ActionCardPayload: Codable, Identifiable {
         self.url = url
     }
 
-    enum CodingKeys: String, CodingKey {
-        case kind, title, subtitle, url
-    }
+    enum CodingKeys: String, CodingKey { case kind, title, subtitle, url }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -1246,10 +815,6 @@ struct ScreenTimeCategory: Codable, Identifiable {
     let sharePct: Double
     let color: String
 
-    enum CodingKeys: String, CodingKey {
-        case id, label, minutes, actions, color
-        case sharePct = "share_pct"
-    }
 }
 
 struct ScreenTimeBucketSlice: Codable, Identifiable {
@@ -1273,13 +838,6 @@ struct ScreenTimeBucket: Codable, Identifiable {
 
     var id: Int { index }
 
-    enum CodingKeys: String, CodingKey {
-        case index, label, minutes, events, slices
-        case shortLabel = "short_label"
-        case capacityMinutes = "capacity_minutes"
-        case topCategory = "top_category"
-        case isFuture = "is_future"
-    }
 }
 
 struct ScreenTimeHourBucket: Codable, Identifiable {
@@ -1290,10 +848,6 @@ struct ScreenTimeHourBucket: Codable, Identifiable {
 
     var id: Int { hour }
 
-    enum CodingKeys: String, CodingKey {
-        case hour, minutes, events
-        case topCategory = "top_category"
-    }
 }
 
 struct ScreenTimeRecentItem: Codable, Identifiable {
@@ -1321,20 +875,7 @@ struct ScreenTimeSnapshot: Codable {
     let hourly: [ScreenTimeHourBucket]
     let recentActivity: [ScreenTimeRecentItem]
 
-    enum CodingKeys: String, CodingKey {
-        case range, categories, buckets, hourly
-        case rangeLabel = "range_label"
-        case bucketUnit = "bucket_unit"
-        case windowHours = "window_hours"
-        case totalActiveMinutes = "total_active_minutes"
-        case dailyAverageMinutes = "daily_average_minutes"
-        case previousPeriodMinutes = "previous_period_minutes"
-        case deltaPct = "delta_pct"
-        case totalActions = "total_actions"
-        case topCategory = "top_category"
-        case axisLabels = "axis_labels"
-        case recentActivity = "recent_activity"
-    }
+    enum CodingKeys: String, CodingKey { case range, categories, buckets, hourly, rangeLabel, bucketUnit, windowHours, totalActiveMinutes, dailyAverageMinutes, previousPeriodMinutes, deltaPct, totalActions, topCategory, axisLabels, recentActivity }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1361,11 +902,6 @@ struct ChatMessagesPage: Codable {
     let hasMore: Bool
     let oldestId: Int?
 
-    enum CodingKeys: String, CodingKey {
-        case messages
-        case hasMore = "has_more"
-        case oldestId = "oldest_id"
-    }
 }
 
 struct MonologuePage: Codable {
@@ -1373,11 +909,6 @@ struct MonologuePage: Codable {
     let hasMore: Bool
     let oldestId: Int?
 
-    enum CodingKeys: String, CodingKey {
-        case entries
-        case hasMore = "has_more"
-        case oldestId = "oldest_id"
-    }
 }
 
 struct ActionsPage: Codable {
@@ -1385,11 +916,6 @@ struct ActionsPage: Codable {
     let hasMore: Bool
     let oldestId: Int?
 
-    enum CodingKeys: String, CodingKey {
-        case actions
-        case hasMore = "has_more"
-        case oldestId = "oldest_id"
-    }
 }
 
 struct ExperiencesPage: Codable {
@@ -1398,20 +924,12 @@ struct ExperiencesPage: Codable {
 
     var experiences: [AgentExperience] { items }
 
-    enum CodingKeys: String, CodingKey {
-        case items
-        case hasMore = "has_more"
-    }
 }
 
 struct ChatImageUploadResponse: Codable {
     let imageUrl: String
     let reply: ChatReply
 
-    enum CodingKeys: String, CodingKey {
-        case reply
-        case imageUrl = "image_url"
-    }
 }
 
 struct FabricMotorBinding: Codable {
@@ -1421,10 +939,6 @@ struct FabricMotorBinding: Codable {
     let armed: Bool
     let firesCount: Int
 
-    enum CodingKeys: String, CodingKey {
-        case kind, target, payload, armed
-        case firesCount = "fires_count"
-    }
 }
 
 struct FabricNeighborView: Codable, Identifiable {
@@ -1454,12 +968,6 @@ struct FabricCellView: Codable, Identifiable {
     let motor: FabricMotorBinding?
     let neighbors: [FabricNeighborView]
 
-    enum CodingKeys: String, CodingKey {
-        case id, kind, label, key, layer, x, y, activation, vitality, adaptation, myelination, valence, tension, motor, neighbors
-        case fireCount = "fire_count"
-        case distinctDays = "distinct_days"
-        case ageLabel = "age_label"
-    }
 }
 
 struct FabricEdgeView: Codable {
@@ -1477,13 +985,6 @@ struct RemBridgeRecord: Codable, Identifiable {
 
     var id: Int { cellId }
 
-    enum CodingKeys: String, CodingKey {
-        case insight
-        case cellId = "cell_id"
-        case parentALabel = "parent_a_label"
-        case parentBLabel = "parent_b_label"
-        case createdAt = "created_at"
-    }
 }
 
 struct DayHorizonBeat: Codable, Identifiable {
@@ -1494,10 +995,6 @@ struct DayHorizonBeat: Codable, Identifiable {
 
     var id: String { "\(window)-\(action)" }
 
-    enum CodingKeys: String, CodingKey {
-        case window, action, label
-        case energyEst = "energy_est"
-    }
 }
 
 struct DayHorizonProjection: Codable {
@@ -1509,14 +1006,6 @@ struct DayHorizonProjection: Codable {
     let beats: [DayHorizonBeat]
     let trajectoryValue: Double
 
-    enum CodingKeys: String, CodingKey {
-        case summary, beats
-        case generatedAt = "generated_at"
-        case anchorCellId = "anchor_cell_id"
-        case anchorLabel = "anchor_label"
-        case anchorTension = "anchor_tension"
-        case trajectoryValue = "trajectory_value"
-    }
 }
 
 struct FabricSnapshot: Codable {
@@ -1538,21 +1027,6 @@ struct FabricSnapshot: Codable {
     let dayHorizon: DayHorizonProjection?
     let remBridges: [RemBridgeRecord]
 
-    enum CodingKeys: String, CodingKey {
-        case capacity, energy, endocrine, cells, edges
-        case cellCount = "cell_count"
-        case edgeCount = "edge_count"
-        case memoryKb = "memory_kb"
-        case feltLine = "felt_line"
-        case armedIntentions = "armed_intentions"
-        case myelinatedSkills = "myelinated_skills"
-        case peopleClusters = "people_clusters"
-        case tastePull = "taste_pull"
-        case tasteSatiated = "taste_satiated"
-        case openTensions = "open_tensions"
-        case dayHorizon = "day_horizon"
-        case remBridges = "rem_bridges"
-    }
 }
 
 enum RelativeTimeFormatter {
@@ -1650,16 +1124,6 @@ struct RegisteredSandbox: Codable, Identifiable, Equatable {
         return [SandboxAppEntry(label: "Main App", url: entryUrl, kind: "primary")]
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, name, description, repo, dir, instructions, installed, apps
-        case entryUrl = "entry_url"
-        case benchCmd = "bench_cmd"
-        case tickCmd = "tick_cmd"
-        case fileCount = "file_count"
-        case lastModified = "last_modified"
-        case sharedAgents = "shared_agents"
-        case isShared = "is_shared"
-    }
 }
 
 struct SandboxesListResponse: Codable {
@@ -1676,22 +1140,12 @@ struct AgentProfileItem: Codable, Identifiable, Equatable {
     let isPrimary: Bool?
     let active: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case id, name, tagline, accent, active
-        case avatarUrl = "avatar_url"
-        case ttsVoice = "tts_voice"
-        case isPrimary = "is_primary"
-    }
 }
 
 struct AgentsListResponse: Codable {
     let activeId: String?
     let agents: [AgentProfileItem]
 
-    enum CodingKeys: String, CodingKey {
-        case agents
-        case activeId = "active_id"
-    }
 }
 
 struct BackchannelParticipant: Codable, Identifiable, Equatable {
@@ -1701,10 +1155,6 @@ struct BackchannelParticipant: Codable, Identifiable, Equatable {
     let avatarUrl: String?
     let studio: StudioLoopStatus?
 
-    enum CodingKeys: String, CodingKey {
-        case id, name, accent, studio
-        case avatarUrl = "avatar_url"
-    }
 }
 
 struct BackchannelAgentActivity: Codable, Identifiable, Equatable {
@@ -1719,13 +1169,6 @@ struct BackchannelAgentActivity: Codable, Identifiable, Equatable {
 
     var id: String { agentId }
 
-    enum CodingKeys: String, CodingKey {
-        case name, accent, kind, label
-        case agentId = "agent_id"
-        case avatarUrl = "avatar_url"
-        case startedAtMs = "started_at_ms"
-        case updatedAtMs = "updated_at_ms"
-    }
 }
 
 struct BackchannelMessageItem: Codable, Identifiable, Equatable {
@@ -1740,15 +1183,7 @@ struct BackchannelMessageItem: Codable, Identifiable, Equatable {
     let reactions: [MessageReaction]
     let timestamp: String
 
-    enum CodingKeys: String, CodingKey {
-        case id, content, timestamp, reactions
-        case senderId = "sender_id"
-        case senderName = "sender_name"
-        case senderAccent = "sender_accent"
-        case senderAvatarUrl = "sender_avatar_url"
-        case replyTo = "reply_to"
-        case replyPreview = "reply_preview"
-    }
+    enum CodingKeys: String, CodingKey { case id, content, timestamp, reactions, senderId, senderName, senderAccent, senderAvatarUrl, replyTo, replyPreview }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1768,21 +1203,12 @@ struct BackchannelMessageItem: Codable, Identifiable, Equatable {
 struct BackchannelTaskExecution: Codable, Equatable {
     let agentId, startedAt, state: String
     let studioTitle, endedAt: String?
-    enum CodingKeys: String, CodingKey {
-        case state
-        case agentId = "agent_id", studioTitle = "studio_title", startedAt = "started_at", endedAt = "ended_at"
-    }
 }
 
 struct BackchannelLiveWork: Codable, Equatable {
     let agentId: String
     let agentName, title, phase, startedAt, updatedAt: String?
     let step, maxSteps, linkedTaskId: Int?
-    enum CodingKeys: String, CodingKey {
-        case title, phase, step
-        case agentId = "agent_id", agentName = "agent_name", maxSteps = "max_steps"
-        case linkedTaskId = "linked_task_id", startedAt = "started_at", updatedAt = "updated_at"
-    }
 }
 
 struct BackchannelTaskItem: Codable, Identifiable, Equatable {
@@ -1799,12 +1225,6 @@ struct BackchannelTaskItem: Codable, Identifiable, Equatable {
     var isHighPriority: Bool { priority == "high" }
     var nextStatus: String { status == "triage" ? "active" : (status == "active" ? "done" : "triage") }
 
-    enum CodingKeys: String, CodingKey {
-        case id, title, status, priority, note, execution
-        case assigneeId = "assignee_id", assigneeName = "assignee_name", roomId = "room_id", prUrl = "pr_url"
-        case executionState = "execution_state", isStaleClaim = "is_stale_claim", staleMinutes = "stale_minutes", studioLive = "studio_live"
-        case liveWork = "live_work"
-    }
 }
 
 struct BackchannelTasksResponse: Codable { let ok: Bool?; let tasks: [BackchannelTaskItem]? }
@@ -1817,11 +1237,6 @@ struct BackchannelStateResponse: Codable {
     let activeAgents: [BackchannelAgentActivity]?
     let tasks: [BackchannelTaskItem]?
 
-    enum CodingKeys: String, CodingKey {
-        case room, messages, participants, tasks
-        case autoReply = "auto_reply"
-        case activeAgents = "active_agents"
-    }
 }
 
 struct PeerDmMetadata: Codable, Equatable {
@@ -1831,13 +1246,6 @@ struct PeerDmMetadata: Codable, Equatable {
     let peerAccent: String?
     let peerAvatarUrl: String?
 
-    enum CodingKeys: String, CodingKey {
-        case direction
-        case peerId = "peer_id"
-        case peerName = "peer_name"
-        case peerAccent = "peer_accent"
-        case peerAvatarUrl = "peer_avatar_url"
-    }
 }
 
 struct ConnectionRuleState: Codable {
@@ -1849,10 +1257,6 @@ struct ConnectionsSnapshot: Codable {
     let agentId: String?
     let connections: [String: ConnectionRuleState]
 
-    enum CodingKeys: String, CodingKey {
-        case connections
-        case agentId = "agent_id"
-    }
 }
 
 struct LiveVisionFrameResponse: Codable {
@@ -1865,16 +1269,6 @@ struct LiveVisionFrameResponse: Codable {
     let audioBase64: String?
     let audioMime: String?
 
-    enum CodingKeys: String, CodingKey {
-        case ok
-        case bufferedFrames = "buffered_frames"
-        case surpriseZ = "surprise_z"
-        case triggered
-        case cooldownRemainingMs = "cooldown_remaining_ms"
-        case replyText = "reply_text"
-        case audioBase64 = "audio_base64"
-        case audioMime = "audio_mime"
-    }
 }
 
 struct WorkspaceFileContent: Codable, Equatable {
@@ -1883,8 +1277,4 @@ struct WorkspaceFileContent: Codable, Equatable {
     let isMarkdown: Bool
     let content: String
 
-    enum CodingKeys: String, CodingKey {
-        case path, name, content
-        case isMarkdown = "is_markdown"
-    }
 }

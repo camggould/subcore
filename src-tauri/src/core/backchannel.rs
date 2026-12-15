@@ -148,19 +148,6 @@ fn apply_activity_progress(entry: &mut BackchannelAgentActivity, kind: &str, tri
     }
 }
 
-pub fn update_backchannel_agent_progress(agent_id: &str, kind: &str, label: &str) {
-    let trimmed = label.trim();
-    if trimmed.is_empty() || kind == "done" {
-        return;
-    }
-    let key = (crate::core::rooms::DEFAULT_ROOM_ID.to_string(), agent_id.to_string());
-    if let Ok(mut map) = live_activity_map().write() {
-        if let Some(entry) = map.get_mut(&key).and_then(|runs| runs.last_mut()) {
-            apply_activity_progress(&mut entry.activity, kind, trimmed);
-        }
-    }
-}
-
 pub fn update_room_agent_progress_for_run(room_id: &str, agent_id: &str, run_id: u64, kind: &str, label: &str) {
     let trimmed = label.trim();
     if trimmed.is_empty() || kind == "done" { return; }
@@ -219,10 +206,6 @@ pub fn snapshot_room_activity(room_id: &str) -> Vec<BackchannelAgentActivity> {
             .then_with(|| a.agent_id.cmp(&b.agent_id))
     });
     items
-}
-
-pub fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
-    snapshot_room_activity(crate::core::rooms::DEFAULT_ROOM_ID)
 }
 
 pub fn backchannel_bus() -> &'static broadcast::Sender<BackchannelMessage> {
@@ -343,26 +326,6 @@ pub fn resolve_reply_target_agent_id(
         return None;
     }
     Some(parent.sender_id.clone())
-}
-
-/// Format a dedicated-chat message carrying rich peer DM metadata so the UI renders a crisp
-/// direct-message presence card with avatar, accent, direction, and jump link.
-pub fn format_peer_dm_chat_content(
-    direction: &str,
-    peer_id: &str,
-    peer_name: &str,
-    peer_accent: &str,
-    peer_avatar_url: Option<&str>,
-    content: &str,
-) -> String {
-    let meta = serde_json::json!({
-        "direction": direction,
-        "peer_id": peer_id,
-        "peer_name": peer_name,
-        "peer_accent": peer_accent,
-        "peer_avatar_url": peer_avatar_url,
-    });
-    format!("[[peer_dm:{meta}]]\n{}", content.trim())
 }
 
 /// Extract `<dm to="Name">message</dm>` and `<dm_user>message</dm_user>` tags from an agent reply
@@ -719,17 +682,6 @@ mod tests {
             detect_addressed_agent_ids("@Nova and @Cairn sync up", &candidates),
             vec!["primary".to_string(), "inca".to_string()]
         );
-
-        let formatted = format_peer_dm_chat_content(
-            "in",
-            "inca",
-            "Cairn",
-            "#34d399",
-            Some("/gallery/avatar-1.svg"),
-            "looks clean",
-        );
-        assert!(formatted.starts_with("[[peer_dm:{"));
-        assert!(formatted.ends_with("looks clean"));
     }
 
     #[test]
@@ -788,13 +740,17 @@ mod tests {
         assert_eq!(resolve_reply_target_agent_id(&msgs, Some(99), "user"), None);
     }
 
+    fn snapshot_backchannel_activity() -> Vec<BackchannelAgentActivity> {
+        snapshot_room_activity(crate::core::rooms::DEFAULT_ROOM_ID)
+    }
+
     #[test]
     fn live_activity_keys_concurrent_agents_independently_and_cleans_up_on_drop() {
         let guard_a = start_backchannel_agent_activity("agent-a", "Alpha", "#38bdf8", None);
         let guard_b = start_backchannel_agent_activity("agent-b", "Beta", "#f472b6", None);
 
-        update_backchannel_agent_progress("agent-a", "tool", "Reading 06-backchannel.js");
-        update_backchannel_agent_progress("agent-b", "thinking", "Drafting reply…");
+        update_backchannel_agent_progress_for_run("agent-a", guard_a.run_id(), "tool", "Reading 06-backchannel.js");
+        update_backchannel_agent_progress_for_run("agent-b", guard_b.run_id(), "thinking", "Drafting reply…");
 
         let snap = snapshot_backchannel_activity();
         let a = snap.iter().find(|e| e.agent_id == "agent-a").expect("agent-a active");

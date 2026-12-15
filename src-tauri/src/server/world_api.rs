@@ -5,7 +5,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 
-use crate::actuators::push_apns::try_send_apns_push_with_kind;
 use crate::actuators::totem::{read_totem_snapshot, TotemHubSnapshot};
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::schemas::ActuatorActionLog;
@@ -178,23 +177,6 @@ pub(super) async fn api_actuator_push(
     Json(log)
 }
 
-pub(super) async fn api_actuator_wiz(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<WizPayload>,
-) -> Json<ActuatorActionLog> {
-    let log = MotorCortex::execute(
-        ActuatorRequest::WizScene {
-            brightness: body.brightness,
-            colortemp: body.colortemp,
-            reason: body.reason.unwrap_or_else(|| "API trigger".to_string()),
-        },
-        &state.settings,
-        &state.db,
-    )
-    .await;
-    Json(log)
-}
-
 pub(super) async fn api_actuator_totem_status(State(state): State<Arc<AppState>>) -> Json<TotemHubSnapshot> {
     let eff = state.settings.effective();
     let mut snap = read_totem_snapshot(&eff).await;
@@ -282,40 +264,50 @@ pub(super) async fn api_experiences_page(
     })))
 }
 
-pub(super) async fn api_chat_image(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<ChatImagePayload>,
-) -> Result<Json<crate::ChatReply>, (StatusCode, String)> {
+pub(super) fn save_base64_gallery_image(
+    gallery_dir: &std::path::Path,
+    prefix: &str,
+    image_base64: &str,
+    mime_type: Option<&str>,
+    caption: Option<String>,
+) -> Result<String, (StatusCode, String)> {
     use base64::Engine as _;
-    let raw_b64 = body
-        .image_base64
-        .split(',')
-        .last()
-        .unwrap_or(&body.image_base64)
-        .trim();
+    let raw_b64 = image_base64.split(',').last().unwrap_or(image_base64).trim();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid base64 image: {e}")))?;
     if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
         return Err((StatusCode::BAD_REQUEST, "Image must be between 1B and 12MB".to_string()));
     }
-    let ext = match body.mime_type.as_deref().unwrap_or("image/jpeg").to_ascii_lowercase().as_str() {
+    let ext = match mime_type.unwrap_or("image/jpeg").to_ascii_lowercase().as_str() {
         "image/png" => "png",
         "image/webp" => "webp",
         "image/gif" => "gif",
         _ => "jpg",
     };
-    let _ = std::fs::create_dir_all(&state.settings.gallery_dir);
-    let fname = format!("chat-{}.{ext}", chrono::Utc::now().timestamp_millis());
-    let dest = state.settings.gallery_dir.join(&fname);
-    std::fs::write(&dest, &bytes).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    let caption = body.caption.unwrap_or_default().trim().to_string();
-    let combined = if caption.is_empty() {
+    let _ = std::fs::create_dir_all(gallery_dir);
+    let fname = format!("{prefix}-{}.{ext}", chrono::Utc::now().timestamp_millis());
+    std::fs::write(gallery_dir.join(&fname), &bytes)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let cap = caption.unwrap_or_default().trim().to_string();
+    Ok(if cap.is_empty() {
         format!("[[image:/gallery/{fname}]]")
     } else {
-        format!("[[image:/gallery/{fname}]]\n{caption}")
-    };
+        format!("[[image:/gallery/{fname}]]\n{cap}")
+    })
+}
+
+pub(super) async fn api_chat_image(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ChatImagePayload>,
+) -> Result<Json<crate::ChatReply>, (StatusCode, String)> {
+    let combined = save_base64_gallery_image(
+        &state.settings.gallery_dir,
+        "chat",
+        &body.image_base64,
+        body.mime_type.as_deref(),
+        body.caption,
+    )?;
 
     let from_ios = body
         .source
@@ -329,30 +321,7 @@ pub(super) async fn api_chat_image(
             .process_user_message_with_reply(&combined, None, reply_to_id)
             .await;
         if let Ok(ref reply) = res {
-            if from_ios && !reply.silent_closure {
-                let raw_preview = if !reply.bubbles.is_empty() {
-                    reply.bubbles.join("\n")
-                } else {
-                    reply.text.clone()
-                };
-                let preview = raw_preview.trim();
-                if !preview.is_empty() {
-                    let clipped: String = if preview.chars().count() > 220 {
-                        format!("{}…", preview.chars().take(219).collect::<String>())
-                    } else {
-                        preview.to_string()
-                    };
-                    let agent_name = crate::load_agent_identity(&state_bg.db).name;
-                    let _ = try_send_apns_push_with_kind(
-                        &state_bg.settings,
-                        &state_bg.db,
-                        &agent_name,
-                        &clipped,
-                        Some("chat_reply"),
-                    )
-                    .await;
-                }
-            }
+            super::chat_api::maybe_push_ios_reply(&state_bg, from_ios, reply).await;
         }
         res
     });

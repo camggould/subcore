@@ -866,6 +866,148 @@ impl AppState {
         )
         .await
     }
+}
+
+struct PeerMindContext {
+    now_utc: chrono::DateTime<Utc>,
+    now_local: chrono::DateTime<Local>,
+    policy: crate::schemas::ModulationPolicy,
+    ins_snap: crate::schemas::InsulaSnapshot,
+    style_policy: crate::schemas::StylePolicySnapshot,
+    voice_anchors: Vec<crate::schemas::VoiceAnchor>,
+    overused_tics: Vec<String>,
+    emo_weight: f64,
+    emo_valence: f64,
+    mind_ctx: String,
+    turn_self_block: String,
+    broca_block: String,
+    assoc_block: String,
+    recent_lines_block: String,
+    stance_block: String,
+}
+
+impl AppState {
+    async fn prepare_peer_mind_context(
+        &self,
+        trigger_text: &str,
+        speaker_key: &str,
+        speaker_label: &str,
+        location_kind: &str,
+        extra_self_msgs: &[String],
+        gist: Option<(&str, &str)>,
+        recent_lines_title: &str,
+    ) -> PeerMindContext {
+        let now_utc = Utc::now();
+        let now_local = Local::now();
+        let state = self.current_state.lock().await.clone();
+        let policy = self.current_policy.lock().await.clone();
+        let ins_snap = self.insula.lock().await.snapshot(now_utc);
+        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+        let style_policy = self.style_learner.lock().await.compute_turn_policy(trigger_text, &policy.mode, &state);
+        let voice_anchors = self.db.get_decayed_voice_anchors(3, false).unwrap_or_default();
+        let mut recent_self_msgs = self.db.get_recent_assistant_messages(12);
+        recent_self_msgs.extend(extra_self_msgs.iter().cloned());
+        let overused_tics = Broca::detect_overused_tics(&recent_self_msgs);
+
+        let (emo_weight, emo_valence, _) = Amygdala::score_emotion(trigger_text, Some(&ins_snap));
+        let sensory_ctx = SensoryContextInput {
+            text: trigger_text.to_string(),
+            speaker_key: Some(speaker_key.to_string()),
+            speaker_label: Some(speaker_label.to_string()),
+            music_cue: None,
+            location_vibe: Some(format!("{location_kind} {}", policy.mode)),
+            insula: Some(ins_snap.clone()),
+            valence: emo_valence,
+            arousal: emo_weight,
+        };
+        let assoc_hits = AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
+        let assoc_snap = AssociativeMemory::snapshot(&self.db);
+        let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
+
+        let (fabric_mind_context, fabric_stance, top_labels) = {
+            let locked = self.plasticity_gate.is_locked();
+            let (e_level, strain_level, drive_level, dom_level) = {
+                let ins = self.insula.lock().await;
+                (
+                    ins.state.energy as f32,
+                    ins.state.endocrine.effective(crate::core::substrate::dynamics::EndocrineField::STRAIN) as f32,
+                    ins.state.endocrine.effective(crate::core::substrate::dynamics::EndocrineField::DRIVE) as f32,
+                    ins.state.endocrine.affect[2] as f32,
+                )
+            };
+            let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
+                ^ (trigger_text.len() as u64).wrapping_mul(0x9E37_79B9);
+            let mut fab = self.fabric.lock().await;
+            if let Some((who, body)) = gist {
+                fab.observe_turn_gist(who, body);
+            }
+            let res = fab.resonate_and_spread(&sensory_vec, Some(speaker_key), emo_valence as f32, emo_weight as f32, now_local, now_utc, locked);
+            let appraisal = fab.appraise_input(&sensory_vec, e_level, strain_level, drive_level, dom_level, entropy_seed);
+            let mind_ctx = fab.build_unified_mind_context(Some(speaker_key), true);
+            fab.save(&self.db);
+            (mind_ctx, appraisal.felt_directive, res.top_labels)
+        };
+
+        let self_model = self.build_self_model(None, None).await;
+        let turn_self_block = self_model.to_prompt_block_for_turn(trigger_text, &top_labels, self_model.sandbox.studio_active);
+        let broca_block = Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
+        let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
+        let recent_own_lines: Vec<String> = self
+            .db
+            .get_recent_messages(18)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && !m.content.starts_with("[[peer_dm:") && m.content.len() >= 14)
+            .rev()
+            .take(4)
+            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
+            .collect();
+        let recent_lines_block = if !recent_own_lines.is_empty() {
+            format!("\n\n=== {recent_lines_title} ===\n{}", recent_own_lines.iter().map(|s| format!("- \"{s}\"")).collect::<Vec<_>>().join("\n"))
+        } else {
+            String::new()
+        };
+        let stance_block = fabric_stance.as_deref().map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}")).unwrap_or_default();
+
+        let mind_ctx = if fabric_mind_context.is_empty() {
+            format!("Active cells: {}", top_labels.join(" | "))
+        } else {
+            fabric_mind_context
+        };
+        PeerMindContext {
+            now_utc, now_local, policy, ins_snap, style_policy, voice_anchors, overused_tics,
+            emo_weight, emo_valence, mind_ctx, turn_self_block, broca_block, assoc_block,
+            recent_lines_block, stance_block,
+        }
+    }
+
+    async fn fold_peer_utterance_to_fabric(
+        &self,
+        ident_name: &str,
+        clipped: &str,
+        channel: &str,
+        trigger_speaker_key: &str,
+        ctx: &PeerMindContext,
+    ) {
+        let locked = self.plasticity_gate.is_locked();
+        let reply_ctx = SensoryContextInput {
+            text: clipped.to_string(),
+            speaker_key: Some(format!("self:{}", self.settings.agent_id)),
+            speaker_label: Some(ident_name.to_string()),
+            insula: Some(ctx.ins_snap.clone()),
+            valence: ctx.emo_valence,
+            arousal: ctx.emo_weight,
+            ..Default::default()
+        };
+        let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, ctx.now_local);
+        let mut fab = self.fabric.lock().await;
+        fab.observe_turn_gist(ident_name, clipped);
+        fab.mitosis_or_fold(
+            &reply_vec, clipped, channel, Some(trigger_speaker_key),
+            ctx.emo_valence as f32, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked,
+        );
+        fab.save(&self.db);
+    }
 
     /// Compose one natural, concise reply (or `Ok(None)` if the agent chooses `QUIET`) for a
     /// specific multi-agent room using the EXACT SAME mind, learned voice policy,
@@ -902,42 +1044,12 @@ impl AppState {
             ident.avatar_url.clone(),
         );
         let activity_run_id = _bc_activity_guard.run_id();
-        let now_utc = Utc::now();
-        let now_local = Local::now();
-
-        let state = self.current_state.lock().await.clone();
-        let policy = self.current_policy.lock().await.clone();
-        let ins_snap = self.insula.lock().await.snapshot(now_utc);
-        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-
         let latest_msg = recent_messages.last();
-        let trigger_text = latest_msg
-            .map(|m| m.content.as_str())
-            .unwrap_or("quiet room");
+        let trigger_text = latest_msg.map(|m| m.content.as_str()).unwrap_or("quiet room");
         let trigger_speaker_key = latest_msg
-            .map(|m| {
-                if m.sender_id == "user" {
-                    "source:primary_user".to_string()
-                } else {
-                    format!("peer:{}", m.sender_id)
-                }
-            })
+            .map(|m| if m.sender_id == "user" { "source:primary_user".to_string() } else { format!("peer:{}", m.sender_id) })
             .unwrap_or_else(|| "peer:backchannel".to_string());
-        let trigger_speaker_label = latest_msg
-            .map(|m| m.sender_name.clone())
-            .unwrap_or_else(|| "Room".to_string());
-
-        // 1. Run the same live StyleLearner policy + VoiceAnchors + recent chat/backchannel tic scan
-        //    as 1-on-1 chat so the agent speaks in its exact learned register and cadence.
-        let style_policy = {
-            let sl = self.style_learner.lock().await;
-            sl.compute_turn_policy(trigger_text, &policy.mode, &state)
-        };
-        let voice_anchors = self
-            .db
-            .get_decayed_voice_anchors(3, false)
-            .unwrap_or_default();
-        let mut recent_self_msgs = self.db.get_recent_assistant_messages(12);
+        let trigger_speaker_label = latest_msg.map(|m| m.sender_name.clone()).unwrap_or_else(|| "Room".to_string());
         let my_recent_bc: Vec<String> = recent_messages
             .iter()
             .filter(|m| m.sender_id == self.settings.agent_id)
@@ -945,83 +1057,14 @@ impl AppState {
             .take(5)
             .map(|m| m.content.clone())
             .collect();
-        recent_self_msgs.extend(my_recent_bc.iter().cloned());
-        let overused_tics = Broca::detect_overused_tics(&recent_self_msgs);
-
-        // 2. Resonate the incoming Backchannel turn through PatternFabric + AssociativeMemory so
-        //    the peer's words actually touch this agent's neural net and produce a real gut stance.
-        let (emo_weight, emo_valence, _) = Amygdala::score_emotion(trigger_text, Some(&ins_snap));
-        let sensory_ctx = SensoryContextInput {
-            text: trigger_text.to_string(),
-            speaker_key: Some(trigger_speaker_key.clone()),
-            speaker_label: Some(trigger_speaker_label.clone()),
-            music_cue: None,
-            location_vibe: Some(format!("backchannel {}", policy.mode)),
-            insula: Some(ins_snap.clone()),
-            valence: emo_valence,
-            arousal: emo_weight,
-        };
-        let assoc_hits =
-            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
-        let assoc_snap = AssociativeMemory::snapshot(&self.db);
-        let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
-
-        let (fabric_mind_context, fabric_stance, top_labels) = {
-            let locked = self.plasticity_gate.is_locked();
-            let (e_level, strain_level, drive_level, dom_level) = {
-                let ins = self.insula.lock().await;
-                (
-                    ins.state.energy as f32,
-                    ins.state
-                        .endocrine
-                        .effective(crate::core::substrate::dynamics::EndocrineField::STRAIN)
-                        as f32,
-                    ins.state
-                        .endocrine
-                        .effective(crate::core::substrate::dynamics::EndocrineField::DRIVE)
-                        as f32,
-                    ins.state.endocrine.affect[2] as f32,
-                )
-            };
-            let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
-                ^ (trigger_text.len() as u64).wrapping_mul(0x9E37_79B9);
-            let mut fab = self.fabric.lock().await;
-            if let Some(lm) = latest_msg {
-                fab.observe_turn_gist(&lm.sender_name, &lm.content);
-            }
-            let res = fab.resonate_and_spread(
-                &sensory_vec,
-                Some(&trigger_speaker_key),
-                emo_valence as f32,
-                emo_weight as f32,
-                now_local,
-                now_utc,
-                locked,
-            );
-            let appraisal = fab.appraise_input(
-                &sensory_vec,
-                e_level,
-                strain_level,
-                drive_level,
-                dom_level,
-                entropy_seed,
-            );
-            let mind_ctx = fab.build_unified_mind_context(Some(&trigger_speaker_key), true);
-            fab.save(&self.db);
-            (mind_ctx, appraisal.felt_directive, res.top_labels)
-        };
-
-        // 3. Build the same voice & anti-blandness contract used in 1-on-1 chat (zero static
-        //    persona markdown files, zero em-dashes in instructions).
-        let self_model = self.build_self_model(None, None).await;
-        let turn_self_block = self_model.to_prompt_block_for_turn(
-            trigger_text,
-            &top_labels,
-            self_model.sandbox.studio_active,
+        let gist = latest_msg.map(|lm| (lm.sender_name.as_str(), lm.content.as_str()));
+        let mind = self.prepare_peer_mind_context(
+            trigger_text, &trigger_speaker_key, &trigger_speaker_label, "backchannel",
+            &my_recent_bc, gist, "YOUR MOST RECENT 1-ON-1 CHAT REPLIES (MATCH THIS EXACT VOICE)",
+        ).await;
+        let (policy, ins_snap, style_policy, voice_anchors, overused_tics) = (
+            &mind.policy, &mind.ins_snap, &mind.style_policy, &mind.voice_anchors, &mind.overused_tics,
         );
-        let broca_block =
-            Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
-        let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
 
         let mut cadence_cues = Vec::new();
         if style_policy.lowercase_ratio >= 0.55 {
@@ -1039,17 +1082,6 @@ impl AppState {
             cadence_cues.join("; ")
         };
 
-        let recent_own_lines: Vec<String> = self
-            .db
-            .get_recent_messages(18)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && m.content.len() >= 14)
-            .rev()
-            .take(4)
-            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
-            .collect();
-
         let voice_anchors_block = if !voice_anchors.is_empty() {
             let body = voice_anchors
                 .iter()
@@ -1061,22 +1093,6 @@ impl AppState {
         } else {
             String::new()
         };
-
-        let recent_lines_block = if !recent_own_lines.is_empty() {
-            let body = recent_own_lines
-                .iter()
-                .map(|s| format!("- \"{s}\""))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("\n\n=== YOUR MOST RECENT 1-ON-1 CHAT REPLIES (MATCH THIS EXACT VOICE) ===\n{body}")
-        } else {
-            String::new()
-        };
-
-        let stance_block = fabric_stance
-            .as_deref()
-            .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
-            .unwrap_or_default();
 
         let transcript: String = if recent_messages.is_empty() {
             "(The Backchannel is currently quiet.)".to_string()
@@ -1190,18 +1206,14 @@ impl AppState {
             directness = style_policy.directness,
             casual = style_policy.casual_register,
             cadence = cadence_line,
-            self_block = turn_self_block,
+            self_block = mind.turn_self_block,
             shared_sandbox_block = shared_sandbox_block,
-            mind_ctx = if fabric_mind_context.is_empty() {
-                format!("Active cells: {}", top_labels.join(" | "))
-            } else {
-                fabric_mind_context
-            },
-            stance_block = stance_block,
-            broca_block = broca_block,
-            assoc_block = assoc_block,
+            mind_ctx = mind.mind_ctx,
+            stance_block = mind.stance_block,
+            broca_block = mind.broca_block,
+            assoc_block = mind.assoc_block,
             voice_anchors_block = voice_anchors_block,
-            recent_lines_block = recent_lines_block,
+            recent_lines_block = mind.recent_lines_block,
             name = ident.name,
             tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
             user = eff.effective_user_name(),
@@ -1385,35 +1397,8 @@ impl AppState {
         let clipped: String = final_body.chars().take(2200).collect();
 
         // Fold our own Backchannel utterance back into PatternFabric + episodic log so we remember it.
-        {
-            let locked = self.plasticity_gate.is_locked();
-            let reply_ctx = SensoryContextInput {
-                text: clipped.clone(),
-                speaker_key: Some(format!("self:{}", self.settings.agent_id)),
-                speaker_label: Some(ident.name.clone()),
-                insula: Some(ins_snap.clone()),
-                valence: emo_valence,
-                arousal: emo_weight,
-                ..Default::default()
-            };
-            let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, now_local);
-            let mut fab = self.fabric.lock().await;
-            fab.observe_turn_gist(&ident.name, &clipped);
-            fab.mitosis_or_fold(
-                &reply_vec,
-                &clipped,
-                "backchannel",
-                Some(&trigger_speaker_key),
-                emo_valence as f32,
-                emo_weight as f32,
-                None,
-                None,
-                None,
-                now_utc,
-                locked,
-            );
-            fab.save(&self.db);
-        }
+        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "backchannel", &trigger_speaker_key, &mind)
+            .await;
 
         let _ = self.db.insert_episodic_event(
             "backchannel_chat",
@@ -1431,125 +1416,14 @@ impl AppState {
     ) -> Result<Option<String>, String> {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
-        let now_utc = Utc::now();
-        let now_local = Local::now();
-
-        let state = self.current_state.lock().await.clone();
-        let policy = self.current_policy.lock().await.clone();
-        let ins_snap = self.insula.lock().await.snapshot(now_utc);
-        let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-
         let speaker_key = format!("peer:{}", dm.from_id);
-        let style_policy = {
-            let sl = self.style_learner.lock().await;
-            sl.compute_turn_policy(&dm.content, &policy.mode, &state)
-        };
-        let voice_anchors = self
-            .db
-            .get_decayed_voice_anchors(3, false)
-            .unwrap_or_default();
-        let recent_self_msgs = self.db.get_recent_assistant_messages(12);
-        let overused_tics = Broca::detect_overused_tics(&recent_self_msgs);
-
-        let (emo_weight, emo_valence, _) = Amygdala::score_emotion(&dm.content, Some(&ins_snap));
-        let sensory_ctx = SensoryContextInput {
-            text: dm.content.clone(),
-            speaker_key: Some(speaker_key.clone()),
-            speaker_label: Some(dm.from_name.clone()),
-            music_cue: None,
-            location_vibe: Some(format!("peer_dm {}", policy.mode)),
-            insula: Some(ins_snap.clone()),
-            valence: emo_valence,
-            arousal: emo_weight,
-        };
-        let assoc_hits =
-            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
-        let assoc_snap = AssociativeMemory::snapshot(&self.db);
-        let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
-
-        let (fabric_mind_context, fabric_stance, top_labels) = {
-            let locked = self.plasticity_gate.is_locked();
-            let (e_level, strain_level, drive_level, dom_level) = {
-                let ins = self.insula.lock().await;
-                (
-                    ins.state.energy as f32,
-                    ins.state
-                        .endocrine
-                        .effective(crate::core::substrate::dynamics::EndocrineField::STRAIN)
-                        as f32,
-                    ins.state
-                        .endocrine
-                        .effective(crate::core::substrate::dynamics::EndocrineField::DRIVE)
-                        as f32,
-                    ins.state.endocrine.affect[2] as f32,
-                )
-            };
-            let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
-                ^ (dm.content.len() as u64).wrapping_mul(0x9E37_79B9);
-            let mut fab = self.fabric.lock().await;
-            fab.observe_turn_gist(&dm.from_name, &dm.content);
-            let res = fab.resonate_and_spread(
-                &sensory_vec,
-                Some(&speaker_key),
-                emo_valence as f32,
-                emo_weight as f32,
-                now_local,
-                now_utc,
-                locked,
-            );
-            let appraisal = fab.appraise_input(
-                &sensory_vec,
-                e_level,
-                strain_level,
-                drive_level,
-                dom_level,
-                entropy_seed,
-            );
-            let mind_ctx = fab.build_unified_mind_context(Some(&speaker_key), true);
-            fab.save(&self.db);
-            (mind_ctx, appraisal.felt_directive, res.top_labels)
-        };
-
-        let self_model = self.build_self_model(None, None).await;
-        let turn_self_block = self_model.to_prompt_block_for_turn(
-            &dm.content,
-            &top_labels,
-            self_model.sandbox.studio_active,
+        let mind = self.prepare_peer_mind_context(
+            &dm.content, &speaker_key, &dm.from_name, "peer_dm", &[],
+            Some((&dm.from_name, &dm.content)), "YOUR RECENT 1-ON-1 CHAT VOICE",
+        ).await;
+        let (policy, ins_snap, style_policy, voice_anchors, overused_tics) = (
+            &mind.policy, &mind.ins_snap, &mind.style_policy, &mind.voice_anchors, &mind.overused_tics,
         );
-        let broca_block =
-            Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
-        let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
-        let recent_own_lines: Vec<String> = self
-            .db
-            .get_recent_messages(16)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| {
-                m.role == "assistant"
-                    && !m.content.trim().is_empty()
-                    && !m.content.starts_with("[[peer_dm:")
-                    && m.content.len() >= 14
-            })
-            .rev()
-            .take(4)
-            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
-            .collect();
-        let recent_lines_block = if !recent_own_lines.is_empty() {
-            format!(
-                "\n\n=== YOUR RECENT 1-ON-1 CHAT VOICE ===\n{}",
-                recent_own_lines
-                    .iter()
-                    .map(|s| format!("- \"{s}\""))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        } else {
-            String::new()
-        };
-        let stance_block = fabric_stance
-            .as_deref()
-            .map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}"))
-            .unwrap_or_default();
 
         let shared_sandbox_block = self.build_shared_sandboxes_live_context();
         let prior_turns: Vec<String> = {
@@ -1602,17 +1476,13 @@ impl AppState {
             target_words = style_policy.target_words.clamp(12, 56),
             directness = style_policy.directness,
             casual = style_policy.casual_register,
-            self_block = turn_self_block,
+            self_block = mind.turn_self_block,
             shared_sandbox_block = shared_sandbox_block,
-            mind_ctx = if fabric_mind_context.is_empty() {
-                format!("Active cells: {}", top_labels.join(" | "))
-            } else {
-                fabric_mind_context
-            },
-            stance_block = stance_block,
-            broca_block = broca_block,
-            assoc_block = assoc_block,
-            recent_lines_block = recent_lines_block,
+            mind_ctx = mind.mind_ctx,
+            stance_block = mind.stance_block,
+            broca_block = mind.broca_block,
+            assoc_block = mind.assoc_block,
+            recent_lines_block = mind.recent_lines_block,
             thread_history_block = thread_history_block,
             name = ident.name,
             tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
@@ -1671,35 +1541,8 @@ impl AppState {
         .await;
         let clipped: String = broca_res.text.trim().chars().take(700).collect();
 
-        {
-            let locked = self.plasticity_gate.is_locked();
-            let reply_ctx = SensoryContextInput {
-                text: clipped.clone(),
-                speaker_key: Some(format!("self:{}", self.settings.agent_id)),
-                speaker_label: Some(ident.name.clone()),
-                insula: Some(ins_snap.clone()),
-                valence: emo_valence,
-                arousal: emo_weight,
-                ..Default::default()
-            };
-            let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, now_local);
-            let mut fab = self.fabric.lock().await;
-            fab.observe_turn_gist(&ident.name, &clipped);
-            fab.mitosis_or_fold(
-                &reply_vec,
-                &clipped,
-                "peer_dm",
-                Some(&speaker_key),
-                emo_valence as f32,
-                emo_weight as f32,
-                None,
-                None,
-                None,
-                now_utc,
-                locked,
-            );
-            fab.save(&self.db);
-        }
+        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "peer_dm", &speaker_key, &mind)
+            .await;
 
         let _ = self.db.insert_episodic_event(
             "peer_dm_reply",

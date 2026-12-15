@@ -148,12 +148,7 @@ function bootInbox() {
     openStoryFor,
     showMobileInbox: () => setMobilePane("inbox"),
     openNewRoom: () => chromeApi?.openRoomModal("create"),
-    openNewAgent: () => {
-      document.getElementById("createAgentError")?.classList.add("hidden");
-      document.getElementById("createAgentForm")?.reset();
-      document.getElementById("createAgentModal")?.classList.remove("hidden");
-      setTimeout(() => document.getElementById("newAgentName")?.focus(), 40);
-    },
+    openNewAgent: () => chromeApi?.openCreateAgentModal(),
     toggleTheme: () => applyTheme(inboxState.theme === "light" ? "dark" : "light"),
   };
 
