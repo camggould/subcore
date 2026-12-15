@@ -1,17 +1,25 @@
 import SwiftUI
 
 struct InboxView: View {
+    private enum InboxTab: String, CaseIterable {
+        case inbox
+        case peers
+    }
+
     @EnvironmentObject var hub: HubClient
     let onOpenDm: (String) -> Void
     let onOpenRoom: (String) -> Void
+    let onOpenPeerDm: (String) -> Void
     let onOpenSettings: () -> Void
 
     @State private var query = ""
+    @State private var activeTab: InboxTab = .inbox
     @State private var showComposeSheet = false
     @State private var pendingDeleteAgent: DmThreadSummary?
     @State private var isDeletingAgent = false
 
     private var threads: [InboxThread] { InboxThread.unified(dms: hub.inboxDms, rooms: hub.inboxRooms, query: query) }
+    private var peerDmThreads: [PeerDmThreadSummary] { PeerDmThreadSummary.filtered(hub.inboxPeerDms, query: query) }
 
     var body: some View {
         Group {
@@ -23,45 +31,26 @@ struct InboxView: View {
                     Button("Open Settings", action: onOpenSettings).buttonStyle(.borderedProminent).tint(SubcoreTheme.accent)
                 }
                 .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !hub.inboxLoaded && threads.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if threads.isEmpty {
-                ContentUnavailableView(
-                    query.isEmpty ? "No conversations yet" : "No matches",
-                    systemImage: query.isEmpty ? "tray" : "magnifyingglass",
-                    description: Text(query.isEmpty ? "Create a room or companion to get started." : "Try another search term.")
-                )
             } else {
-                List {
-                    ForEach(threads) { thread in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            switch thread {
-                            case .dm(let dm): onOpenDm(dm.agentId)
-                            case .room(let room): onOpenRoom(room.roomId)
-                            }
-                        } label: { inboxRow(thread) }
-                        .listRowBackground(SubcoreTheme.canvas)
-                        .listRowSeparatorTint(SubcoreTheme.hairline)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if case .dm(let dm) = thread, !dm.isPrimaryAgent {
-                                Button(role: .destructive) {
-                                    pendingDeleteAgent = dm
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                VStack(spacing: 0) {
+                    tabBar
+                    if activeTab == .inbox {
+                        inboxListView
+                    } else {
+                        peerDmListView
                     }
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden)
-                .refreshable { await hub.refreshInbox() }
             }
         }
         .background(SubcoreTheme.canvas.ignoresSafeArea())
         .navigationTitle("Messages")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .onChange(of: activeTab) { _, nextTab in
+            if nextTab == .peers && hub.isConfigured {
+                Task { await hub.refreshPeerDms() }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: onOpenSettings) {
@@ -107,6 +96,162 @@ struct InboxView: View {
         }
     }
 
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            tabPill(title: "Inbox", tab: .inbox, showUnreadDot: false)
+            tabPill(title: "Agent DMs", tab: .peers, showUnreadDot: activeTab != .peers && hub.hasUnreadPeerDms)
+        }
+        .padding(3)
+        .background(SubcoreTheme.surface, in: Capsule())
+        .overlay(Capsule().stroke(SubcoreTheme.hairline, lineWidth: 1))
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+    }
+
+    private func tabPill(title: String, tab: InboxTab, showUnreadDot: Bool) -> some View {
+        let selected = activeTab == tab
+        return Button {
+            guard activeTab != tab else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.easeInOut(duration: 0.16)) {
+                activeTab = tab
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? SubcoreTheme.fg : SubcoreTheme.secondary)
+                if showUnreadDot {
+                    Circle()
+                        .fill(SubcoreTheme.unreadDot)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                Capsule().fill(selected ? SubcoreTheme.elevated : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var inboxListView: some View {
+        if !hub.inboxLoaded && threads.isEmpty {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if threads.isEmpty {
+            ContentUnavailableView(
+                query.isEmpty ? "No conversations yet" : "No matches",
+                systemImage: query.isEmpty ? "tray" : "magnifyingglass",
+                description: Text(query.isEmpty ? "Create a room or companion to get started." : "Try another search term.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(threads) { thread in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        switch thread {
+                        case .dm(let dm): onOpenDm(dm.agentId)
+                        case .room(let room): onOpenRoom(room.roomId)
+                        }
+                    } label: { inboxRow(thread) }
+                    .listRowBackground(SubcoreTheme.canvas)
+                    .listRowSeparatorTint(SubcoreTheme.hairline)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if case .dm(let dm) = thread, !dm.isPrimaryAgent {
+                            Button(role: .destructive) {
+                                pendingDeleteAgent = dm
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .refreshable { await hub.refreshInbox() }
+        }
+    }
+
+    @ViewBuilder
+    private var peerDmListView: some View {
+        if !hub.inboxLoaded && peerDmThreads.isEmpty {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if peerDmThreads.isEmpty {
+            ContentUnavailableView(
+                query.isEmpty ? "No agent DMs yet" : "No matches",
+                systemImage: query.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass",
+                description: Text(query.isEmpty ? "Direct threads between companions appear here." : "Try another search term.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(peerDmThreads) { thread in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        onOpenPeerDm(thread.threadId)
+                    } label: { peerDmRow(thread) }
+                    .listRowBackground(SubcoreTheme.canvas)
+                    .listRowSeparatorTint(SubcoreTheme.hairline)
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .refreshable {
+                async let peerTask: Void = hub.refreshPeerDms()
+                async let inboxTask: Void = hub.refreshInbox()
+                _ = await (peerTask, inboxTask)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func peerDmRow(_ thread: PeerDmThreadSummary) -> some View {
+        let unread = hub.isThreadUnread(kind: "peer_dm", id: thread.threadId, lastMessageId: thread.lastMessageId)
+        let preview = thread.preview
+        HStack(spacing: 12) {
+            Circle().fill(unread ? SubcoreTheme.unreadDot : Color.clear).frame(width: 8, height: 8)
+            pairAvatar(thread.participants)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(thread.displayTitle)
+                        .font(.system(size: 16, weight: unread ? .bold : .semibold))
+                        .foregroundStyle(SubcoreTheme.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(InboxTimeFormatter.shortString(from: thread.lastAt))
+                        .font(.caption)
+                        .foregroundStyle(SubcoreTheme.faint)
+                }
+                Text(preview.text)
+                    .font(.subheadline.weight(preview.isLive ? .medium : .regular))
+                    .foregroundStyle(preview.isLive ? SubcoreTheme.unreadDot : (unread ? SubcoreTheme.fg.opacity(0.88) : SubcoreTheme.secondary))
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4).contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func pairAvatar(_ members: [InboxParticipantChip]) -> some View {
+        ZStack {
+            Circle().fill(SubcoreTheme.elevated).frame(width: 46, height: 46)
+            if members.isEmpty {
+                Image(systemName: "person.2.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(SubcoreTheme.secondary)
+            } else {
+                HStack(spacing: -8) {
+                    ForEach(Array(members.prefix(2))) { m in
+                        AgentAvatarView(url: m.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: m.id) }, fallbackTint: Color(hexString: m.accent), size: 26)
+                            .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func inboxRow(_ thread: InboxThread) -> some View {
         let unread = hub.isThreadUnread(kind: thread.kind, id: thread.targetId, lastMessageId: thread.lastMessageId)
@@ -134,19 +279,7 @@ struct InboxView: View {
             AgentAvatarView(url: url, fallbackTint: tint, size: 46)
                 .overlay(Circle().stroke(dm.unseenStories > 0 ? Color(hex: 0xA78BFA) : (dm.studioActive ? tint.opacity(0.8) : Color.clear), lineWidth: dm.unseenStories > 0 ? 2.2 : 1.6))
         case .room(let room):
-            ZStack {
-                Circle().fill(SubcoreTheme.elevated).frame(width: 46, height: 46)
-                if room.members.isEmpty {
-                    Image(systemName: "person.2.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(SubcoreTheme.secondary)
-                } else {
-                    HStack(spacing: -8) {
-                        ForEach(Array(room.members.prefix(2))) { m in
-                            AgentAvatarView(url: m.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: m.id) }, fallbackTint: Color(hexString: m.accent), size: 26)
-                                .overlay(Circle().stroke(SubcoreTheme.canvas, lineWidth: 1.5))
-                        }
-                    }
-                }
-            }
+            pairAvatar(room.members)
         }
     }
 

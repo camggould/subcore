@@ -115,6 +115,11 @@ final class HubClient: ObservableObject {
     @Published var activeRoomMeta: RoomMetaItem?
     @Published var inboxDms: [DmThreadSummary] = []
     @Published var inboxRooms: [RoomThreadSummary] = []
+    @Published var inboxPeerDms: [PeerDmThreadSummary] = []
+    @Published var activePeerDmThreadId: String = ""
+    @Published var activePeerDmThread: PeerDmThreadSummary?
+    @Published var peerDmMessages: [PeerDmMessageItem] = []
+    @Published var peerDmActiveAgents: [PeerDmActiveAgent] = []
     @Published var inboxLoaded: Bool = false
     @Published var inboxReadMap: [String: Int] = InboxReadStore.load()
     struct PendingOutgoingChat {
@@ -127,10 +132,14 @@ final class HubClient: ObservableObject {
     private var snapshotRefreshSeq: Int = 0
     private var backchannelRefreshSeq: Int = 0
     private var inboxRefreshSeq: Int = 0
+    private var peerDmListRefreshSeq: Int = 0
+    private var peerDmThreadRefreshSeq: Int = 0
     private var lastSnapshotData: Data?
     private var snapshotHasUnpublishedTelemetry: Bool = false
     private var lastBackchannelData: Data?
     private var lastInboxData: Data?
+    private var lastPeerDmListData: Data?
+    private var lastPeerDmThreadData: Data?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var sendingAgentIds: Set<String> = []
@@ -247,6 +256,7 @@ final class HubClient: ObservableObject {
             && !path.hasPrefix("/api/backchannel")
             && !path.hasPrefix("/api/inbox")
             && !path.hasPrefix("/api/rooms")
+            && !path.hasPrefix("/api/peer-dms")
             && !path.contains("agent=")
         {
             let sep = path.contains("?") ? "&" : "?"
@@ -1449,6 +1459,16 @@ final class HubClient: ObservableObject {
         inboxRooms.first(where: { $0.roomId == roomId })
     }
 
+    func peerDmSummary(for threadId: String) -> PeerDmThreadSummary? {
+        inboxPeerDms.first(where: { $0.threadId == threadId })
+    }
+
+    var hasUnreadPeerDms: Bool {
+        inboxPeerDms.contains {
+            isThreadUnread(kind: "peer_dm", id: $0.threadId, lastMessageId: $0.lastMessageId)
+        }
+    }
+
     func roomName(for roomId: String) -> String {
         if activeRoomMeta?.id == roomId, !activeRoomMeta!.name.isEmpty { return activeRoomMeta!.name }
         if let r = roomSummary(for: roomId), !r.name.isEmpty { return r.name }
@@ -1497,6 +1517,8 @@ final class HubClient: ObservableObject {
                 }
             }
             if inboxRooms != decoded.rooms { inboxRooms = decoded.rooms }
+            let nextPeerDms = decoded.peerDms ?? []
+            if inboxPeerDms != nextPeerDms { inboxPeerDms = nextPeerDms }
             if !inboxLoaded { inboxLoaded = true }
             if agents.count != decoded.dms.count {
                 Task { await self.refreshAgents() }
@@ -1520,6 +1542,81 @@ final class HubClient: ObservableObject {
             backchannelTasks = []
         }
         await refreshRoom(target)
+    }
+
+    func refreshPeerDms() async {
+        guard let url = try? endpoint("/api/peer-dms", scopedToAgent: false) else { return }
+        peerDmListRefreshSeq += 1
+        let seq = peerDmListRefreshSeq
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard seq == peerDmListRefreshSeq else { return }
+            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
+            if let prev = lastPeerDmListData, prev == data { return }
+            let decoded = try await Self.decodeJSONUnchecked(PeerDmListResponse.self, from: data)
+            guard seq == peerDmListRefreshSeq else { return }
+            lastPeerDmListData = data
+            if inboxPeerDms != decoded.threads { inboxPeerDms = decoded.threads }
+        } catch {}
+    }
+
+    func selectPeerDm(_ threadId: String) async {
+        let target = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        if activePeerDmThreadId != target {
+            activePeerDmThreadId = target
+            activePeerDmThread = peerDmSummary(for: target)
+            lastPeerDmThreadData = nil
+            peerDmMessages = []
+            peerDmActiveAgents = activePeerDmThread?.activeAgents ?? []
+        }
+        await refreshPeerDmThread(target)
+    }
+
+    func refreshPeerDmThread(_ threadId: String? = nil) async {
+        let target = (threadId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activePeerDmThreadId
+        guard !target.isEmpty else { return }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        guard let url = try? endpoint("/api/peer-dms/\(enc)", scopedToAgent: false) else { return }
+        peerDmThreadRefreshSeq += 1
+        let seq = peerDmThreadRefreshSeq
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard seq == peerDmThreadRefreshSeq else { return }
+            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
+            if let prev = lastPeerDmThreadData, prev == data, activePeerDmThreadId == target { return }
+            let decoded = try await Self.decodeJSONUnchecked(PeerDmThreadResponse.self, from: data)
+            guard seq == peerDmThreadRefreshSeq else { return }
+            lastPeerDmThreadData = data
+            if activePeerDmThreadId != target { activePeerDmThreadId = target }
+            if activePeerDmThread != decoded.thread { activePeerDmThread = decoded.thread }
+            if peerDmMessages != decoded.messages { peerDmMessages = decoded.messages }
+            let nextActive = decoded.activeAgents ?? decoded.thread.activeAgents
+            if peerDmActiveAgents != nextActive { peerDmActiveAgents = nextActive }
+            if let idx = inboxPeerDms.firstIndex(where: { $0.threadId == decoded.thread.threadId }) {
+                if inboxPeerDms[idx] != decoded.thread { inboxPeerDms[idx] = decoded.thread }
+            }
+        } catch {}
+    }
+
+    func clearPeerDmThread(_ threadId: String) async -> Bool {
+        let target = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
+        let ok = await postJSON("/api/peer-dms/\(enc)/clear", scopedToAgent: false)
+        if ok {
+            lastInboxData = nil
+            lastPeerDmListData = nil
+            lastPeerDmThreadData = nil
+            if activePeerDmThreadId == target {
+                peerDmMessages = []
+            }
+            async let listTask: Void = refreshPeerDms()
+            async let inboxTask: Void = refreshInbox()
+            async let threadTask: Void = refreshPeerDmThread(target)
+            _ = await (listTask, inboxTask, threadTask)
+        }
+        return ok
     }
 
     func refreshRoom(_ roomId: String? = nil) async {
