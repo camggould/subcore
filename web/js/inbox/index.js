@@ -2,10 +2,26 @@
 import { mountInboxChrome } from "./chrome.js";
 import { mountPeerDmStage } from "./peer-dms.js";
 import { mountInboxRail } from "./rail.js";
+import { applySidebarLayout, DESKTOP_BREAKPOINT_PX, isDesktopViewport } from "./sidebar.js";
 import {
   applyTheme, inboxState, markActiveThreadRead, notify,
-  persistThread, refreshInbox, setDmStoryState, setMobilePane, subscribe,
+  persistThread, refreshInbox, setDmStoryState, setMobilePane,
+  subscribe, toggleSidebarCollapsed,
 } from "./store.js";
+
+function syncSidebarDom(state) {
+  applySidebarLayout(
+    {
+      shell: document.getElementById("inboxShell"),
+      body: document.body,
+      rail: document.getElementById("inboxRail"),
+      toggleBtn: document.getElementById("btnSidebarToggle"),
+      composeMenu: document.getElementById("inboxComposePopover"),
+      composeBtn: document.getElementById("btnInboxCompose"),
+    },
+    { collapsed: state.sidebarCollapsed, viewportWidth: window.innerWidth },
+  );
+}
 
 function syncWorkspaceLayout(state) {
   const shell = document.getElementById("inboxShell");
@@ -29,6 +45,8 @@ function syncWorkspaceLayout(state) {
 
   shell?.setAttribute("data-mobile-pane", state.mobilePane);
   document.body.setAttribute("data-mobile-pane", state.mobilePane);
+  document.getElementById("appHeader")?.setAttribute("data-contact-card-open", ccOpen ? "true" : "false");
+  syncSidebarDom(state);
   mobileBack?.classList.toggle("hidden", state.mobilePane === "inbox");
   dmHeader?.classList.toggle("hidden", !isDm);
   if (roomHeader) {
@@ -147,6 +165,14 @@ function bootInbox() {
     startFaceTime,
     openStoryFor,
     showMobileInbox: () => setMobilePane("inbox"),
+    toggleSidebar: () => {
+      if (isDesktopViewport(window.innerWidth)) {
+        toggleSidebarCollapsed();
+        setTimeout(() => window.dispatchEvent(new Event("resize")), 210);
+      } else {
+        setMobilePane(inboxState.mobilePane === "inbox" ? "thread" : "inbox");
+      }
+    },
     openNewRoom: () => chromeApi?.openRoomModal("create"),
     openNewAgent: () => chromeApi?.openCreateAgentModal(),
     toggleTheme: () => applyTheme(inboxState.theme === "light" ? "dark" : "light"),
@@ -191,6 +217,9 @@ function bootInbox() {
     notify();
   });
   document.addEventListener("subcore:toggle-contact-card", () => actions.toggleContactCard());
+  document.addEventListener("subcore:toggle-sidebar", () => actions.toggleSidebar());
+  const desktopMq = window.matchMedia?.(`(min-width: ${DESKTOP_BREAKPOINT_PX}px)`);
+  desktopMq?.addEventListener?.("change", () => syncSidebarDom(inboxState));
   document.addEventListener("subcore:agent-created", (e) => {
     const id = e.detail?.agentId;
     refreshInbox().then(() => { if (id) selectDm(id); });
@@ -229,6 +258,9 @@ function bootInbox() {
     ensureActiveAgent(inboxState.activeThread.id);
   }
   refreshInbox();
+  requestAnimationFrame(() => {
+    document.getElementById("inboxShell")?.setAttribute("data-sidebar-ready", "true");
+  });
   setInterval(() => {
     if (!document.hidden) refreshInbox();
   }, 2500);
