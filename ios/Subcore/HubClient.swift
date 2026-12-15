@@ -9,6 +9,7 @@ final class HubClient: ObservableObject {
     private static let bubbleColorKey = "subcore.agentBubbleColorHex"
     private static let chatTextScaleKey = "subcore.chatTextScale"
     private static let selectedVoiceKey = "subcore.selectedVoice"
+    private static let voicesByAgentKey = "subcore.voicesByAgent.v1"
     private static let activeAgentKey = "subcore.activeAgentId"
     private static let themeModeKey = "subcore.themeMode"
     private static let liveVisionResolutionKey = "subcore.liveVisionResolution"
@@ -33,9 +34,37 @@ final class HubClient: ObservableObject {
         }
     }
 
-    @Published var selectedVoice: String {
+    @Published var voicesByAgent: [String: String] {
         didSet {
-            UserDefaults.standard.set(selectedVoice, forKey: Self.selectedVoiceKey)
+            UserDefaults.standard.set(voicesByAgent, forKey: Self.voicesByAgentKey)
+        }
+    }
+
+    var selectedVoice: String {
+        get { voice(for: activeAgentId) }
+        set { setVoice(newValue, for: activeAgentId) }
+    }
+
+    func voice(for agentId: String? = nil) -> String {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        if let v = voicesByAgent[target]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            return v
+        }
+        if let v = agents.first(where: { $0.id == target })?.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            return v
+        }
+        if let v = inboxDms.first(where: { $0.agentId == target })?.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            return v
+        }
+        return "am_michael"
+    }
+
+    func setVoice(_ voiceId: String, for agentId: String? = nil) {
+        let clean = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        if voicesByAgent[target] != clean {
+            voicesByAgent[target] = clean
         }
     }
 
@@ -155,7 +184,13 @@ final class HubClient: ObservableObject {
         self.agentBubbleColorHex = UserDefaults.standard.string(forKey: Self.bubbleColorKey) ?? SubcoreTheme.defaultAgentBubbleHex
         let savedScale = UserDefaults.standard.double(forKey: Self.chatTextScaleKey)
         self.chatTextScale = savedScale >= 0.85 ? min(1.40, savedScale) : 1.06
-        self.selectedVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey) ?? "am_michael"
+        var savedVoices = (UserDefaults.standard.dictionary(forKey: Self.voicesByAgentKey) as? [String: String]) ?? [:]
+        if savedVoices["primary"] == nil,
+           let legacyVoice = UserDefaults.standard.string(forKey: Self.selectedVoiceKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !legacyVoice.isEmpty {
+            savedVoices["primary"] = legacyVoice
+        }
+        self.voicesByAgent = savedVoices
         let savedTheme = UserDefaults.standard.string(forKey: Self.themeModeKey) ?? SubcoreThemeMode.dark.rawValue
         self.themeMode = SubcoreThemeMode(rawValue: savedTheme) ?? .dark
         let savedRes = UserDefaults.standard.integer(forKey: Self.liveVisionResolutionKey)
@@ -309,6 +344,7 @@ final class HubClient: ObservableObject {
             await MusicController.shared.syncNowPlayingToHub()
             await refreshCheckins()
             await refreshConnections()
+            await refreshVoiceSetting()
             await refreshActuators()
             await refreshTotem()
             await refreshSandboxes()
@@ -928,7 +964,7 @@ final class HubClient: ObservableObject {
         var body: [String: Any] = [
             "transcript": transcript,
             "sample_rate": sampleRate,
-            "voice": voice ?? selectedVoice,
+            "voice": voice ?? self.voice(for: agentId),
         ]
         if let pcm = pcm16Base64, !pcm.isEmpty {
             body["pcm16_base64"] = pcm
@@ -969,7 +1005,7 @@ final class HubClient: ObservableObject {
         var body: [String: Any] = [
             "transcript": transcript,
             "sample_rate": sampleRate,
-            "voice": voice ?? selectedVoice,
+            "voice": voice ?? self.voice(for: agentId),
         ]
         if let pcm = pcm16Base64, !pcm.isEmpty { body["pcm16_base64"] = pcm }
         if includeLiveFrame { body["include_live_frame"] = true }
@@ -1004,29 +1040,47 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func previewVoice(_ voiceId: String) async throws -> Data {
-        var req = URLRequest(url: try endpoint("/api/voice/preview"))
+    func previewVoice(_ voiceId: String, agentId: String? = nil) async throws -> Data {
+        var req = URLRequest(url: try endpoint("/api/voice/preview", agentId: agentId))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["voice": voiceId])
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw HubError.server("Voice preview unavailable")
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw HubError.server(decodeError(data, status: code))
         }
         let decoded = try JSONDecoder().decode(VoicePreviewResponse.self, from: data)
-        guard let wav = Data(base64Encoded: decoded.audioBase64) else {
+        guard let audioData = Data(base64Encoded: decoded.audioBase64) else {
             throw HubError.server("Invalid preview audio")
         }
-        return wav
+        return audioData
     }
 
-    func saveVoiceSetting(_ voiceId: String) async {
-        guard let url = try? endpoint("/api/config") else { return }
+    func refreshVoiceSetting(for agentId: String? = nil) async {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        guard let url = try? endpoint("/api/voice/voices", agentId: target) else { return }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let decoded = try JSONDecoder().decode(VoiceCatalogResponse.self, from: data)
+            let resolvedId = decoded.agentId ?? target
+            setVoice(decoded.selectedVoice, for: resolvedId)
+        } catch {}
+    }
+
+    func saveVoiceSetting(_ voiceId: String, for agentId: String? = nil) async {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        setVoice(voiceId, for: target)
+        guard let url = try? endpoint("/api/config", agentId: target) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["tts_voice": voiceId])
-        _ = try? await session.data(for: req)
+        if let (_, resp) = try? await session.data(for: req),
+           let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+            await refreshAgents()
+        }
     }
 
     func sendLiveVisionFrame(
@@ -1052,7 +1106,7 @@ final class HubClient: ObservableObject {
             "tier1_score": tier1Score,
             "panning": panning,
             "thermal_mode": thermalMode,
-            "voice": selectedVoice,
+            "voice": self.voice(for: agentId),
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await session.data(for: req)
@@ -1378,6 +1432,13 @@ final class HubClient: ObservableObject {
             guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
             let decoded = try JSONDecoder().decode(AgentsListResponse.self, from: data)
             agents = decoded.agents
+            for ag in decoded.agents {
+                if let v = ag.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+                    if voicesByAgent[ag.id] != v {
+                        voicesByAgent[ag.id] = v
+                    }
+                }
+            }
             if !agents.isEmpty && !agents.contains(where: { $0.id == activeAgentId }) {
                 activeAgentId = decoded.activeId ?? agents[0].id
             }
@@ -1417,6 +1478,7 @@ final class HubClient: ObservableObject {
         }
         await refreshSnapshot()
         await refreshAgents()
+        await refreshVoiceSetting(for: target)
         await refreshConnections()
         await refreshSandboxes()
         await refreshWorldSenses()
@@ -1472,6 +1534,11 @@ final class HubClient: ObservableObject {
             guard seq == inboxRefreshSeq else { return }
             lastInboxData = data
             if inboxDms != decoded.dms { inboxDms = decoded.dms }
+            for dm in decoded.dms {
+                if let v = dm.ttsVoice?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty, voicesByAgent[dm.agentId] != v {
+                    voicesByAgent[dm.agentId] = v
+                }
+            }
             if inboxRooms != decoded.rooms { inboxRooms = decoded.rooms }
             if !inboxLoaded { inboxLoaded = true }
             if agents.count != decoded.dms.count {

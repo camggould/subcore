@@ -12,6 +12,7 @@ pub struct VoiceOption {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceCatalogResponse {
+    pub agent_id: String,
     pub selected_voice: String,
     pub kokoro_reachable: bool,
     pub voices: &'static [VoiceOption],
@@ -19,6 +20,7 @@ pub struct VoiceCatalogResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct VoicePreviewRequest {
+    #[serde(default)]
     pub voice: String,
     #[serde(default)]
     pub text: Option<String>,

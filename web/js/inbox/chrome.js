@@ -1,5 +1,6 @@
 // Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
 import { createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
+import { ensureVoiceCatalog, populateVoiceSelect, previewVoiceById, syncAgentVoiceSelection } from "../voice-stream.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
 import { applyTheme, getDmSummary, getRoomSummary, inboxState, refreshInbox } from "./store.js";
 
@@ -163,6 +164,8 @@ export function mountInboxChrome(actions) {
   const manageForm = document.getElementById("manageAgentForm");
   const manageNameInput = document.getElementById("manageAgentName");
   const manageTaglineInput = document.getElementById("manageAgentTagline");
+  const manageVoiceSelect = document.getElementById("manageAgentVoice");
+  const manageVoicePreviewBtn = document.getElementById("btnPreviewManageVoice");
   const manageDangerZone = document.getElementById("manageAgentDangerZone");
   const managePurgeToggle = document.getElementById("manageAgentPurgeData");
   const manageDeleteBtn = document.getElementById("btnManageAgentDelete");
@@ -185,6 +188,11 @@ export function mountInboxChrome(actions) {
     dot.addEventListener("click", () => syncManageAccentDots(dot.dataset.manageAccent));
   });
 
+  manageVoicePreviewBtn?.addEventListener("click", () => {
+    const voiceId = manageVoiceSelect?.value || "am_michael";
+    previewVoiceById(voiceId, manageVoicePreviewBtn, manageTargetId);
+  });
+
   function openManageAgentModal(agentId) {
     const dm = agentId ? getDmSummary(agentId) : null;
     if (!dm) return;
@@ -194,6 +202,15 @@ export function mountInboxChrome(actions) {
     if (manageNameInput) manageNameInput.value = dm.name || "";
     if (manageTaglineInput) manageTaglineInput.value = dm.tagline || "";
     syncManageAccentDots(dm.accent || "#38bdf8");
+    const targetVoice = dm.tts_voice || "am_michael";
+    if (manageVoiceSelect) {
+      ensureVoiceCatalog(dm.agent_id).then((cat) => {
+        if (manageTargetId !== dm.agent_id) return;
+        const resolved = dm.tts_voice || cat?.selected_voice || targetVoice;
+        if (cat?.voices) populateVoiceSelect(manageVoiceSelect, cat.voices, resolved);
+        else manageVoiceSelect.value = resolved;
+      }).catch(() => {});
+    }
     const isPrimary = dm.is_primary === true || dm.agent_id === "primary";
     manageDangerZone?.classList.toggle("hidden", isPrimary);
     if (managePurgeToggle) managePurgeToggle.checked = true;
@@ -210,11 +227,17 @@ export function mountInboxChrome(actions) {
     const name = (manageNameInput?.value || "").trim();
     if (!name) return;
     const tagline = (manageTaglineInput?.value || "").trim() || null;
+    const ttsVoice = (manageVoiceSelect?.value || "").trim() || null;
     if (manageSaveBtn) manageSaveBtn.disabled = true;
     manageError?.classList.add("hidden");
     try {
-      await updateAgent(manageTargetId, { name, tagline, accent: manageAccent });
+      const savedId = manageTargetId;
+      await updateAgent(savedId, { name, tagline, accent: manageAccent, ...(ttsVoice ? { tts_voice: ttsVoice } : {}) });
       closeManageModal();
+      const currentActiveId = (() => { try { return localStorage.getItem("subcore_active_agent") || "primary"; } catch { return "primary"; } })();
+      if (ttsVoice && currentActiveId === savedId) {
+        await syncAgentVoiceSelection(ttsVoice);
+      }
       await Promise.all([refreshInbox(), globalThis.loadAgentsRegistry?.(), globalThis.refreshSnapshot?.()]);
     } catch (err) {
       if (manageError) { manageError.textContent = String(err.message || err); manageError.classList.remove("hidden"); }

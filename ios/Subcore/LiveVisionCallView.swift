@@ -496,7 +496,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
             try? await hub.streamVoiceTurn(
                 transcript: tx,
                 pcm16Base64: pcmB64,
-                voice: hub.selectedVoice,
+                voice: hub.voice(for: self.targetAgentId),
                 includeLiveFrame: true,
                 agentId: self.targetAgentId
             ) { [weak self] chunkData in

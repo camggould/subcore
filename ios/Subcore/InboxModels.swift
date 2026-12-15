@@ -9,7 +9,7 @@ struct InboxParticipantChip: Codable, Identifiable, Equatable, Hashable {
 struct DmThreadSummary: Codable, Identifiable, Equatable {
     let agentId, name, accent, mood, energyState: String
     let isPrimary: Bool?
-    let avatarUrl, tagline, lastSnippet, lastRole, lastAt: String?
+    let avatarUrl, tagline, ttsVoice, lastSnippet, lastRole, lastAt: String?
     let studioActive, chatInFlight: Bool
     let lastMessageId: Int?
     let unseenStories: Int
@@ -18,7 +18,7 @@ struct DmThreadSummary: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case name, accent, tagline, mood
-        case agentId = "agent_id", isPrimary = "is_primary", avatarUrl = "avatar_url", energyState = "energy_state"
+        case agentId = "agent_id", isPrimary = "is_primary", avatarUrl = "avatar_url", ttsVoice = "tts_voice", energyState = "energy_state"
         case studioActive = "studio_active", chatInFlight = "chat_in_flight"
         case lastMessageId = "last_message_id", lastSnippet = "last_snippet"
         case lastRole = "last_role", lastAt = "last_at", unseenStories = "unseen_stories"

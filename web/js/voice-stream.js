@@ -4,9 +4,39 @@ const DEFAULT_VOICE_ID = "am_michael";
 let activeAbortController = null;
 let previewAudio = null;
 let previewBlobUrl = null;
+let cachedVoiceCatalog = null;
 
 function apiUrl(path) {
   return typeof globalThis.resolveHubAssetUrl === "function" ? globalThis.resolveHubAssetUrl(path) : path;
+}
+
+function currentAgentId() {
+  try {
+    return (typeof globalThis.activeAgentId === "string" && globalThis.activeAgentId.trim())
+      || localStorage.getItem("subcore_active_agent")
+      || "primary";
+  } catch {
+    return "primary";
+  }
+}
+
+function voiceStorageKey(agentId = currentAgentId()) {
+  return `subcore_voice_model_${agentId || "primary"}`;
+}
+
+function readStoredVoice(agentId = currentAgentId()) {
+  try {
+    return localStorage.getItem(voiceStorageKey(agentId))
+      || (agentId === "primary" ? localStorage.getItem("subcore_voice_model") : null)
+      || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredVoice(voiceId, agentId = currentAgentId()) {
+  if (!voiceId) return;
+  try { localStorage.setItem(voiceStorageKey(agentId), voiceId); } catch {}
 }
 
 export function base64AudioToBlobUrl(b64, mime = "audio/wav") {
@@ -124,7 +154,7 @@ export async function runStreamingVoiceTurn({
   return donePayload;
 }
 
-function populateVoiceSelect(selectEl, voices, selectedId) {
+export function populateVoiceSelect(selectEl, voices, selectedId) {
   if (!selectEl || !Array.isArray(voices) || voices.length === 0) return;
   const groups = new Map();
   for (const v of voices) {
@@ -147,9 +177,46 @@ function populateVoiceSelect(selectEl, voices, selectedId) {
   if (selectedId && [...selectEl.options].some((o) => o.value === selectedId)) selectEl.value = selectedId;
 }
 
+export async function ensureVoiceCatalog(agentId = null) {
+  const headers = agentId ? { "X-Subcore-Agent": agentId } : undefined;
+  const r = await fetch(apiUrl("/api/voice/voices"), { cache: "no-store", headers });
+  if (!r.ok) return null;
+  const data = await r.json();
+  if (Array.isArray(data.voices) && data.voices.length > 0) cachedVoiceCatalog = data.voices;
+  return data;
+}
+
+export async function syncAgentVoiceSelection(preferredVoice = null) {
+  const cfgSel = document.getElementById("cfgVoiceSelect");
+  const barSel = document.getElementById("voiceModelSelect");
+  const agentId = currentAgentId();
+  let selected = (preferredVoice || "").trim() || null;
+  let voices = cachedVoiceCatalog;
+  if (!voices || !selected) {
+    try {
+      const data = await ensureVoiceCatalog(agentId);
+      if (data) {
+        voices = data.voices || voices;
+        if (!selected && data.selected_voice) selected = data.selected_voice;
+      }
+    } catch {}
+  }
+  selected = selected || readStoredVoice(agentId) || DEFAULT_VOICE_ID;
+  if (voices) {
+    populateVoiceSelect(cfgSel, voices, selected);
+    populateVoiceSelect(barSel, voices, selected);
+  } else {
+    for (const el of [cfgSel, barSel]) {
+      if (el && [...el.options].some((o) => o.value === selected)) el.value = selected;
+    }
+  }
+  writeStoredVoice(selected, agentId);
+}
+
 async function persistSelectedVoice(voiceId) {
   if (!voiceId) return;
-  try { localStorage.setItem("subcore_voice_model", voiceId); } catch {}
+  const agentId = currentAgentId();
+  writeStoredVoice(voiceId, agentId);
   for (const id of ["cfgVoiceSelect", "voiceModelSelect"]) {
     const el = document.getElementById(id);
     if (el && el.value !== voiceId) el.value = voiceId;
@@ -157,29 +224,35 @@ async function persistSelectedVoice(voiceId) {
   try {
     await fetch(apiUrl("/api/config"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Subcore-Agent": agentId },
       body: JSON.stringify({ tts_voice: voiceId }),
     });
   } catch {}
 }
 
-async function previewSelectedVoice() {
-  const voice = document.getElementById("cfgVoiceSelect")?.value || DEFAULT_VOICE_ID;
-  const btn = document.getElementById("btnPreviewVoice");
-  if (btn) { btn.disabled = true; btn.textContent = "Playing…"; }
+export async function previewVoiceById(voiceId, btn = null, agentId = null) {
+  const voice = (voiceId || "").trim() || DEFAULT_VOICE_ID;
+  const origLabel = btn ? (btn.dataset.origLabel || btn.textContent || "Preview") : "Preview";
+  if (btn) {
+    btn.dataset.origLabel = origLabel;
+    btn.disabled = true;
+    btn.textContent = "Playing…";
+  }
   try {
     if (previewAudio) { previewAudio.pause(); previewAudio = null; }
     if (previewBlobUrl) { URL.revokeObjectURL(previewBlobUrl); previewBlobUrl = null; }
+    const headers = { "Content-Type": "application/json" };
+    if (agentId) headers["X-Subcore-Agent"] = agentId;
     const r = await fetch(apiUrl("/api/voice/preview"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ voice }),
     });
     if (!r.ok) throw new Error(await r.text());
     const data = await r.json();
     previewBlobUrl = base64AudioToBlobUrl(data.audio_base64, data.audio_mime || "audio/wav");
     previewAudio = new Audio(previewBlobUrl);
-    const resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = "Preview"; } };
+    const resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = origLabel; } };
     previewAudio.onended = resetBtn;
     previewAudio.onerror = resetBtn;
     await previewAudio.play();
@@ -187,9 +260,15 @@ async function previewSelectedVoice() {
     if (btn) {
       btn.disabled = false;
       btn.textContent = "Unavailable";
-      setTimeout(() => { if (btn.textContent === "Unavailable") btn.textContent = "Preview"; }, 1800);
+      setTimeout(() => { if (btn.textContent === "Unavailable") btn.textContent = origLabel; }, 1800);
     }
   }
+}
+
+async function previewSelectedVoice() {
+  const voice = document.getElementById("cfgVoiceSelect")?.value || readStoredVoice() || DEFAULT_VOICE_ID;
+  const btn = document.getElementById("btnPreviewVoice");
+  await previewVoiceById(voice, btn, currentAgentId());
 }
 
 async function wireVoicePickerControls() {
@@ -198,15 +277,7 @@ async function wireVoicePickerControls() {
   cfgSel?.addEventListener("change", () => persistSelectedVoice(cfgSel.value));
   barSel?.addEventListener("change", () => persistSelectedVoice(barSel.value));
   document.getElementById("btnPreviewVoice")?.addEventListener("click", () => previewSelectedVoice());
-  try {
-    const r = await fetch(apiUrl("/api/voice/voices"), { cache: "no-store" });
-    if (!r.ok) return;
-    const data = await r.json();
-    const selected = data.selected_voice || localStorage.getItem("subcore_voice_model") || DEFAULT_VOICE_ID;
-    populateVoiceSelect(cfgSel, data.voices, selected);
-    populateVoiceSelect(barSel, data.voices, selected);
-    try { localStorage.setItem("subcore_voice_model", selected); } catch {}
-  } catch {}
+  await syncAgentVoiceSelection();
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireVoicePickerControls);
