@@ -126,16 +126,6 @@ function unlockVoiceAudio() {
   } catch {}
 }
 
-function base64ToBlobUrl(b64, mime) {
-  const raw = atob(b64);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mime || "audio/wav" });
-  if (voiceBlobUrl) URL.revokeObjectURL(voiceBlobUrl);
-  voiceBlobUrl = URL.createObjectURL(blob);
-  return voiceBlobUrl;
-}
-
 function stopVoiceCaptureResources() {
   if (voiceSilenceTimer) {
     clearTimeout(voiceSilenceTimer);
@@ -251,26 +241,6 @@ function endContinuousVoiceSession() {
   setVoicePhase("idle", "Voice session ended");
   document.getElementById("localVoiceBar")?.classList.add("hidden");
   ttsChip.setAttribute("aria-pressed", "false");
-}
-
-async function playVoiceBlobUrl(url, statusEl) {
-  const replayBtn = document.getElementById("btnVoiceReplay");
-  if (replayBtn) replayBtn.classList.remove("hidden");
-  voicePlayer.src = url;
-  voicePlayer.volume = 1.0;
-  voicePlayer.currentTime = 0;
-  setVoicePhase("speaking");
-  voicePlayer.onended = () => {
-    if (voiceSessionActive) {
-      setTimeout(() => beginVoiceListenTurn(), 220);
-    }
-  };
-  try {
-    await voicePlayer.play();
-  } catch {
-    if (statusEl) statusEl.textContent = `Tap Replay to hear — ${statusEl.textContent}`;
-    if (voiceSessionActive) setVoicePhase("paused");
-  }
 }
 
 document.getElementById("btnVoiceReplay")?.addEventListener("click", () => {

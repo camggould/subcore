@@ -643,6 +643,19 @@ pub async fn exec_bg_in_sandbox(
     ))
 }
 
+const SANDBOX_ARTIFACTS_CACHE_TTL: Duration = Duration::from_secs(15);
+
+struct SandboxArtifactsCacheEntry {
+    fetched_at: std::time::Instant,
+    items: Vec<SandboxArtifact>,
+}
+
+fn sandbox_artifacts_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(PathBuf, usize), SandboxArtifactsCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(PathBuf, usize), SandboxArtifactsCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn collect_artifacts_recursive(
     root: &Path,
     dir: &Path,
@@ -657,7 +670,12 @@ fn collect_artifacts_recursive(
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "node_modules" || name == "__pycache__" || name == ".venv" {
+        if name.starts_with('.')
+            || matches!(
+                name.as_str(),
+                "node_modules" | "__pycache__" | ".venv" | "target" | "dist" | "build"
+            )
+        {
             continue;
         }
         let path = entry.path();
@@ -689,10 +707,33 @@ fn collect_artifacts_recursive(
 }
 
 pub fn list_sandbox_artifacts(sandbox_dir: &Path, limit: usize) -> Vec<SandboxArtifact> {
+    let key = (sandbox_dir.to_path_buf(), limit);
+    let now = std::time::Instant::now();
+    if let Ok(cache) = sandbox_artifacts_cache().lock() {
+        if let Some(entry) = cache.get(&key) {
+            if now.saturating_duration_since(entry.fetched_at) < SANDBOX_ARTIFACTS_CACHE_TTL {
+                return entry.items.clone();
+            }
+        }
+    }
     let mut items = Vec::new();
     collect_artifacts_recursive(sandbox_dir, sandbox_dir, 0, &mut items);
     items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     items.truncate(limit);
+    if let Ok(mut cache) = sandbox_artifacts_cache().lock() {
+        if cache.len() > 32 {
+            cache.retain(|_, v| {
+                now.saturating_duration_since(v.fetched_at) < SANDBOX_ARTIFACTS_CACHE_TTL
+            });
+        }
+        cache.insert(
+            key,
+            SandboxArtifactsCacheEntry {
+                fetched_at: now,
+                items: items.clone(),
+            },
+        );
+    }
     items
 }
 
@@ -871,5 +912,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("http://") || err.contains("https://"));
+    }
+
+    #[test]
+    fn list_sandbox_artifacts_skips_build_dirs_and_caches_within_ttl() {
+        let dir = std::env::temp_dir().join(format!(
+            "subcore_art_cache_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::create_dir_all(dir.join("dist")).unwrap();
+        fs::write(dir.join("demo.html"), "<h1>hi</h1>").unwrap();
+        fs::write(dir.join("target/ignored.html"), "nope").unwrap();
+        fs::write(dir.join("dist/ignored.js"), "nope").unwrap();
+
+        let first = list_sandbox_artifacts(&dir, 8);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].filename, "demo.html");
+
+        // Adding another file within TTL returns cached slice without re-walking disk
+        fs::write(dir.join("second.html"), "<h1>2</h1>").unwrap();
+        let cached = list_sandbox_artifacts(&dir, 8);
+        assert_eq!(cached.len(), 1);
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -1053,7 +1053,6 @@ function renderPlaylistTracklist(tracks) {
 function setCorosSyncButtonsState(state, detail = "") {
   const btns = [document.getElementById("btnCorosSync")].filter(Boolean);
   const physSub = document.getElementById("physSubline");
-  const setNote = document.getElementById("settingsCorosNote");
   const spinnerSvg = `<svg class="animate-spin w-3.5 h-3.5 text-sky-300" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4Z"/></svg>`;
   const checkSvg = `<svg class="w-3.5 h-3.5 text-emerald-300" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10.5 8 14.5 16 6"/></svg>`;
 
@@ -1075,11 +1074,9 @@ function setCorosSyncButtonsState(state, detail = "") {
   if (state === "done") {
     const msg = detail || "Synced just now";
     if (physSub) physSub.textContent = msg;
-    if (setNote) setNote.textContent = msg;
   } else if (state === "error") {
     const msg = detail || "COROS sync failed — check credentials";
     if (physSub) physSub.textContent = msg;
-    if (setNote) setNote.textContent = msg;
   }
 }
 

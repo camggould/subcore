@@ -669,10 +669,6 @@ async function loadBackchannel(scrollIfNew = false) {
     bcTasksModulePromise.then((m) => m.syncBackchannelTasks(tasksList, bcParticipantsCache, () => loadBackchannel(false))).catch(() => {});
     syncBcActiveAgents(data.active_agents);
     const newestId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
-    const newestUnreadCandidateId = bcMessagesCache.reduce(
-      (maxId, m) => (m && m.sender_id !== "user" && m.id > maxId ? m.id : maxId),
-      0
-    );
     if (bcLastSeenId > newestId) {
       bcLastSeenId = newestId;
       localStorage.setItem("subcore_bc_seen_id", String(bcLastSeenId));
@@ -683,12 +679,7 @@ async function loadBackchannel(scrollIfNew = false) {
         bcLastSeenId = newestId;
         localStorage.setItem("subcore_bc_seen_id", String(bcLastSeenId));
       }
-      document.getElementById("backchannelUnreadDot")?.classList.add("hidden");
       renderBackchannelView(scrollIfNew || newestId > prevLastId);
-    } else {
-      document
-        .getElementById("backchannelUnreadDot")
-        ?.classList.toggle("hidden", newestUnreadCandidateId <= bcLastSeenId);
     }
   } catch {}
 }
@@ -780,7 +771,6 @@ document.getElementById("btnBcClear")?.addEventListener("click", async () => {
     await fetch(resolveHubAssetUrl("/api/backchannel/clear"), { method: "POST" });
     bcLastSeenId = 0;
     localStorage.setItem("subcore_bc_seen_id", "0");
-    document.getElementById("backchannelUnreadDot")?.classList.add("hidden");
     await loadBackchannel(true);
   } catch {}
 });
@@ -793,10 +783,14 @@ refreshSnapshot();
 loadHubConfig(true);
 loadHubTotemDevices();
 loadCheckins();
-setInterval(refreshSnapshot, 2500);
 setInterval(() => {
-  if (globalStage === "backchannel") loadBackchannel(false);
+  if (!document.hidden) refreshSnapshot();
+}, 2500);
+setInterval(() => {
+  if (!document.hidden && globalStage === "backchannel") loadBackchannel(false);
 }, 1500);
-setInterval(() => {
-  if (globalStage !== "backchannel") loadBackchannel(false);
-}, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  refreshSnapshot();
+  if (globalStage === "backchannel") loadBackchannel(false);
+});

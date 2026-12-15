@@ -501,10 +501,6 @@ pub fn load_backchannel(root_data_dir: &Path) -> BackchannelState {
     crate::core::rooms::load_general_backchannel_state(root_data_dir)
 }
 
-pub fn save_backchannel(root_data_dir: &Path, state: &BackchannelState) -> Result<(), String> {
-    crate::core::rooms::save_general_backchannel_state(root_data_dir, state)
-}
-
 pub fn append_backchannel_message(
     root_data_dir: &Path,
     sender_id: &str,

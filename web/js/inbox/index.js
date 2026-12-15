@@ -201,7 +201,12 @@ function bootInbox() {
     ensureActiveAgent(inboxState.activeThread.id);
   }
   refreshInbox();
-  setInterval(refreshInbox, 2500);
+  setInterval(() => {
+    if (!document.hidden) refreshInbox();
+  }, 2500);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshInbox();
+  });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootInbox, { once: true });

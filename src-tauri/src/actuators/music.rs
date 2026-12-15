@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,40 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 static MAC_MUSIC_OSASCRIPT_BACKOFF_UNTIL: AtomicI64 = AtomicI64::new(0);
+const MAC_MUSIC_PROBE_CACHE_TTL: Duration = Duration::from_secs(10);
+
+struct MacMusicProbeCache {
+    fetched_at: Instant,
+    state: Option<NowPlayingState>,
+}
+
+fn mac_music_probe_cache() -> &'static Mutex<Option<MacMusicProbeCache>> {
+    static CACHE: OnceLock<Mutex<Option<MacMusicProbeCache>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn read_cached_mac_music_probe(now: Instant) -> Option<Option<NowPlayingState>> {
+    let guard = mac_music_probe_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|entry| now.saturating_duration_since(entry.fetched_at) < MAC_MUSIC_PROBE_CACHE_TTL)
+        .map(|entry| entry.state.clone())
+}
+
+fn write_cached_mac_music_probe(now: Instant, state: Option<NowPlayingState>) {
+    if let Ok(mut guard) = mac_music_probe_cache().lock() {
+        *guard = Some(MacMusicProbeCache {
+            fetched_at: now,
+            state,
+        });
+    }
+}
+
+pub fn invalidate_mac_music_probe_cache() {
+    if let Ok(mut guard) = mac_music_probe_cache().lock() {
+        *guard = None;
+    }
+}
 
 use crate::actuators::push_apns::{try_send_apns_music_hijack, try_send_apns_playlist_sync};
 use crate::config::Settings;
@@ -433,6 +468,7 @@ end tell"#
             if let Ok(Ok(out)) = timeout(Duration::from_secs(6), osa.output()).await {
                 let res_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if out.status.success() && res_txt == "PLAYING_PLAYLIST" {
+                    invalidate_mac_music_probe_cache();
                     return Ok(format!("Playing playlist \"{pl}\" in Apple Music"));
                 }
             }
@@ -476,6 +512,7 @@ end tell"#
         if let Ok(Ok(out)) = timeout(Duration::from_secs(4), osa.output()).await {
             let res_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if out.status.success() && res_txt == "PLAYING_TRACK" {
+                invalidate_mac_music_probe_cache();
                 return Ok(match clean_artist {
                     Some(a) => format!("Playing \"{t}\" — {a} in Apple Music"),
                     None => format!("Playing \"{t}\" in Apple Music"),
@@ -529,6 +566,7 @@ end tell"#
         ));
     }
 
+    invalidate_mac_music_probe_cache();
     Ok(match (clean_title, clean_artist) {
         (Some(t), Some(a)) => format!("Opened \"{t}\" — {a} in Apple Music"),
         (Some(t), None) => format!("Opened \"{t}\" in Apple Music"),
@@ -539,6 +577,10 @@ end tell"#
 /// Reads local macOS Apple Music playback state if Music.app is open and playing (zero cost, 0 tokens).
 /// Uses `kill_on_drop(true)` and an automatic backoff if Music.app blocks AppleEvents, preventing zombie processes.
 pub async fn read_mac_apple_music() -> Option<NowPlayingState> {
+    let now_inst = Instant::now();
+    if let Some(cached) = read_cached_mac_music_probe(now_inst) {
+        return cached;
+    }
     let now_ts = Utc::now().timestamp();
     if now_ts < MAC_MUSIC_OSASCRIPT_BACKOFF_UNTIL.load(Ordering::Relaxed) {
         return None;
@@ -571,12 +613,12 @@ pub async fn read_mac_apple_music() -> Option<NowPlayingState> {
         }
     };
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if let Some(rest) = text.strip_prefix("PLAYING||") {
+    let parsed = if let Some(rest) = text.strip_prefix("PLAYING||") {
         let parts: Vec<&str> = rest.split("||").collect();
         let title = parts.first().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let artist = parts.get(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let album = parts.get(2).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        return Some(NowPlayingState {
+        Some(NowPlayingState {
             is_playing: true,
             title,
             artist,
@@ -584,9 +626,12 @@ pub async fn read_mac_apple_music() -> Option<NowPlayingState> {
             source: "mac".to_string(),
             aux_mode: None,
             updated_at: Utc::now(),
-        });
-    }
-    None
+        })
+    } else {
+        None
+    };
+    write_cached_mac_music_probe(Instant::now(), parsed.clone());
+    parsed
 }
 
 fn percent_encode_query(input: &str) -> String {
@@ -1114,5 +1159,33 @@ mod tests {
         assert_eq!(clamped_res.effective_mode.as_deref(), Some("queue_next"));
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn mac_music_probe_cache_hits_within_ttl_and_invalidates_cleanly() {
+        invalidate_mac_music_probe_cache();
+        let t0 = Instant::now();
+        assert!(read_cached_mac_music_probe(t0).is_none());
+
+        let playing = NowPlayingState {
+            is_playing: true,
+            title: Some("Ambient 1".to_string()),
+            artist: Some("Brian Eno".to_string()),
+            album: None,
+            source: "mac".to_string(),
+            aux_mode: None,
+            updated_at: Utc::now(),
+        };
+        write_cached_mac_music_probe(t0, Some(playing.clone()));
+        let hit = read_cached_mac_music_probe(t0 + Duration::from_secs(3)).unwrap();
+        assert_eq!(hit.unwrap().title.as_deref(), Some("Ambient 1"));
+
+        // Expired after TTL
+        assert!(read_cached_mac_music_probe(t0 + MAC_MUSIC_PROBE_CACHE_TTL + Duration::from_secs(1)).is_none());
+
+        // Explicit invalidation clears immediately
+        write_cached_mac_music_probe(t0, Some(playing));
+        invalidate_mac_music_probe_cache();
+        assert!(read_cached_mac_music_probe(t0).is_none());
     }
 }

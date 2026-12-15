@@ -309,16 +309,6 @@ pub fn list_task_views_with_work(
         .collect()
 }
 
-pub fn list_task_views_for_room(
-    root_data_dir: &Path,
-    room_id: &str,
-    live_studio_agents: &HashSet<String>,
-    now: DateTime<Utc>,
-) -> Vec<BackchannelTaskView> {
-    let live_work = live_work_map_from_ids(live_studio_agents);
-    list_task_views_for_room_with_work(root_data_dir, room_id, &live_work, now)
-}
-
 pub fn list_task_views_for_room_with_work(
     root_data_dir: &Path,
     room_id: &str,

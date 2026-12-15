@@ -412,21 +412,6 @@ pub(crate) fn load_general_backchannel_state(root: &Path) -> BackchannelState {
     BackchannelState { next_id: log.next_id, auto_reply, messages: log.messages }
 }
 
-pub(crate) fn save_general_backchannel_state(root: &Path, state: &BackchannelState) -> Result<(), String> {
-    let _g = lock_rooms();
-    let mut index = ensure_index_unlocked(root);
-    if let Some(g) = index.rooms.iter_mut().find(|r| r.id == DEFAULT_ROOM_ID) {
-        g.auto_reply = state.auto_reply;
-    } else {
-        index.rooms.insert(0, default_general_meta(state.auto_reply));
-    }
-    write_json_file(&rooms_index_path(root), &index)?;
-    write_json_file(
-        &room_log_path(root, DEFAULT_ROOM_ID),
-        &RoomLog { next_id: state.next_id, messages: state.messages.clone() },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
