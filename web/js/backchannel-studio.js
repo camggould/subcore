@@ -1,4 +1,10 @@
-// Native ES module for Backchannel multi-agent Studio avatar rings, scalable presence roster, and inspector modal.
+// Native ES module for Backchannel multi-agent Studio presence roster, top-of-chat cards, and inspector modal.
+import {
+  resolveStudioTaskTitle,
+  renderBackchannelStudioStrip,
+} from "./backchannel-studio-strip.js";
+
+export { resolveStudioTaskTitle };
 
 const MAX_INLINE_MOBILE = 3;
 const MAX_INLINE_DESKTOP = 6;
@@ -75,7 +81,7 @@ function participantSig(p) {
   const lastStep = Array.isArray(st.recent_steps) && st.recent_steps.length
     ? st.recent_steps[st.recent_steps.length - 1]?.phase || ""
     : "";
-  return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|active|${actSig}|${st.title || ""}|${st.phase || ""}|${st.step || 0}|${st.max_steps || 0}|${st.progress ?? ""}|${lastStep}`;
+  return `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}|active|${actSig}|${st.title || ""}|${st.goal || ""}|${st.phase || ""}|${st.step || 0}|${st.max_steps || 0}|${st.progress ?? ""}|${lastStep}`;
 }
 
 export function prioritizeParticipants(participants, activeAgentsMap) {
@@ -118,7 +124,7 @@ export function buildPresenceLayout(participants, activeAgentsMap) {
     mobileOverflow,
     hiddenMobileActive,
     hiddenDesktopActive,
-    showExpandedStudioDesktop: studioCount === 1 && total <= MAX_INLINE_DESKTOP,
+    showExpandedStudioDesktop: false,
     showExpandedStudioMobile: false,
   };
 }
@@ -171,7 +177,7 @@ function renderRosterList() {
           ? `<span class="bc-live-avatar-btn rounded-full p-0.5 shrink-0" style="--bc-accent:${esc(accent)}">${avatarMarkup(p, "w-6 h-6", "text-[10px]")}</span>`
           : `<span class="shrink-0">${avatarMarkup(p, "w-7 h-7", "text-[10.5px]")}</span>`;
       const subtitle = isWorking
-        ? st.phase || st.title || "Working in studio…"
+        ? resolveStudioTaskTitle(st)
         : act
           ? String(act.label || "Thinking…").trim() || "Thinking…"
           : "";
@@ -282,32 +288,8 @@ function renderParticipantsStrip() {
     const isWorking = Boolean(st && st.active);
     const hideMobileClass = idx >= MAX_INLINE_MOBILE ? " bc-hide-mobile" : "";
     if (isWorking) {
-      const stepBadge = st.step && st.max_steps ? `${st.step}/${st.max_steps}` : "Studio";
-      const titleTip = `${p.name} — ${st.title || "Creative Studio"}${st.phase ? ` · ${st.phase}` : ""} (click to inspect)`;
-      if (layout.showExpandedStudioDesktop) {
-        const mobileCollapseClass = layout.showExpandedStudioMobile
-          ? ""
-          : " bc-studio-pill-mobile-compact";
-        const mobileTextHideClass = layout.showExpandedStudioMobile ? "" : " bc-hide-mobile";
-        return `
-          <button
-            type="button"
-            data-bc-studio-agent="${esc(p.id)}"
-            title="${esc(titleTip)}"
-            aria-label="${esc(titleTip)}"
-            class="bc-studio-avatar-pill group shrink-0${mobileCollapseClass}${hideMobileClass}"
-            style="--bc-accent:${esc(accent)}"
-          >
-            <span class="bc-studio-ring-wrap">
-              <span class="bc-studio-ring" aria-hidden="true"></span>
-              <span class="bc-studio-ring-inner">${avatarMarkup(p, "w-6 h-6", "text-[10px]")}</span>
-            </span>
-            <span class="bc-studio-pill-text${mobileTextHideClass}">
-              <span class="bc-studio-pill-name font-medium text-[#f4f6fb]">${esc(p.name)}</span>
-              <span class="text-white/55 tabular">${esc(stepBadge)}</span>
-            </span>
-          </button>`;
-      }
+      const taskTitle = resolveStudioTaskTitle(st);
+      const titleTip = `${p.name} — ${taskTitle}${st.phase && st.phase !== taskTitle ? ` · ${st.phase}` : ""} (click to inspect)`;
       return `
         <button
           type="button"
@@ -493,7 +475,7 @@ function renderStudioModal() {
   }
   if (titleEl) {
     titleEl.textContent = st.active
-      ? `${agent.name} · ${st.title || "Creative Studio"}`
+      ? `${agent.name} · ${resolveStudioTaskTitle(st)}`
       : `${agent.name} · Studio finished`;
   }
   if (metaEl) {
@@ -576,6 +558,14 @@ export function syncBackchannelStudios(participants, idleClickHandler, activeAge
     onIdleAgentClick = idleClickHandler;
   }
   renderParticipantsStrip();
+  renderBackchannelStudioStrip(
+    cachedParticipants,
+    (agentId) => {
+      closeBackchannelRosterPopover();
+      openBackchannelStudioModal(agentId);
+    },
+    avatarMarkup
+  );
   if (modalOpen) {
     renderStudioModal();
   }

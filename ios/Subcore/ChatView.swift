@@ -2709,6 +2709,7 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
     let name: String
     let accentHex: String
     let avatarPath: String?
+    let taskTitle: String
     let summary: String
     let stepBadge: String?
     let participant: BackchannelParticipant
@@ -2750,6 +2751,12 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
         let liveById = Dictionary(activeAgents.map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         return participants.compactMap { p in
             guard let st = p.studio, st.active else { return nil }
+            let taskTitle = FlowStudioCard.resolvedTaskTitle(
+                title: st.title,
+                goal: st.goal,
+                phase: st.phase,
+                lastNote: st.lastNote
+            )
             let summary = studioSummary(
                 title: st.title,
                 phase: st.phase,
@@ -2763,6 +2770,7 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
                 name: p.name,
                 accentHex: p.accent ?? "#38bdf8",
                 avatarPath: p.avatarUrl,
+                taskTitle: taskTitle,
                 summary: summary,
                 stepBadge: badge,
                 participant: p
@@ -3314,17 +3322,16 @@ struct BackchannelRoomView: View {
             if items.count == 1, let item = items.first {
                 activeWorkCard(item, fullWidth: true, palettes: palettes)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 6)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .center, spacing: 8) {
                         ForEach(items) { item in
                             activeWorkCard(item, fullWidth: false, palettes: palettes)
                         }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 6)
                 }
             }
             Rectangle()
@@ -3344,9 +3351,9 @@ struct BackchannelRoomView: View {
         let stops = palettes[item.id] ?? FlowStudioCard.paletteStops(for: item.id, accentHex: item.accentHex)
         return BackchannelFlowStudioCard(
             cardId: item.id,
-            name: item.name,
-            summary: item.summary,
-            stepBadge: item.stepBadge,
+            taskTitle: item.taskTitle,
+            agentName: item.name,
+            detailAccessibilityText: item.summary,
             avatarURL: avatarURL,
             fallbackTint: accent,
             hueStops: stops,
@@ -3446,8 +3453,12 @@ struct BackchannelRoomView: View {
         let accent = Color(hexString: participant.accent ?? "#38bdf8")
         let avURL = participant.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: participant.id) }
         let activeWorkers = hub.backchannelParticipants.filter { $0.studio?.active == true }
-        let cleanTitle = (st?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let titleText = cleanTitle.isEmpty ? "Creative Studio" : cleanTitle
+        let titleText = FlowStudioCard.resolvedTaskTitle(
+            title: st?.title,
+            goal: st?.goal,
+            phase: st?.phase,
+            lastNote: st?.lastNote
+        )
         let phaseText = (st?.phase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let bodyStatus = !phaseText.isEmpty ? phaseText : (st?.lastNote ?? "Working in studio…")
         return VStack(alignment: .leading, spacing: 14) {

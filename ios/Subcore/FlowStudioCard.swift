@@ -219,6 +219,32 @@ struct FlowStudioCard: View {
         Color(hue: hueDeg / 360.0, saturation: s, brightness: b, opacity: a)
     }
 
+    /// Resolves a concise, task-first title for compact Studio cards.
+    /// Prefers an explicit non-generic title, then falls back to goal, live phase, or last note.
+    static func resolvedTaskTitle(
+        title: String?,
+        goal: String?,
+        phase: String?,
+        lastNote: String?
+    ) -> String {
+        let normalize: (String?) -> String = { raw in
+            (raw ?? "")
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let cleanTitle = normalize(title)
+        if !cleanTitle.isEmpty && cleanTitle.lowercased() != "creative studio" {
+            return cleanTitle
+        }
+        let cleanGoal = normalize(goal)
+        if !cleanGoal.isEmpty { return cleanGoal }
+        let cleanPhase = normalize(phase)
+        if !cleanPhase.isEmpty { return cleanPhase }
+        let cleanNote = normalize(lastNote)
+        if !cleanNote.isEmpty { return cleanNote }
+        return "Creative Studio"
+    }
+
     private func compactElapsed(since isoString: String?) -> String? {
         guard let start = RelativeTimeFormatter.parseISO(isoString) else { return nil }
         let secs = max(0, Int(Date().timeIntervalSince(start)))
@@ -231,9 +257,12 @@ struct FlowStudioCard: View {
 
     var body: some View {
         let isLight = colorScheme == .light
-        let titleText = (studio.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? studio.title!
-            : "Creative Studio"
+        let titleText = Self.resolvedTaskTitle(
+            title: studio.title,
+            goal: studio.goal,
+            phase: studio.phase,
+            lastNote: studio.lastNote
+        )
         let phaseText = (studio.phase?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? studio.phase!
             : (studio.lastNote ?? "Working in studio…")
@@ -244,15 +273,15 @@ struct FlowStudioCard: View {
         let staticHue = Self.sampleHue(at: Date().timeIntervalSinceReferenceDate + phaseOffset, stops: hueStops)
         let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
 
-        // VStack drives the exact compact height (fits only the text + padding);
+        // VStack drives the exact compact height (fits only the task title + tight padding);
         // TimelineView is isolated strictly inside the leaf orb/wave Canvas views so
         // ScrollView safeAreaInset layout NEVER re-evaluates on animation frames.
-        VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
-            HStack(alignment: .center, spacing: 10) {
+        VStack(alignment: .leading, spacing: expanded ? 9 : 0) {
+            HStack(alignment: .center, spacing: expanded ? 10 : 8) {
                 FlowStudioOrb(
-                    size: expanded ? 40 : 28,
+                    size: expanded ? 38 : 22,
                     avatarURL: expanded ? avatarURL : nil,
-                    avatarSize: expanded ? 16 : nil,
+                    avatarSize: expanded ? 15 : nil,
                     fallbackTint: palette.accentFallback,
                     isLight: isLight,
                     isAnimating: !reduceMotion,
@@ -263,13 +292,15 @@ struct FlowStudioCard: View {
                 VStack(alignment: .leading, spacing: expanded ? 2 : 0) {
                     HStack(spacing: 6) {
                         Text(titleText)
-                            .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
+                            .font(.system(size: expanded ? 13.5 : 12, weight: .semibold))
                             .foregroundStyle(palette.title)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         if let elapsed = elapsedText {
                             Text(elapsed)
-                                .font(.system(size: 11, weight: .regular))
+                                .font(.system(size: 10.5, weight: .regular))
                                 .foregroundStyle(palette.secondary)
+                                .fixedSize()
                         }
                     }
 
@@ -285,9 +316,9 @@ struct FlowStudioCard: View {
                 Spacer(minLength: 4)
 
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: expanded ? 10.5 : 9.5, weight: .semibold))
                     .foregroundStyle(palette.chevronIcon)
-                    .frame(width: 24, height: 24)
+                    .frame(width: expanded ? 24 : 20, height: expanded ? 24 : 20)
                     .background(palette.chevronFill, in: Circle())
                     .overlay(Circle().stroke(palette.chevronStroke, lineWidth: 1))
             }
@@ -344,41 +375,44 @@ struct FlowStudioCard: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, expanded ? 11 : 8)
-        .padding(.bottom, 22)
+        .padding(.horizontal, 11)
+        .padding(.top, expanded ? 10 : 6)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             FlowStudioWaveBackground(
                 isLight: isLight,
+                compact: !expanded,
                 isAnimating: !reduceMotion,
                 hueStops: hueStops,
                 phaseOffset: phaseOffset
             )
         }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18, style: .continuous))
         .overlay {
             FlowStudioBorderOverlay(
-                shape: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous),
+                shape: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 18, style: .continuous),
                 isLight: isLight,
                 isAnimating: !reduceMotion,
                 hueStops: hueStops,
                 phaseOffset: phaseOffset
             )
         }
-        .shadow(color: palette.cardShadow, radius: 12, y: -2)
+        .shadow(color: palette.cardShadow, radius: 10, y: -2)
+        .accessibilityElement(children: expanded ? .contain : .combine)
+        .accessibilityHint(expanded ? "" : "Tap to view live studio steps")
     }
 }
 
-/// Compact animated Studio card for Backchannel group chats, sharing the exact
-/// unison-shifting wave canvas and luminous glass orb with 1-on-1 DM Studio cards.
+/// Slim single-row Studio card for Backchannel group chats.
+/// Leads with the task title; tap to open the live step inspector sheet.
 struct BackchannelFlowStudioCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var cardId: String = ""
-    let name: String
-    let summary: String
-    let stepBadge: String?
+    let taskTitle: String
+    let agentName: String
+    var detailAccessibilityText: String? = nil
     let avatarURL: URL?
     let fallbackTint: Color
     var hueStops: [Double]? = nil
@@ -389,7 +423,7 @@ struct BackchannelFlowStudioCard: View {
     var body: some View {
         let isLight = colorScheme == .light
         let isAnimating = !reduceMotion
-        let seed = cardId.isEmpty ? name : cardId
+        let seed = cardId.isEmpty ? agentName : cardId
         let phaseOffset = FlowStudioCard.phaseOffset(for: seed)
         let resolvedStops = hueStops ?? FlowStudioCard.paletteStops(for: seed)
         let staticHue = FlowStudioCard.sampleHue(
@@ -397,13 +431,14 @@ struct BackchannelFlowStudioCard: View {
             stops: resolvedStops
         )
         let palette = FlowStudioPalette(hue: staticHue, isLight: isLight)
+        let cardShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
         Button(action: onTap) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 FlowStudioOrb(
-                    size: 34,
+                    size: 24,
                     avatarURL: avatarURL,
-                    avatarSize: 15,
+                    avatarSize: 12,
                     fallbackTint: fallbackTint,
                     isLight: isLight,
                     isAnimating: isAnimating,
@@ -411,49 +446,32 @@ struct BackchannelFlowStudioCard: View {
                     phaseOffset: phaseOffset
                 )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(palette.title)
-                            .lineLimit(1)
-                            .layoutPriority(2)
-                        Spacer(minLength: 4)
-                        if let step = stepBadge {
-                            Text(step)
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(palette.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .layoutPriority(1)
-                        }
-                        if showsChevron {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.chevronIcon)
-                                .frame(width: 20, height: 20)
-                                .background(palette.chevronFill, in: Circle())
-                                .overlay(Circle().stroke(palette.chevronStroke, lineWidth: 1))
-                        }
-                    }
+                Text(taskTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
 
-                    Text(summary)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(palette.phase)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .truncationMode(.tail)
-                        .shadow(color: palette.phaseShadow, radius: isLight ? 2 : 4, y: isLight ? 0 : 1)
+                Spacer(minLength: 4)
+
+                Text(agentName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 78, alignment: .trailing)
+
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.chevronIcon)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(width: fullWidth ? nil : 272, alignment: .leading)
-            .frame(
-                maxWidth: fullWidth ? .infinity : nil,
-                maxHeight: fullWidth ? nil : .infinity,
-                alignment: .leading
-            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(width: fullWidth ? nil : 244, alignment: .leading)
+            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
             .background {
                 FlowStudioWaveBackground(
                     isLight: isLight,
@@ -463,21 +481,22 @@ struct BackchannelFlowStudioCard: View {
                     phaseOffset: phaseOffset
                 )
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(cardShape)
             .overlay {
                 FlowStudioBorderOverlay(
-                    shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                    shape: cardShape,
                     isLight: isLight,
                     isAnimating: isAnimating,
                     hueStops: resolvedStops,
                     phaseOffset: phaseOffset
                 )
             }
-            .shadow(color: palette.cardShadow, radius: isLight ? 6 : 7, y: 2)
+            .shadow(color: palette.cardShadow, radius: isLight ? 4 : 5, y: 1.5)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(summary)\(stepBadge.map { ", step \($0)" } ?? "")")
+        .accessibilityLabel("\(taskTitle), \(agentName)\(detailAccessibilityText.map { ", \($0)" } ?? "")")
+        .accessibilityHint("Tap to view live studio steps")
     }
 }
 
