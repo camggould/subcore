@@ -129,6 +129,9 @@
 :root[data-theme="light"] .msg-reply-quote { background: rgba(15, 23, 42, 0.045); border-color: rgba(15, 23, 42, 0.09); }
 :root[data-theme="light"] .msg-reply-quote:hover { background: rgba(15, 23, 42, 0.075); border-color: rgba(15, 23, 42, 0.16); }
 :root[data-theme="light"] .msg-reply-quote-bar { background: #007aff; }
+:root[data-theme="light"] .reply-preview-title { color: #1d2230; }
+:root[data-theme="light"] .reply-preview-sep,
+:root[data-theme="light"] .reply-preview-blurb { color: #5c6375; }
 :root[data-theme="light"] .msg-actions-pill {
   background: rgba(255, 255, 255, 0.96);
   border-color: var(--sc-border-strong);

@@ -6,7 +6,7 @@ import Speech
 import SwiftUI
 import WebKit
 
-private enum ExtractedChatMedia: Hashable, Identifiable {
+fileprivate enum ExtractedChatMedia: Hashable, Identifiable {
     case assetPath(String)
     case inlineSVG(String)
 
@@ -18,7 +18,7 @@ private enum ExtractedChatMedia: Hashable, Identifiable {
     }
 }
 
-private struct StoryReplyCardPayload: Decodable {
+fileprivate struct StoryReplyCardPayload: Decodable {
     let id: Int?
     let kind: String?
     let title: String?
@@ -259,8 +259,7 @@ struct ChatView: View {
             }
             if let reply = pendingReply {
                 SubcoreReplyBannerView(
-                    sender: reply.sender,
-                    snippet: reply.snippet,
+                    preview: reply,
                     onCancel: { pendingReply = nil }
                 )
                 .padding(.horizontal, 14)
@@ -746,8 +745,7 @@ struct ChatView: View {
             SubcoreSwipeToReplyModifier(enabled: msg.id != nil && parsed.peerDm == nil) {
                 guard let mid = msg.id else { return }
                 let senderLabel = msg.role == "user" ? "You" : agentName
-                let snip = subcorePlainSnippet(msg.content)
-                pendingReply = ReplyPreview(id: mid, sender: senderLabel, snippet: snip)
+                pendingReply = subcoreBuildReplyPreview(id: mid, sender: senderLabel, rawContent: msg.content)
                 composerFocused = true
             }
         )
@@ -763,7 +761,7 @@ struct ChatView: View {
                 }
                 Button {
                     let senderLabel = msg.role == "user" ? "You" : agentName
-                    pendingReply = ReplyPreview(id: mid, sender: senderLabel, snippet: subcorePlainSnippet(msg.content))
+                    pendingReply = subcoreBuildReplyPreview(id: mid, sender: senderLabel, rawContent: msg.content)
                     composerFocused = true
                 } label: {
                     Label("Reply", systemImage: "arrowshape.turn.up.left")
@@ -1417,7 +1415,7 @@ private enum ChatMessageParseCache {
         return found
     }
 
-    private static func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
+    fileprivate static func extractPeerDmMeta(from raw: String) -> (meta: PeerDmMetadata, body: String)? {
         let prefix = "[[peer_dm:"
         guard raw.hasPrefix(prefix), let endRange = raw.range(of: "]]") else { return nil }
         let jsonStr = String(raw[raw.index(raw.startIndex, offsetBy: prefix.count)..<endRange.lowerBound])
@@ -1428,7 +1426,7 @@ private enum ChatMessageParseCache {
         return (meta, body)
     }
 
-    private static func extractStoryReply(from raw: String) -> (cleaned: String, story: StoryReplyCardPayload?) {
+    fileprivate static func extractStoryReply(from raw: String) -> (cleaned: String, story: StoryReplyCardPayload?) {
         if raw.contains("[[story_reply:"), let regex = ChatRegex.storyReplyStructured {
             let ns = raw as NSString
             if let m = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2 {
@@ -1456,7 +1454,7 @@ private enum ChatMessageParseCache {
         return (raw, nil)
     }
 
-    private static func extractChatImages(from raw: String) -> (cleaned: String, images: [ExtractedChatMedia]) {
+    fileprivate static func extractChatImages(from raw: String) -> (cleaned: String, images: [ExtractedChatMedia]) {
         guard raw.contains("[[image:") || raw.contains("![") || raw.contains("<svg") || raw.contains("<SVG") else {
             return (raw.trimmingCharacters(in: .whitespacesAndNewlines), [])
         }
@@ -1469,7 +1467,7 @@ private enum ChatMessageParseCache {
         return (text.trimmingCharacters(in: .whitespacesAndNewlines), images)
     }
 
-    private static func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
+    fileprivate static func extractBskyCards(from raw: String) -> (cleaned: String, cards: [BskyPostCardPayload]) {
         guard raw.contains("[[bsky_post:"), let regex = ChatRegex.bskyPost else {
             return (raw, [])
         }
@@ -3085,8 +3083,7 @@ struct BackchannelRoomView: View {
                 }
                 if let reply = pendingReply {
                     SubcoreReplyBannerView(
-                        sender: reply.sender,
-                        snippet: reply.snippet,
+                        preview: reply,
                         onCancel: { pendingReply = nil }
                     )
                 }
@@ -3742,10 +3739,10 @@ struct BackchannelRoomView: View {
         }
         .modifier(
             SubcoreSwipeToReplyModifier(enabled: true) {
-                pendingReply = ReplyPreview(
+                pendingReply = subcoreBuildReplyPreview(
                     id: msg.id,
                     sender: isUser ? "You" : msg.senderName,
-                    snippet: subcorePlainSnippet(msg.content)
+                    rawContent: msg.content
                 )
                 composerFocused = true
             }
@@ -3760,10 +3757,10 @@ struct BackchannelRoomView: View {
                 }
             }
             Button {
-                pendingReply = ReplyPreview(
+                pendingReply = subcoreBuildReplyPreview(
                     id: msg.id,
                     sender: isUser ? "You" : msg.senderName,
-                    snippet: subcorePlainSnippet(msg.content)
+                    rawContent: msg.content
                 )
                 composerFocused = true
             } label: {
@@ -3903,27 +3900,6 @@ private func subcoreExtractActionCards(from raw: String) -> (cleaned: String, ac
     return (intermediate.trimmingCharacters(in: .whitespacesAndNewlines), actions)
 }
 
-private func subcoreActionChipStyle(for kind: String) -> (icon: String, tint: Color) {
-    switch kind {
-    case "bluesky_like": return ("heart.fill", Color(hex: 0xF472B6))
-    case "bluesky_repost": return ("arrow.2.squarepath", Color(hex: 0x34D399))
-    case "bluesky_follow": return ("person.badge.plus", Color(hex: 0x38BDF8))
-    case "bluesky_unfollow": return ("person.badge.minus", Color(hex: 0x94A3B8))
-    case "bluesky_profile": return ("sparkles", Color(hex: 0x38BDF8))
-    case "bluesky_scroll": return ("wind", Color(hex: 0x38BDF8))
-    case "music_play": return ("play.circle.fill", Color(hex: 0xFB7185))
-    case "music_queue": return ("music.note", Color(hex: 0xFB7185))
-    case "playlist_add", "playlist_remove", "playlist_rename": return ("music.note.list", Color(hex: 0xF43F5E))
-    case "totem_home": return ("lightbulb.fill", Color(hex: 0xFBBF24))
-    case "camera_glance": return ("camera.fill", Color(hex: 0x22D3EE))
-    case "schedule": return ("bell.badge.fill", Color(hex: 0xA78BFA))
-    case "device_deploy": return ("arrow.down.app.fill", Color(hex: 0x38BDF8))
-    case "device_deploy_error": return ("exclamationmark.triangle.fill", Color(hex: 0xFBBF24))
-    case "studio_complete": return ("checkmark.seal.fill", Color(hex: 0x34D399))
-    case "studio_halt": return ("pause.circle.fill", Color(hex: 0xFBBF24))
-    default: return ("bolt.fill", Color(hex: 0x93C5FD))
-    }
-}
 
 @MainActor
 private func subcoreSafeActionCardURL(_ rawUrl: String?, hub: HubClient, ownerAgentId: String? = nil) -> URL? {
@@ -3948,7 +3924,8 @@ private struct SubcoreActionCardChip: View {
     var onOpenSandboxURL: ((String, URL) -> Void)? = nil
 
     var body: some View {
-        let style = subcoreActionChipStyle(for: action.kind)
+        let descriptor = action.elementDescriptor
+        let style = descriptor.style
         if action.isRichCard {
             SubcoreRichActionCard(
                 action: action,
@@ -3958,12 +3935,12 @@ private struct SubcoreActionCardChip: View {
                 onOpenSandboxURL: onOpenSandboxURL
             )
         } else {
-            compactChipBody(style: style)
+            compactChipBody(descriptor: descriptor, style: style)
         }
     }
 
     @ViewBuilder
-    private func compactChipBody(style: (icon: String, tint: Color)) -> some View {
+    private func compactChipBody(descriptor: SubcoreChatElementDescriptor, style: SubcoreChatElementStyle) -> some View {
         let safeURL = subcoreSafeActionCardURL(action.url, hub: hub, ownerAgentId: ownerAgentId)
         let chipBody = HStack(spacing: 9) {
             ZStack {
@@ -3975,12 +3952,12 @@ private struct SubcoreActionCardChip: View {
                     .foregroundStyle(style.tint)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.title)
+                Text(descriptor.title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.fg)
                     .lineLimit(1)
-                if let sub = action.subtitle, !sub.isEmpty {
-                    Text(sub.replacingOccurrences(of: " · ", with: " — "))
+                if !descriptor.blurb.isEmpty {
+                    Text(descriptor.blurb)
                         .font(.caption2)
                         .foregroundStyle(SubcoreTheme.secondary)
                         .lineLimit(2)
@@ -4009,47 +3986,140 @@ private struct SubcoreActionCardChip: View {
     }
 }
 
-private func subcorePlainSnippet(_ raw: String, maxLen: Int = 110) -> String {
-    let hadImage = raw.range(of: "[[image:", options: .caseInsensitive) != nil
-    let parsedActions = subcoreExtractActionCards(from: raw)
-    var s = parsedActions.cleaned
-    if s.contains("[["), let trailingIncomplete = ChatRegex.trailingIncompleteActionCard {
-        let ns = s as NSString
-        s = trailingIncomplete.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+extension ExtractedChatMedia: SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor {
+        switch self {
+        case .assetPath: return SubcoreChatElementDescriptor(kind: "image", icon: "photo", title: "Photo", blurb: "")
+        case .inlineSVG: return SubcoreChatElementDescriptor(kind: "graphic", icon: "graphic", title: "Graphic", blurb: "")
+        }
     }
-    if s.contains("[["), let regex = ChatRegex.anyDoubleBracketMarker {
-        let ns = s as NSString
-        s = regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
-    }
-    let clean = s
-        .split(whereSeparator: \.isWhitespace)
-        .joined(separator: " ")
-    let resolved: String
-    if !clean.isEmpty {
-        resolved = clean
-    } else if let firstTitle = parsedActions.actions.first?.title, !firstTitle.isEmpty {
-        resolved = firstTitle
-    } else if let salvaged = subcoreSalvageTruncatedActionCardTitle(from: raw) {
-        resolved = salvaged
-    } else if hadImage {
-        resolved = "Photo"
-    } else {
-        resolved = ""
-    }
-    return resolved.count > maxLen ? String(resolved.prefix(maxLen)) + "…" : resolved
 }
 
-private func subcoreSalvageTruncatedActionCardTitle(from raw: String) -> String? {
-    guard raw.range(of: "[[action_card:", options: .caseInsensitive) != nil else { return nil }
-    guard let regex = ChatRegex.salvagedActionCardTitle else { return nil }
+extension StoryReplyCardPayload: SubcoreChatElementDescribable {
+    var elementDescriptor: SubcoreChatElementDescriptor {
+        let t = subcoreCollapseWS(title ?? "")
+        return SubcoreChatElementDescriptor(kind: "story_reply", icon: "story", title: t.isEmpty ? "Story reply" : t, blurb: subcoreCollapseWS(caption))
+    }
+}
+
+private func subcoreSalvageJsonField(_ raw: String, key: String) -> String? {
+    guard let re = try? NSRegularExpression(pattern: "\"\(key)\"\\s*:\\s*(\"((?:\\\\.|[^\"\\\\])+)\")") else { return nil }
     let ns = raw as NSString
-    guard let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)),
-          match.numberOfRanges >= 2 else { return nil }
-    let quoted = ns.substring(with: match.range(at: 1))
-    guard let data = quoted.data(using: .utf8),
+    guard let m = re.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges >= 2,
+          let data = ns.substring(with: m.range(at: 1)).data(using: .utf8),
           let decoded = try? subcoreJSONDecoder.decode(String.self, from: data) else { return nil }
-    let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = subcoreCollapseWS(decoded)
     return trimmed.isEmpty ? nil : trimmed
+}
+
+private func subcoreHumanizeTag(_ tag: String) -> String {
+    let j = tag.split(separator: "_").filter { !$0.isEmpty }.joined(separator: " ")
+    return j.isEmpty ? "Card" : j.prefix(1).uppercased() + j.dropFirst()
+}
+
+private func subcoreSummarizeMessageForReply(_ raw: String, maxLen: Int = 110) -> SubcoreReplyPreviewDisplay {
+    var working = raw
+    var descriptors: [SubcoreChatElementDescriptor] = []
+    if let peer = ChatMessageParseCache.extractPeerDmMeta(from: working) {
+        descriptors.append(peer.meta.elementDescriptor)
+        working = peer.body
+    }
+    let storyRes = ChatMessageParseCache.extractStoryReply(from: working)
+    if let story = storyRes.story { descriptors.append(story.elementDescriptor) }
+    working = storyRes.cleaned
+    let imgRes = ChatMessageParseCache.extractChatImages(from: working)
+    working = imgRes.cleaned
+    let bskyRes = ChatMessageParseCache.extractBskyCards(from: working)
+    working = bskyRes.cleaned
+    let actRes = subcoreExtractActionCards(from: working)
+    working = actRes.cleaned
+
+    var ordered: [SubcoreChatElementDescriptor] = actRes.actions.map(\.elementDescriptor) + bskyRes.cards.map(\.elementDescriptor) + descriptors
+    if working.contains("[["), let re = try? NSRegularExpression(pattern: #"\[\[([a-z0-9_]{1,32}):([\s\S]*?)\]\]"#, options: [.caseInsensitive]) {
+        let ns = working as NSString; let ms = re.matches(in: working, range: NSRange(location: 0, length: ns.length))
+        if !ms.isEmpty {
+            let mut = NSMutableString(string: working)
+            for m in ms.reversed() where m.numberOfRanges >= 3 {
+                let tag = ns.substring(with: m.range(at: 1))
+                let payload = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if tag.lowercased() == "image" {
+                    ordered.append(ExtractedChatMedia.assetPath(payload).elementDescriptor)
+                } else {
+                    let obj = payload.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                    let t = ["title", "label", "name"].compactMap { obj?[$0] as? String }.map(subcoreCollapseWS).first { !$0.isEmpty } ?? subcoreHumanizeTag(tag)
+                    let b = ["subtitle", "text", "summary", "caption"].compactMap { obj?[$0] as? String }.map(subcoreCollapseWS).first { !$0.isEmpty } ?? ""
+                    let icon = (obj?["icon"] as? String).map(subcoreCollapseWS).flatMap { $0.isEmpty ? nil : $0 } ?? "action"
+                    ordered.append(SubcoreChatElementDescriptor(kind: "card", icon: icon, title: t, blurb: b))
+                }
+                mut.replaceCharacters(in: m.range, with: "")
+            }
+            working = mut as String
+        }
+    }
+    if let r = working.range(of: "[[") {
+        let tail = String(working[r.lowerBound...]), low = tail.lowercased()
+        if ordered.isEmpty {
+            if low.hasPrefix("[[action_card:") {
+                let k = subcoreSalvageJsonField(tail, key: "kind") ?? "action"
+                ordered.append(ActionCardPayload(kind: k, icon: subcoreSalvageJsonField(tail, key: "icon"), title: subcoreSalvageJsonField(tail, key: "title") ?? subcoreFallbackTitle(forKind: k), subtitle: subcoreSalvageJsonField(tail, key: "subtitle")).elementDescriptor)
+            } else if low.hasPrefix("[[bsky_post:") {
+                ordered.append(BskyPostCardPayload(handle: subcoreSalvageJsonField(tail, key: "handle") ?? "", authorName: nil, text: subcoreSalvageJsonField(tail, key: "text") ?? "", url: nil, createdAt: nil, isSelf: nil).elementDescriptor)
+            } else if low.hasPrefix("[[story_reply:") {
+                ordered.append(StoryReplyCardPayload(id: nil, kind: "story", title: subcoreSalvageJsonField(tail, key: "title"), caption: subcoreSalvageJsonField(tail, key: "caption") ?? "", mediaPath: nil, moodColor: nil).elementDescriptor)
+            } else if let re = try? NSRegularExpression(pattern: #"^\[\[([a-z0-9_]{1,32}):"#, options: [.caseInsensitive]),
+                      let m = re.firstMatch(in: tail, range: NSRange(location: 0, length: (tail as NSString).length)), m.numberOfRanges >= 2 {
+                let tag = (tail as NSString).substring(with: m.range(at: 1))
+                ordered.append(SubcoreChatElementDescriptor(kind: "card", icon: subcoreSalvageJsonField(tail, key: "icon") ?? "action", title: subcoreSalvageJsonField(tail, key: "title") ?? subcoreHumanizeTag(tag), blurb: subcoreSalvageJsonField(tail, key: "subtitle") ?? ""))
+            }
+        }
+        working = String(working[..<r.lowerBound])
+    }
+    ordered.append(contentsOf: imgRes.images.map(\.elementDescriptor))
+    let prose = subcoreCollapseWS(working)
+    if !prose.isEmpty {
+        let media = imgRes.images.first?.elementDescriptor
+        let clipped = subcoreTruncate(prose, maxLen)
+        return SubcoreReplyPreviewDisplay(kind: media?.kind, icon: media?.icon, title: nil, blurb: clipped, text: clipped)
+    }
+    if let d = ordered.first {
+        return SubcoreReplyPreviewDisplay(kind: d.kind, icon: d.icon, title: d.title.isEmpty ? nil : d.title, blurb: d.blurb, text: subcoreJoinTitleBlurb(d.title, d.blurb, maxLen))
+    }
+    return SubcoreReplyPreviewDisplay(kind: nil, icon: nil, title: nil, blurb: "", text: "")
+}
+
+private func subcoreBuildReplyPreview(id: Int, sender: String, rawContent: String) -> ReplyPreview {
+    let s = subcoreSummarizeMessageForReply(rawContent, maxLen: 110)
+    return ReplyPreview(id: id, sender: sender, snippet: s.text.isEmpty ? (s.title ?? "Message") : s.text, kind: s.kind, icon: s.icon, title: s.title, blurb: s.blurb.isEmpty ? nil : s.blurb)
+}
+
+private func subcoreResolveReplyPreview(_ preview: ReplyPreview, maxLen: Int = 90) -> SubcoreReplyPreviewDisplay {
+    let explicitKind = preview.kind?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let explicitIcon = preview.icon?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let explicitTitle = preview.title.map(subcoreCollapseWS)
+    if let kind = explicitKind, !kind.isEmpty {
+        var blurb = subcoreCollapseWS(preview.blurb ?? "")
+        if blurb.isEmpty {
+            let clean = subcoreCollapseWS(preview.snippet)
+            if let t = explicitTitle, !t.isEmpty {
+                let prefix = "\(t) — "
+                if clean.hasPrefix(prefix) { blurb = subcoreCollapseWS(String(clean.dropFirst(prefix.count))) }
+                else if clean.caseInsensitiveCompare(t) != .orderedSame { blurb = clean }
+            } else { blurb = clean }
+        }
+        let title: String? = (explicitTitle?.isEmpty == false) ? explicitTitle : (blurb.isEmpty ? subcoreFallbackTitle(forKind: kind) : nil)
+        let text = subcoreJoinTitleBlurb(title ?? "", blurb, maxLen)
+        return SubcoreReplyPreviewDisplay(kind: kind, icon: (explicitIcon?.isEmpty == false) ? explicitIcon : subcoreIconKey(forKind: kind), title: title, blurb: blurb, text: text.isEmpty ? subcoreFallbackTitle(forKind: kind) : text)
+    }
+    let parsed = subcoreSummarizeMessageForReply(preview.snippet, maxLen: maxLen)
+    if parsed.kind != nil || !parsed.text.isEmpty {
+        return SubcoreReplyPreviewDisplay(kind: parsed.kind, icon: parsed.icon, title: parsed.title, blurb: parsed.blurb, text: parsed.text.isEmpty ? (parsed.title ?? "Message") : parsed.text)
+    }
+    if let t = explicitTitle, !t.isEmpty { let c = subcoreTruncate(t, maxLen); return SubcoreReplyPreviewDisplay(kind: nil, icon: nil, title: c, blurb: "", text: c) }
+    return SubcoreReplyPreviewDisplay(kind: nil, icon: nil, title: nil, blurb: "Message", text: "Message")
+}
+
+private func subcorePlainSnippet(_ raw: String, maxLen: Int = 110) -> String {
+    subcoreSummarizeMessageForReply(raw, maxLen: maxLen).text
 }
 
 /// Non-publishing gesture state box so vertical ScrollView drags never schedule SwiftUI body diffs.
@@ -4133,8 +4203,7 @@ private struct SubcoreSwipeToReplyModifier: ViewModifier {
 }
 
 private struct SubcoreReplyBannerView: View {
-    let sender: String
-    let snippet: String
+    let preview: ReplyPreview
     let onCancel: () -> Void
 
     var body: some View {
@@ -4143,14 +4212,11 @@ private struct SubcoreReplyBannerView: View {
                 .fill(SubcoreTheme.accent)
                 .frame(width: 3, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Replying to \(sender)")
+                Text("Replying to \(preview.sender)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SubcoreTheme.accent)
                     .lineLimit(1)
-                Text(snippet)
-                    .font(.caption)
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .lineLimit(1)
+                SubcoreReplyPreviewContentLine(display: subcoreResolveReplyPreview(preview, maxLen: 90), fontSize: 12, lineLimit: 1)
             }
             Spacer()
             Button(action: onCancel) {
@@ -4193,10 +4259,7 @@ private struct SubcoreQuotedReplyChip: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(SubcoreTheme.accent)
                     .lineLimit(1)
-                Text(subcorePlainSnippet(preview.snippet, maxLen: 90))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(SubcoreTheme.secondary)
-                    .lineLimit(2)
+                SubcoreReplyPreviewContentLine(display: subcoreResolveReplyPreview(preview, maxLen: 110), fontSize: 11.5, lineLimit: 2)
             }
         }
         .padding(.horizontal, 9)

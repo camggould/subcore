@@ -78,6 +78,15 @@ struct ReplyPreview: Codable, Equatable {
     let id: Int
     let sender: String
     let snippet: String
+    let kind: String?
+    let icon: String?
+    let title: String?
+    let blurb: String?
+
+    init(id: Int, sender: String, snippet: String, kind: String? = nil, icon: String? = nil, title: String? = nil, blurb: String? = nil) {
+        self.id = id; self.sender = sender; self.snippet = snippet
+        self.kind = kind; self.icon = icon; self.title = title; self.blurb = blurb
+    }
 }
 
 struct MessageReaction: Codable, Equatable, Identifiable {
@@ -766,6 +775,7 @@ struct ActionCardLink: Codable, Hashable, Identifiable {
 
 struct ActionCardPayload: Codable, Identifiable {
     let kind: String
+    let icon: String?
     let title: String
     let subtitle: String?
     let url: String?
@@ -815,11 +825,11 @@ struct ActionCardPayload: Codable, Identifiable {
         return "Open"
     }
 
-    init(kind: String = "action", title: String, subtitle: String? = nil, url: String? = nil, links: [ActionCardLink] = [], details: [String] = []) {
-        self.kind = kind; self.title = title; self.subtitle = subtitle; self.url = url; self.links = links; self.details = details
+    init(kind: String = "action", icon: String? = nil, title: String, subtitle: String? = nil, url: String? = nil, links: [ActionCardLink] = [], details: [String] = []) {
+        self.kind = kind; self.icon = icon; self.title = title; self.subtitle = subtitle; self.url = url; self.links = links; self.details = details
     }
 
-    enum CodingKeys: String, CodingKey { case kind, title, subtitle, url, links, details }
+    enum CodingKeys: String, CodingKey { case kind, icon, title, subtitle, url, links, details }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -834,6 +844,8 @@ struct ActionCardPayload: Codable, Identifiable {
         }
         let rawKind = (try container.decodeIfPresent(String.self, forKey: .kind))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawIcon = (try container.decodeIfPresent(String.self, forKey: .icon))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let rawSub = (try container.decodeIfPresent(String.self, forKey: .subtitle))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let rawUrl = (try container.decodeIfPresent(String.self, forKey: .url))?
@@ -851,6 +863,7 @@ struct ActionCardPayload: Codable, Identifiable {
                 .filter { !$0.isEmpty }
         }
         self.kind = rawKind.isEmpty ? "action" : rawKind
+        self.icon = (rawIcon?.isEmpty == false) ? rawIcon : nil
         self.title = rawTitle
         self.subtitle = (rawSub?.isEmpty == false) ? rawSub : nil
         self.url = (rawUrl?.isEmpty == false) ? rawUrl : nil

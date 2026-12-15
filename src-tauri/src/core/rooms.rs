@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 use crate::core::backchannel::{
     backchannel_bus, backchannel_path, BackchannelMessage, BackchannelState,
 };
-use crate::schemas::{MessageReaction, ReplyPreview};
+use crate::schemas::MessageReaction;
 
 pub const DEFAULT_ROOM_ID: &str = "general";
 const MAX_ROOM_MESSAGES: usize = 200;
@@ -325,12 +325,11 @@ pub fn append_room_message(
         let mut log = load_log_unlocked(root, room_id);
         let reply_preview = reply_to.and_then(|rid| {
             log.messages.iter().find(|m| m.id == rid).map(|t| {
-                let s: String = t.content.replace('\n', " ").trim().chars().take(110).collect();
-                ReplyPreview {
-                    id: t.id as i64,
-                    sender: t.sender_name.clone(),
-                    snippet: if s.is_empty() { "Image".to_string() } else { s },
-                }
+                crate::core::chat_elements::build_reply_preview(
+                    t.id as i64,
+                    t.sender_name.clone(),
+                    &t.content,
+                )
             })
         });
         let id = log.next_id.max(1);

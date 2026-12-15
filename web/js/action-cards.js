@@ -17,6 +17,7 @@ function normalizeActionCardPayload(obj) {
   const title = typeof obj.title === "string" ? obj.title.trim() : "";
   if (!title) return null;
   const kind = typeof obj.kind === "string" && obj.kind.trim() ? obj.kind.trim() : "action";
+  const icon = typeof obj.icon === "string" && obj.icon.trim() ? obj.icon.trim() : null;
   const subtitle = typeof obj.subtitle === "string" && obj.subtitle.trim() ? obj.subtitle.trim() : null;
   const url = typeof obj.url === "string" && obj.url.trim() ? obj.url.trim() : null;
   const rawLinks = Array.isArray(obj.links)
@@ -28,6 +29,7 @@ function normalizeActionCardPayload(obj) {
     : [];
   const details = normalizeActionDetails(obj.details);
   const out = { kind, title, subtitle, url };
+  if (icon) out.icon = icon;
   if (rawLinks.length > 0) out.links = rawLinks;
   if (details.length > 0) out.details = details;
   return out;
@@ -37,7 +39,7 @@ function normalizeActionCardPayload(obj) {
  * Scan from a `{` index to its matching balanced `}`, respecting JSON string
  * literals and backslash escapes. Returns the index of the closing `}` or -1.
  */
-function findBalancedJsonObjectEnd(text, openBraceIdx) {
+export function findBalancedJsonObjectEnd(text, openBraceIdx) {
   if (text[openBraceIdx] !== "{") return -1;
   let depth = 0;
   let inString = false;
@@ -167,28 +169,35 @@ export function stripActionCardTokensForSnippet(rawText) {
   return hadImage ? "Photo" : "";
 }
 
-export function actionChipStyle(kind) {
-  switch (kind) {
+export function actionChipStyle(kind, explicitIcon = null) {
+  const key = String(explicitIcon || "").trim() || String(kind || "").trim();
+  switch (key) {
+    case "heart":
     case "bluesky_like":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`,
         accent: "#f472b6", bg: "rgba(244, 114, 182, 0.12)", border: "rgba(244, 114, 182, 0.30)",
       };
+    case "repost":
     case "bluesky_repost":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`,
         accent: "#34d399", bg: "rgba(52, 211, 153, 0.12)", border: "rgba(52, 211, 153, 0.30)",
       };
+    case "user_plus":
     case "bluesky_follow":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>`,
         accent: "#38bdf8", bg: "rgba(56, 189, 248, 0.12)", border: "rgba(56, 189, 248, 0.30)",
       };
+    case "user_minus":
     case "bluesky_unfollow":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="17" y1="11" x2="23" y2="11"/></svg>`,
         accent: "#94a3b8", bg: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.28)",
       };
+    case "bluesky":
+    case "bluesky_post":
     case "bluesky_profile":
     case "bluesky_scroll":
       return {
@@ -200,6 +209,7 @@ export function actionChipStyle(kind) {
         svg: `<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.8v10.4a.8.8 0 0 0 1.22.68l8.4-5.2a.8.8 0 0 0 0-1.36l-8.4-5.2A.8.8 0 0 0 4 2.8Z"/></svg>`,
         accent: "#fb7185", bg: "rgba(251, 113, 133, 0.14)", border: "rgba(251, 113, 133, 0.34)",
       };
+    case "music":
     case "music_queue":
     case "playlist_add":
     case "playlist_remove":
@@ -208,6 +218,7 @@ export function actionChipStyle(kind) {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
         accent: "#fb7185", bg: "rgba(244, 63, 94, 0.13)", border: "rgba(251, 113, 133, 0.32)",
       };
+    case "lightbulb":
     case "totem_home":
       return {
         svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>`,
@@ -215,6 +226,7 @@ export function actionChipStyle(kind) {
         bg: "linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(245, 158, 11, 0.08))",
         border: "rgba(251, 191, 36, 0.38)",
       };
+    case "camera":
     case "camera_glance":
       return {
         svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
@@ -227,6 +239,7 @@ export function actionChipStyle(kind) {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>`,
         accent: "#a78bfa", bg: "rgba(167, 139, 250, 0.12)", border: "rgba(167, 139, 250, 0.32)",
       };
+    case "deploy":
     case "device_deploy":
       return {
         svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/><path d="M9.5 10.5 12 8l2.5 2.5"/><path d="M12 8v6"/></svg>`,
@@ -234,6 +247,7 @@ export function actionChipStyle(kind) {
         bg: "linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(59, 130, 246, 0.08))",
         border: "rgba(56, 189, 248, 0.32)",
       };
+    case "warning":
     case "device_deploy_error":
       return {
         svg: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
@@ -241,15 +255,35 @@ export function actionChipStyle(kind) {
         bg: "rgba(251, 191, 36, 0.12)",
         border: "rgba(251, 191, 36, 0.34)",
       };
+    case "check":
     case "studio_complete":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
         accent: "#34d399", bg: "linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(56, 189, 248, 0.12))", border: "rgba(52, 211, 153, 0.38)",
       };
+    case "pause":
     case "studio_halt":
       return {
         svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
         accent: "#fbbf24", bg: "rgba(251, 191, 36, 0.13)", border: "rgba(251, 191, 36, 0.34)",
+      };
+    case "story":
+    case "story_reply":
+      return {
+        svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.2L19.5 10l-5.3 1.8L12 17l-2.2-5.2L4.5 10l5.3-1.8L12 3z"/></svg>`,
+        accent: "#a78bfa", bg: "rgba(167, 139, 250, 0.15)", border: "rgba(167, 139, 250, 0.34)",
+      };
+    case "photo":
+    case "image":
+    case "graphic":
+      return {
+        svg: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`,
+        accent: "#38bdf8", bg: "rgba(56, 189, 248, 0.15)", border: "rgba(56, 189, 248, 0.32)",
+      };
+    case "peer_dm":
+      return {
+        svg: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+        accent: "#38bdf8", bg: "rgba(56, 189, 248, 0.15)", border: "rgba(56, 189, 248, 0.32)",
       };
     default:
       return {
@@ -259,8 +293,10 @@ export function actionChipStyle(kind) {
   }
 }
 
-export function createActionChip(action, opts = {}) {
-  const style = actionChipStyle(action.kind || "");
+export function createActionChip(actionOrDescriptor, opts = {}) {
+  const isDescriptor = Boolean(actionOrDescriptor?.visual && actionOrDescriptor?.payload);
+  const action = isDescriptor ? actionOrDescriptor.payload : actionOrDescriptor;
+  const style = isDescriptor ? actionOrDescriptor.visual : actionChipStyle(action.kind || "", action.icon);
   if (isRichCardAction(action)) {
     return createRichActionCard(action, style, opts);
   }
@@ -295,12 +331,13 @@ export function createActionChip(action, opts = {}) {
   textWrap.className = "min-w-0 leading-snug";
   const titleEl = document.createElement("div");
   titleEl.className = "action-card-title text-[12px] font-semibold text-[#f2f4f8]";
-  titleEl.textContent = action.title;
+  titleEl.textContent = isDescriptor ? actionOrDescriptor.title : action.title;
   textWrap.appendChild(titleEl);
-  if (action.subtitle) {
+  const subText = isDescriptor ? actionOrDescriptor.blurb : (action.subtitle ? String(action.subtitle).replaceAll(" · ", " — ") : "");
+  if (subText) {
     const subEl = document.createElement("div");
     subEl.className = "action-card-sub text-[10.5px] text-[#b4b7c4]";
-    subEl.textContent = String(action.subtitle).replaceAll(" · ", " — ");
+    subEl.textContent = subText;
     textWrap.appendChild(subEl);
   }
   chip.appendChild(textWrap);

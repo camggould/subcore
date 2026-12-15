@@ -53,7 +53,13 @@ function setBcReplyTarget(target) {
     return;
   }
   if (senderEl) senderEl.textContent = `Replying to ${bcPendingReply.sender || "message"}`;
-  if (snipEl) snipEl.textContent = bcPendingReply.snippet || "";
+  if (snipEl) {
+    if (window.SubcoreActionCards?.renderReplyPreviewLine) {
+      window.SubcoreActionCards.renderReplyPreviewLine(snipEl, bcPendingReply);
+    } else {
+      snipEl.textContent = bcPendingReply.snippet || "";
+    }
+  }
   banner.classList.remove("hidden");
   bcInputEl?.focus();
 }
