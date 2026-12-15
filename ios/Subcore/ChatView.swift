@@ -2884,7 +2884,6 @@ struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
     var roomId: String = "general"
     @State private var draft: String = ""
-    @State private var isSparking: Bool = false
     @State private var pendingReply: ReplyPreview?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
@@ -2979,7 +2978,7 @@ struct BackchannelRoomView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             if hub.backchannelMessages.isEmpty {
-                                Text("No messages yet. Send a note below or prompt a reply from the menu.")
+                                Text("No messages yet. Send a note below.")
                                     .font(.subheadline)
                                     .foregroundStyle(SubcoreTheme.secondary)
                                     .multilineTextAlignment(.center)
@@ -3185,24 +3184,21 @@ struct BackchannelRoomView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button {
-                    if !hub.backchannelParticipants.isEmpty {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        showRosterSheet = true
-                    }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showRosterSheet = true
                 } label: {
                     SubcoreThreadHeaderTitle(
                         title: hub.roomName(for: roomId),
                         subtitle: headerSubtitle?.text,
                         isSubtitleActive: headerSubtitle?.isActive == true,
-                        showChevron: !hub.backchannelParticipants.isEmpty
+                        showChevron: true
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(hub.backchannelParticipants.isEmpty)
                 .accessibilityLabel("Backchannel\(headerSubtitle.map { ", \($0.text)" } ?? "")")
             }
 
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     showTasksSheet = true
@@ -3223,51 +3219,6 @@ struct BackchannelRoomView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(openTaskCount > 0 ? "Tasks, \(openTaskCount) open" : "Tasks")
-
-                Menu {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.toggleBackchannelAutoReply(roomId: roomId) }
-                    } label: {
-                        Label(
-                            hub.backchannelAutoReply ? "Auto-reply: On" : "Auto-reply: Paused",
-                            systemImage: hub.backchannelAutoReply ? "checkmark.circle.fill" : "pause.circle"
-                        )
-                    }
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        isSparking = true
-                        Task {
-                            await hub.sparkBackchannel(roomId: roomId)
-                            isSparking = false
-                        }
-                    } label: {
-                        Label(
-                            isSparking ? "Prompting…" : "Prompt a reply",
-                            systemImage: "bolt"
-                        )
-                    }
-                    .disabled(isSparking)
-
-                    if !hub.backchannelParticipants.isEmpty {
-                        Divider()
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            showRosterSheet = true
-                        } label: {
-                            Label(
-                                "Agents (\(hub.backchannelParticipants.count))",
-                                systemImage: "person.2"
-                            )
-                        }
-                    }
-                } label: {
-                    Image(systemName: isSparking ? "ellipsis" : "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(hub.backchannelAutoReply ? SubcoreTheme.fg : SubcoreTheme.secondary)
-                }
-                .accessibilityLabel("Room settings")
             }
         }
         .task(id: roomId) {
@@ -3501,6 +3452,26 @@ struct BackchannelRoomView: View {
                     }
                 }
             }
+            Toggle(isOn: Binding(
+                get: { hub.backchannelAutoReply },
+                set: { next in
+                    guard next != hub.backchannelAutoReply else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { _ = await hub.updateRoom(roomId: roomId, autoReply: next) }
+                }
+            )) {
+                Text("Auto-reply")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(SubcoreTheme.fg)
+            }
+            .tint(SubcoreTheme.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(SubcoreTheme.hairline, lineWidth: 1)
+            )
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

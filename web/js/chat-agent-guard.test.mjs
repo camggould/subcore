@@ -309,6 +309,12 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
 
   // Mobile hides the secondary #bcRoomTitle since #appHeader already shows the room title
   assert.match(inboxCss, /@media \(max-width: 767px\)[\s\S]*#bcRoomTitle\s*\{\s*display:\s*none !important;/);
+
+  // iOS Backchannel drops the old spark/prompt button and Room settings overflow menu too
+  const iosChat = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/ChatView.swift"), "utf8");
+  const iosHub = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/HubClient.swift"), "utf8");
+  assert.doesNotMatch(iosChat, /sparkBackchannel|isSparking|Prompt a reply|Prompting…|prompt a reply from the menu|Room settings|slider\.horizontal\.3/);
+  assert.doesNotMatch(iosHub, /func sparkBackchannel|\/spark/);
 });
 
 test("docked Studio activity banner adapts cleanly to desktop light mode while preserving dark mode", () => {

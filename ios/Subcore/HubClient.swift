@@ -1535,18 +1535,6 @@ final class HubClient: ObservableObject {
         }
     }
 
-    func sparkBackchannel(roomId: String? = nil) async {
-        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
-        let enc = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? target
-        _ = await postJSON("/api/rooms/\(enc)/spark", body: [:], scopedToAgent: false)
-        await refreshRoom(target)
-    }
-
-    func toggleBackchannelAutoReply(roomId: String? = nil) async {
-        let target = (roomId?.isEmpty == false ? roomId! : activeRoomId)
-        _ = await updateRoom(roomId: target, autoReply: !backchannelAutoReply)
-    }
-
     @discardableResult
     private func mutateBackchannelTasks(path: String, method: String, body: [String: Any]? = nil) async -> String? {
         do {
