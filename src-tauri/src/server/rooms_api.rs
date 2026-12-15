@@ -253,10 +253,14 @@ pub(super) async fn api_rooms_delete(
 pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> serde_json::Value {
     let log = load_room_log(&hub.root_data_dir, &room.id);
     let mut participants = Vec::new();
+    let mut live_studio_agents = crate::core::backchannel_tasks::snapshot_live_studio_agents();
     for (profile, state) in ordered_agent_entries(hub) {
         if !room.includes_agent(&profile.id) { continue; }
         let ident = crate::load_agent_identity(&state.db);
         let studio = state.studio_status.lock().await.clone();
+        if studio.active {
+            live_studio_agents.insert(profile.id.clone());
+        }
         participants.push(serde_json::json!({
             "id": profile.id,
             "name": if ident.name.trim().is_empty() { profile.name } else { ident.name },
@@ -273,7 +277,12 @@ pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> s
         "participants": participants,
         "workspaces": collect_hub_workspaces(hub).await,
         "active_agents": snapshot_room_activity(&room.id),
-        "tasks": crate::core::backchannel_tasks::list_tasks_for_room(&hub.root_data_dir, &room.id),
+        "tasks": crate::core::backchannel_tasks::list_task_views_for_room(
+            &hub.root_data_dir,
+            &room.id,
+            &live_studio_agents,
+            chrono::Utc::now(),
+        ),
     })
 }
 

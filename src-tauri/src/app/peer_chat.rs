@@ -31,6 +31,7 @@ pub(crate) struct ExecutedReplyTags {
     pub deploy_ios_reason: Option<String>,
     pub ran_skills_count: usize,
     pub had_deferred_trigger: bool,
+    pub claimed_task_id: Option<u64>,
 }
 
 impl ExecutedReplyTags {
@@ -175,6 +176,7 @@ impl AppState {
         let (after_sb_reg, dm_outbound) =
             crate::core::backchannel::extract_dm_tags(&after_task_tags);
 
+        let mut claimed_task_id = None;
         if !task_cmds.is_empty() {
             let bc_root =
                 crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
@@ -188,6 +190,9 @@ impl AppState {
                 &user_name,
             );
             for o in outcomes {
+                if o.status == "active" {
+                    claimed_task_id = Some(o.task_id);
+                }
                 let _ = self.db.insert_episodic_event(
                     "backchannel_task_updated",
                     &serde_json::to_string(&o).unwrap_or_default(),
@@ -445,6 +450,7 @@ impl AppState {
             deploy_ios_reason,
             ran_skills_count,
             had_deferred_trigger,
+            claimed_task_id,
         }
     }
 
@@ -1224,12 +1230,13 @@ impl AppState {
             chat_effort,
         );
 
-        let bc_origin = super::studio::StudioBackchannelOrigin {
+        let mut bc_origin = super::studio::StudioBackchannelOrigin {
             root_data_dir: root_data_dir.clone(),
             agent_id: self.settings.agent_id.clone(),
             agent_name: ident.name.clone(),
             agent_accent: my_accent,
             avatar_url: ident.avatar_url.clone(),
+            task_id: None,
         };
 
         // Execute the exact same shared action-tag pipeline as 1-on-1 DM chat (including
@@ -1288,6 +1295,7 @@ impl AppState {
                 }
             }
         }
+        bc_origin.task_id = tag_out.claimed_task_id;
         let evidence = tag_out.execution_evidence(active_studio_running, cortex_ran_tools);
         let _ = self
             .apply_studio_tags_lifecycle(

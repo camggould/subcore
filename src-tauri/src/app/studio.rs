@@ -37,6 +37,7 @@ pub struct StudioBackchannelOrigin {
     pub agent_name: String,
     pub agent_accent: String,
     pub avatar_url: Option<String>,
+    pub task_id: Option<u64>,
 }
 
 /// Strip/collapse giant raw code blocks, file dumps, or unified diffs from a Studio/Backchannel
@@ -160,7 +161,7 @@ impl AppState {
             self.studio_notes.lock().await.clear();
             *st = StudioLoopStatus {
                 active: true,
-                title: initial_title.or_else(|| Some("Creative Studio".to_string())),
+                title: initial_title.clone().or_else(|| Some("Creative Studio".to_string())),
                 phase: Some(initial_phase.clone()),
                 progress: initial_progress,
                 goal: Some(goal.clone()),
@@ -178,6 +179,26 @@ impl AppState {
                 artifacts: initial_artifacts,
             };
         }
+
+        let bc_root_for_tasks = origin_backchannel
+            .as_ref()
+            .map(|o| o.root_data_dir.clone())
+            .unwrap_or_else(|| {
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path)
+            });
+        let task_agent_name = origin_backchannel
+            .as_ref()
+            .map(|o| o.agent_name.clone())
+            .unwrap_or_else(|| load_agent_identity(&self.db).name);
+        crate::core::backchannel_tasks::register_live_studio(&self.settings.agent_id, true);
+        let linked_task_id = crate::core::backchannel_tasks::link_studio_run_to_task(
+            &bc_root_for_tasks,
+            origin_backchannel.as_ref().and_then(|o| o.task_id),
+            &self.settings.agent_id,
+            &task_agent_name,
+            initial_title.as_deref(),
+            &goal,
+        );
 
         // Immediately record persisted creation start & relieve initial maker tension
         // so hub restarts never cause back-to-back autonomous coding runs.
@@ -209,6 +230,7 @@ impl AppState {
             let Ok(db) = EpisodicDb::open(&settings.db_path) else {
                 warn!("Creative studio loop failed to open SQLite DB");
                 studio_status.lock().await.active = false;
+                crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
                 return;
             };
 
@@ -1140,6 +1162,7 @@ impl AppState {
                 st.last_note = st.phase.clone();
                 (t, s, art, all_arts)
             };
+            crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
 
             // If fatigue or max_steps ended a run before `<studio_finish>`, record a stall-aware
             // checkpoint (NEVER overwriting `vision` with recursive goal wrappers, and auto-pausing
@@ -1300,6 +1323,23 @@ impl AppState {
                     fab.save(&db);
                 }
             }
+
+            crate::core::backchannel_tasks::reconcile_studio_run_end(
+                &bc_root_for_tasks,
+                crate::core::backchannel_tasks::StudioEndContext {
+                    linked_task_id,
+                    agent_id: &settings.agent_id,
+                    finished_title: &finished_title,
+                    completed_cleanly,
+                    checkpointed_cleanly,
+                    halted_by_user,
+                    fatigue_aborted,
+                    wrote_any_files,
+                    final_summary: final_summary.as_deref(),
+                    final_message: final_message.as_deref(),
+                    step_ledger: &step_ledger,
+                },
+            );
 
             let studio_sub = super::studio_handoff::resolve_studio_subtitle(
                 final_summary,

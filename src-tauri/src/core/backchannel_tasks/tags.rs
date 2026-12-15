@@ -9,6 +9,7 @@ pub struct TaskTagCommand {
     pub priority: Option<String>,
     pub owner: Option<String>,
     pub note: Option<String>,
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -64,6 +65,9 @@ pub fn extract_task_tags(reply: &str) -> (String, Vec<TaskTagCommand>) {
                 priority: non_empty("priority"),
                 owner: extract_tag_attr(&open_tag, "owner").or_else(|| extract_tag_attr(&open_tag, "assignee")),
                 note: non_empty("note").or(body),
+                pr_url: non_empty("pr_url")
+                    .or_else(|| non_empty("pr"))
+                    .or_else(|| non_empty("url")),
             });
         }
         current = format!("{} {}", current[..start].trim_end(), current[after..].trim_start()).trim().to_string();
@@ -138,12 +142,27 @@ pub fn apply_task_tags(
                 assignee_id,
                 assignee_name,
                 note: cmd.note.clone().map(Some),
+                pr_url: cmd.pr_url.clone().map(Some),
+                actor: TaskActor::Agent(self_agent_id.to_string()),
             };
-            if let Ok(task) = update_task(root_data_dir, id, update) {
-                outcomes.push(TaskTagOutcome {
-                    verb: if action.is_empty() { "updated".into() } else { action },
-                    task_id: task.id, title: task.title, status: task.status.as_str().into(),
-                });
+            match update_task(root_data_dir, id, update) {
+                Ok(task) => {
+                    outcomes.push(TaskTagOutcome {
+                        verb: if action.is_empty() { "updated".into() } else { action },
+                        task_id: task.id,
+                        title: task.title,
+                        status: task.status.as_str().into(),
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        agent_id = self_agent_id,
+                        task_id = id,
+                        action = action.as_str(),
+                        error = %err,
+                        "Rejected backchannel task tag transition"
+                    );
+                }
             }
             continue;
         }
@@ -163,11 +182,28 @@ pub fn apply_task_tags(
                 assignee_id,
                 assignee_name,
                 note: cmd.note.clone(),
+                pr_url: cmd.pr_url.clone(),
                 room_id: None,
                 created_by: self_agent_name.to_string(),
+                actor: TaskActor::Agent(self_agent_id.to_string()),
             };
-            if let Ok(task) = create_task(root_data_dir, input) {
-                outcomes.push(TaskTagOutcome { verb: "added".into(), task_id: task.id, title: task.title, status: task.status.as_str().into() });
+            match create_task(root_data_dir, input) {
+                Ok(task) => {
+                    outcomes.push(TaskTagOutcome {
+                        verb: "added".into(),
+                        task_id: task.id,
+                        title: task.title,
+                        status: task.status.as_str().into(),
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        agent_id = self_agent_id,
+                        title = title.as_str(),
+                        error = %err,
+                        "Rejected backchannel task tag creation"
+                    );
+                }
             }
         }
     }
@@ -176,19 +212,81 @@ pub fn apply_task_tags(
 
 /// Concise shared task block for Backchannel prompts (up to 8 open/active tasks).
 pub fn format_tasks_prompt_block(root_data_dir: &Path) -> String {
-    let tasks = list_tasks(root_data_dir);
-    let open: Vec<&BackchannelTask> = tasks.iter().filter(|t| t.status != TaskStatus::Done).take(8).collect();
+    let live = snapshot_live_studio_agents();
+    format_tasks_prompt_block_at(root_data_dir, &live, Utc::now())
+}
+
+pub fn format_tasks_prompt_block_at(
+    root_data_dir: &Path,
+    live_studio_agents: &HashSet<String>,
+    now: DateTime<Utc>,
+) -> String {
+    let views = list_task_views(root_data_dir, live_studio_agents, now);
+    let open: Vec<&BackchannelTaskView> = views
+        .iter()
+        .filter(|v| v.task.status != TaskStatus::Done)
+        .take(8)
+        .collect();
     if open.is_empty() {
-        return "SHARED TASK TRIAGE: (no open tasks). Track or claim room work with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" note=\"...\" />`.".to_string();
+        return "SHARED TASK TRIAGE: (no open tasks). Track or claim room work with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" pr=\"https://...\" note=\"...\" />`.".to_string();
     }
-    let mut lines = Vec::with_capacity(open.len() + 2);
+    let mut lines = Vec::with_capacity(open.len() + 3);
     lines.push("SHARED TASK TRIAGE (live room queue):".to_string());
-    for t in open {
-        let owner = t.assignee_name.as_deref().map(|n| format!("@{n}")).unwrap_or_else(|| "unassigned".to_string());
-        let prio = if t.priority == TaskPriority::High { " · high" } else { "" };
-        let note = t.note.as_deref().map(|n| format!(" — {n}")).unwrap_or_default();
-        lines.push(format!("- #{} [{} · {}{}] {}{}", t.id, t.status.as_str(), owner, prio, t.title, note));
+    let mut stale_ids = Vec::new();
+    for v in &open {
+        let t = &v.task;
+        let owner = t
+            .assignee_name
+            .as_deref()
+            .map(|n| format!("@{n}"))
+            .unwrap_or_else(|| "unassigned".to_string());
+        let prio = if t.priority == TaskPriority::High {
+            " · high"
+        } else {
+            ""
+        };
+        let exec_tag = match v.execution_state.as_str() {
+            "running" => " [studio live]".to_string(),
+            "stale_claim" => {
+                stale_ids.push(format!("#{}", t.id));
+                format!(
+                    " [STALE {}m unstarted]",
+                    v.stale_minutes.unwrap_or(STALE_CLAIM_THRESHOLD_MINS)
+                )
+            }
+            "pr_linked" => t
+                .pr_url
+                .as_deref()
+                .map(|u| format!(" [{}]", format_pr_label(u)))
+                .unwrap_or_else(|| " [PR]".to_string()),
+            "checkpointed" => " [checkpointed]".to_string(),
+            "halted" => " [halted]".to_string(),
+            "unstarted" if t.status == TaskStatus::Active => " [unstarted]".to_string(),
+            _ => String::new(),
+        };
+        let note = t
+            .note
+            .as_deref()
+            .map(|n| format!(" — {n}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "- #{} [{} · {}{}] {}{}{}",
+            t.id,
+            t.status.as_str(),
+            owner,
+            prio,
+            t.title,
+            exec_tag,
+            note
+        ));
     }
-    lines.push("Manage tasks with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" owner=\"...\" note=\"...\" />`.".to_string());
+    if !stale_ids.is_empty() {
+        lines.push(format!(
+            "STALE CLAIMS ({}): claimed >={}m ago with no Studio run or PR — start work, attach `pr=\"...\"`, reopen to triage, or reclaim.",
+            stale_ids.join(", "),
+            STALE_CLAIM_THRESHOLD_MINS
+        ));
+    }
+    lines.push("Manage tasks with `<task action=\"add\" title=\"...\" owner=\"Name\" priority=\"normal|high\" />` or `<task id=\"N\" action=\"claim|done|triage\" owner=\"...\" pr=\"https://...\" note=\"...\" />`. Closing a task requires a PR link, completed Studio run, or verification note.".to_string());
     lines.join("\n")
 }
