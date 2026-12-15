@@ -422,7 +422,7 @@ pub fn validate_ios_deploy_request(
             );
         }
         let cd = ios_cooldown_remaining_secs(&root_data_dir);
-        if cd > 0 {
+        if !req.force && cd > 0 {
             return Err(format!(
                 "iOS deploy cooldown active ({cd}s remaining)."
             ));

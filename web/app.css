@@ -1513,20 +1513,35 @@ details > summary::-webkit-details-marker {
 .rich-chat-card-toggle svg { transition: transform 0.16s ease; }
 .rich-chat-card.is-expanded .rich-chat-card-toggle svg { transform: rotate(180deg); }
 .rich-chat-card-links { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 35px; }
-.rich-chat-card-link {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+.rich-chat-card-link,
+.rich-chat-card-action {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
   padding: 4px 9px; border-radius: 8px; font-size: 11.5px; font-weight: 500; line-height: 1.25;
-  text-decoration: none; color: #e4e7ef;
+  text-decoration: none; color: #e4e7ef; font-family: inherit;
   background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12);
-  transition: background 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
 }
-.rich-chat-card-link:hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.22); }
-.rich-chat-card-link.is-primary {
+.rich-chat-card-action { cursor: pointer; }
+.rich-chat-card-link:hover,
+.rich-chat-card-action:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.22); }
+.rich-chat-card-link.is-primary,
+.rich-chat-card-action.is-primary {
   background: color-mix(in srgb, var(--rc-accent, #38bdf8) 22%, rgba(15, 23, 42, 0.6));
   border-color: color-mix(in srgb, var(--rc-accent, #38bdf8) 52%, transparent);
   color: #f8fafc; font-weight: 600;
 }
-.rich-chat-card-link.is-primary:hover { filter: brightness(1.12); }
+.rich-chat-card-link.is-primary:hover,
+.rich-chat-card-action.is-primary:hover:not(:disabled) { filter: brightness(1.12); }
+.rich-chat-card-action:disabled { opacity: 0.72; cursor: default; filter: none; }
+.rich-chat-card-action.is-done {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #d1fae5;
+}
+.rich-chat-card-action-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--rc-accent, #93c5fd); }
+.rich-chat-card-action.is-done .rich-chat-card-action-icon { color: #34d399; }
+.rich-chat-card-action-status { padding-left: 35px; font-size: 11px; line-height: 1.35; color: #b4b7c4; overflow-wrap: anywhere; }
+.rich-chat-card-action-status.is-error { color: #fca5a5; }
 .rich-chat-card-link-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rich-chat-card-link-ext { font-size: 10px; color: var(--rc-accent, #93c5fd); flex-shrink: 0; }
 .rich-chat-card-details { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 7px 0 0 35px; }

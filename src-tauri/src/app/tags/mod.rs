@@ -79,6 +79,16 @@ pub(crate) struct ActionCardLink {
     pub primary: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ActionCardAction {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 fn sanitize_card_text(raw: &str) -> String { raw.trim().replace("]]", "] ]") }
 
 pub(crate) fn infer_artifact_link_label(raw_url: &str) -> String {
@@ -126,6 +136,18 @@ pub(crate) fn format_rich_action_card(
     links: &[ActionCardLink],
     details: &[String],
 ) -> String {
+    format_rich_action_card_with_actions(kind, title, subtitle, url, links, details, &[])
+}
+
+pub(crate) fn format_rich_action_card_with_actions(
+    kind: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    url: Option<&str>,
+    links: &[ActionCardLink],
+    details: &[String],
+    actions: &[ActionCardAction],
+) -> String {
     #[derive(serde::Serialize)]
     struct CardPayload {
         kind: String,
@@ -136,6 +158,8 @@ pub(crate) fn format_rich_action_card(
         links: Vec<ActionCardLink>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         details: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        actions: Vec<ActionCardAction>,
     }
 
     let mut clean_links: Vec<ActionCardLink> = Vec::new();
@@ -150,6 +174,20 @@ pub(crate) fn format_rich_action_card(
         });
         if clean_links.len() >= 4 { break; }
     }
+    let mut clean_actions: Vec<ActionCardAction> = Vec::new();
+    for act in actions {
+        let id = sanitize_card_text(&act.id);
+        let label = sanitize_card_text(&act.label);
+        if id.is_empty() || label.is_empty() || clean_actions.iter().any(|x| x.id == id) { continue; }
+        let reason = act
+            .reason
+            .as_deref()
+            .map(sanitize_card_text)
+            .filter(|r| !r.is_empty())
+            .map(|r| r.chars().take(160).collect());
+        clean_actions.push(ActionCardAction { id, label, primary: act.primary, reason });
+        if clean_actions.len() >= 2 { break; }
+    }
     let payload = CardPayload {
         kind: sanitize_card_text(kind),
         title: sanitize_card_text(title),
@@ -157,8 +195,13 @@ pub(crate) fn format_rich_action_card(
         url: url.map(str::trim).filter(|u| !u.is_empty() && !u.contains("]]")).map(str::to_string),
         links: clean_links,
         details: details.iter().map(|d| sanitize_card_text(d)).filter(|d| !d.is_empty()).take(8).collect(),
+        actions: clean_actions,
     };
     format!("[[action_card:{}]]", serde_json::json!(payload))
+}
+
+fn is_cooldown_skip_error(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("cooldown active")
 }
 
 pub(crate) fn format_deploy_kickoff_card(
@@ -182,7 +225,35 @@ pub(crate) fn format_deploy_kickoff_card(
             let sub: String = err.lines().next().unwrap_or(err).trim().chars().take(120).collect();
             let details: Vec<String> = err.lines().map(str::trim).filter(|l| !l.is_empty()).take(4).map(str::to_string).collect();
             let extra = if details.len() > 1 || err.len() > 120 { details } else { Vec::new() };
-            format_rich_action_card("device_deploy_error", title, Some(&sub), None, &[], &extra)
+            let actions = if is_cooldown_skip_error(err) {
+                let trimmed_reason = reason.trim();
+                let action_reason = if trimmed_reason.is_empty() {
+                    if is_ios {
+                        "Force iOS deploy (bypass cooldown)".to_string()
+                    } else {
+                        "Force rebuild (bypass cooldown)".to_string()
+                    }
+                } else {
+                    trimmed_reason.chars().take(160).collect()
+                };
+                vec![ActionCardAction {
+                    id: if is_ios { "force_ios_deploy" } else { "force_rebuild" }.to_string(),
+                    label: if is_ios { "Deploy anyway" } else { "Rebuild anyway" }.to_string(),
+                    primary: true,
+                    reason: Some(action_reason),
+                }]
+            } else {
+                Vec::new()
+            };
+            format_rich_action_card_with_actions(
+                "device_deploy_error",
+                title,
+                Some(&sub),
+                None,
+                &[],
+                &extra,
+                &actions,
+            )
         }
     }
 }

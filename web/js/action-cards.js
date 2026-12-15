@@ -6,6 +6,7 @@ import {
   isRichCardAction,
   normalizeActionDetails,
   normalizeActionLinks,
+  normalizeCardActions,
   resolveSafeCardUrl,
 } from "./rich-cards.js";
 
@@ -28,10 +29,12 @@ function normalizeActionCardPayload(obj) {
       }))
     : [];
   const details = normalizeActionDetails(obj.details);
+  const actions = normalizeCardActions(obj.actions);
   const out = { kind, title, subtitle, url };
   if (icon) out.icon = icon;
   if (rawLinks.length > 0) out.links = rawLinks;
   if (details.length > 0) out.details = details;
+  if (actions.length > 0) out.actions = actions;
   return out;
 }
 

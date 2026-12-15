@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { extractActionCards, stripActionCardTokensForSnippet, actionChipStyle, createActionChip } from "./action-cards.js";
-import { inferArtifactLinkLabel, isRichCardAction, normalizeActionDetails, normalizeActionLinks } from "./rich-cards.js";
+import { inferArtifactLinkLabel, isRichCardAction, normalizeActionDetails, normalizeActionLinks, normalizeCardActions, resolveCardActions } from "./rich-cards.js";
 
 function createFakeDom() {
   class El {
     constructor(tag) {
       this.tagName = tag.toUpperCase(); this.className = ""; this.children = [];
       this.dataset = {}; this.attrs = {}; this.listeners = {}; this.hidden = false;
-      this.textContent = ""; this.innerHTML = "";
+      this.disabled = false; this.textContent = ""; this.innerHTML = "";
       this.style = { vars: {}, setProperty: (k, v) => { this.style.vars[k] = v; } };
       const cls = new Set();
       this.classList = {
@@ -17,12 +17,22 @@ function createFakeDom() {
       };
     }
     appendChild(c) { this.children.push(c); return c; }
+    insertBefore(c, ref) {
+      const idx = this.children.indexOf(ref);
+      if (idx === -1) this.children.push(c);
+      else this.children.splice(idx, 0, c);
+      return c;
+    }
     setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
     getAttribute(k) { return this.attrs[k] ?? null; }
     addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
-    click(ev = {}) { for (const fn of this.listeners.click || []) fn(ev); }
+    async click(ev = {}) {
+      for (const fn of this.listeners.click || []) await fn(ev);
+    }
     findAll(c, acc = []) {
-      if (this.className.split(/\s+/).includes(c)) acc.push(this);
+      const classes = new Set(this.className.split(/\s+/).filter(Boolean));
+      if (classes.has(c) || this.classList.contains(c)) acc.push(this);
       for (const ch of this.children) ch.findAll(c, acc);
       return acc;
     }
@@ -113,6 +123,104 @@ test("isRichCardAction, snippets, and expandable DOM card behavior", () => {
     links[1].click({ preventDefault: () => { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(openedPath, "/sandbox/preview/index.html");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("cooldown skipped cards normalize allowlisted actions, infer legacy fallback, and post force rebuild", async () => {
+  const raw =
+    '[[action_card:{"kind":"device_deploy_error","title":"Rebuild Skipped","subtitle":"Rebuild cooldown active (142s remaining) to prevent restart loops.","actions":[{"id":"force_rebuild","label":"Rebuild anyway","primary":true,"reason":"Apply PR #74"},{"id":"arbitrary_exec","label":"Nope"}]}]]';
+  const { actions } = extractActionCards(raw);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0].actions, [
+    { id: "force_rebuild", label: "Rebuild anyway", primary: true, reason: "Apply PR #74" },
+  ]);
+  assert.deepEqual(normalizeCardActions([{ id: "unknown" }]), []);
+
+  // Legacy persisted cooldown card (no explicit actions field) still gets Rebuild anyway
+  const legacyLocal = resolveCardActions({
+    kind: "device_deploy_error",
+    title: "Rebuild Skipped",
+    subtitle: "Rebuild cooldown active (90s remaining) to prevent restart loops.",
+  });
+  assert.equal(legacyLocal.length, 1);
+  assert.equal(legacyLocal[0].id, "force_rebuild");
+  assert.equal(legacyLocal[0].label, "Rebuild anyway");
+
+  const legacyIos = resolveCardActions({
+    kind: "device_deploy_error",
+    title: "iOS Deploy Skipped",
+    subtitle: "iOS deploy cooldown active (45s remaining).",
+  });
+  assert.equal(legacyIos.length, 1);
+  assert.equal(legacyIos[0].id, "force_ios_deploy");
+  assert.equal(legacyIos[0].label, "Deploy anyway");
+
+  // Non-cooldown errors must NOT receive a Force Rebuild button
+  assert.deepEqual(
+    resolveCardActions({
+      kind: "device_deploy_error",
+      title: "Rebuild Skipped",
+      subtitle: "Local repo has uncommitted tracked changes — commit or stash them before rebuilding.",
+    }),
+    []
+  );
+
+  const prevDoc = globalThis.document;
+  globalThis.document = createFakeDom();
+  try {
+    const calls = [];
+    let startedId = null;
+    const card = createActionChip(actions[0], {
+      resolveUrl: (p) => `http://127.0.0.1:8080${p}`,
+      fetch: async (url, init) => {
+        calls.push({ url, init });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, started: true, target_sha: "abc1234" }),
+        };
+      },
+      onCardActionStarted: (id) => { startedId = id; },
+    });
+    const [btn] = card.findAll("rich-chat-card-action");
+    assert.ok(btn, "expected Rebuild anyway action button");
+    assert.equal(btn.dataset.cardAction, "force_rebuild");
+    await btn.click();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "http://127.0.0.1:8080/api/app/local-build/rebuild");
+    assert.equal(calls[0].init.method, "POST");
+    assert.deepEqual(JSON.parse(calls[0].init.body), {
+      force: true,
+      bypass_cooldown: true,
+      reason: "Apply PR #74",
+    });
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.classList.contains("is-done"), true);
+    assert.equal(btn.findAll("rich-chat-card-link-label")[0].textContent, "Rebuilding…");
+    assert.equal(startedId, "force_rebuild");
+
+    // Failed force-rebuild re-enables button and shows inline error status
+    const failCard = createActionChip({
+      kind: "device_deploy_error",
+      title: "Rebuild Skipped",
+      subtitle: "Rebuild cooldown active (60s remaining) to prevent restart loops.",
+    }, {
+      fetch: async () => ({
+        ok: false,
+        status: 400,
+        text: async () => "Local repo has uncommitted tracked changes",
+      }),
+    });
+    const [failBtn] = failCard.findAll("rich-chat-card-action");
+    await failBtn.click();
+    assert.equal(failBtn.disabled, false);
+    assert.equal(failBtn.findAll("rich-chat-card-link-label")[0].textContent, "Rebuild anyway");
+    const [statusEl] = failCard.findAll("rich-chat-card-action-status");
+    assert.ok(statusEl);
+    assert.equal(statusEl.classList.contains("is-error"), true);
+    assert.equal(statusEl.textContent, "Local repo has uncommitted tracked changes");
   } finally {
     globalThis.document = prevDoc;
   }
