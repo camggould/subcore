@@ -81,6 +81,7 @@ function populateConfigFields(cfg) {
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
   setVal("cfgUserName", cfg.user_name || "");
   setVal("cfgAgentName", cfg.agent_name || "");
+  import("./mentions.js").then((m) => m.setMentionContext({ userName: cfg.user_name || "" })).catch(() => {});
   import("./js/voice-stream.js").then((m) => {
     m.syncAgentVoiceSelection(cfg.tts_voice || null);
     m.syncVoiceReflexSettings(cfg);
@@ -1077,6 +1078,7 @@ async function loadAgentsRegistry() {
     if (!r.ok) return;
     const data = await r.json();
     cachedAgentsList = Array.isArray(data.agents) ? data.agents : [];
+    import("./mentions.js").then((m) => m.setMentionContext({ agents: cachedAgentsList })).catch(() => {});
     if (data.active_id && !cachedAgentsList.some((a) => a.id === activeAgentId)) {
       activeAgentId = data.active_id;
       localStorage.setItem("subcore_active_agent", activeAgentId);

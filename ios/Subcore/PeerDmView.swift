@@ -313,11 +313,15 @@ struct PeerDmThreadView: View {
                 }
 
                 if !trimmed.isEmpty {
+                    let peerMentions = hub.mentionParticipants(extra: participants.map {
+                        MentionParticipant(id: $0.id, name: $0.name, accentHex: $0.accent)
+                    })
                     SubcoreMessageTextBubble(
                         text: trimmed,
                         isUser: false,
                         userColor: hub.agentBubbleColor,
                         textScale: hub.chatTextScale,
+                        mentionParticipants: peerMentions,
                         onOpenSandboxLink: { action in
                             subcoreDispatchSandboxLink(
                                 action,

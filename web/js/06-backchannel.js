@@ -13,6 +13,7 @@ let bcActiveAgentsMap = new Map();
 let bcLoadSeq = 0;
 const bcStudioModulePromise = import("./backchannel-studio.js");
 const bcTasksModulePromise = import("./backchannel-tasks.js");
+const bcMentionsModulePromise = import("./mentions.js");
 
 const bcFormEl = document.getElementById("bcForm");
 const bcInputEl = document.getElementById("bcInput");
@@ -120,30 +121,6 @@ bcInputEl?.addEventListener("paste", (e) => {
   }
 });
 
-function formatBackchannelMentionsHtml(rawHtml, isUserBubble) {
-  if (!rawHtml || !bcParticipantsCache.length) return rawHtml;
-  const names = bcParticipantsCache
-    .map((p) => ({
-      name: (p.name || "").trim(),
-      accent: p.accent || "#38bdf8",
-    }))
-    .filter((p) => p.name.length > 0)
-    .sort((a, b) => b.name.length - a.name.length);
-  if (!names.length) return rawHtml;
-  const pattern = names
-    .map((p) => p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("|");
-  const re = new RegExp(`(^|[\\s(>])@(${pattern})(?=\\b|[\\s.,!?:;)<]|$)`, "gi");
-  return rawHtml.replace(re, (full, prefix, matchedName) => {
-    const hit = names.find((p) => p.name.toLowerCase() === matchedName.toLowerCase());
-    const accent = hit ? hit.accent : "#38bdf8";
-    if (isUserBubble) {
-      return `${prefix}<span class="bc-mention-chip bc-mention-chip-user">@${escapeHtml(hit ? hit.name : matchedName)}</span>`;
-    }
-    return `${prefix}<span class="bc-mention-chip" style="background:${escapeHtml(accent)}22;color:${escapeHtml(accent)};border:1px solid ${escapeHtml(accent)}40;">@${escapeHtml(hit ? hit.name : matchedName)}</span>`;
-  });
-}
-
 function renderBcComposerChips() {
   const box = document.getElementById("bcComposerChips");
   if (!box) return;
@@ -157,7 +134,7 @@ function renderBcComposerChips() {
   box.innerHTML = bcSelectedMentions.map((m) => {
     const accent = m.accent || "#38bdf8";
     const av = renderAgentAvatarHtml(m, "w-4 h-4", "text-[9px]", "");
-    return `<span class="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-full text-[11.5px] font-medium" style="background:${escapeHtml(accent)}22;color:${escapeHtml(accent)};border:1px solid ${escapeHtml(accent)}44">${av}<span>@${escapeHtml(m.name)}</span><button type="button" data-bc-remove-chip="${escapeHtml(m.id)}" aria-label="Remove mention" class="ml-0.5 opacity-70 hover:opacity-100 cursor-pointer leading-none">&times;</button></span>`;
+    return `<span class="bc-composer-chip" style="--mention-accent:${escapeHtml(accent)};">${av}<span>@${escapeHtml(m.name)}</span><button type="button" data-bc-remove-chip="${escapeHtml(m.id)}" aria-label="Remove mention" class="ml-0.5 opacity-70 hover:opacity-100 cursor-pointer leading-none">&times;</button></span>`;
   }).join("");
   box.querySelectorAll("[data-bc-remove-chip]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -221,7 +198,7 @@ function renderBcMentionPopover() {
       <button type="button" data-bc-pop-idx="${idx}" class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition-colors ${active ? "bg-white/[0.11] text-white" : "text-[#cfd3df] hover:bg-white/[0.06]"}">
         ${av}
         <div class="min-w-0 flex-1">
-          <div class="text-[12.5px] font-medium truncate" style="color:${active ? "var(--sc-fg, #ffffff)" : escapeHtml(accent)}">@${escapeHtml(p.name)}</div>
+          <div class="text-[12.5px] font-medium truncate ${active ? "" : "bc-mention-opt-name"}" style="${active ? "color:var(--sc-fg, #ffffff)" : `--mention-accent:${escapeHtml(accent)}`}">@${escapeHtml(p.name)}</div>
         </div>
         <span class="text-[10px] text-[#6e7280] shrink-0">${active ? "↵" : ""}</span>
       </button>`;
@@ -575,6 +552,11 @@ const fitBcPrompt = wirePromptComposer({
 bcInputEl?.addEventListener("input", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("click", updateBcMentionAutocomplete);
 bcInputEl?.addEventListener("blur", () => setTimeout(closeBcMentionPopover, 120));
+if (bcInputEl) {
+  bcMentionsModulePromise
+    .then((m) => m.attachMentionComposer(bcInputEl, () => getChatMentionParticipants()))
+    .catch(() => {});
+}
 
 let bcTypingIndicatorMod = null;
 const bcTypingIndicatorModPromise = import("./backchannel-typing.js")
@@ -664,6 +646,9 @@ async function loadBackchannel(scrollIfNew = false) {
     bcAutoReply = data.auto_reply !== false;
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
+    bcMentionsModulePromise
+      .then((m) => m.setMentionContext({ roomParticipants: bcParticipantsCache }))
+      .catch(() => {});
     bcWorkspacesCache = Array.isArray(data.workspaces) ? data.workspaces : [];
     const tasksList = Array.isArray(data.tasks) ? data.tasks : [];
     bcTasksModulePromise.then((m) => m.syncBackchannelTasks(tasksList, bcParticipantsCache, () => loadBackchannel(false))).catch(() => {});

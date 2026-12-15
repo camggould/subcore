@@ -928,6 +928,7 @@ function wirePromptComposer({ form, input, sendBtn: btn, canSend, onKeyDown } = 
       input.style.height = "auto";
       input.style.height = input.scrollHeight + "px";
     }
+    input?.dispatchEvent(new Event("subcore:mention-sync"));
   };
   input?.addEventListener("input", sync);
   input?.addEventListener("keydown", (e) => {

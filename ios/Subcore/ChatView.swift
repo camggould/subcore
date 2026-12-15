@@ -882,6 +882,7 @@ struct ChatView: View {
                             isUser: true,
                             userColor: hub.agentBubbleColor,
                             textScale: hub.chatTextScale,
+                            mentionParticipants: hub.mentionParticipants(),
                             onOpenSandboxLink: { action in
                                 handleSandboxLink(action, ownerAgentId: nil)
                             }
@@ -935,6 +936,7 @@ struct ChatView: View {
                                 isUser: false,
                                 userColor: hub.agentBubbleColor,
                                 textScale: hub.chatTextScale,
+                                mentionParticipants: hub.mentionParticipants(),
                                 onOpenSandboxLink: { action in
                                     handleSandboxLink(action, ownerAgentId: hub.activeAgentId)
                                 }
@@ -1222,6 +1224,7 @@ struct ChatView: View {
                 accentColor: hub.agentBubbleColor,
                 textScale: hub.chatTextScale,
                 isHighlighted: isAgentThinking,
+                mentionParticipants: hub.mentionParticipants(),
                 onSubmit: submit,
                 leading: {
                     SubcorePhotoPickerButton(
@@ -2561,20 +2564,50 @@ private enum SubcoreMarkdownCache {
         return c
     }()
 
-    static func attributedString(for text: String) -> AttributedString? {
-        let key = text as NSString
-        if let hit = cache.object(forKey: key) {
+    static func attributedString(
+        for text: String,
+        isUser: Bool = false,
+        userForeground: Color = .white,
+        userColorHex: String = "",
+        fontSize: CGFloat = 15.5,
+        mentionParticipants: [MentionParticipant] = []
+    ) -> AttributedString? {
+        let hasMentionsCandidate = !mentionParticipants.isEmpty && text.contains("@")
+        let partSig = hasMentionsCandidate ? MentionParticipant.signature(for: mentionParticipants) : ""
+        let cacheKey = "\(isUser ? "u" : "a")|\(userColorHex)|\(Int((fontSize * 10).rounded()))|\(partSig)|\(text)" as NSString
+        if let hit = cache.object(forKey: cacheKey) {
             return hit.attributed
         }
-        let linked = SubcoreSandboxLinkHelper.autoLinkMarkdown(text)
-        guard let parsed = try? AttributedString(
-            markdown: linked,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) else {
-            return nil
+        let base: AttributedString
+        if isUser {
+            if let userLinked = SubcoreSandboxLinkHelper.attributedUserText(text) {
+                base = userLinked
+            } else if hasMentionsCandidate {
+                base = AttributedString(text)
+            } else {
+                return nil
+            }
+        } else {
+            let linked = SubcoreSandboxLinkHelper.autoLinkMarkdown(text)
+            guard let parsed = try? AttributedString(
+                markdown: linked,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            ) else {
+                return nil
+            }
+            base = parsed
         }
-        cache.setObject(CachedMarkdownBox(parsed), forKey: key)
-        return parsed
+        let styled = hasMentionsCandidate
+            ? MentionStyler.styledAttributedString(
+                from: base,
+                isUser: isUser,
+                userForeground: userForeground,
+                fontSize: fontSize,
+                participants: mentionParticipants
+            )
+            : base
+        cache.setObject(CachedMarkdownBox(styled), forKey: cacheKey)
+        return styled
     }
 }
 
@@ -2583,21 +2616,29 @@ struct SubcoreMessageTextBubble: View {
     let isUser: Bool
     let userColor: Color
     let textScale: Double
+    var mentionParticipants: [MentionParticipant] = []
     var onOpenSandboxLink: ((SandboxLinkAction) -> Void)? = nil
 
     var body: some View {
         let fg: Color = isUser ? userColor.contrastingForeground : SubcoreTheme.fg
         let bg: Color = isUser ? userColor : SubcoreTheme.incomingBubble
+        let fontSize = 15.5 * textScale
+        let styled = SubcoreMarkdownCache.attributedString(
+            for: text,
+            isUser: isUser,
+            userForeground: fg,
+            userColorHex: isUser ? userColor.toHexString() : "",
+            fontSize: fontSize,
+            mentionParticipants: mentionParticipants
+        )
         Group {
-            if !isUser, let md = SubcoreMarkdownCache.attributedString(for: text) {
-                Text(md)
-            } else if isUser, let userLinked = SubcoreSandboxLinkHelper.attributedUserText(text) {
-                Text(userLinked)
+            if let styled {
+                Text(styled)
             } else {
                 Text(text)
             }
         }
-        .font(.system(size: 15.5 * textScale))
+        .font(.system(size: fontSize))
         .lineSpacing(2.5)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
@@ -3104,6 +3145,7 @@ struct BackchannelRoomView: View {
                     canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil,
                     accentColor: hub.agentBubbleColor,
                     textScale: hub.chatTextScale,
+                    mentionParticipants: hub.mentionParticipants(),
                     onSubmit: submitBackchannel,
                     leading: {
                         SubcorePhotoPickerButton(
@@ -3600,6 +3642,7 @@ struct BackchannelRoomView: View {
                                 isUser: true,
                                 userColor: hub.agentBubbleColor,
                                 textScale: hub.chatTextScale,
+                                mentionParticipants: hub.mentionParticipants(),
                                 onOpenSandboxLink: { action in
                                     handleBackchannelSandboxLink(action, ownerAgentId: nil)
                                 }
@@ -3656,6 +3699,7 @@ struct BackchannelRoomView: View {
                                     isUser: false,
                                     userColor: hub.agentBubbleColor,
                                     textScale: hub.chatTextScale,
+                                    mentionParticipants: hub.mentionParticipants(),
                                     onOpenSandboxLink: { action in
                                         handleBackchannelSandboxLink(action, ownerAgentId: msg.senderId)
                                     }
