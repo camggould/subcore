@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35AD4694343BFBFC7631E2F /* ChatView.swift */; };
+		034A9A131EBF9E1845908FBA /* ComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7597E5A5EDF39A41EF77852D /* ComposerView.swift */; };
 		0F5423EE55421E20A4AEA25A /* FlowStudioCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */; };
 		0F68CFA5CF41E0286ADAA833 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4F03BD4242AEA2C31BCDEB /* Theme.swift */; };
 		2FEEA29DA94EBB47404C7AAC /* InboxModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C65735694C5BA8EBFB1A343 /* InboxModels.swift */; };
@@ -44,6 +45,7 @@
 		58F309612C4F19D91C098D52 /* HubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubClient.swift; sourceTree = "<group>"; };
 		61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxWebView.swift; sourceTree = "<group>"; };
 		662F1E25D057BDC4D9280BB5 /* InboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxView.swift; sourceTree = "<group>"; };
+		7597E5A5EDF39A41EF77852D /* ComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerView.swift; sourceTree = "<group>"; };
 		8508B11E5784112A24CCCF76 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		91E270047AAD27E079A402E7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActuatorsView.swift; sourceTree = "<group>"; };
@@ -76,6 +78,7 @@
 				91E270047AAD27E079A402E7 /* Assets.xcassets */,
 				AD1A9B8D2CCC882704448DDE /* BackchannelTasksSheet.swift */,
 				D35AD4694343BFBFC7631E2F /* ChatView.swift */,
+				7597E5A5EDF39A41EF77852D /* ComposerView.swift */,
 				FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */,
 				58F309612C4F19D91C098D52 /* HubClient.swift */,
 				3C65735694C5BA8EBFB1A343 /* InboxModels.swift */,
@@ -181,6 +184,7 @@
 				3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */,
 				904A3DE0DC01ECC9509619AB /* BackchannelTasksSheet.swift in Sources */,
 				02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */,
+				034A9A131EBF9E1845908FBA /* ComposerView.swift in Sources */,
 				0F5423EE55421E20A4AEA25A /* FlowStudioCard.swift in Sources */,
 				9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */,
 				2FEEA29DA94EBB47404C7AAC /* InboxModels.swift in Sources */,
