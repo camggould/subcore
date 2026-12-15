@@ -127,7 +127,7 @@ struct ChatView: View {
     @State private var timestampAxisTracker = SwipeAxisTracker()
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
 
     private var activeMode: String {
         hub.snapshot?.policy.mode ?? "Clear"
@@ -1217,7 +1217,7 @@ struct ChatView: View {
             SubcoreComposerPill(
                 placeholder: "Message \(agentName)…",
                 draft: $draft,
-                focused: $composerFocused,
+                isFocused: $composerFocused,
                 canSend: canSend,
                 accentColor: hub.agentBubbleColor,
                 textScale: hub.chatTextScale,
@@ -2622,57 +2622,6 @@ struct SubcoreMessageTextBubble: View {
     }
 }
 
-private struct SubcoreComposerPill<Leading: View, IdleTrailing: View>: View {
-    let placeholder: String
-    @Binding var draft: String
-    var focused: FocusState<Bool>.Binding
-    let canSend: Bool
-    let accentColor: Color
-    let textScale: Double
-    var isHighlighted: Bool = false
-    let onSubmit: () -> Void
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let idleTrailing: () -> IdleTrailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            leading()
-
-            TextField(placeholder, text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .font(.system(size: 15.5 * min(1.22, textScale)))
-                .foregroundStyle(SubcoreTheme.fg)
-                .padding(.vertical, 6)
-                .padding(.leading, Leading.self == EmptyView.self ? 6 : 0)
-                .frame(minHeight: 34)
-                .focused(focused)
-                .submitLabel(.send)
-                .onSubmit(onSubmit)
-
-            if !canSend && IdleTrailing.self != EmptyView.self {
-                idleTrailing()
-            } else {
-                Button(action: onSubmit) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(canSend ? accentColor.contrastingForeground : SubcoreTheme.secondary)
-                        .frame(width: 34, height: 34)
-                        .background(canSend ? accentColor : SubcoreTheme.elevated, in: Circle())
-                }
-                .disabled(!canSend)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(SubcoreTheme.composerSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(isHighlighted ? accentColor.opacity(0.45) : SubcoreTheme.chipStroke, lineWidth: 1)
-        )
-        .shadow(color: SubcoreTheme.floatingShadow, radius: 14, y: 6)
-    }
-}
-
 private enum SubcorePhotoAttachmentLoader {
     static func loadAndDownscale(_ item: PhotosPickerItem, maxDim: CGFloat = 1400) async throws -> (Data, UIImage)? {
         guard let raw = try await item.loadTransferable(type: Data.self) else { return nil }
@@ -2921,7 +2870,7 @@ struct BackchannelRoomView: View {
     @State private var showTasksSheet: Bool = false
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
 
     private var openTaskCount: Int {
         hub.backchannelTasks.filter { !$0.isDone }.count
@@ -3151,7 +3100,7 @@ struct BackchannelRoomView: View {
                 SubcoreComposerPill(
                     placeholder: "Message the room… (@name)",
                     draft: $draft,
-                    focused: $composerFocused,
+                    isFocused: $composerFocused,
                     canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil,
                     accentColor: hub.agentBubbleColor,
                     textScale: hub.chatTextScale,
