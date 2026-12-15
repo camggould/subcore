@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="./app.css" />
   <link rel="stylesheet" href="./inbox.css" />
   <link rel="stylesheet" href="./theme-light.css" />
+  <link rel="stylesheet" href="./connections.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
 
@@ -1063,25 +1064,18 @@
         </section>
         </div><!-- /#agentStageContainer -->
 
-        <!-- GLOBAL CONNECTIONS DIRECTORY (Repeatable, Durable Setup State Machines) -->
-        <section id="connectionsStageView" class="hidden pt-5 space-y-6">
-          <div class="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.07]">
-            <div>
-              <h2 class="text-[17px] font-semibold text-[#f4f4f6] tracking-tight">Connections</h2>
-              <p id="connectionsStageSub" class="text-[12px] text-[#8a8e9c] mt-0.5">Configure integrations and set autonomy permissions.</p>
+        <!-- GLOBAL CONNECTIONS DIRECTORY (Grouped Settings & Autonomy Controls) -->
+        <section id="connectionsStageView" class="hidden">
+          <div class="conn-header">
+            <div class="conn-header-main">
+              <h2 class="conn-title">Connections</h2>
+              <span id="connectionsSummary" class="conn-summary"></span>
             </div>
-            <button id="btnConnectionsBackAgent" type="button" class="ui-btn text-[12px]">Back to Agent</button>
+            <button id="btnConnectionsBackAgent" type="button" title="Back" aria-label="Back" class="conn-back-btn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            </button>
           </div>
-
-          <div class="space-y-3">
-            <h3 class="text-[12.5px] font-semibold uppercase tracking-wider text-[#7c8090]">Agent Connections</h3>
-            <div id="connectionsAgentGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
-          </div>
-
-          <div class="space-y-3">
-            <h3 class="text-[12.5px] font-semibold uppercase tracking-wider text-[#7c8090]">Host Signals</h3>
-            <div id="connectionsHostGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
-          </div>
+          <div id="connectionsGroups" class="conn-groups"></div>
         </section>
 
         <!-- GLOBAL BACKCHANNEL ROOM (Shared Multi-Agent Group Chat) -->
@@ -2164,20 +2158,20 @@
 
   <!-- Repeatable Connection Setup & Test Modal -->
   <div id="connectionSetupModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl bg-[#111118] border border-white/[0.10] shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
+    <div class="conn-modal-panel">
+      <div class="conn-modal-head">
         <div class="min-w-0">
-          <h3 id="connSetupTitle" class="text-[15px] font-semibold text-[#f4f4f6] truncate">Configure Connection</h3>
-          <p id="connSetupSub" class="text-[11.5px] text-[#8a8e9c] truncate mt-0.5"></p>
+          <h3 id="connSetupTitle" class="conn-modal-title">Configure Connection</h3>
+          <p id="connSetupSub" class="conn-modal-sub"></p>
         </div>
-        <button id="connSetupCloseBtn" type="button" class="ui-btn text-[12px] shrink-0">Close</button>
+        <button id="connSetupCloseBtn" type="button" aria-label="Close" class="conn-back-btn">✕</button>
       </div>
-      <form id="connSetupForm" class="p-5 space-y-4">
-        <div id="connSetupFields" class="space-y-3.5"></div>
-        <div id="connSetupTestBanner" class="hidden rounded-xl px-3.5 py-2 text-[12px] border"></div>
-        <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-          <button id="btnConnSetupTest" type="button" class="ui-btn text-[12px]">Test Connection</button>
-          <button id="btnConnSetupSave" type="submit" class="ui-btn ui-btn-accent px-4 text-[12px]">Save &amp; Connect</button>
+      <form id="connSetupForm" class="conn-modal-body">
+        <div id="connSetupFields" class="conn-modal-fields"></div>
+        <div id="connSetupTestBanner" class="conn-test-banner hidden"></div>
+        <div class="conn-modal-foot">
+          <button id="btnConnSetupTest" type="button" class="ui-btn text-[12px]">Test</button>
+          <button id="btnConnSetupSave" type="submit" class="ui-btn ui-btn-accent px-4 text-[12px]">Save</button>
         </div>
       </form>
     </div>
@@ -2381,6 +2375,7 @@
   <script defer src="./js/03a-snapshot.js"></script>
   <script defer src="./js/03b-fabric-vibe.js"></script>
   <script type="module" src="./js/feeds.js"></script>
+  <script type="module" src="./js/connections/index.js"></script>
   <script defer src="./js/04-voice-senses.js"></script>
   <script defer src="./js/05-settings-hub.js"></script>
   <script defer src="./js/06-backchannel.js"></script>
