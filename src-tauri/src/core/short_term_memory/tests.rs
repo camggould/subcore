@@ -186,3 +186,37 @@ fn dm_digest_surfaces_earlier_spec_beyond_verbatim_tail() {
     assert!(digest.contains("ROLLING THREAD & SPEC DIGEST"));
     assert!(digest.contains("src-tauri/src/app/chat.rs") && digest.contains("never add persistent sessions"));
 }
+
+#[test]
+fn tight_budget_never_emits_dangling_section_header() {
+    let entries = vec![
+        ThreadEntry {
+            id: 1,
+            sender: "Human".into(),
+            is_human: true,
+            content: "Spec: keep memory pure Rust in src-tauri/src/core/short_term_memory/mod.rs with bounded budgets and zero persistent sessions across stateless turns.".into(),
+            reply_to: None,
+        },
+        ThreadEntry {
+            id: 2,
+            sender: "Human".into(),
+            is_human: true,
+            content: "Constraint: avoid duplicating studio context logic in src-tauri/src/app/studio.rs and preserve exact branch names.".into(),
+            reply_to: None,
+        },
+        ThreadEntry {
+            id: 3,
+            sender: "Human".into(),
+            is_human: true,
+            content: "Checking in on the parent spec?".into(),
+            reply_to: Some(1),
+        },
+    ];
+    let digest = build_rolling_thread_digest(&entries, 1, &[], 260).expect("digest");
+    assert!(digest.chars().count() <= 260);
+    assert!(digest.contains("Referenced earlier message(s):"));
+    assert!(
+        !digest.ends_with("Earlier thread specs & decisions (chronological):"),
+        "must not emit a dangling section header when no bullet fits: {digest}"
+    );
+}

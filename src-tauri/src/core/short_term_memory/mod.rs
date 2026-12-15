@@ -322,16 +322,33 @@ pub fn build_rolling_thread_digest(
         format!("  - {pfx}{}: {}", e.sender, clip_single_line(&e.content, cap))
     };
 
+    let append_section = |buf: &mut String, header: &str, items: &[String]| {
+        let Some(first) = items.first() else { return };
+        let header_and_first = header.chars().count()
+            + first.chars().count()
+            + 1
+            + usize::from(!buf.is_empty());
+        if buf.chars().count() + header_and_first > max_chars {
+            return;
+        }
+        let _ = append_capped(buf, header);
+        for item in items {
+            if !append_capped(buf, item) {
+                break;
+            }
+        }
+    };
+
     if !recovered_parents.is_empty() {
-        let _ = append_capped(&mut out, "Referenced earlier message(s):");
-        for p in &recovered_parents { let _ = append_capped(&mut out, &fmt_entry(p, 240)); }
+        let lines: Vec<String> = recovered_parents.iter().map(|p| fmt_entry(p, 240)).collect();
+        append_section(&mut out, "Referenced earlier message(s):", &lines);
     }
     for item in archived_digest.iter().rev().take(3).rev() {
         if !append_capped(&mut out, &format!("- [archived] {}", clip_single_line(item, 160))) { break; }
     }
     if !chosen.is_empty() {
-        let _ = append_capped(&mut out, "Earlier thread specs & decisions (chronological):");
-        for (_, e) in &chosen { if !append_capped(&mut out, &fmt_entry(e, 190)) { break; } }
+        let lines: Vec<String> = chosen.iter().map(|(_, e)| fmt_entry(e, 190)).collect();
+        append_section(&mut out, "Earlier thread specs & decisions (chronological):", &lines);
     }
     if !active_refs.is_empty() {
         let refs_line = format!("Active refs: {}", active_refs.join(" · "));
