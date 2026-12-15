@@ -1,5 +1,5 @@
 // Thread Header, Contact Card Hero/Drawer, Video Call Picker, Room Info/Create Modal & Theme Controls.
-import { apiFetch, createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
+import { apiFetch, clearRoomHistory, createRoom, deleteAgent, deleteRoom, updateAgent, updateRoom } from "./api.js";
 import { ensureVoiceCatalog, populateVoiceSelect, previewVoiceById, syncAgentVoiceSelection } from "../voice-stream.js";
 import { formatPeerPairTitle } from "./peer-dms-meta.js";
 import { esc, renderAvatar, renderRoomCollage } from "./rail.js";
@@ -16,6 +16,7 @@ export function mountInboxChrome(actions) {
   const roomMembersList = document.getElementById("roomModalMembers");
   const roomAutoWrap = document.getElementById("roomModalAutoWrap");
   const roomAutoToggle = document.getElementById("roomModalAutoToggle");
+  const roomClearBtn = document.getElementById("btnRoomModalClear");
   const roomDeleteBtn = document.getElementById("btnRoomModalDelete");
   const roomSubmitBtn = document.getElementById("btnRoomModalSubmit");
   const roomError = document.getElementById("roomModalError");
@@ -94,6 +95,7 @@ export function mountInboxChrome(actions) {
     if (roomNameInput) roomNameInput.value = room ? room.name : "";
     if (roomAutoWrap) roomAutoWrap.classList.toggle("hidden", mode !== "info");
     if (roomAutoToggle && room) roomAutoToggle.checked = room.auto_reply !== false;
+    if (roomClearBtn) roomClearBtn.classList.toggle("hidden", mode !== "info" || !room);
     if (roomDeleteBtn) roomDeleteBtn.classList.toggle("hidden", !room || room.room_id === "general");
 
     const selected = new Set(room?.member_ids || []);
@@ -148,6 +150,27 @@ export function mountInboxChrome(actions) {
       if (roomError) { roomError.textContent = String(err.message || err); roomError.classList.remove("hidden"); }
     } finally {
       if (roomSubmitBtn) roomSubmitBtn.disabled = false;
+    }
+  });
+
+  roomClearBtn?.addEventListener("click", async () => {
+    if (!roomModalTargetId) return;
+    if (!confirm("Clear room message history?")) return;
+    roomClearBtn.disabled = true;
+    roomError?.classList.add("hidden");
+    try {
+      const targetId = roomModalTargetId;
+      await clearRoomHistory(targetId);
+      if (targetId === "general") {
+        try { localStorage.setItem("subcore_bc_seen_id", "0"); } catch {}
+      }
+      closeRoomModal();
+      await refreshInbox();
+      if (typeof globalThis.loadBackchannel === "function") await globalThis.loadBackchannel(true);
+    } catch (err) {
+      if (roomError) { roomError.textContent = String(err.message || err); roomError.classList.remove("hidden"); }
+    } finally {
+      roomClearBtn.disabled = false;
     }
   });
 

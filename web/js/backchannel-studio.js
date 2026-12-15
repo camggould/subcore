@@ -174,7 +174,7 @@ function renderRosterList() {
       const avatarHtml = isWorking
         ? `<span class="bc-studio-ring-wrap" style="--bc-accent:${esc(accent)}"><span class="bc-studio-ring" aria-hidden="true"></span><span class="bc-studio-ring-inner">${avatarMarkup(p, "w-6 h-6", "text-[10px]")}</span></span>`
         : act
-          ? `<span class="bc-live-avatar-btn rounded-full p-0.5 shrink-0" style="--bc-accent:${esc(accent)}">${avatarMarkup(p, "w-6 h-6", "text-[10px]")}</span>`
+          ? `<span class="bc-live-avatar-btn rounded-full shrink-0" style="--bc-accent:${esc(accent)}">${avatarMarkup(p, "w-[26px] h-[26px]", "text-[10px]")}</span>`
           : `<span class="shrink-0">${avatarMarkup(p, "w-7 h-7", "text-[10.5px]")}</span>`;
       const subtitle = isWorking
         ? resolveStudioTaskTitle(st)
@@ -315,10 +315,10 @@ function renderParticipantsStrip() {
           data-bc-live-agent="${esc(p.id)}"
           title="${esc(liveTip)}"
           aria-label="${esc(liveTip)}"
-          class="bc-live-avatar-btn relative rounded-full p-0.5 cursor-pointer shrink-0${hideMobileClass}"
+          class="bc-live-avatar-btn relative rounded-full cursor-pointer shrink-0${hideMobileClass}"
           style="--bc-accent:${esc(accent)}"
         >
-          ${avatarMarkup(p, "w-6 h-6 sm:w-7 sm:h-7", "text-[10px] sm:text-[10.5px]")}
+          ${avatarMarkup(p, "w-[26px] h-[26px]", "text-[10.5px]")}
         </button>`;
     }
     return `
@@ -327,9 +327,9 @@ function renderParticipantsStrip() {
         data-bc-idle-agent="${esc(p.id)}"
         title="${esc(p.name)} (click to @mention)"
         aria-label="Mention ${esc(p.name)}"
-        class="relative rounded-full p-0.5 hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0${hideMobileClass}"
+        class="bc-idle-avatar-btn${hideMobileClass}"
       >
-        ${avatarMarkup(p, "w-6 h-6 sm:w-7 sm:h-7", "text-[10px] sm:text-[10.5px]")}
+        ${avatarMarkup(p, "w-[26px] h-[26px]", "text-[10.5px]")}
       </button>`;
   });
 

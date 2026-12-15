@@ -12,8 +12,8 @@ use crate::core::backchannel::{
     snapshot_room_activity, BackchannelAddressMode, BackchannelAgentActivity,
 };
 use crate::core::rooms::{
-    append_room_message, create_room, delete_room, get_room_meta, list_rooms, load_room_log,
-    toggle_room_reaction, update_room, RoomMeta, RoomPatch, DEFAULT_ROOM_ID,
+    append_room_message, clear_room_messages, create_room, delete_room, get_room_meta, list_rooms,
+    load_room_log, toggle_room_reaction, update_room, RoomMeta, RoomPatch, DEFAULT_ROOM_ID,
 };
 use crate::AppState;
 
@@ -240,6 +240,13 @@ pub(super) async fn api_rooms_delete(
 ) -> ApiResult {
     delete_room(&hub.root_data_dir, &room_id).map_err(err_to_http)?;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": room_id })))
+}
+
+pub(super) async fn api_rooms_clear(
+    State(hub): State<Arc<AgentHub>>, AxumPath(room_id): AxumPath<String>,
+) -> ApiResult {
+    clear_room_messages(&hub.root_data_dir, &room_id).map_err(err_to_http)?;
+    Ok(Json(serde_json::json!({ "ok": true, "cleared": room_id })))
 }
 
 pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> serde_json::Value {

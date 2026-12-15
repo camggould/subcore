@@ -1180,9 +1180,9 @@ details > summary::-webkit-details-marker {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 0 236px;
-  max-width: 340px;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 236px;
+  max-width: none;
   padding: 6px 10px;
   border-radius: 13px;
   border: 1px solid hsla(var(--flow-h), 84%, 70%, 0.34);
@@ -1350,6 +1350,7 @@ details > summary::-webkit-details-marker {
   }
   .bc-studio-card:not(.is-single) {
     flex: 0 0 244px;
+    min-width: 244px;
     max-width: 244px;
   }
   .bc-hide-mobile {
@@ -1369,13 +1370,38 @@ details > summary::-webkit-details-marker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 999px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: transform 140ms ease;
 }
 .bc-studio-avatar-compact:hover {
   transform: scale(1.05);
+}
+.bc-idle-avatar-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, transform 140ms ease;
+}
+.bc-idle-avatar-btn:hover {
+  background: var(--sc-surface-hover, rgba(255, 255, 255, 0.08));
+  transform: scale(1.04);
+}
+.bc-idle-avatar-btn > span,
+.bc-live-avatar-btn > span {
+  width: 26px;
+  height: 26px;
 }
 .bc-roster-overflow-btn {
   display: inline-flex;
@@ -1415,35 +1441,6 @@ details > summary::-webkit-details-marker {
     color: #bae6fd;
   }
 }
-.bc-settings-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: #e4e6f0;
-  text-align: left;
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
-}
-.bc-settings-item:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
-.bc-settings-item:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.bc-settings-item-danger {
-  color: #fda4af;
-}
-.bc-settings-item-danger:hover:not(:disabled) {
-  background: rgba(244, 63, 94, 0.13);
-  color: #fecdd3;
-}
 .bc-mention-bar {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -1465,6 +1462,9 @@ details > summary::-webkit-details-marker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   animation: bcLivePulse 1.8s ease-in-out infinite;
   transition: transform 140ms ease;
 }

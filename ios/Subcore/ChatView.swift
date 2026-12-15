@@ -2805,7 +2805,7 @@ struct SubcoreScrollToBottomButton: View {
     }
 }
 
-private struct BackchannelActiveWorkItem: Identifiable, Equatable {
+struct BackchannelActiveWorkItem: Identifiable, Equatable {
     let id: String
     let name: String
     let accentHex: String
@@ -2882,9 +2882,9 @@ private struct BackchannelActiveWorkItem: Identifiable, Equatable {
 
 struct BackchannelRoomView: View {
     @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
     var roomId: String = "general"
     @State private var draft: String = ""
-    @State private var isSparking: Bool = false
     @State private var pendingReply: ReplyPreview?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pendingImageData: Data?
@@ -2894,7 +2894,7 @@ struct BackchannelRoomView: View {
     @State private var activeMedia: MediaTarget?
     @State private var inspectedStudioParticipant: BackchannelParticipant?
     @State private var pendingStudioParticipant: BackchannelParticipant?
-    @State private var showRosterSheet: Bool = false
+    @State private var showRoomInfoSheet: Bool = false
     @State private var showTasksSheet: Bool = false
     @State private var isNearBottom: Bool = true
     @State private var didInitialScroll: Bool = false
@@ -2979,7 +2979,7 @@ struct BackchannelRoomView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             if hub.backchannelMessages.isEmpty {
-                                Text("No messages yet. Send a note below or prompt a reply from the menu.")
+                                Text("No messages yet. Send a note below.")
                                     .font(.subheadline)
                                     .foregroundStyle(SubcoreTheme.secondary)
                                     .multilineTextAlignment(.center)
@@ -3166,15 +3166,31 @@ struct BackchannelRoomView: View {
                 .presentationDetents([.fraction(0.48), .medium])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showRosterSheet, onDismiss: {
+        .sheet(isPresented: $showRoomInfoSheet, onDismiss: {
             if let pending = pendingStudioParticipant {
                 pendingStudioParticipant = nil
                 inspectedStudioParticipant = pending
             }
         }) {
-            backchannelRosterSheet(activeWork: liveWork)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            BackchannelRoomInfoSheet(
+                roomId: roomId,
+                activeWork: liveWork,
+                onInspectStudio: { participant in
+                    pendingStudioParticipant = participant
+                    showRoomInfoSheet = false
+                },
+                onInsertMention: { name in
+                    insertMention(for: name)
+                    showRoomInfoSheet = false
+                },
+                onDeletedRoom: {
+                    showRoomInfoSheet = false
+                    dismiss()
+                }
+            )
+            .environmentObject(hub)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showTasksSheet) {
             BackchannelTasksSheet(roomName: hub.roomName(for: roomId))
@@ -3185,24 +3201,21 @@ struct BackchannelRoomView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button {
-                    if !hub.backchannelParticipants.isEmpty {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        showRosterSheet = true
-                    }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showRoomInfoSheet = true
                 } label: {
                     SubcoreThreadHeaderTitle(
                         title: hub.roomName(for: roomId),
                         subtitle: headerSubtitle?.text,
                         isSubtitleActive: headerSubtitle?.isActive == true,
-                        showChevron: !hub.backchannelParticipants.isEmpty
+                        showChevron: true
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(hub.backchannelParticipants.isEmpty)
-                .accessibilityLabel("Backchannel\(headerSubtitle.map { ", \($0.text)" } ?? "")")
+                .accessibilityLabel("\(hub.roomName(for: roomId)), Room Info\(headerSubtitle.map { ", \($0.text)" } ?? "")")
             }
 
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     showTasksSheet = true
@@ -3223,51 +3236,6 @@ struct BackchannelRoomView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(openTaskCount > 0 ? "Tasks, \(openTaskCount) open" : "Tasks")
-
-                Menu {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task { await hub.toggleBackchannelAutoReply(roomId: roomId) }
-                    } label: {
-                        Label(
-                            hub.backchannelAutoReply ? "Auto-reply: On" : "Auto-reply: Paused",
-                            systemImage: hub.backchannelAutoReply ? "checkmark.circle.fill" : "pause.circle"
-                        )
-                    }
-
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        isSparking = true
-                        Task {
-                            await hub.sparkBackchannel(roomId: roomId)
-                            isSparking = false
-                        }
-                    } label: {
-                        Label(
-                            isSparking ? "Prompting…" : "Prompt a reply",
-                            systemImage: "bolt"
-                        )
-                    }
-                    .disabled(isSparking)
-
-                    if !hub.backchannelParticipants.isEmpty {
-                        Divider()
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            showRosterSheet = true
-                        } label: {
-                            Label(
-                                "Agents (\(hub.backchannelParticipants.count))",
-                                systemImage: "person.2"
-                            )
-                        }
-                    }
-                } label: {
-                    Image(systemName: isSparking ? "ellipsis" : "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(hub.backchannelAutoReply ? SubcoreTheme.fg : SubcoreTheme.secondary)
-                }
-                .accessibilityLabel("Room settings")
             }
         }
         .task(id: roomId) {
@@ -3423,88 +3391,6 @@ struct BackchannelRoomView: View {
                 inspectedStudioParticipant = item.participant
             }
         )
-    }
-
-    private func backchannelRosterSheet(activeWork: [BackchannelActiveWorkItem]) -> some View {
-        let activeById = Dictionary(activeWork.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let orderedParticipants = hub.backchannelParticipants.sorted { lhs, rhs in
-            let lhsRank = lhs.studio?.active == true ? 0 : (activeById[lhs.id] != nil ? 1 : 2)
-            let rhsRank = rhs.studio?.active == true ? 0 : (activeById[rhs.id] != nil ? 1 : 2)
-            return lhsRank < rhsRank
-        }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Agents")
-                    .font(.headline)
-                    .foregroundStyle(SubcoreTheme.fg)
-                Spacer()
-                Text(activeWork.isEmpty ? "\(orderedParticipants.count) in room" : "\(activeWork.count) working")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(activeWork.isEmpty ? SubcoreTheme.secondary : Color(hex: 0x34D399))
-            }
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(orderedParticipants) { p in
-                        let accent = Color(hexString: p.accent ?? "#38bdf8")
-                        let avURL = p.avatarUrl.flatMap { hub.resolvedAssetURL($0, ownerAgentId: p.id) }
-                        let work = activeById[p.id]
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            if work != nil {
-                                pendingStudioParticipant = p
-                            } else {
-                                insertMention(for: p.name)
-                            }
-                            showRosterSheet = false
-                        } label: {
-                            HStack(spacing: 10) {
-                                AgentAvatarView(url: avURL, fallbackTint: accent, size: 32)
-                                    .overlay(
-                                        Circle().stroke(
-                                            work != nil ? accent.opacity(0.8) : Color.clear,
-                                            lineWidth: 1.5
-                                        )
-                                    )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(work != nil ? accent : SubcoreTheme.fg)
-                                        .lineLimit(1)
-                                    if let work {
-                                        Text(work.summary)
-                                            .font(.caption)
-                                            .foregroundStyle(SubcoreTheme.secondary)
-                                            .lineLimit(2)
-                                    }
-                                }
-                                Spacer(minLength: 6)
-                                if let step = work?.stepBadge {
-                                    Text(step)
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(SubcoreTheme.secondary)
-                                }
-                                if work != nil {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(SubcoreTheme.faint)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(SubcoreTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(work != nil ? accent.opacity(0.28) : SubcoreTheme.hairline, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(SubcoreTheme.canvas)
     }
 
     private func backchannelStudioSheet(_ participant: BackchannelParticipant) -> some View {

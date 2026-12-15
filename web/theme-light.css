@@ -406,11 +406,6 @@
   border-color: rgba(2, 132, 199, 0.34);
   color: #0369a1;
 }
-:root[data-theme="light"] .bc-settings-item { color: #1e222b; }
-:root[data-theme="light"] .bc-settings-item:hover:not(:disabled) { background: rgba(15, 23, 42, 0.06); color: #111318; }
-:root[data-theme="light"] .bc-settings-item-danger { color: #be123c; }
-:root[data-theme="light"] .bc-settings-item-danger:hover:not(:disabled) { background: rgba(225, 29, 72, 0.09); color: #9f1239; }
-
 /* Popovers, Voice Bar, Banners, Modals & Form Controls */
 :root[data-theme="light"] #localVoiceBar {
   background: linear-gradient(135deg, #f4f8ff 0%, #f8f9fc 60%, #ffffff 100%) !important;
@@ -418,7 +413,7 @@
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08) !important;
 }
 :root[data-theme="light"] #btnVoiceHold { background: #0d101c; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.22); }
-:root[data-theme="light"] :is(#bcRoomSettingsPopover, #bcRosterPopover, #bcMentionPopover) {
+:root[data-theme="light"] :is(#bcRosterPopover, #bcMentionPopover) {
   background: var(--sc-popover) !important;
   border-color: var(--sc-border-strong) !important;
   box-shadow: var(--sc-shadow-pop) !important;

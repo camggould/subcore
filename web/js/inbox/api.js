@@ -35,6 +35,10 @@ export const createRoom = (name, memberIds = []) =>
   apiFetch("/api/rooms", { method: "POST", json: { name, member_ids: memberIds } });
 export const updateRoom = (roomId, patch) =>
   apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "PATCH", json: patch });
+export const clearRoomHistory = (roomId) =>
+  roomId === "general"
+    ? apiFetch("/api/backchannel/clear", { method: "POST" })
+    : apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/clear`, { method: "POST" });
 export const deleteRoom = (roomId) =>
   apiFetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" });
 export const updateAgent = (agentId, patch) =>

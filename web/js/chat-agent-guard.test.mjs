@@ -264,33 +264,72 @@ test("Backchannel top chrome + studio strip and Peer DM reuse .edge-blur-fade wi
   assert.match(inboxCss, /#backchannelStageView\[data-studio-strip-active="true"\]/);
 });
 
-test("Backchannel top bar stays decluttered: no git pill, unified 2-control right cluster, no duplicate mobile title", () => {
+test("Backchannel top bar stays decluttered: Tasks-only right action, Clear history in Room Info, aligned header/strip geometry", () => {
   const indexHtml = readFileSync(join(WEB_DIR, "index.html"), "utf8");
+  const appCss = readFileSync(join(WEB_DIR, "app.css"), "utf8");
   const inboxCss = readFileSync(join(WEB_DIR, "inbox.css"), "utf8");
   const lightCss = readFileSync(join(WEB_DIR, "theme-light.css"), "utf8");
   const chromeJs = readFileSync(join(WEB_DIR, "js/inbox/chrome.js"), "utf8");
+  const apiJs = readFileSync(join(WEB_DIR, "js/inbox/api.js"), "utf8");
   const bcJs = readFileSync(join(WEB_DIR, "js/06-backchannel.js"), "utf8");
+  const studioJs = readFileSync(join(WEB_DIR, "js/backchannel-studio.js"), "utf8");
 
-  // Git status pill is removed from header and workspaces live inside the room menu on all viewports
-  assert.doesNotMatch(indexHtml, /id="bcWorkspacePillWrap"/);
-  assert.doesNotMatch(indexHtml, /id="btnBcWorkspacePill"/);
-  assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover/);
-  const wsSectionTag = indexHtml.match(/<div[^>]*id="bcRoomSettingsWorkspaces"[^>]*>/);
-  assert.ok(wsSectionTag, "bcRoomSettingsWorkspaces container must exist in room menu");
-  assert.doesNotMatch(wsSectionTag[0], /\bsm:hidden\b/);
+  // Git status pill and `…` room overflow menu are completely removed
+  assert.doesNotMatch(indexHtml, /id="bcWorkspacePillWrap"|id="btnBcWorkspacePill"/);
+  assert.doesNotMatch(indexHtml, /id="bcRoomSettingsWrap"|id="btnBcRoomSettings"|id="bcRoomSettingsPopover"/);
+  assert.doesNotMatch(indexHtml, /id="btnBcAutoToggle"|id="btnBcSpark"|id="bcRoomSettingsWorkspaces"|id="btnBcClear"/);
+  assert.doesNotMatch(bcJs, /btnBcRoomSettings|bcRoomSettingsPopover|btnBcAutoToggle|btnBcSpark|btnBcClear|btnBcRoomInfo/);
+  assert.doesNotMatch(appCss, /\.bc-settings-item\b/);
+  assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover|#bcRoomSettingsPopover|\.bc-settings-item\b/);
 
-  // Right-side controls are unified on 32px tokens without colliding with #appHeader actions
-  assert.match(indexHtml, /id="btnBcTasksPill"[^>]*class="[^"]*\bbc-tasks-btn\b/);
-  assert.match(indexHtml, /id="btnBcRoomSettings"[^>]*class="[^"]*\binbox-icon-btn\b/);
-  assert.doesNotMatch(indexHtml, /id="btnBcRoomInfo"/);
-  assert.doesNotMatch(bcJs, /btnBcRoomInfo/);
+  // Right-side header cluster contains ONLY the Tasks button without colliding with #appHeader actions
+  const actionsMatch = indexHtml.match(/<div class="bc-stage-actions[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(actionsMatch, "bc-stage-actions container must exist");
+  const actionButtons = actionsMatch[1].match(/<button\b/g) || [];
+  assert.equal(actionButtons.length, 1, "bc-stage-actions must contain only the Tasks button");
+  assert.match(actionsMatch[1], /id="btnBcTasksPill"[^>]*class="[^"]*\bbc-tasks-btn\b/);
   assert.match(indexHtml, /id="bcRoomTitle"[\s\S]*?title="Room Info \(⌘I\)"/);
   assert.match(chromeJs, /ftBtn\?\.classList\.toggle\("hidden",\s*isPeerDm\s*\|\|\s*isRoom\)/);
   assert.match(chromeJs, /infoBtn\?\.classList\.toggle\("hidden",\s*isPeerDm\s*\|\|\s*isRoom\)/);
-  assert.match(inboxCss, /\.bc-stage-head\s*\{\s*min-height:\s*var\(--sc-top-bar-h\);\s*padding:\s*8px 14px 8px 24px !important;/);
+
+  // Clear history lives inside the Room Info modal (#roomModal) opened by clicking the room name
+  const roomModalSection = indexHtml.match(/<div id="roomModal"[\s\S]*?<\/form>/);
+  assert.ok(roomModalSection, "roomModal must exist");
+  assert.match(roomModalSection[0], /id="btnRoomModalClear"[^>]*>Clear history<\/button>/);
+  assert.match(chromeJs, /btnRoomModalClear/);
+  assert.match(chromeJs, /clearRoomHistory/);
+  assert.match(apiJs, /export const clearRoomHistory/);
+
+  // Header centering, widths, symmetric horizontal padding, unified 28px avatar boxes, and full-width multi-card studio strip
+  assert.match(inboxCss, /\.bc-stage-head\s*\{\s*min-height:\s*var\(--sc-top-bar-h\);\s*padding:\s*8px 24px !important;/);
+  assert.match(inboxCss, /\.bc-room-title-btn\s*\{[^}]*height:\s*32px;[^}]*line-height:\s*32px;[^}]*max-width:/s);
+  assert.match(appCss, /\.bc-idle-avatar-btn\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*width:\s*28px;[^}]*height:\s*28px;/s);
+  assert.match(studioJs, /class="bc-idle-avatar-btn/);
+  assert.match(appCss, /\.bc-studio-card\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*236px;[^}]*max-width:\s*none;/s);
 
   // Mobile hides the secondary #bcRoomTitle since #appHeader already shows the room title
   assert.match(inboxCss, /@media \(max-width: 767px\)[\s\S]*#bcRoomTitle\s*\{\s*display:\s*none !important;/);
+
+  // iOS Backchannel drops the old spark/prompt button and Room settings overflow menu too
+  const iosChat = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/ChatView.swift"), "utf8");
+  const iosHub = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/HubClient.swift"), "utf8");
+  const iosRoomInfo = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/BackchannelRoomInfoSheet.swift"), "utf8");
+  const iosProj = readFileSync(join(dirname(WEB_DIR), "ios/Subcore.xcodeproj/project.pbxproj"), "utf8");
+  assert.doesNotMatch(iosChat, /sparkBackchannel|isSparking|Prompt a reply|Prompting…|prompt a reply from the menu|Room settings|slider\.horizontal\.3/);
+  assert.doesNotMatch(iosHub, /func sparkBackchannel|\/spark/);
+
+  // iOS Room Info sheet supports room rename, member management, member rename, auto-reply, clear history, and delete room
+  assert.match(iosChat, /BackchannelRoomInfoSheet\(/);
+  assert.match(iosProj, /BackchannelRoomInfoSheet\.swift in Sources/);
+  assert.match(iosRoomInfo, /navigationTitle\("Room Info"\)/);
+  assert.match(iosRoomInfo, /TextField\("Room name"/);
+  assert.match(iosRoomInfo, /hub\.updateRoom\(/);
+  assert.match(iosRoomInfo, /hub\.updateAgent\(/);
+  assert.match(iosRoomInfo, /hub\.clearRoomHistory\(/);
+  assert.match(iosRoomInfo, /hub\.deleteRoom\(/);
+  assert.match(iosHub, /func clearRoomHistory\(roomId:/);
+  assert.match(iosHub, /func deleteRoom\(roomId:/);
+  assert.match(iosHub, /func updateAgent\(id:/);
 });
 
 test("docked Studio activity banner adapts cleanly to desktop light mode while preserving dark mode", () => {
