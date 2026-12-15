@@ -77,11 +77,15 @@ final class HubClient: ObservableObject {
     @Published var backchannelActiveAgents: [BackchannelAgentActivity] = []
     @Published var backchannelAutoReply: Bool = true
     private var backchannelRefreshSeq: Int = 0
+    private var lastSnapshotData: Data?
+    private var lastBackchannelData: Data?
+    private var lastActivationsData: Data?
     @Published var isConnected: Bool = false
     @Published var isSyncing: Bool = false
     @Published var isSending: Bool = false
     @Published var pendingOutgoingMessage: String?
     @Published var pendingOutgoingImageData: Data?
+    @Published var pendingOutgoingImage: UIImage?
     @Published var olderChatMessages: [ChatMessage] = []
     @Published var hasMoreChatHistory: Bool = true
     @Published var isLoadingOlderChat: Bool = false
@@ -202,6 +206,44 @@ final class HubClient: ObservableObject {
         return "HTTP \(status)"
     }
 
+    private nonisolated static func decodeJSON<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
+        try await Task.detached(priority: .userInitiated) {
+            try JSONDecoder().decode(type, from: data)
+        }.value
+    }
+
+    private nonisolated static func decodeJSONUnchecked<T: Decodable>(_ type: T.Type, from data: Data) async throws -> T {
+        try await Task.detached(priority: .userInitiated) {
+            try JSONDecoder().decode(type, from: data)
+        }.value
+    }
+
+    private nonisolated static func buildImageRequestBody(
+        imageData: Data,
+        mimeType: String,
+        source: String?,
+        caption: String?,
+        replyToKey: String,
+        replyToId: Int?
+    ) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            var body: [String: Any] = [
+                "image_base64": imageData.base64EncodedString(),
+                "mime_type": mimeType,
+            ]
+            if let source {
+                body["source"] = source
+            }
+            if let caption, !caption.isEmpty {
+                body["caption"] = caption
+            }
+            if let replyToId {
+                body[replyToKey] = replyToId
+            }
+            return try JSONSerialization.data(withJSONObject: body)
+        }.value
+    }
+
     func refreshAll() async {
         guard isConfigured else {
             isConnected = false
@@ -294,7 +336,13 @@ final class HubClient: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 throw HubError.server(decodeError(data, status: code))
             }
-            let decoded = try JSONDecoder().decode(LiveSnapshot.self, from: data)
+            if !isConnected { isConnected = true }
+            if lastError != nil { lastError = nil }
+            if let prevData = lastSnapshotData, prevData == data {
+                return
+            }
+            let decoded = try await Self.decodeJSONUnchecked(LiveSnapshot.self, from: data)
+            self.lastSnapshotData = data
             self.snapshot = decoded
             // Clear optimistic pending bubble as soon as the server history contains it in the recent tail.
             if let pending = self.pendingOutgoingMessage,
@@ -303,16 +351,17 @@ final class HubClient: ObservableObject {
                }) {
                 self.pendingOutgoingMessage = nil
             }
-            self.actuatorActions = decoded.recentActions
-            self.isConnected = true
-            self.lastError = nil
+            if self.actuatorActions != decoded.recentActions {
+                self.actuatorActions = decoded.recentActions
+            }
             if let pl = decoded.playlist, !pl.unsyncedTrackIds.isEmpty {
                 Task { await self.syncAgentPlaylistIfNeeded(pl) }
             }
             Task { await self.refreshBrainActivations() }
         } catch {
-            self.isConnected = false
-            self.lastError = error.localizedDescription
+            if self.isConnected { self.isConnected = false }
+            let msg = error.localizedDescription
+            if self.lastError != msg { self.lastError = msg }
         }
     }
 
@@ -412,10 +461,11 @@ final class HubClient: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 throw HubError.server(decodeError(data, status: code))
             }
-            let reply = try JSONDecoder().decode(ChatReply.self, from: data)
+            let reply = try await Self.decodeJSONUnchecked(ChatReply.self, from: data)
             if reply.silentClosure == true {
                 flashStatus("Seen · 0 tokens")
             }
+            lastSnapshotData = nil
             await refreshSnapshot()
         } catch {
             // If iOS suspended the socket after backgrounding, the Mac hub still finishes
@@ -744,8 +794,12 @@ final class HubClient: ObservableObject {
             let url = try endpoint("/api/brain/activations")
             let (data, resp) = try await session.data(from: url)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode([BrainActivationEvent].self, from: data)
-            self.recentActivations = decoded
+            if let prev = lastActivationsData, prev == data { return }
+            let decoded = try await Self.decodeJSONUnchecked([BrainActivationEvent].self, from: data)
+            self.lastActivationsData = data
+            if self.recentActivations != decoded {
+                self.recentActivations = decoded
+            }
         } catch {
             // Non-fatal telemetry poll
         }
@@ -956,6 +1010,7 @@ final class HubClient: ObservableObject {
 
     func sendImageMessage(
         imageData: Data,
+        previewImage: UIImage? = nil,
         mimeType: String = "image/jpeg",
         caption: String?,
         replyToId: Int? = nil
@@ -964,6 +1019,7 @@ final class HubClient: ObservableObject {
         let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         isSending = true
         pendingOutgoingImageData = imageData
+        pendingOutgoingImage = previewImage ?? UIImage(data: imageData)
         pendingOutgoingMessage = (cleanCaption?.isEmpty == false) ? cleanCaption : nil
 
         var bgTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -976,6 +1032,7 @@ final class HubClient: ObservableObject {
         defer {
             isSending = false
             pendingOutgoingImageData = nil
+            pendingOutgoingImage = nil
             pendingOutgoingMessage = nil
             if bgTaskId != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
@@ -987,24 +1044,21 @@ final class HubClient: ObservableObject {
             var req = URLRequest(url: try endpoint("/api/chat/image"))
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            var body: [String: Any] = [
-                "image_base64": imageData.base64EncodedString(),
-                "mime_type": mimeType,
-                "source": "ios",
-            ]
-            if let cleanCaption, !cleanCaption.isEmpty {
-                body["caption"] = cleanCaption
-            }
-            if let replyToId {
-                body["reply_to_id"] = replyToId
-            }
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            req.httpBody = try await Self.buildImageRequestBody(
+                imageData: imageData,
+                mimeType: mimeType,
+                source: "ios",
+                caption: cleanCaption,
+                replyToKey: "reply_to_id",
+                replyToId: replyToId
+            )
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 throw HubError.server(decodeError(data, status: code))
             }
-            _ = try? JSONDecoder().decode(ChatImageUploadResponse.self, from: data)
+            _ = try? await Self.decodeJSONUnchecked(ChatImageUploadResponse.self, from: data)
+            lastSnapshotData = nil
             await refreshSnapshot()
         } catch {
             let isBackgroundDisconnect = UIApplication.shared.applicationState != .active
@@ -1158,6 +1212,8 @@ final class HubClient: ObservableObject {
     func switchActiveAgent(to id: String) async {
         guard id != activeAgentId else { return }
         activeAgentId = id
+        lastSnapshotData = nil
+        lastActivationsData = nil
         olderChatMessages = []
         hasMoreChatHistory = true
         bluesky = nil
@@ -1182,8 +1238,10 @@ final class HubClient: ObservableObject {
             let (data, resp) = try await session.data(from: url)
             guard reqSeq == backchannelRefreshSeq else { return }
             guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return }
-            let decoded = try JSONDecoder().decode(BackchannelStateResponse.self, from: data)
+            if let prev = lastBackchannelData, prev == data { return }
+            let decoded = try await Self.decodeJSONUnchecked(BackchannelStateResponse.self, from: data)
             guard reqSeq == backchannelRefreshSeq else { return }
+            lastBackchannelData = data
             let nextAuto = decoded.autoReply ?? true
             if backchannelAutoReply != nextAuto {
                 backchannelAutoReply = nextAuto
@@ -1232,7 +1290,10 @@ final class HubClient: ObservableObject {
         do {
             let (_, resp) = try await session.data(for: req)
             let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok { await refreshBackchannel() }
+            if ok {
+                lastBackchannelData = nil
+                await refreshBackchannel()
+            }
             return ok
         } catch {
             return false
@@ -1249,24 +1310,22 @@ final class HubClient: ObservableObject {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = [
-            "image_base64": imageData.base64EncodedString(),
-            "mime_type": mimeType,
-        ]
-        if let caption {
-            let clean = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !clean.isEmpty {
-                body["caption"] = clean
-            }
-        }
-        if let replyTo {
-            body["reply_to"] = replyTo
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let cleanCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
+            req.httpBody = try await Self.buildImageRequestBody(
+                imageData: imageData,
+                mimeType: mimeType,
+                source: nil,
+                caption: cleanCaption,
+                replyToKey: "reply_to",
+                replyToId: replyTo
+            )
             let (_, resp) = try await session.data(for: req)
             let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            if ok { await refreshBackchannel() }
+            if ok {
+                lastBackchannelData = nil
+                await refreshBackchannel()
+            }
             return ok
         } catch {
             return false

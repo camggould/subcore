@@ -168,6 +168,44 @@ struct AgentAvatarView: View {
     }
 }
 
+/// GPU-driven 3-dot pulsing indicator (zero TimelineView ticks, zero ScrollView layout invalidation).
+struct SubcorePulsingDots: View {
+    var dotSize: CGFloat = 7.5
+    var spacing: CGFloat = 5
+    var lift: CGFloat = 3.2
+    var color: Color = .white
+    var baseOpacity: Double = 0.42
+    var peakOpacity: Double = 0.95
+
+    @State private var animating = false
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            ForEach(0..<3, id: \.self) { idx in
+                Circle()
+                    .fill(color)
+                    .frame(width: dotSize, height: dotSize)
+                    .opacity(animating ? peakOpacity : baseOpacity)
+                    .scaleEffect(animating ? 1.08 : 0.86)
+                    .offset(y: animating ? -lift : 0)
+                    .animation(
+                        .easeInOut(duration: 0.55)
+                            .repeatForever(autoreverses: true)
+                            .delay(Double(idx) * 0.16),
+                        value: animating
+                    )
+            }
+        }
+        .task {
+            animating = false
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            animating = true
+        }
+        .onDisappear { animating = false }
+    }
+}
+
 /// Classic iMessage 3-dot animated typing indicator bubble with agent PFP on the left.
 struct ImessageTypingIndicator: View {
     let avatarURL: URL?
@@ -178,37 +216,31 @@ struct ImessageTypingIndicator: View {
         HStack(alignment: .bottom, spacing: 8) {
             AgentAvatarView(url: avatarURL, fallbackTint: fallbackTint, size: 28)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 5) {
-                    ForEach(0..<3, id: \.self) { idx in
-                        let wave = sin(t * 5.2 - Double(idx) * 0.85)
-                        let lift = max(0, wave)
-                        Circle()
-                            .fill(Color.white.opacity(0.45 + 0.50 * lift))
-                            .frame(width: 7.5, height: 7.5)
-                            .scaleEffect(0.86 + 0.22 * lift)
-                            .offset(y: -3.2 * lift)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color(hex: 0x22222A))
-                        // Subtle iMessage tail nub on bottom-left
-                        Circle()
-                            .fill(Color(hex: 0x22222A))
-                            .frame(width: 10, height: 10)
-                            .offset(x: -2, y: 1)
-                    }
-                )
-                .overlay(
+            SubcorePulsingDots(
+                dotSize: 7.5,
+                spacing: 5,
+                lift: 3.2,
+                color: .white,
+                baseOpacity: 0.45,
+                peakOpacity: 0.95
+            )
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(
+                ZStack(alignment: .bottomLeading) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(bubbleTint.opacity(0.28), lineWidth: 1)
-                )
-            }
+                        .fill(Color(hex: 0x22222A))
+                    // Subtle iMessage tail nub on bottom-left
+                    Circle()
+                        .fill(Color(hex: 0x22222A))
+                        .frame(width: 10, height: 10)
+                        .offset(x: -2, y: 1)
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(bubbleTint.opacity(0.28), lineWidth: 1)
+            )
 
             Spacer(minLength: 48)
         }
