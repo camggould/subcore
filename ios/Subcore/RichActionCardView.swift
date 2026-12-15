@@ -107,7 +107,7 @@ struct SubcoreRichActionCard: View {
                     if let sub = action.subtitle, !sub.isEmpty {
                         Text(sub.replacingOccurrences(of: " · ", with: " — ")).font(.caption2).foregroundStyle(SubcoreTheme.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if !action.details.isEmpty {
                     Button { withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() } } label: {
                         Image(systemName: "chevron.down").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(SubcoreTheme.secondary)

@@ -1396,6 +1396,7 @@ details > summary::-webkit-details-marker {
   width: min(100%, 400px);
   max-width: 100%;
   min-width: 0;
+  text-align: left;
   border-radius: 14px;
   border: 1px solid var(--rc-border, rgba(147, 197, 253, 0.28));
   background: var(--rc-bg, rgba(24, 26, 36, 0.85));
@@ -1412,9 +1413,9 @@ details > summary::-webkit-details-marker {
   background: var(--sc-action-icon-bg, rgba(0, 0, 0, 0.28));
   color: var(--rc-accent, #93c5fd);
 }
-.rich-chat-card-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.rich-chat-card-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #f2f4f8; overflow-wrap: anywhere; }
-.rich-chat-card-sub { font-size: 11px; line-height: 1.38; color: #b4b7c4; overflow-wrap: anywhere; }
+.rich-chat-card-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.rich-chat-card-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #f2f4f8; overflow-wrap: anywhere; text-align: left; }
+.rich-chat-card-sub { font-size: 11px; line-height: 1.38; color: #b4b7c4; overflow-wrap: anywhere; text-align: left; }
 .rich-chat-card-toggle {
   width: 24px; height: 24px; border-radius: 7px; border: 0;
   background: rgba(255, 255, 255, 0.05); color: #a1a6b4;
