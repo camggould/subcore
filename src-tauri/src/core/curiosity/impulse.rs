@@ -23,8 +23,21 @@ impl CuriosityEngine {
             .chars()
             .take(260)
             .collect();
-        if clean.is_empty() {
+        if clean.is_empty() || scrape_gate::looks_like_raw_nav_chrome_dump(&clean) {
             return Ok(());
+        }
+        // Reject forage-tagged entries whose reflection diagnosed a nav-chrome scrape or keyword collision.
+        let is_forage_tagged = clean.starts_with("[essay_critique] ")
+            || clean.starts_with("[music_dig] ")
+            || clean.starts_with("[visual_art] ");
+        if is_forage_tagged {
+            let reflection_part = clean
+                .split_once(" — ")
+                .map(|(_, r)| r)
+                .unwrap_or(&clean);
+            if scrape_gate::reflection_indicates_empty_or_mismatch(reflection_part).is_some() {
+                return Ok(());
+            }
         }
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {

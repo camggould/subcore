@@ -322,6 +322,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             (first_hit, refl)
         } else {
             let mut current_hit = first_hit;
+            let mut last_valid_hit: Option<RawForageHit> = None;
             let mut trail_notes: Vec<String> = Vec::new();
             let mut prior_hop_texts: Vec<String> = Vec::new();
             let mut visited_queries: std::collections::HashSet<String> =
@@ -344,6 +345,22 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     &trail_notes,
                 )
                 .await;
+
+                // Check if the agent wants to keep digging down a tangent
+                let next_lead = Self::extract_tag_inner(&raw_out, "dig_deeper");
+                let cleaned_take = Self::strip_curiosity_control_tags(&raw_out);
+
+                // If the digest explicitly skipped or diagnosed an empty/nav-chrome scrape or
+                // off-topic keyword mismatch, reject this hop before it enters pocketed finds or notebook.
+                if let Some(reason) = scrape_gate::reflection_indicates_empty_or_mismatch(&cleaned_take) {
+                    if last_valid_hit.is_some() {
+                        break;
+                    }
+                    return Err(format!(
+                        "Rejected low-substance or mismatched forage hit ({reason}): {}",
+                        current_hit.title
+                    ));
+                }
 
                 // Silently process any `<playlist_add note="...">query</playlist_add>` the agent chose
                 let mut rest = raw_out.as_str();
@@ -371,11 +388,9 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     rest = &body_start[close_idx + "</playlist_add>".len()..];
                 }
 
-                // Check if the agent wants to keep digging down a tangent
-                let next_lead = Self::extract_tag_inner(&raw_out, "dig_deeper");
-                let cleaned_take = Self::strip_curiosity_control_tags(&raw_out);
                 if !cleaned_take.is_empty() {
                     last_take = cleaned_take.clone();
+                    last_valid_hit = Some(current_hit.clone());
                     trail_notes.push(format!(
                         "Hop {hop} [{}]: {} — {}",
                         current_hit.source, current_hit.title, cleaned_take
@@ -427,6 +442,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 }
             }
 
+            let chosen_hit = last_valid_hit.unwrap_or(current_hit);
             let final_reflection = if trail_notes.len() > 1 {
                 format!(
                     "({}-hop dig) {}",
@@ -439,10 +455,33 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             } else if !last_take.is_empty() {
                 last_take.chars().take(360).collect()
             } else {
-                Self::fallback_reflection(&topic_name, &current_hit)
+                Self::fallback_reflection(&topic_name, &chosen_hit)
             };
-            (current_hit, final_reflection)
+            (chosen_hit, final_reflection)
         };
+
+        // Final pre-ingestion guardrail: never persist nav-chrome scrapes or self-diagnosed
+        // empty/off-topic hits into pocketed finds (`agent_experiences`) or `inner_notebook.md`.
+        if !settings.mock_hardware {
+            let body_for_check = final_hit
+                .full_page_text
+                .as_deref()
+                .unwrap_or(&final_hit.excerpt);
+            if scrape_gate::is_webpage_scrape_source(&final_hit.source)
+                && scrape_gate::is_nav_chrome_or_shell(body_for_check)
+            {
+                return Err(format!(
+                    "Rejected nav-chrome-only scrape before ingestion: {}",
+                    final_hit.title
+                ));
+            }
+            if let Some(reason) = scrape_gate::reflection_indicates_empty_or_mismatch(&reflection) {
+                return Err(format!(
+                    "Rejected forage result before ingestion ({reason}): {}",
+                    final_hit.title
+                ));
+            }
+        }
 
         let mut exp = AgentExperience {
             id: None,
@@ -599,7 +638,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
              Write 1-3 plain, honest sentences capturing the ACTUAL substance, mechanism, or argument in what you just read.\n\
              Rules:\n\
              - No performative hipster snark, no pretending obscure trivia is profound, and no claiming things not supported by the text above.\n\
-             - If the source is thin, shallow, or irrelevant, just say so plainly and stop.\n\
+             - If the scraped content is only navigation chrome, an auth/paywall stub, missing article body, or an off-topic keyword mismatch, reply ONLY with `SKIP: <brief reason>` so it is not saved.\n\
              Optional actions (ONLY when genuinely warranted):\n\
              - Follow ONE concrete substantive question deeper (a mechanism, paper, or real follow-up—not random obscure trivia): `<dig_deeper>query or url</dig_deeper>`\n\
              - Add a genuinely great track discovered here to your Apple Music playlist: `<playlist_add note=\"brief honest note\">Artist - Track Title</playlist_add>`\n\

@@ -137,7 +137,7 @@ impl CuriosityEngine {
         let slice = &bytes[..bytes.len().min(256 * 1024)];
         let html = String::from_utf8_lossy(slice);
         let prose = extract_readable_text_from_html(&html, 3000);
-        if prose.len() >= 180 {
+        if prose.len() >= 180 && !scrape_gate::is_nav_chrome_or_shell(&prose) {
             Some(prose)
         } else {
             None
@@ -254,6 +254,9 @@ impl CuriosityEngine {
             }
             let summary = extract_tag(entry, "summary").unwrap_or_default();
             if !content_gate::gate_arxiv_abstract(&title, &summary) {
+                continue;
+            }
+            if !content_gate::is_relevant_to_query(&clean_q, &title, &summary) {
                 continue;
             }
             return Some(RawForageHit {
@@ -522,6 +525,7 @@ impl CuriosityEngine {
         forage_count: u64,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
+        let clean_q = content_gate::sanitize_query(query, category == "music")?;
         let feeds: &[(&str, &str)] = if category == "music" {
             &[
                 ("bandcamp_daily", "https://daily.bandcamp.com/feed"),
@@ -534,7 +538,7 @@ impl CuriosityEngine {
                 ("bandcamp_daily", "https://daily.bandcamp.com/feed"),
             ]
         };
-        let q_words: Vec<String> = query
+        let q_words: Vec<String> = clean_q
             .to_ascii_lowercase()
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|w| w.len() >= 4 && !matches!(*w, "music" | "about" | "with" | "from" | "into"))
@@ -575,13 +579,16 @@ impl CuriosityEngine {
                         .iter()
                         .any(|w| lower_title.contains(w) || desc_lower.contains(w));
                 if matches_query {
-                    let prose = Self::fetch_webpage_prose(client, &link).await;
-                    let excerpt = prose
-                        .as_deref()
-                        .unwrap_or(&title)
-                        .chars()
-                        .take(440)
-                        .collect();
+                    let Some(prose) = Self::fetch_webpage_prose(client, &link).await else {
+                        continue;
+                    };
+                    if !scrape_gate::gate_webpage_prose(&title, Some(&prose)) {
+                        continue;
+                    }
+                    if !content_gate::is_relevant_to_query(&clean_q, &title, &prose) {
+                        continue;
+                    }
+                    let excerpt = prose.chars().take(440).collect();
                     return Some(RawForageHit {
                         source: source_name.to_string(),
                         mode: if category == "music" {
@@ -594,7 +601,7 @@ impl CuriosityEngine {
                         image_url: None,
                         local_image_path: None,
                         excerpt,
-                        full_page_text: prose,
+                        full_page_text: Some(prose),
                         shareability: 0.85,
                     });
                 }
@@ -723,7 +730,7 @@ impl CuriosityEngine {
         let html = String::from_utf8_lossy(slice).to_string();
         let title = Self::extract_html_title(&html);
         let prose = extract_readable_text_from_html(&html, 3200);
-        if prose.len() >= 160 {
+        if prose.len() >= 180 && !scrape_gate::is_nav_chrome_or_shell(&prose) {
             Some((html, title, prose))
         } else {
             None

@@ -3,6 +3,7 @@ mod fetchers;
 mod forage;
 mod impulse;
 mod pocket_sweep;
+mod scrape_gate;
 
 use std::fs;
 use std::path::Path;
@@ -278,7 +279,8 @@ impl CuriosityEngine {
         if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.split_whitespace().count() < 4 {
             return Vec::new();
         }
-        let lower = trimmed.to_ascii_lowercase().replace('’', "'");
+        let normalized = trimmed.replace('’', "'");
+        let lower = normalized.to_ascii_lowercase();
         let mut seeds: Vec<(String, &'static str, f64)> = Vec::new();
 
         // 0. Scoped URL / docs / Confluence curiosity directives (e.g. "be curious about https://...")
@@ -320,8 +322,8 @@ impl CuriosityEngine {
         ];
         for (prefix, weight) in steering_prefixes {
             if let Some(pos) = lower.find(prefix) {
-                let tail = &lower[pos + prefix.len()..];
-                let clause: String = tail
+                let orig_tail = &normalized[pos + prefix.len()..];
+                let orig_clause: String = orig_tail
                     .split(|c: char| matches!(c, '.' | ',' | '?' | '!' | ';' | '\n'))
                     .next()
                     .unwrap_or("")
@@ -329,9 +331,10 @@ impl CuriosityEngine {
                     .take(6)
                     .collect::<Vec<_>>()
                     .join(" ");
-                let clean = clause
+                let orig_clean = orig_clause
                     .trim_matches(|c: char| !c.is_ascii_alphanumeric())
                     .trim();
+                let clean = orig_clean.to_ascii_lowercase();
                 let word_cnt = clean.split_whitespace().count();
                 let starts_filler = [
                     "who ", "what ", "that ", "this ", "it ", "you ", "i ", "we ",
@@ -339,9 +342,13 @@ impl CuriosityEngine {
                 ]
                 .iter()
                 .any(|f| clean.starts_with(f));
-                if (1..=6).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
-                    let cat = Self::categorize_topic(clean);
-                    seeds.push((clean.to_string(), cat, *weight));
+                if (1..=6).contains(&word_cnt)
+                    && clean.len() >= 4
+                    && !starts_filler
+                    && content_gate::sanitize_query(orig_clean, false).is_some()
+                {
+                    let cat = Self::categorize_topic(&clean);
+                    seeds.push((clean, cat, *weight));
                 }
             }
         }
@@ -495,6 +502,12 @@ impl CuriosityEngine {
         let interests = db.list_interests(24).ok()?;
         let mut best: Option<(f64, InterestRecord)> = None;
         for item in interests {
+            let is_direct_url = Self::extract_first_url(&item.topic).is_some();
+            if !is_direct_url
+                && content_gate::sanitize_query(&item.topic, item.category == "music").is_none()
+            {
+                continue;
+            }
             let hours_since_explored = item
                 .last_explored_at
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
@@ -746,6 +759,70 @@ mod tests {
         assert_eq!(CuriosityEngine::compact_inner_notebook(&path).unwrap(), 1);
         assert_eq!(CuriosityEngine::count_notebook_entries(&path), 2);
         assert_eq!(CuriosityEngine::compact_inner_notebook(&path).unwrap(), 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn seed_extractor_and_interest_picker_reject_generic_dev_task_collisions() {
+        assert!(CuriosityEngine::extract_seeds_from_text("Please focus on studio work right now").is_empty());
+        assert!(CuriosityEngine::extract_seeds_from_text("Can you look into CreateTaskInput default today?").is_empty());
+        assert!(CuriosityEngine::extract_seeds_from_text("Let us dig into unclip sidebar left nav").is_empty());
+        assert!(CuriosityEngine::extract_seeds_from_text("Please prioritize draft PR #68 project").is_empty());
+
+        let (db, path) = temp_db("picker_filter");
+        db.upsert_interest("studio-work", "studio work", "ideas", 0.99).unwrap();
+        db.upsert_interest("revisit-comfort", "revisit_comfort", "ideas", 0.98).unwrap();
+        db.upsert_interest("opt-screen", "<optimize base screen experience>", "ideas", 0.95).unwrap();
+        db.upsert_interest("reservoir-computing", "reservoir computing echo state networks", "science", 0.55).unwrap();
+
+        let engine = CuriosityEngine::new(None);
+        let picked = engine.pick_next_interest(&db, Utc::now()).unwrap();
+        assert_eq!(picked.slug, "reservoir-computing");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn inner_notebook_rejects_nav_chrome_and_mismatch_forage_entries() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_nb_scrape_guard_{}.md",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Show HN: Trivial script to spin up a Debian VM — The scraped page only contains GitHub Gist navigation chrome and a header, with none of the actual script or documentation text.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Outlook now ignores Windows Default Browser — The scraped text only captured the Microsoft Support site's top navigation menu, with none of the actual article body.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Three-Step Nav — This is a keyword mismatch on \"nav\"—it's an embodied AI paper rather than UI sidebars.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "Skip to content Search Gists Sign in Sign up You signed in with another tab or window. Reload to refresh your session. Dismiss alert.",
+        )
+        .unwrap();
+        assert_eq!(CuriosityEngine::count_notebook_entries(&path), 0);
+
+        // Real critique and genuine personal notes MUST still be accepted
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "[essay_critique] Why I Quit Google — Promotion committees grade written promo packets rather than letting direct managers promote.",
+        )
+        .unwrap();
+        CuriosityEngine::append_inner_thought(
+            &path,
+            "Brutalist concrete holds quiet winter light better than curtain-wall glass.",
+        )
+        .unwrap();
+        assert_eq!(CuriosityEngine::count_notebook_entries(&path), 2);
         let _ = std::fs::remove_file(&path);
     }
 }

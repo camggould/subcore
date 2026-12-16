@@ -737,14 +737,43 @@ pub fn list_sandbox_artifacts(sandbox_dir: &Path, limit: usize) -> Vec<SandboxAr
     items
 }
 
-/// Pure-Rust readable web page text extractor: removes `<script>`, `<style>`, `<nav>`, `<svg>`,
-/// `<noscript>`, `<footer>`, and HTML comments, then strips tags and decodes entities
-/// so Subcore can read actual essay prose instead of skimming headlines.
-pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
+/// Extract the inner HTML slice of a semantic landmark (`article` or `main`) if present.
+fn extract_landmark_inner<'a>(html: &'a str, lower: &str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut search = 0usize;
+    while let Some(rel) = lower[search..].find(&open) {
+        let start = search + rel;
+        let after = lower.as_bytes().get(start + open.len()).copied();
+        let is_boundary = after.map_or(true, |b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+        if !is_boundary {
+            search = start + open.len();
+            continue;
+        }
+        let gt = lower[start + open.len()..].find('>')? + start + open.len() + 1;
+        let end = lower[gt..].find(&close)? + gt;
+        return Some(&html[gt..end]);
+    }
+    None
+}
+
+fn strip_html_to_plain_text(html: &str, max_chars: usize, strip_header: bool) -> String {
     let mut cleaned = String::with_capacity(html.len().min(64_000));
     let bytes = html.as_bytes();
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
+
+    let base_tags: &[&str] = if strip_header {
+        &[
+            "<head", "<script", "<style", "<svg", "<noscript", "<template", "<iframe",
+            "<nav", "<footer", "<header", "<aside", "<form", "<select", "<menu", "<dialog",
+        ]
+    } else {
+        &[
+            "<head", "<script", "<style", "<svg", "<noscript", "<template", "<iframe",
+            "<nav", "<footer", "<aside", "<form", "<select", "<menu", "<dialog",
+        ]
+    };
 
     while i < bytes.len() && cleaned.len() < max_chars * 4 {
         if lower[i..].starts_with("<!--") {
@@ -756,17 +785,7 @@ pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
             }
         }
         let mut skipped_block = false;
-        for tag in [
-            "<head",
-            "<script",
-            "<style",
-            "<svg",
-            "<noscript",
-            "<template",
-            "<iframe",
-            "<nav",
-            "<footer",
-        ] {
+        for tag in base_tags {
             if lower[i..].starts_with(tag) {
                 let after = lower.as_bytes().get(i + tag.len()).copied();
                 let is_tag_boundary = after.map_or(true, |b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
@@ -823,9 +842,18 @@ pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
     let decoded = plain
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
+        .replace("&#038;", "&")
+        .replace("&#38;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
+        .replace("&#8217;", "'")
+        .replace("&#8216;", "'")
+        .replace("&#8220;", "\"")
+        .replace("&#8221;", "\"")
+        .replace("&#8211;", " - ")
+        .replace("&#8212;", " — ")
+        .replace("&hellip;", "...")
         .replace("&rsquo;", "'")
         .replace("&lsquo;", "'")
         .replace("&rdquo;", "\"")
@@ -837,6 +865,22 @@ pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
 
     let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(max_chars).collect()
+}
+
+/// Pure-Rust readable web page text extractor: prefers `<article>` / `<main>` landmarks when
+/// substantive, removes `<script>`, `<style>`, `<nav>`, `<header>`, `<aside>`, `<form>`,
+/// `<svg>`, `<noscript>`, `<footer>`, and HTML comments, then strips tags and decodes entities.
+pub fn extract_readable_text_from_html(html: &str, max_chars: usize) -> String {
+    let lower = html.to_ascii_lowercase();
+    for landmark in ["article", "main"] {
+        if let Some(inner) = extract_landmark_inner(html, &lower, landmark) {
+            let text = strip_html_to_plain_text(inner, max_chars, false);
+            if text.len() >= 220 {
+                return text;
+            }
+        }
+    }
+    strip_html_to_plain_text(html, max_chars, true)
 }
 
 pub use crate::core::screenshot::{capture_webpage_screenshot, CapturedScreenshot};
@@ -877,6 +921,36 @@ mod tests {
         assert!(text.contains("small & sharp."));
         assert!(!text.contains("alert(1)"));
         assert!(!text.contains("Copyright"));
+    }
+
+    #[test]
+    fn prefers_article_landmark_over_mega_menu_header_and_strips_chrome_only_shell() {
+        let html = r#"
+            <html><body>
+              <header>Topics Data, AI, &#038; Machine Learning Innovation Leadership Managing Technology Marketing Operations Strategy All Topics</header>
+              <aside>Subscribe to our newsletter</aside>
+              <article>
+                <h1>Learning for a Living</h1>
+                <p>Organizations treat learning as an optional perk rather than core work, pushing reflection to nights and weekends.</p>
+                <p>When teams carve out protected space to test assumptions and debrief failures, collective competence compounds instead of eroding.</p>
+              </article>
+            </body></html>
+        "#;
+        let text = extract_readable_text_from_html(html, 500);
+        assert!(text.contains("Learning for a Living"));
+        assert!(text.contains("Organizations treat learning"));
+        assert!(!text.contains("Marketing Operations"));
+        assert!(!text.contains("newsletter"));
+
+        let chrome_only = r#"
+            <html><body>
+              <header>Skip to main content Support Microsoft 365 Office Outlook Teams OneDrive Copilot</header>
+              <nav>Surface Xbox HoloLens Account &amp; billing Community forums</nav>
+              <main></main>
+            </body></html>
+        "#;
+        let empty = extract_readable_text_from_html(chrome_only, 500);
+        assert!(empty.is_empty(), "expected chrome-only HTML to yield empty text, got: {empty}");
     }
 
     #[tokio::test]
