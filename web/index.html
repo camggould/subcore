@@ -105,12 +105,14 @@
         <input id="inboxSearchInput" type="search" placeholder="Search" aria-label="Search conversations" class="inbox-search-input" />
       </div>
 
-      <div class="inbox-rail-tabs" role="tablist" aria-label="Conversation channels">
-        <button id="inboxTabInbox" type="button" role="tab" aria-selected="true" data-rail-tab="inbox" class="inbox-rail-tab is-active">Inbox</button>
-        <button id="inboxTabPeers" type="button" role="tab" aria-selected="false" data-rail-tab="peers" class="inbox-rail-tab">
-          <span>Peer DMs</span>
-          <span id="inboxPeersUnreadDot" class="hidden inbox-tab-dot" aria-label="Unread peer DMs"></span>
-        </button>
+      <div class="inbox-tabs-wrap">
+        <div class="inbox-rail-tabs" role="tablist" aria-label="Conversation channels">
+          <button id="inboxTabInbox" type="button" role="tab" aria-selected="true" data-rail-tab="inbox" class="inbox-rail-tab is-active">Inbox</button>
+          <button id="inboxTabPeers" type="button" role="tab" aria-selected="false" data-rail-tab="peers" class="inbox-rail-tab">
+            <span>Peer DMs</span>
+            <span id="inboxPeersUnreadDot" class="hidden inbox-tab-dot" aria-label="Unread peer DMs"></span>
+          </button>
+        </div>
       </div>
 
       <div id="inboxThreadList" role="list"></div>

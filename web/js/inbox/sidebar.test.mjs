@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   DESKTOP_BREAKPOINT_PX,
@@ -153,4 +156,21 @@ test("applySidebarLayout syncs DOM attributes, inert state, and closes compose m
     { collapsed: true, viewportWidth: 1240, activeElement: searchInput },
   );
   assert.equal(focusedToggle, true);
+});
+
+test("sidebar segmented selector uses padded wrapper aligned with search bar", () => {
+  const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const html = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(webRoot, "inbox.css"), "utf8");
+
+  assert.match(
+    html,
+    /<div class="inbox-tabs-wrap">\s*<div class="inbox-rail-tabs"/,
+    "expected .inbox-rail-tabs to be wrapped in .inbox-tabs-wrap so #inboxRail > * min-width cannot clip it",
+  );
+  assert.match(css, /\.inbox-tabs-wrap\s*\{\s*padding:\s*0\s+12px\s+8px;\s*\}/);
+  assert.match(css, /#inboxRail\s*>\s*\*\s*\{\s*min-width:\s*calc\(var\(--sc-rail-width\)\s*-\s*1px\);\s*\}/);
+  const tabsRule = css.match(/\.inbox-rail-tabs\s*\{[^}]*\}/);
+  assert.ok(tabsRule, "expected .inbox-rail-tabs rule in inbox.css");
+  assert.doesNotMatch(tabsRule[0], /\bmargin\b/, ".inbox-rail-tabs should not apply horizontal margin directly");
 });
