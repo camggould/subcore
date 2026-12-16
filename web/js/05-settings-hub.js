@@ -91,16 +91,11 @@ function populateConfigFields(cfg) {
   setVal("cfgCortexUrl", cfg.cortex_api_url || "");
   setVal("cfgCortexKey", "");
   const ck = document.getElementById("cfgCortexKey");
-  if (ck) ck.placeholder = cfg.has_cortex_api_key ? "Saved — leave blank to keep current key" : "sk-... (optional for local Ollama / agy)";
+  if (ck) ck.placeholder = cfg.has_cortex_api_key ? "Saved — leave blank to keep" : "Optional for CLI / local";
   setVal("cfgSmallUrl", cfg.small_llm_url || "");
   setVal("cfgSmallModel", cfg.small_llm_model || "qwen2.5:3b");
   setVal("cfgLat", cfg.latitude != null ? String(cfg.latitude) : "");
   setVal("cfgLon", cfg.longitude != null ? String(cfg.longitude) : "");
-  const pl = document.getElementById("cfgPathLabel");
-  if (pl && cfg.config_path) {
-    pl.textContent = cfg.config_path;
-    pl.title = cfg.config_path;
-  }
   const verEl = document.getElementById("settingsVersionLabel");
   if (verEl && cfg.app_version) {
     const shaSuffix = cfg.running_git_sha && cfg.running_git_sha !== "unknown" ? ` (${cfg.running_git_sha})` : "";
@@ -351,7 +346,7 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
     populateConfigFields(saved);
     checkLocalBuildStatus(true);
     if (fb) {
-      fb.textContent = "Saved to ./data/subcore.config.json — active immediately.";
+      fb.textContent = "Saved.";
       fb.classList.remove("hidden");
       setTimeout(() => fb.classList.add("hidden"), 3500);
     }
@@ -362,7 +357,7 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       fb.classList.remove("hidden");
     }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Save Changes"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Save"; }
   }
 });
 

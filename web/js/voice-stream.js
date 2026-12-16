@@ -288,8 +288,8 @@ export function syncVoiceReflexSettings(cfg) {
   if (modelEl) modelEl.value = cfg.voice_reflex_model || "";
   if (labelEl) {
     labelEl.textContent = enabled
-      ? `Active: ${cfg.voice_reflex_backend || "fast local reflex + main brain handoff"}`
-      : "Off — all live voice turns go directly to the main brain.";
+      ? (cfg.voice_reflex_backend || "Active")
+      : "Off";
   }
 }
 
@@ -317,8 +317,8 @@ async function wireVoicePickerControls() {
     const labelEl = document.getElementById("cfgVoiceReflexLabel");
     if (labelEl) {
       labelEl.textContent = next
-        ? "Enabled — Save Changes to apply fast local banter + main brain handoff."
-        : "Off — Save Changes to route all live voice turns directly to the main brain.";
+        ? "On — save to apply"
+        : "Off — save to apply";
     }
   });
   await syncAgentVoiceSelection();
