@@ -165,14 +165,57 @@ body[data-settings-open="true"] #appHeader {
   gap: 18px;
 }
 
-/* Preferences Sub-Section Navigation Strip */
+/* Preferences Sub-Section Navigation Strip — Layered Edge-Friction Veils */
+.settings-subnav-wrap {
+  position: relative;
+  min-width: 0;
+  overflow-x: clip;
+  border-bottom: 1px solid var(--sc-border);
+  --subnav-edge-left: 0;
+  --subnav-edge-right: 0;
+  --subnav-edge-blur-left: 0px;
+  --subnav-edge-blur-right: 0px;
+  --subnav-edge-shift-left: -6px;
+  --subnav-edge-shift-right: 6px;
+}
+
 .settings-subnav {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--sc-border);
+}
+
+.settings-subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-subnav-edge {
+  z-index: 2;
+  bottom: 12px;
+  --edge-fade-color: var(--sc-bg);
+  --edge-fade-size: 32px;
+  --edge-fade-ramp: 82%;
+  will-change: opacity, transform;
+}
+
+.settings-subnav-edge-left {
+  --edge-fade-blur: var(--subnav-edge-blur-left, 0px);
+  opacity: var(--subnav-edge-left, 0);
+  transform: translateX(var(--subnav-edge-shift-left, -6px));
+}
+
+.settings-subnav-edge-right {
+  --edge-fade-blur: var(--subnav-edge-blur-right, 0px);
+  opacity: var(--subnav-edge-right, 0);
+  transform: translateX(var(--subnav-edge-shift-right, 6px));
 }
 
 .settings-subnav-btn {
@@ -186,6 +229,7 @@ body[data-settings-open="true"] #appHeader {
   border-radius: 9px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -771,20 +815,16 @@ body[data-settings-open="true"] #appHeader {
   }
 
   .settings-subnav {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
     gap: 2px;
   }
 
-  .settings-subnav::-webkit-scrollbar {
-    display: none;
+  .settings-subnav-edge {
+    --edge-fade-size: 28px;
   }
 
   .settings-subnav-btn {
     padding: 6px 8px;
     font-size: 11.5px;
-    flex-shrink: 0;
   }
 
   .settings-card {

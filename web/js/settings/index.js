@@ -6,10 +6,12 @@ import {
   isPreferenceSection,
   resolveSettingsRoute,
 } from "./state.js";
+import { bindTabBarEdgeFriction } from "./tab-edge.js";
 
 const state = createSettingsState();
 let mounted = false;
 let returnFocusEl = null;
+let subnavEdge = null;
 
 function triggerLoaderForRoute(tab, section) {
   if (tab === "connections") {
@@ -68,6 +70,10 @@ function syncSettingsDom() {
     const active = panel.dataset.prefPanel === state.section;
     panel.classList.toggle("hidden", !active);
   });
+
+  if (state.open && state.tab === "preferences") {
+    subnavEdge?.update();
+  }
 }
 
 export function setSettingsTab(target) {
@@ -75,14 +81,24 @@ export function setSettingsTab(target) {
   state.tab = next.tab;
   state.section = next.section;
   syncSettingsDom();
-  if (state.open) triggerLoaderForRoute(state.tab, state.section);
+  if (state.open) {
+    triggerLoaderForRoute(state.tab, state.section);
+    if (state.tab === "preferences") {
+      const activeBtn = document.querySelector(`[data-settings-section="${state.section}"]`);
+      subnavEdge?.revealTab(activeBtn);
+    }
+  }
 }
 
 export function setPreferenceSection(section) {
   state.tab = "preferences";
   state.section = isPreferenceSection(section) ? section : DEFAULT_PREFERENCE_SECTION;
   syncSettingsDom();
-  if (state.open) triggerLoaderForRoute(state.tab, state.section);
+  if (state.open) {
+    triggerLoaderForRoute(state.tab, state.section);
+    const activeBtn = document.querySelector(`[data-settings-section="${state.section}"]`);
+    subnavEdge?.revealTab(activeBtn);
+  }
 }
 
 export function openSettingsView(target = "preferences") {
@@ -96,6 +112,10 @@ export function openSettingsView(target = "preferences") {
   state.section = next.section;
   syncSettingsDom();
   triggerLoaderForRoute(state.tab, state.section);
+  if (state.tab === "preferences") {
+    const activeBtn = document.querySelector(`[data-settings-section="${state.section}"]`);
+    subnavEdge?.revealTab(activeBtn);
+  }
   if (!wasOpen) {
     document.getElementById("settingsCloseBtn")?.focus?.();
   }
@@ -135,6 +155,12 @@ export function mountSettingsView() {
   document.querySelectorAll("[data-settings-section]").forEach((btn) => {
     btn.addEventListener("click", () => setPreferenceSection(btn.dataset.settingsSection));
   });
+
+  const subnavWrap = document.querySelector(".settings-subnav-wrap");
+  const subnavTrack = subnavWrap?.querySelector(".settings-subnav");
+  if (subnavWrap && subnavTrack) {
+    subnavEdge = bindTabBarEdgeFriction(subnavWrap, subnavTrack);
+  }
 
   document.addEventListener("subcore:open-settings", (e) => {
     openSettingsView(e.detail?.tab || "preferences");

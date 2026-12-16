@@ -1482,12 +1482,16 @@
 
         <!-- TAB 1: PREFERENCES (Setup · Permissions · Check-ins · iPhone · Learning) -->
         <div data-settings-panel="preferences" role="tabpanel" class="space-y-5">
-          <div class="settings-subnav" role="tablist" aria-label="Preference categories">
-            <button type="button" role="tab" aria-selected="true" data-settings-section="setup" class="settings-subnav-btn is-active">Setup</button>
-            <button type="button" role="tab" aria-selected="false" data-settings-section="permissions" class="settings-subnav-btn">Permissions</button>
-            <button type="button" role="tab" aria-selected="false" data-settings-section="checkins" class="settings-subnav-btn">Check-ins</button>
-            <button type="button" role="tab" aria-selected="false" data-settings-section="shortcuts" class="settings-subnav-btn">iPhone</button>
-            <button type="button" role="tab" aria-selected="false" data-settings-section="learning" class="settings-subnav-btn">Learning</button>
+          <div class="settings-subnav-wrap" data-edge-left="false" data-edge-right="false" data-edge-overflow="false">
+            <div class="edge-blur-fade edge-blur-fade-left settings-subnav-edge settings-subnav-edge-left" aria-hidden="true"></div>
+            <div class="settings-subnav" role="tablist" aria-label="Preference categories">
+              <button type="button" role="tab" aria-selected="true" data-settings-section="setup" class="settings-subnav-btn is-active">Setup</button>
+              <button type="button" role="tab" aria-selected="false" data-settings-section="permissions" class="settings-subnav-btn">Permissions</button>
+              <button type="button" role="tab" aria-selected="false" data-settings-section="checkins" class="settings-subnav-btn">Check-ins</button>
+              <button type="button" role="tab" aria-selected="false" data-settings-section="shortcuts" class="settings-subnav-btn">iPhone</button>
+              <button type="button" role="tab" aria-selected="false" data-settings-section="learning" class="settings-subnav-btn">Learning</button>
+            </div>
+            <div class="edge-blur-fade edge-blur-fade-right settings-subnav-edge settings-subnav-edge-right" aria-hidden="true"></div>
           </div>
 
         <div data-pref-panel="setup" class="setup-stack">
