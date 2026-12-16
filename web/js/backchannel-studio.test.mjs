@@ -4,8 +4,13 @@ import { resolveStudioTaskTitle } from "./backchannel-studio.js";
 import {
   BC_TOP_CLEARANCE_GAP_PX,
   buildStudioStripItems,
+  distinctPaletteMap,
+  paletteStops,
+  phaseOffset,
+  sampleHue,
   syncBackchannelTopChrome,
 } from "./backchannel-studio-strip.js";
+import { AGENT_PALETTE_BANDS, accentHueDegrees, stableHash } from "./studio-palette.js";
 import { formatTasksTriggerSummary } from "./backchannel-tasks.js";
 
 test("resolveStudioTaskTitle prefers non-generic title and falls back cleanly", () => {
@@ -91,6 +96,63 @@ test("buildStudioStripItems includes only active studio sessions with task-first
   assert.equal(items[0].detail, "Writing unit tests");
   assert.equal(items[1].id, "agent-c");
   assert.equal(items[1].taskTitle, "Audit WebSocket reconnect loop");
+  assert.ok(Array.isArray(items[0].hueStops) && items[0].hueStops.length >= 2);
+  assert.ok(Array.isArray(items[1].hueStops) && items[1].hueStops.length >= 2);
+  assert.notDeepEqual(items[0].hueStops, items[1].hueStops);
+  assert.notEqual(items[0].phaseOffset, items[1].phaseOffset);
+});
+
+test("distinctPaletteMap assigns collision-free bands and desynced phases even when agents share identical accents", () => {
+  const sharedAccentRoster = [
+    { id: "agent-a", name: "Alpha", accent: "#38bdf8", studio: { active: true, title: "Task A" } },
+    { id: "agent-b", name: "Beta", accent: "#38bdf8", studio: { active: true, title: "Task B" } },
+    { id: "agent-c", name: "Gamma", accent: "#38bdf8", studio: { active: true, title: "Task C" } },
+    { id: "agent-d", name: "Delta", accent: "#38bdf8", studio: { active: true, title: "Task D" } },
+  ];
+
+  const palettes = distinctPaletteMap(sharedAccentRoster);
+  const centers = new Set(sharedAccentRoster.map((p) => palettes.get(p.id)?.[0]));
+  assert.equal(centers.size, 4, "all 4 agents with identical default accent must get distinct palette bands");
+
+  // Order-independence: reversed roster yields the exact same band per agent ID
+  const reversed = distinctPaletteMap([...sharedAccentRoster].reverse());
+  for (const p of sharedAccentRoster) {
+    assert.deepEqual(palettes.get(p.id), reversed.get(p.id));
+  }
+
+  // Active strip items carry distinct bands and distinct phase offsets
+  const items = buildStudioStripItems(sharedAccentRoster);
+  const itemBandCenters = new Set(items.map((item) => item.hueStops[0]));
+  const itemOffsets = new Set(items.map((item) => item.phaseOffset));
+  assert.equal(itemBandCenters.size, 4);
+  assert.equal(itemOffsets.size, 4);
+  for (const item of items) {
+    assert.ok(item.phaseOffset >= 0 && item.phaseOffset < 23);
+  }
+});
+
+test("accentHueDegrees, stableHash, paletteStops, and sampleHue wrap cleanly around 0/360°", () => {
+  assert.equal(accentHueDegrees("#808080"), null);
+  assert.equal(accentHueDegrees("#18181b"), null);
+  assert.equal(accentHueDegrees("#e5e7eb"), null);
+  assert.equal(accentHueDegrees("bad"), null);
+  const cyanHue = accentHueDegrees("#38bdf8");
+  assert.ok(cyanHue !== null && Math.abs(cyanHue - 199) < 2);
+
+  assert.notEqual(stableHash("agent-a"), stableHash("agent-b"));
+  assert.equal(phaseOffset(""), 0);
+  assert.equal(phaseOffset(null), 0);
+
+  // Coral band [12, 354, 30, 12] must interpolate across 0°/360° (never through green 180°)
+  const coralBand = AGENT_PALETTE_BANDS[2];
+  for (let t = 0; t <= 28; t += 0.5) {
+    const h = sampleHue(t, coralBand);
+    assert.ok(h >= 353.5 || h <= 30.5, `expected coral hue near 0°, got ${h} at t=${t}`);
+  }
+
+  // Single-agent fallback respects saturated accent and falls back to hash for neutral accents
+  assert.deepEqual(paletteStops("neutral-1", "#38bdf8"), AGENT_PALETTE_BANDS[0]);
+  assert.ok(AGENT_PALETTE_BANDS.includes(paletteStops("neutral-1", "#808080")));
 });
 
 test("syncBackchannelTopChrome tracks active studio strip state, inset clearance, and bottom scroll pin", () => {

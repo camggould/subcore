@@ -1,7 +1,25 @@
 // Slim top-of-chat Flow Studio cards for desktop/web Backchannel.
 // Mirrors iOS BackchannelFlowStudioCard: leads with task title, tap-to-open for live steps.
+import {
+  AGENT_PALETTE_BANDS,
+  UNISON_HUE_STOPS,
+  distinctPaletteMap,
+  paletteStops,
+  phaseOffset,
+  sampleHue,
+  sampleUnisonHue,
+} from "./studio-palette.js";
 
-const UNISON_HUE_STOPS = [206, 188, 258, 308, 16, 206];
+export {
+  AGENT_PALETTE_BANDS,
+  UNISON_HUE_STOPS,
+  distinctPaletteMap,
+  paletteStops,
+  phaseOffset,
+  sampleHue,
+  sampleUnisonHue,
+};
+
 const FRAME_INTERVAL_MS = 1000 / 15; // 15 fps cap, matching iOS TimelineView
 
 let lastStructureSig = "";
@@ -9,6 +27,7 @@ let animRaf = null;
 let animStart = 0;
 let lastFrameMs = 0;
 let observersWired = false;
+const cardAnimMeta = new Map();
 
 function esc(value) {
   return String(value ?? "")
@@ -40,12 +59,14 @@ export function resolveStudioTaskTitle(studio) {
 
 export function buildStudioStripItems(participants) {
   if (!Array.isArray(participants) || !participants.length) return [];
+  const palettes = distinctPaletteMap(participants);
   const items = [];
   for (const p of participants) {
     if (!p || !p.studio || !p.studio.active) continue;
     const st = p.studio;
     const taskTitle = resolveStudioTaskTitle(st);
     const detail = normalizeText(st.phase) || normalizeText(st.last_note) || "";
+    const hueStops = palettes.get(p.id) || paletteStops(p.id, p.accent);
     items.push({
       id: p.id,
       name: normalizeText(p.name) || "Agent",
@@ -53,24 +74,12 @@ export function buildStudioStripItems(participants) {
       avatarUrl: p.avatar_url || "",
       taskTitle,
       detail,
+      hueStops,
+      phaseOffset: phaseOffset(p.id),
       participant: p,
     });
   }
   return items;
-}
-
-export function sampleUnisonHue(phase01) {
-  const n = UNISON_HUE_STOPS.length - 1;
-  const scaled = (((phase01 % 1) + 1) % 1) * n;
-  const i = Math.min(n - 1, Math.max(0, Math.floor(scaled)));
-  const f = scaled - i;
-  const s = f * f * (3 - 2 * f);
-  const h0 = UNISON_HUE_STOPS[i];
-  const h1 = UNISON_HUE_STOPS[i + 1];
-  let diff = h1 - h0;
-  if (diff > 180) diff -= 360;
-  if (diff < -180) diff += 360;
-  return (((h0 + diff * s) % 360) + 360) % 360;
 }
 
 export function isLightTheme() {
@@ -256,16 +265,21 @@ function drawStripFrame(now) {
   const cards = strip.querySelectorAll(".bc-studio-card");
   if (!cards.length) return;
   if (!animStart) animStart = now;
-  const t = prefersReducedMotion() ? 0 : (now - animStart) / 1000;
-  const hue = sampleUnisonHue((t / 28) % 1);
+  const baseT = prefersReducedMotion() ? 0 : (now - animStart) / 1000;
   const isLight = isLightTheme();
-  strip.style.setProperty("--flow-h", hue.toFixed(1));
 
   cards.forEach((card) => {
+    const id = card.dataset.bcStudioCard || "";
+    const meta = cardAnimMeta.get(id);
+    const stops = meta?.stops || paletteStops(id);
+    const offset = meta?.offset ?? phaseOffset(id);
+    const cardT = baseT + offset;
+    const hue = sampleHue(cardT, stops);
+    card.style.setProperty("--flow-h", hue.toFixed(1));
     const bgCanvas = card.querySelector(".bc-studio-card-bg");
     const orbCanvas = card.querySelector(".bc-studio-card-orb");
-    if (bgCanvas) drawWaveCanvas(bgCanvas, t, hue, isLight);
-    if (orbCanvas) drawOrbCanvas(orbCanvas, t, hue, isLight);
+    if (bgCanvas) drawWaveCanvas(bgCanvas, cardT, hue, isLight);
+    if (orbCanvas) drawOrbCanvas(orbCanvas, cardT, hue, isLight);
   });
 }
 
@@ -412,6 +426,7 @@ export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarR
     strip.classList.add("hidden");
     if (strip.innerHTML) strip.innerHTML = "";
     lastStructureSig = "";
+    cardAnimMeta.clear();
     stopStripAnimation();
     syncBackchannelTopChrome(false);
     return;
@@ -420,8 +435,13 @@ export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarR
   wireVisibilityObservers();
   strip.classList.remove("hidden");
 
+  cardAnimMeta.clear();
+  for (const item of items) {
+    cardAnimMeta.set(item.id, { stops: item.hueStops, offset: item.phaseOffset });
+  }
+
   const single = items.length === 1;
-  const structureSig = `${single ? "1" : "n"}::${items.map((x) => `${x.id}|${x.avatarUrl}|${x.accent}`).join(";;")}`;
+  const structureSig = `${single ? "1" : "n"}::${items.map((x) => `${x.id}|${x.avatarUrl}|${x.accent}|${x.hueStops[0]}`).join(";;")}`;
 
   if (structureSig !== lastStructureSig) {
     lastStructureSig = structureSig;
@@ -433,17 +453,22 @@ export function renderBackchannelStudioStrip(participants, onOpenStudio, avatarR
           return `<span class="inline-flex items-center justify-center rounded-full font-semibold w-3 h-3 text-[7px]" style="background:${esc(accent)}33;color:${esc(accent)}">${esc(initial)}</span>`;
         };
 
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const baseT = animStart && !prefersReducedMotion() ? (now - animStart) / 1000 : 0;
+
     const cardsHtml = items
       .map((item) => {
         const tip = item.detail
           ? `${item.taskTitle} — ${item.name} · ${item.detail} (click for live steps)`
           : `${item.taskTitle} — ${item.name} (click for live steps)`;
+        const initialHue = sampleHue(baseT + item.phaseOffset, item.hueStops).toFixed(1);
         return `
           <button
             type="button"
             data-bc-studio-card="${esc(item.id)}"
             title="${esc(tip)}"
             aria-label="${esc(tip)}"
+            style="--flow-h:${initialHue}"
             class="bc-studio-card${single ? " is-single" : ""}"
           >
             <canvas class="bc-studio-card-bg" width="320" height="72" aria-hidden="true"></canvas>

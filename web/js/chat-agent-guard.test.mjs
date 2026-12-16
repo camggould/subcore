@@ -241,10 +241,10 @@ test("Backchannel top chrome + studio strip and Peer DM reuse .edge-blur-fade wi
   assert.doesNotMatch(inboxCss, /\.chat-edge-fade\b/);
   assert.match(inboxCss, /\.edge-blur-fade\s*\{[^}]*--edge-fade-ramp:\s*100%;/s);
 
-  // Backchannel embeds header + #bcStudioStrip inside .bc-top-chrome backed by .edge-blur-fade-top without hard borders
+  // Backchannel embeds header + #bcActivityBar (#btnBcTasksPill + #bcStudioStrip) inside .bc-top-chrome backed by .edge-blur-fade-top without hard borders
   assert.match(
     indexHtml,
-    /id="backchannelStageView"[^>]*class="[^"]*\brelative\b[^"]*"[\s\S]*?<div class="bc-top-chrome">\s*<div class="edge-blur-fade edge-blur-fade-top bc-top-fade" aria-hidden="true"><\/div>[\s\S]*?class="bc-stage-head[^"]*"[\s\S]*?id="bcStudioStrip"/
+    /id="backchannelStageView"[^>]*class="[^"]*\brelative\b[^"]*"[\s\S]*?<div class="bc-top-chrome">\s*<div class="edge-blur-fade edge-blur-fade-top bc-top-fade" aria-hidden="true"><\/div>[\s\S]*?class="bc-stage-head[^"]*"[\s\S]*?id="bcActivityBar"[\s\S]*?id="btnBcTasksPill"[\s\S]*?id="bcStudioStrip"/
   );
   const bcHeadTag = indexHtml.match(/<div[^>]*class="bc-stage-head[^"]*"[^>]*>/);
   assert.ok(bcHeadTag, "bc-stage-head element must exist");
@@ -285,10 +285,14 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   assert.doesNotMatch(appCss, /\.bc-settings-item\b|\.bc-idle-avatar-btn\b|\.bc-live-avatar-btn\b|\.bc-studio-avatar-compact\b|\.bc-roster-overflow-btn\b|\.bc-hide-mobile\b|\.bc-hide-desktop\b|@keyframes bcLivePulse\b/);
   assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover|#bcRoomSettingsPopover|#bcRosterPopover|\.bc-settings-item\b|\.bc-roster-overflow-btn\b/);
 
-  // Centered header cluster pairs #bcRoomTitle right next to the Tasks-only action without colliding with #appHeader actions
-  const centerMatch = indexHtml.match(/<div[^>]*class="bc-stage-center[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<div id="bcStudioStrip"/);
-  assert.ok(centerMatch, "bc-stage-center container must wrap room title and Tasks action");
-  assert.match(centerMatch[1], /id="bcRoomTitle"[\s\S]*?class="bc-stage-actions/);
+  // Centered header holds #bcRoomTitle; #bcActivityBar places the Tasks-only action on the left of #bcStudioStrip (centered when idle)
+  const centerMatch = indexHtml.match(/<div[^>]*class="bc-stage-center[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div id="bcActivityBar"/);
+  assert.ok(centerMatch, "bc-stage-center container must wrap room title");
+  assert.match(centerMatch[1], /id="bcRoomTitle"/);
+  assert.doesNotMatch(centerMatch[1], /id="btnBcTasksPill"/);
+  const activityBarMatch = indexHtml.match(/<div id="bcActivityBar"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="chat-scroll-stage/);
+  assert.ok(activityBarMatch, "bcActivityBar container must wrap Tasks action and studio strip");
+  assert.match(activityBarMatch[1], /class="bc-stage-actions[\s\S]*?id="btnBcTasksPill"[\s\S]*?id="bcStudioStrip"/);
   const actionsMatch = indexHtml.match(/<div class="bc-stage-actions[^>]*>([\s\S]*?)<\/div>/);
   assert.ok(actionsMatch, "bc-stage-actions container must exist");
   const actionButtons = actionsMatch[1].match(/<button\b/g) || [];
@@ -306,13 +310,14 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   assert.match(chromeJs, /clearRoomHistory/);
   assert.match(apiJs, /export const clearRoomHistory/);
 
-  // Centered 3-column desktop header and narrower centered studio strip cards
-  assert.match(inboxCss, /\.bc-stage-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*1fr auto 1fr;[^}]*min-height:\s*var\(--sc-top-bar-h\);[^}]*padding:\s*8px 24px !important;/s);
+  // Centered 3-column desktop header, centered activity bar (Tasks left of studio cards), and per-card hue styling
+  assert.match(inboxCss, /\.bc-stage-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*1fr auto 1fr;[^}]*min-height:\s*var\(--sc-top-bar-h\);[^}]*padding:\s*8px 24px 4px !important;/s);
   assert.match(inboxCss, /\.bc-stage-center\s*\{[^}]*grid-column:\s*2;[^}]*justify-self:\s*center;/s);
   assert.match(inboxCss, /\.bc-room-title-btn\s*\{[^}]*height:\s*32px;[^}]*line-height:\s*32px;[^}]*max-width:/s);
-  assert.match(appCss, /\.bc-studio-strip-track\s*\{[^}]*width:\s*fit-content;[^}]*max-width:\s*min\(100%, 680px\);[^}]*margin-inline:\s*auto;/s);
-  assert.match(appCss, /\.bc-studio-strip-track\.is-single\s*\{[^}]*width:\s*min\(100%, 380px\);/s);
+  assert.match(appCss, /\.bc-activity-bar\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
+  assert.match(appCss, /\.bc-studio-strip-track\s*\{[^}]*width:\s*fit-content;[^}]*max-width:\s*100%;/s);
   assert.match(appCss, /\.bc-studio-card\s*\{[^}]*max-width:\s*268px;/s);
+  assert.match(appCss, /\.bc-studio-card\.is-single\s*\{[^}]*width:\s*340px;/s);
 
   // Mobile hides the secondary #bcRoomTitle since #appHeader already shows the room title
   assert.match(inboxCss, /@media \(max-width: 767px\)[\s\S]*#bcRoomTitle\s*\{\s*display:\s*none !important;/);

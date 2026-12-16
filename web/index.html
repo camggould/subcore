@@ -1091,26 +1091,28 @@
                   title="Room Info (⌘I)"
                   class="bc-room-title-btn max-md:hidden text-[15.5px] font-semibold tracking-tight min-w-0"
                 >General</button>
-                <div class="bc-stage-actions flex items-center shrink-0">
-                  <button
-                    id="btnBcTasksPill"
-                    type="button"
-                    aria-expanded="false"
-                    aria-controls="bcTasksModal"
-                    title="Room tasks"
-                    class="bc-tasks-btn shrink-0 whitespace-nowrap"
-                  >
-                    <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-                    </svg>
-                    <span id="bcTasksPillText">Tasks</span>
-                    <span id="bcTasksPillCount" class="hidden bc-tasks-count tabular"></span>
-                  </button>
-                </div>
               </div>
             </div>
 
-            <div id="bcStudioStrip" class="hidden bc-studio-strip shrink-0" aria-label="Active studio sessions"></div>
+            <div id="bcActivityBar" class="bc-activity-bar shrink-0">
+              <div class="bc-stage-actions flex items-center shrink-0">
+                <button
+                  id="btnBcTasksPill"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="bcTasksModal"
+                  title="Room tasks"
+                  class="bc-tasks-btn shrink-0 whitespace-nowrap"
+                >
+                  <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                  </svg>
+                  <span id="bcTasksPillText">Tasks</span>
+                  <span id="bcTasksPillCount" class="hidden bc-tasks-count tabular"></span>
+                </button>
+              </div>
+              <div id="bcStudioStrip" class="hidden bc-studio-strip min-w-0" aria-label="Active studio sessions"></div>
+            </div>
           </div>
 
           <div class="chat-scroll-stage chat-scroll-stage-bc flex-1 min-h-0 min-w-0 relative flex flex-col">
