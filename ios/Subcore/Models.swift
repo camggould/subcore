@@ -1348,15 +1348,112 @@ struct PeerDmMetadata: Codable, Equatable {
 
 }
 
-struct ConnectionRuleState: Codable {
+enum ConnectionPermission: String, CaseIterable, Identifiable, Codable, Equatable {
+    case off = "off"
+    case readOnly = "read_only"
+    case ask = "ask"
+    case autonomous = "autonomous"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .readOnly: return "Read"
+        case .ask: return "Ask"
+        case .autonomous: return "Auto"
+        }
+    }
+
+    var fullLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .readOnly: return "Read only"
+        case .ask: return "Ask"
+        case .autonomous: return "Autonomous"
+        }
+    }
+}
+
+struct ConnectionRuleState: Codable, Equatable {
     let enabled: Bool
     let permission: String?
+}
+
+struct ConnectionFields: Codable, Equatable {
+    let bskyHandle: String?
+    let bskyPdsUrl: String?
+    let hasAppPassword: Bool?
+    let totemUrl: String?
+    let totemArrivalScene: String?
+    let wizBulbIps: String?
+    let hasTotemToken: Bool?
+    let cameraEnabled: Bool?
+    let deviceIndex: String?
+    let intervalSec: Int?
+    let allowLlmGlances: Bool?
+    let micEnabled: Bool?
+}
+
+struct ConnectionDirectoryItem: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let category: String
+    let summary: String
+    let status: String
+    let statusDetail: String
+    let configured: Bool
+    let enabled: Bool
+    let permission: String
+    let supportsAutonomous: Bool
+    let fields: ConnectionFields?
+
+    var isOff: Bool { !enabled || status == "off" }
+
+    var activePermission: ConnectionPermission {
+        guard enabled else { return .off }
+        return ConnectionPermission(rawValue: permission) ?? .readOnly
+    }
+
+    var permissionOptions: [ConnectionPermission] {
+        supportsAutonomous ? [.off, .readOnly, .ask, .autonomous] : [.off, .readOnly]
+    }
+
+    var hasSetupFields: Bool {
+        ["bluesky", "room_lights", "ambient_vision", "ambient_soundscape"].contains(id)
+    }
+
+    var needsSetup: Bool {
+        !isOff && !configured && hasSetupFields
+    }
+
+    var displayDetail: String {
+        if isOff {
+            return summary.isEmpty ? statusDetail : summary
+        }
+        return statusDetail.isEmpty ? summary : statusDetail
+    }
+
+    var stateTag: String? {
+        guard !isOff else { return nil }
+        switch status {
+        case "unconfigured": return "Needs setup"
+        case "offline": return "Offline"
+        default: return nil
+        }
+    }
 }
 
 struct ConnectionsSnapshot: Codable {
     let agentId: String?
     let connections: [String: ConnectionRuleState]
+    let items: [ConnectionDirectoryItem]?
+}
 
+struct ConnectionTestResponse: Codable, Equatable {
+    let ok: Bool
+    let status: String
+    let detail: String
 }
 
 struct LiveVisionFrameResponse: Codable {
