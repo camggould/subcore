@@ -784,7 +784,7 @@ mod tests {
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let db = EpisodicDb::open(&path).unwrap();
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
         settings.sandbox_github_repo = Some("example/subcore-sandbox".to_string());
         settings.sandbox_deploy_url = Some("https://sandbox.example.com".to_string());

@@ -443,16 +443,12 @@ pub(super) async fn api_test_cortex(
         probe_settings.agy_model = v.trim().to_string();
     }
 
-    // Temporarily evaluate against candidate settings without mutating persisted config
-    let prev = crate::config::current_runtime_config();
-    let mut tmp = prev.clone();
-    tmp.cortex_provider = Some(probe_settings.cortex_provider.clone());
-    tmp.cortex_api_url = probe_settings.cortex_api_url.clone();
-    tmp.cortex_api_key = probe_settings.cortex_api_key.clone();
-    tmp.cortex_model = probe_settings.cortex_model.clone();
-    tmp.agy_bin = Some(probe_settings.agy_bin.clone());
-    tmp.agy_model = Some(probe_settings.agy_model.clone());
-    crate::config::set_runtime_config(tmp);
+    // Evaluate against candidate settings on an isolated non-persisted path so
+    // `probe_settings.effective()` keeps these overrides without mutating global runtime config.
+    probe_settings.config_path = state
+        .settings
+        .config_path
+        .with_extension("cortex-probe.ephemeral");
 
     let provider = crate::cortex::agy::resolve_cortex_provider(&probe_settings);
     let started = std::time::Instant::now();
@@ -464,7 +460,6 @@ pub(super) async fn api_test_cortex(
         Some(18),
     )
     .await;
-    crate::config::set_runtime_config(prev);
 
     let latency_ms = started.elapsed().as_millis() as u64;
     match res {

@@ -563,12 +563,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("subcore_handoff_{tag}_{nanos}"));
         std::fs::create_dir_all(dir.join("gallery")).unwrap();
         std::fs::create_dir_all(dir.join("sandbox")).unwrap();
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test(&dir);
         settings.mock_hardware = false;
-        settings.config_path = dir.join("subcore.config.json");
-        settings.db_path = dir.join("subcortical.db");
-        settings.gallery_dir = dir.join("gallery");
-        settings.sandbox_dir = dir.join("sandbox");
         settings.user_name = "Alex".to_string();
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         let fabric = Arc::new(Mutex::new(PatternFabric::load_or_seed(&db)));

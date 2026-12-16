@@ -591,7 +591,7 @@ mod tests {
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
         settings.inner_notebook_path = nb_path.clone();
 

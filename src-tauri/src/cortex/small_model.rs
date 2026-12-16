@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn reports_linux_portable_backend_label_when_url_configured() {
-        let mut s = Settings::load();
+        let mut s = Settings::for_test_ephemeral();
         s.small_llm_url = Some("http://ollama:11434/v1".to_string());
         s.small_llm_model = "gemma3:4b".to_string();
         let label = SmallModel::backend_label(&s);

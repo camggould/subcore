@@ -170,7 +170,7 @@ mod tests {
 
     #[tokio::test]
     async fn totem_tag_pipeline_blocks_unrequested_calls_during_quiet_hours() {
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
         let path = std::env::temp_dir().join(format!(
             "subcore_smart_home_quiet_{}.db",

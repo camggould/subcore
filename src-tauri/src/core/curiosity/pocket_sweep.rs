@@ -392,7 +392,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&tmp_db);
         let db = EpisodicDb::open(&tmp_db).unwrap();
-        let mut settings = Settings::default();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = false;
 
         db.insert_agent_experience(&make_exp(
