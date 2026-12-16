@@ -256,18 +256,14 @@ function scrollBackchannelToBottom() {
 document.getElementById("bcRoomTitle")?.addEventListener("click", () => {
   document.dispatchEvent(new Event("subcore:open-room-info"));
 });
-document.getElementById("btnBcTasksPill")?.addEventListener("click", () => {
-  document.dispatchEvent(new CustomEvent("subcore:bc-popover-open", { detail: { source: "tasks" } }));
-});
 
 function renderBackchannelView(scrollBottom = false) {
   const mentionBar = document.getElementById("bcMentionBar");
   const list = document.getElementById("bcMessagesList");
 
   const partSig = bcParticipantsCache.map((p) => `${p.id}|${p.name}|${p.avatar_url || ""}|${p.accent || ""}`).join(";");
-  const activeAgentsList = Array.from(bcActiveAgentsMap.values());
   bcStudioModulePromise
-    .then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention, activeAgentsList))
+    .then((m) => m.syncBackchannelStudios(bcParticipantsCache))
     .catch(() => {});
   updateBcHeaderContext();
   renderBcLiveActivityStack();
@@ -441,10 +437,6 @@ function syncBcActiveAgents(list) {
     }
   }
   bcActiveAgentsMap = next;
-  const activeAgentsList = Array.from(bcActiveAgentsMap.values());
-  bcStudioModulePromise
-    .then((m) => m.syncBackchannelStudios(bcParticipantsCache, addBcComposerMention, activeAgentsList))
-    .catch(() => {});
   updateBcHeaderContext();
   renderBcLiveActivityStack();
 }

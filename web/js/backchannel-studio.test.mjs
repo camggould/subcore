@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildPresenceLayout,
-  prioritizeParticipants,
-  resolveStudioTaskTitle,
-} from "./backchannel-studio.js";
+import { resolveStudioTaskTitle } from "./backchannel-studio.js";
 import {
   BC_TOP_CLEARANCE_GAP_PX,
   buildStudioStripItems,
@@ -95,31 +91,6 @@ test("buildStudioStripItems includes only active studio sessions with task-first
   assert.equal(items[0].detail, "Writing unit tests");
   assert.equal(items[1].id, "agent-c");
   assert.equal(items[1].taskTitle, "Audit WebSocket reconnect loop");
-});
-
-test("buildPresenceLayout keeps header avatar strip free of expanded studio pills", () => {
-  const participants = [
-    { id: "agent-idle", name: "Idle", studio: { active: false } },
-    { id: "agent-live", name: "Live", studio: { active: false } },
-    {
-      id: "agent-studio",
-      name: "Builder",
-      studio: { active: true, title: "Slim Cards", step: 2, max_steps: 8 },
-    },
-  ];
-  const activeMap = new Map([["agent-live", { agent_id: "agent-live", label: "Thinking…" }]]);
-
-  const ordered = prioritizeParticipants(participants, activeMap);
-  assert.deepEqual(
-    ordered.map((p) => p.id),
-    ["agent-studio", "agent-live", "agent-idle"]
-  );
-
-  const layout = buildPresenceLayout(participants, activeMap);
-  assert.equal(layout.studioCount, 1);
-  assert.equal(layout.liveCount, 1);
-  assert.equal(layout.showExpandedStudioDesktop, false);
-  assert.equal(layout.showExpandedStudioMobile, false);
 });
 
 test("syncBackchannelTopChrome tracks active studio strip state, inset clearance, and bottom scroll pin", () => {
