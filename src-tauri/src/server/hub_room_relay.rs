@@ -21,9 +21,6 @@ impl AgentHub {
             loop {
                 ticker.tick().await;
                 let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
-                if !bc.auto_reply {
-                    continue;
-                }
                 let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
                 if order.len() < 2 {
                     continue;
@@ -204,9 +201,6 @@ impl AgentHub {
                 else {
                     continue;
                 };
-                if !room.auto_reply && trigger_ev.message.sender_id != "user" {
-                    continue;
-                }
 
                 // Guard against exact duplicate echo loops within the room.
                 if trigger_ev.message.sender_id != "user" {

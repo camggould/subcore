@@ -245,7 +245,7 @@ pub enum BackchannelAddressMode {
     OpenRoom,
     /// Another agent was addressed directly; stay QUIET unless uniquely relevant.
     Bystander,
-    /// Autonomous impulse (or manual Spark) where the agent initiates a room message.
+    /// Autonomous impulse where the agent initiates a room message.
     AutonomousImpulse,
 }
 
@@ -425,7 +425,6 @@ pub struct BackchannelMessage {
 #[serde(default)]
 pub struct BackchannelState {
     pub next_id: u64,
-    pub auto_reply: bool,
     pub messages: Vec<BackchannelMessage>,
 }
 
@@ -433,7 +432,6 @@ impl Default for BackchannelState {
     fn default() -> Self {
         Self {
             next_id: 1,
-            auto_reply: true,
             messages: Vec::new(),
         }
     }

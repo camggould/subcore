@@ -21,7 +21,6 @@ static ROOM_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 fn lock_rooms() -> MutexGuard<'static, ()> {
     ROOM_IO_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
 }
-fn default_auto_reply() -> bool { true }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RoomMeta {
@@ -29,7 +28,6 @@ pub struct RoomMeta {
     pub name: String,
     /// Empty means all registered agents are members (default for `"general"`).
     #[serde(default)] pub member_ids: Vec<String>,
-    #[serde(default = "default_auto_reply")] pub auto_reply: bool,
     pub created_at: String,
     #[serde(default)] pub archived: bool,
 }
@@ -75,7 +73,6 @@ pub struct RoomEvent {
 pub struct RoomPatch {
     pub name: Option<String>,
     pub member_ids: Option<Vec<String>>,
-    pub auto_reply: Option<bool>,
     pub archived: Option<bool>,
 }
 
@@ -107,12 +104,11 @@ pub fn room_log_path(root_data_dir: &Path, room_id: &str) -> PathBuf {
     rooms_dir(root_data_dir).join(format!("{file}.json"))
 }
 
-fn default_general_meta(auto_reply: bool) -> RoomMeta {
+fn default_general_meta() -> RoomMeta {
     RoomMeta {
         id: DEFAULT_ROOM_ID.to_string(),
         name: "General".to_string(),
         member_ids: Vec::new(),
-        auto_reply,
         created_at: Utc::now().to_rfc3339(),
         archived: false,
     }
@@ -161,7 +157,7 @@ fn ensure_index_unlocked(root: &Path) -> RoomIndex {
             .and_then(|raw| serde_json::from_str::<RoomIndex>(&raw).ok())
             .unwrap_or_default();
         if !idx.rooms.iter().any(|r| r.id == DEFAULT_ROOM_ID) {
-            idx.rooms.insert(0, default_general_meta(true));
+            idx.rooms.insert(0, default_general_meta());
         }
         return idx;
     }
@@ -172,7 +168,7 @@ fn ensure_index_unlocked(root: &Path) -> RoomIndex {
             .ok()
             .and_then(|raw| serde_json::from_str::<BackchannelState>(&raw).ok())
             .unwrap_or_default();
-        let idx = RoomIndex { rooms: vec![default_general_meta(legacy.auto_reply)] };
+        let idx = RoomIndex { rooms: vec![default_general_meta()] };
         let log = RoomLog {
             next_id: legacy.next_id.max(1),
             messages: legacy.messages,
@@ -183,7 +179,7 @@ fn ensure_index_unlocked(root: &Path) -> RoomIndex {
         return idx;
     }
 
-    RoomIndex { rooms: vec![default_general_meta(true)] }
+    RoomIndex { rooms: vec![default_general_meta()] }
 }
 
 pub fn list_rooms(root: &Path) -> Vec<RoomMeta> {
@@ -225,7 +221,6 @@ pub fn create_room(root: &Path, name: &str, member_ids: Vec<String>) -> Result<R
         id: id.clone(),
         name: clean_name,
         member_ids: normalize_member_ids(member_ids),
-        auto_reply: true,
         created_at: Utc::now().to_rfc3339(),
         archived: false,
     };
@@ -247,7 +242,6 @@ pub fn update_room(root: &Path, room_id: &str, patch: RoomPatch) -> Result<RoomM
         room.name = clean;
     }
     if let Some(members) = patch.member_ids { room.member_ids = normalize_member_ids(members); }
-    if let Some(auto_reply) = patch.auto_reply { room.auto_reply = auto_reply; }
     if let Some(archived) = patch.archived {
         if archived && room.id == DEFAULT_ROOM_ID {
             return Err("Cannot archive the default General room.".to_string());
@@ -424,10 +418,9 @@ pub fn filter_room_candidate_ids(
 
 pub(crate) fn load_general_backchannel_state(root: &Path) -> BackchannelState {
     let _g = lock_rooms();
-    let auto_reply = ensure_index_unlocked(root)
-        .rooms.iter().find(|r| r.id == DEFAULT_ROOM_ID).map(|r| r.auto_reply).unwrap_or(true);
+    let _ = ensure_index_unlocked(root);
     let log = load_log_unlocked(root, DEFAULT_ROOM_ID);
-    BackchannelState { next_id: log.next_id, auto_reply, messages: log.messages }
+    BackchannelState { next_id: log.next_id, messages: log.messages }
 }
 
 #[cfg(test)]
@@ -444,19 +437,26 @@ mod tests {
     fn migrates_legacy_backchannel_json_into_general_room() {
         let dir = temp_dir("migrate");
         fs::create_dir_all(&dir).unwrap();
-        let legacy = BackchannelState {
-            next_id: 4, auto_reply: false,
-            messages: vec![BackchannelMessage {
-                id: 3, sender_id: "user".into(), sender_name: "Human".into(),
-                sender_accent: "#e4e4e7".into(), sender_avatar_url: None,
-                content: "legacy message".into(), reply_to: None, reply_preview: None,
-                reactions: vec![], timestamp: "2026-01-01T00:00:00Z".into(),
-            }],
-        };
-        fs::write(backchannel_path(&dir), serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+        let legacy_json = serde_json::json!({
+            "next_id": 4,
+            "auto_reply": false,
+            "messages": [{
+                "id": 3,
+                "sender_id": "user",
+                "sender_name": "Human",
+                "sender_accent": "#e4e4e7",
+                "sender_avatar_url": null,
+                "content": "legacy message",
+                "reply_to": null,
+                "reply_preview": null,
+                "reactions": [],
+                "timestamp": "2026-01-01T00:00:00Z"
+            }]
+        });
+        fs::write(backchannel_path(&dir), serde_json::to_string_pretty(&legacy_json).unwrap()).unwrap();
 
         let rooms = list_rooms(&dir);
-        assert_eq!((rooms.len(), rooms[0].id.as_str(), rooms[0].auto_reply), (1, DEFAULT_ROOM_ID, false));
+        assert_eq!((rooms.len(), rooms[0].id.as_str()), (1, DEFAULT_ROOM_ID));
         assert!(rooms[0].member_ids.is_empty() && rooms_index_path(&dir).exists());
 
         let log = load_room_log(&dir, DEFAULT_ROOM_ID);
@@ -487,8 +487,8 @@ mod tests {
         let ev = rx.try_recv().expect("room bus event");
         assert_eq!((ev.room_id.as_str(), ev.message.id), (r1.id.as_str(), msg.id));
 
-        let updated = update_room(&dir, &r1.id, RoomPatch { name: Some("UI Critique".into()), auto_reply: Some(false), ..Default::default() }).unwrap();
-        assert_eq!((updated.name.as_str(), updated.auto_reply), ("UI Critique", false));
+        let updated = update_room(&dir, &r1.id, RoomPatch { name: Some("UI Critique".into()), ..Default::default() }).unwrap();
+        assert_eq!(updated.name.as_str(), "UI Critique");
         assert!(delete_room(&dir, DEFAULT_ROOM_ID).is_err());
         delete_room(&dir, &r1.id).unwrap();
         assert!(get_room_meta(&dir, &r1.id).is_none());

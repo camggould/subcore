@@ -459,7 +459,6 @@ const HUB_ROW_STRIDE = HUB_ROW_PX + HUB_GAP_PX;
 
 let globalStage = "agent"; // "agent" | "connections" | "backchannel"
 let bcLastSeenId = Number(localStorage.getItem("subcore_bc_seen_id") || "0");
-let bcAutoReply = true;
 let bcMessagesCache = [];
 let bcParticipantsCache = [];
 let hubEditMode = false;

@@ -110,7 +110,6 @@ final class HubClient: ObservableObject {
     @Published var backchannelParticipants: [BackchannelParticipant] = []
     @Published var backchannelActiveAgents: [BackchannelAgentActivity] = []
     @Published var backchannelTasks: [BackchannelTaskItem] = []
-    @Published var backchannelAutoReply: Bool = true
     @Published var activeRoomId: String = "general"
     @Published var activeRoomMeta: RoomMetaItem?
     @Published var inboxDms: [DmThreadSummary] = []
@@ -1424,8 +1423,6 @@ final class HubClient: ObservableObject {
             lastBackchannelData = data
             if activeRoomId != target { activeRoomId = target }
             if let meta = decoded.room, activeRoomMeta != meta { activeRoomMeta = meta }
-            let nextAuto = decoded.autoReply ?? decoded.room?.autoReply ?? true
-            if backchannelAutoReply != nextAuto { backchannelAutoReply = nextAuto }
             if backchannelMessages != decoded.messages { backchannelMessages = decoded.messages }
             if let parts = decoded.participants, backchannelParticipants != parts { backchannelParticipants = parts }
             let nextActive = decoded.activeAgents ?? []
@@ -1443,12 +1440,11 @@ final class HubClient: ObservableObject {
         return decoded.room
     }
 
-    func updateRoom(roomId: String, name: String? = nil, memberIds: [String]? = nil, autoReply: Bool? = nil) async -> Bool {
+    func updateRoom(roomId: String, name: String? = nil, memberIds: [String]? = nil) async -> Bool {
         let enc = roomId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? roomId
         var body: [String: Any] = [:]
         if let name { body["name"] = name }
         if let memberIds { body["member_ids"] = memberIds }
-        if let autoReply { body["auto_reply"] = autoReply }
         guard await postJSON("/api/rooms/\(enc)", method: "PATCH", body: body, scopedToAgent: false) else { return false }
         lastInboxData = nil; lastBackchannelData = nil; await refreshInbox()
         if activeRoomId == roomId { await refreshRoom(roomId) }

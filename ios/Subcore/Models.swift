@@ -1332,7 +1332,6 @@ struct BackchannelTasksResponse: Codable { let ok: Bool?; let tasks: [Backchanne
 
 struct BackchannelStateResponse: Codable {
     let room: RoomMetaItem?
-    let autoReply: Bool?
     let messages: [BackchannelMessageItem]
     let participants: [BackchannelParticipant]?
     let activeAgents: [BackchannelAgentActivity]?

@@ -255,7 +255,6 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
         )
         .route("/api/rooms/{id}/react", post(api_rooms_react))
-        .route("/api/rooms/{id}/spark", post(api_rooms_spark))
         .route("/api/rooms/{id}/clear", post(api_rooms_clear))
         .route("/api/backchannel/clear", post(api_backchannel_clear))
         .route("/api/backchannel/studio/{id}/stop", post(api_backchannel_studio_stop))
