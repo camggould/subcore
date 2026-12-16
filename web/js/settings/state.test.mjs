@@ -121,7 +121,7 @@ test("sidebar cleanup, full-screen settings markup, and traffic-light-clear togg
   assert.match(settingsCss, /#settingsView\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?inset:\s*0;/);
 });
 
-test("Preferences > Setup removes raw config path, unifies input/select heights, and tucks advanced fields into a collapsed disclosure", () => {
+test("Preferences > Setup uses a 1D row layout, strips single-agent name & global voice, and tucks advanced fields into a collapsed disclosure", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
   const settingsCss = fs.readFileSync(path.join(WEB_DIR, "settings.css"), "utf8");
 
@@ -129,22 +129,24 @@ test("Preferences > Setup removes raw config path, unifies input/select heights,
   assert.ok(setupMatch, "setup panel markup should exist");
   const setupHtml = setupMatch[0];
 
-  // Raw monospace config path removed from Setup UI.
+  // Raw monospace config path, legacy single-agent name, and global voice picker removed.
   assert.equal(setupHtml.includes('id="cfgPathLabel"'), false);
+  assert.equal(setupHtml.includes('id="cfgAgentName"'), false);
+  assert.equal(setupHtml.includes('id="cfgVoiceSelect"'), false);
+  assert.equal(setupHtml.includes('id="btnPreviewVoice"'), false);
+  assert.equal(html.includes('id="obAgentName"'), false);
 
-  // All primary and advanced Setup form controls remain mounted in the DOM.
+  // No 2D form matrix classes remain in Preferences > Setup or settings.css.
+  assert.equal(setupHtml.includes("setup-grid-2"), false);
+  assert.equal(setupHtml.includes("grid-cols-2"), false);
+  assert.equal(settingsCss.includes(".setup-grid-2"), false);
+
+  // All remaining primary and advanced Setup form controls remain mounted in the DOM.
   for (const id of [
     "btnOpenOnboardingFromSettings",
     "btnSaveFullConfig",
     "cfgSaveFeedback",
     "cfgUserName",
-    "cfgAgentName",
-    "cfgVoiceSelect",
-    "btnPreviewVoice",
-    "cfgVoiceReflexToggle",
-    "cfgVoiceReflexFields",
-    "cfgVoiceReflexUrl",
-    "cfgVoiceReflexModel",
     "btnCfgTestCortex",
     "cfgCortexTestResult",
     "cfgCortexProvider",
@@ -160,13 +162,17 @@ test("Preferences > Setup removes raw config path, unifies input/select heights,
     assert.ok(setupHtml.includes(`id="${id}"`), `expected Setup panel to keep #${id}`);
   }
 
-  // Advanced/developer controls live inside collapsed <details id="cfgAdvancedDetails">.
+  // Advanced/developer controls (including Fast Voice Reflex) live inside collapsed <details id="cfgAdvancedDetails">.
   const advMatch = setupHtml.match(/<details id="cfgAdvancedDetails"[^>]*>([\s\S]*?)<\/details>\s*<\/div>\s*<div data-pref-panel="permissions"/);
   assert.ok(advMatch, "Advanced disclosure should wrap developer controls");
   assert.equal(/<details id="cfgAdvancedDetails"[^>]*\bopen\b/.test(setupHtml), false, "Advanced disclosure must default collapsed");
   const advHtml = advMatch[1];
   for (const advId of [
     "cfgCortexUrl",
+    "cfgVoiceReflexToggle",
+    "cfgVoiceReflexFields",
+    "cfgVoiceReflexUrl",
+    "cfgVoiceReflexModel",
     "cfgSmallBackendLabel",
     "cfgSmallUrl",
     "cfgSmallModel",
@@ -179,7 +185,8 @@ test("Preferences > Setup removes raw config path, unifies input/select heights,
     assert.ok(advHtml.includes(`id="${advId}"`), `expected #${advId} inside Advanced disclosure`);
   }
 
-  // Unified form control height and native select reset for WebKit/Safari parity.
+  // 1D row layout, unified form control height, and native select reset for WebKit/Safari parity.
+  assert.match(settingsCss, /\.setup-form-row\s*\{[\s\S]*?grid-template-columns:/);
   assert.match(settingsCss, /\.setup-input,\s*\.setup-select\s*\{[\s\S]*?height:\s*38px;/);
   assert.match(settingsCss, /\.setup-select\s*\{[\s\S]*?appearance:\s*none;[\s\S]*?-webkit-appearance:\s*none;/);
 });

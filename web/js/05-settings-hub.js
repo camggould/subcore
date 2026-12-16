@@ -5,7 +5,7 @@ let obSelectedProvider = "auto";
 let cfgMockVal = false;
 let cfgAllowAgentRebuildVal = false;
 const OB_SUBTITLES = [
-  "Step 1 of 3 — Name your companion",
+  "Step 1 of 3 — Your profile",
   "Step 2 of 3 — Connect a reasoning cortex",
   "Step 3 of 3 — Senses & local environment",
 ];
@@ -21,12 +21,9 @@ function renderDiagnosticsRows(container, diag) {
     { label: "Camera (ffmpeg)", ok: !!diag.ffmpeg_installed, detail: diag.ffmpeg_installed ? "Ready" : "Optional" },
   ];
   container.innerHTML = items.map((it) => `
-    <div class="flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-white/[0.03] border border-white/[0.05] min-w-0">
-      <span class="flex items-center gap-2 text-[#d4d8e4] min-w-0 flex-1">
-        <span class="w-2 h-2 rounded-full shrink-0 ${it.ok ? "bg-emerald-400" : "bg-[#555768]"}"></span>
-        <span class="truncate">${it.label}</span>
-      </span>
-      <span class="text-[11px] ${it.ok ? "text-emerald-300" : "text-[#7a7c8c]"} shrink-0">${it.detail}</span>
+    <div class="setup-diag-row">
+      <span class="setup-diag-name">${it.label}</span>
+      <span class="setup-diag-state${it.ok ? " is-ready" : ""}">${it.detail}</span>
     </div>
   `).join("");
 }
@@ -72,7 +69,7 @@ function setObStep(idx) {
   const backBtn = document.getElementById("obBackBtn");
   const nextBtn = document.getElementById("obNextBtn");
   if (backBtn) backBtn.classList.toggle("invisible", obStepIndex === 0);
-  if (nextBtn) nextBtn.textContent = obStepIndex === 2 ? "Save & Wake Companion" : "Continue";
+  if (nextBtn) nextBtn.textContent = obStepIndex === 2 ? "Save & Continue" : "Continue";
 }
 
 function populateConfigFields(cfg) {
@@ -80,7 +77,6 @@ function populateConfigFields(cfg) {
   cachedHubConfig = cfg;
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
   setVal("cfgUserName", cfg.user_name || "");
-  setVal("cfgAgentName", cfg.agent_name || "");
   import("./mentions.js").then((m) => m.setMentionContext({ userName: cfg.user_name || "" })).catch(() => {});
   import("./js/voice-stream.js").then((m) => {
     m.syncAgentVoiceSelection(cfg.tts_voice || null);
@@ -118,7 +114,6 @@ function populateConfigFields(cfg) {
 
   // Sync onboarding fields
   setVal("obUserName", cfg.user_name && cfg.user_name !== "User" ? cfg.user_name : "");
-  setVal("obAgentName", cfg.agent_name || "Subcore");
   setVal("obCortexModel", cfg.cortex_model || "");
   setVal("obCortexUrl", cfg.cortex_api_url || "");
   setVal("obCortexKey", "");
@@ -202,7 +197,6 @@ document.getElementById("obNextBtn")?.addEventListener("click", async () => {
     const payload = {
       onboarding_completed: true,
       user_name: (document.getElementById("obUserName")?.value || "").trim() || "User",
-      agent_name: (document.getElementById("obAgentName")?.value || "").trim() || "Subcore",
       cortex_provider: obSelectedProvider,
       cortex_model: (document.getElementById("obCortexModel")?.value || "").trim(),
       cortex_api_url: (document.getElementById("obCortexUrl")?.value || "").trim(),
@@ -228,7 +222,7 @@ document.getElementById("obNextBtn")?.addEventListener("click", async () => {
       errEl.classList.remove("hidden");
     }
   } finally {
-    if (nextBtn) { nextBtn.disabled = false; nextBtn.textContent = "Save & Wake Companion"; }
+    if (nextBtn) { nextBtn.disabled = false; nextBtn.textContent = "Save & Continue"; }
   }
 });
 
@@ -265,7 +259,7 @@ async function runCortexTest(payload, statusEl, isBanner = false) {
   statusEl.classList.remove("hidden");
   statusEl.textContent = "Testing connection…";
   if (isBanner) {
-    statusEl.className = "text-[12px] rounded-xl px-3.5 py-2 border border-white/10 bg-white/[0.03] text-[#c8ccd8] break-words";
+    statusEl.className = "setup-inline-banner text-[12px] rounded-xl px-3.5 py-2 border border-white/10 bg-white/[0.03] text-[#c8ccd8] break-words";
   } else {
     statusEl.className = "text-[12px] text-[#94a3b8] break-words";
   }
@@ -279,12 +273,12 @@ async function runCortexTest(payload, statusEl, isBanner = false) {
     if (res.ok) {
       statusEl.textContent = `Connected via ${res.provider} (${res.latency_ms} ms)`;
       statusEl.className = isBanner
-        ? "text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/30 bg-emerald-500/10 text-emerald-300 break-words"
+        ? "setup-inline-banner text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/30 bg-emerald-500/10 text-emerald-300 break-words"
         : "text-[12px] text-emerald-300 break-words";
     } else {
       statusEl.textContent = res.error || "Connection failed";
       statusEl.className = isBanner
-        ? "text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/30 bg-rose-500/10 text-rose-300 break-words"
+        ? "setup-inline-banner text-[12px] rounded-xl px-3.5 py-2 border border-rose-400/30 bg-rose-500/10 text-rose-300 break-words"
         : "text-[12px] text-rose-300 break-words";
     }
   } catch (e) {
@@ -319,7 +313,6 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
     const payload = {
       onboarding_completed: true,
       user_name: (document.getElementById("cfgUserName")?.value || "").trim(),
-      agent_name: (document.getElementById("cfgAgentName")?.value || "").trim(),
       cortex_provider: document.getElementById("cfgCortexProvider")?.value || "auto",
       cortex_model: (document.getElementById("cfgCortexModel")?.value || "").trim(),
       cortex_api_url: (document.getElementById("cfgCortexUrl")?.value || "").trim(),
