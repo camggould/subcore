@@ -139,7 +139,47 @@ jobs:
             > See [README.md](https://github.com/${{ github.repository }}) for setup, iOS companion builds, and local voice.
           releaseDraft: false
           prerelease: false
-          args: "--target aarch64-apple-darwin --config ${{ github.workspace }}/src-tauri/tauri.release.conf.json"
+          args: "--target aarch64-apple-darwin --bundles app --config ${{ github.workspace }}/src-tauri/tauri.release.conf.json"
+
+      - name: Package headless macOS .dmg and .app.tar.gz & upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          APP_DIR="${{ github.workspace }}/target/aarch64-apple-darwin/release/bundle/macos"
+          APP_PATH="$APP_DIR/Subcore.app"
+          test -d "$APP_PATH"
+
+          VERSION="${RELEASE_TAG#v}"
+          OUT_DIR="$RUNNER_TEMP/release-assets"
+          STAGE_DIR="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$OUT_DIR" "$STAGE_DIR"
+          mkdir -p "$OUT_DIR" "$STAGE_DIR"
+
+          # 1. Tarball for one-click in-place self-updater (.app.tar.gz)
+          TAR_PATH="$OUT_DIR/Subcore_aarch64.app.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$TAR_PATH" -C "$APP_DIR" "Subcore.app"
+
+          # 2. Headless compressed DMG (no Finder AppleScript / Automation TCC prompts)
+          cp -R "$APP_PATH" "$STAGE_DIR/Subcore.app"
+          ln -s /Applications "$STAGE_DIR/Applications"
+          DMG_PATH="$OUT_DIR/Subcore_${VERSION}_aarch64.dmg"
+          hdiutil create \
+            -volname "Subcore" \
+            -srcfolder "$STAGE_DIR" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH"
+
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$DMG_PATH"
+          fi
+
+          ls -lh "$TAR_PATH" "$DMG_PATH"
+          gh release upload "$RELEASE_TAG" "$DMG_PATH" "$TAR_PATH" --clobber
+          rm -rf "$STAGE_DIR" "$OUT_DIR"
 
       - name: Restore user keychain & clean temporary build artifacts
         if: always()
