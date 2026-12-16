@@ -36,7 +36,14 @@ struct PeerDmThreadView: View {
 
     private var headerSubtitle: (text: String, isLive: Bool)? {
         if !activeAgents.isEmpty {
-            let names = activeAgents.prefix(2).map { $0.name.isEmpty ? $0.agentId : $0.name }.joined(separator: ", ")
+            let partById = Dictionary(participants.map { ($0.id.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
+            let names = activeAgents.prefix(2).map { agent -> String in
+                if let live = partById[agent.agentId.lowercased()]?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+                    return live
+                }
+                let trimmed = agent.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? agent.agentId : trimmed
+            }.joined(separator: ", ")
             return ("\(names) replying…", true)
         }
         let count = summary?.messageCount ?? messages.count

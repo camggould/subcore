@@ -582,3 +582,43 @@ fn task_tags_persist_pinned_spec_criteria_and_room_scoping_without_clobbering_sp
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn secondary_agent_task_owner_resolution_matches_primary_display_name() {
+    let dir = temp_dir("primary_owner_lookup");
+    crate::config::save_agent_registry(
+        &dir,
+        &crate::config::AgentRegistry {
+            active_id: "primary".into(),
+            agents: vec![
+                crate::config::AgentProfile {
+                    id: "primary".into(),
+                    name: "Alpha".into(),
+                    tagline: None,
+                    accent: "#38bdf8".into(),
+                    is_primary: true,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+                crate::config::AgentProfile {
+                    id: "beta".into(),
+                    name: "Beta".into(),
+                    tagline: None,
+                    accent: "#34d399".into(),
+                    is_primary: false,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+            ],
+        },
+    )
+    .unwrap();
+
+    let (_clean, cmds) =
+        extract_task_tags(r#"<task action="add" title="Check sidebar" owner="Alpha" />"#);
+    let outcomes = apply_task_tags(&dir, &cmds, "beta", "Beta", "User");
+    assert_eq!(outcomes.len(), 1);
+    let tasks = list_tasks(&dir);
+    assert_eq!(tasks[0].assignee_id.as_deref(), Some("primary"));
+    assert_eq!(tasks[0].assignee_name.as_deref(), Some("Alpha"));
+
+    let _ = fs::remove_dir_all(dir);
+}

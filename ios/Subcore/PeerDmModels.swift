@@ -61,7 +61,11 @@ struct PeerDmThreadSummary: Codable, Identifiable, Equatable {
 
     var preview: (text: String, isLive: Bool) {
         if !activeAgents.isEmpty {
-            let names = activeAgents.prefix(2).map { agent in
+            let partById = Dictionary(participants.map { ($0.id.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
+            let names = activeAgents.prefix(2).map { agent -> String in
+                if let live = partById[agent.agentId.lowercased()]?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+                    return live
+                }
                 let trimmed = agent.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? agent.agentId : trimmed
             }.joined(separator: ", ")

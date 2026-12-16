@@ -327,7 +327,7 @@ function renderBackchannelView(scrollBottom = false) {
               ? null
               : {
                   id: m.sender_id,
-                  name: m.sender_name || livePart?.name || "Agent",
+                  name: livePart?.name || m.sender_name || "Agent",
                   accent: m.sender_accent || livePart?.accent || "#38bdf8",
                   avatar_url: (livePart && livePart.avatar_url) || m.sender_avatar_url || "",
                 },

@@ -3550,12 +3550,18 @@ struct BackchannelRoomView: View {
                 let avatarGap: CGFloat = 8
                 let belowBubbleInset = avatarSize + avatarGap
 
+                let resolvedSenderName: String = {
+                    if let live = liveParticipant?.name.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+                        return live
+                    }
+                    return msg.senderName
+                }()
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .bottom, spacing: avatarGap) {
                         AgentAvatarView(url: avURL, fallbackTint: accent, size: avatarSize)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 6) {
-                                Text(msg.senderName)
+                                Text(resolvedSenderName)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(accent)
                                 if !clockStr.isEmpty {
@@ -3618,9 +3624,16 @@ struct BackchannelRoomView: View {
         }
         .modifier(
             SubcoreSwipeToReplyModifier(enabled: true) {
+                let swipeSenderName: String = {
+                    if isUser { return "You" }
+                    if let live = liveParticipant?.name.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+                        return live
+                    }
+                    return msg.senderName
+                }()
                 pendingReply = subcoreBuildReplyPreview(
                     id: msg.id,
-                    sender: isUser ? "You" : msg.senderName,
+                    sender: swipeSenderName,
                     rawContent: msg.content
                 )
                 composerFocused = true
@@ -3636,9 +3649,14 @@ struct BackchannelRoomView: View {
                 }
             }
             Button {
+                let replySender = isUser
+                    ? "You"
+                    : (liveParticipant?.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? liveParticipant!.name
+                        : msg.senderName)
                 pendingReply = subcoreBuildReplyPreview(
                     id: msg.id,
-                    sender: isUser ? "You" : msg.senderName,
+                    sender: replySender,
                     rawContent: msg.content
                 )
                 composerFocused = true

@@ -31,6 +31,32 @@ pub struct AgentHub {
     pub stt: Arc<crate::sensors::speech_stt::SttController>,
 }
 
+pub(super) fn resolve_entry_display_name(
+    profile: &crate::config::AgentProfile,
+    state: &AppState,
+) -> String {
+    let ident = crate::load_agent_identity(&state.db);
+    if ident.name.trim().is_empty() {
+        profile.name.clone()
+    } else {
+        ident.name
+    }
+}
+
+fn reconcile_profile_from_identity(
+    profile: &mut crate::config::AgentProfile,
+    db: &crate::db::EpisodicDb,
+) {
+    let ident = crate::load_agent_identity(db);
+    let clean_name = ident.name.trim();
+    if !clean_name.is_empty() {
+        profile.name = clean_name.chars().take(40).collect();
+    }
+    if let Some(tag) = ident.tagline.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        profile.tagline = Some(tag.chars().take(80).collect());
+    }
+}
+
 impl AgentHub {
     pub fn boot(primary_state: Arc<AppState>) -> Self {
         let root_data_dir = primary_state
@@ -50,11 +76,13 @@ impl AgentHub {
         let mut order = Vec::new();
         for profile in &reg.agents {
             if profile.is_primary || profile.id == "primary" {
+                let mut reconciled = profile.clone();
+                reconcile_profile_from_identity(&mut reconciled, &primary_state.db);
                 let router = build_companion_router(Arc::clone(&primary_state));
                 entries.insert(
-                    profile.id.clone(),
+                    reconciled.id.clone(),
                     AgentRuntimeEntry {
-                        profile: profile.clone(),
+                        profile: reconciled,
                         state: Arc::clone(&primary_state),
                         router,
                         bg_tasks: Vec::new(),
@@ -69,11 +97,13 @@ impl AgentHub {
                     Ok(mut st) => {
                         st.permission_requests = Arc::clone(&primary_state.permission_requests);
                         let arc_st = Arc::new(st);
+                        let mut reconciled = profile.clone();
+                        reconcile_profile_from_identity(&mut reconciled, &arc_st.db);
                         let router = build_companion_router(Arc::clone(&arc_st));
                         entries.insert(
-                            profile.id.clone(),
+                            reconciled.id.clone(),
                             AgentRuntimeEntry {
-                                profile: profile.clone(),
+                                profile: reconciled,
                                 state: arc_st,
                                 router,
                                 bg_tasks: Vec::new(),
@@ -199,11 +229,16 @@ impl AgentHub {
             .unwrap_or_else(|_| "primary".to_string());
         let agents = self
             .entries
-            .read()
-            .map(|map| {
+            .write()
+            .map(|mut map| {
                 order
                     .iter()
-                    .filter_map(|id| map.get(id).map(|e| e.profile.clone()))
+                    .filter_map(|id| {
+                        map.get_mut(id).map(|e| {
+                            reconcile_profile_from_identity(&mut e.profile, &e.state.db);
+                            e.profile.clone()
+                        })
+                    })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -403,5 +438,111 @@ pub(super) fn resolve_hub_agent_state(
         }
     }
     ("primary".to_string(), Arc::clone(&hub.primary_state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::config::{AgentProfile, AgentRegistry, Settings, SubcoreFileConfig};
+
+    #[test]
+    fn boot_and_set_identity_keep_registry_synced_with_display_names() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("subcore_hub_display_sync_{nanos}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let primary_cfg = SubcoreFileConfig {
+            onboarding_completed: true,
+            agent_name: Some("Alpha".into()),
+            mock_hardware: Some(true),
+            ..Default::default()
+        };
+        crate::config::save_file_config(&root.join("subcore.config.json"), &primary_cfg).unwrap();
+
+        let stale_secondary = AgentProfile {
+            id: "legacy_slug".into(),
+            name: "OldSlugName".into(),
+            tagline: None,
+            accent: "#34d399".into(),
+            is_primary: false,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        crate::config::save_agent_registry(
+            &root,
+            &AgentRegistry {
+                active_id: "primary".into(),
+                agents: vec![
+                    AgentProfile {
+                        id: "primary".into(),
+                        name: "Alpha".into(),
+                        tagline: None,
+                        accent: "#38bdf8".into(),
+                        is_primary: true,
+                        created_at: chrono::Utc::now().to_rfc3339(),
+                    },
+                    stale_secondary.clone(),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Pre-seed secondary agent's SQLite identity with its renamed display name.
+        let sec_dir = crate::config::agent_data_dir(&root, &stale_secondary);
+        let sec_settings = Settings::for_agent_dir(&Settings::for_test(&root), &stale_secondary, &sec_dir);
+        {
+            let sec_state = AppState::new(sec_settings).unwrap();
+            let mut ident = crate::load_agent_identity(&sec_state.db);
+            ident.name = "Nova".into();
+            ident.tagline = Some("sharp critic".into());
+            crate::save_agent_identity(&sec_state.db, &ident);
+        }
+
+        let primary_state = Arc::new(
+            AppState::new(Settings::for_agent_dir(
+                &Settings::for_test(&root),
+                &AgentProfile::default(),
+                &root,
+            ))
+            .unwrap(),
+        );
+        {
+            let mut p_ident = crate::load_agent_identity(&primary_state.db);
+            p_ident.name = "Alpha".into();
+            crate::save_agent_identity(&primary_state.db, &p_ident);
+        }
+
+        let hub = AgentHub::boot(primary_state);
+        let reg_after_boot = crate::config::read_agent_registry(&root);
+        let sec_after_boot = reg_after_boot
+            .agents
+            .iter()
+            .find(|a| a.id == "legacy_slug")
+            .expect("secondary profile persisted");
+        assert_eq!(sec_after_boot.name, "Nova");
+        assert_eq!(sec_after_boot.tagline.as_deref(), Some("sharp critic"));
+
+        // Renaming via <set_identity> immediately propagates to agents.json and survives persist_registry().
+        let sec_arc = Arc::clone(&hub.entries.read().unwrap().get("legacy_slug").unwrap().state);
+        crate::app::tags::extract_and_apply_identity_tags_with_sync(
+            r#"<set_identity name="Vega" tagline="systems builder" />"#,
+            &sec_arc.db,
+            &sec_arc.settings,
+        );
+        let reg_after_tag = crate::config::read_agent_registry(&root);
+        assert_eq!(
+            reg_after_tag.agents.iter().find(|a| a.id == "legacy_slug").unwrap().name,
+            "Vega"
+        );
+        hub.persist_registry().unwrap();
+        let reg_after_persist = crate::config::read_agent_registry(&root);
+        assert_eq!(
+            reg_after_persist.agents.iter().find(|a| a.id == "legacy_slug").unwrap().name,
+            "Vega"
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
 }
 

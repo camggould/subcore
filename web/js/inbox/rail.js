@@ -1,6 +1,7 @@
 // Renders the iMessage-style Inbox Rail (unified DMs + Rooms, search, compose menu).
 import { apiUrl, isThreadUnread } from "./api.js";
 import { buildPeerDmPreview } from "./peer-dms-meta.js";
+import { buildRoomPreview } from "./room-preview.js";
 import { getPeerDmThreads, getUnifiedThreads, hasUnreadPeerDms, setRailTab, setSearchQuery } from "./store.js";
 
 export const esc = (s) =>
@@ -68,16 +69,9 @@ function buildRowHtml(item, state) {
   } else {
     const r = item.data;
     avatarHtml = renderRoomCollage(r.members, 40);
-    const active = Array.isArray(r.active_agents) ? r.active_agents : [];
-    if (active.length) {
-      previewText = `${active.slice(0, 2).map((a) => a.agent_name || a.agent_id).join(", ")} replying…`;
-      previewLive = true;
-    } else if (r.last_snippet) {
-      previewText = r.last_sender_name ? `${r.last_sender_name}: ${r.last_snippet}` : r.last_snippet;
-    } else {
-      const n = (r.members || []).length;
-      previewText = n ? `${n} ${n === 1 ? "agent" : "agents"}` : "Empty room";
-    }
+    const preview = buildRoomPreview(r);
+    previewText = preview.text;
+    previewLive = preview.live;
   }
 
   return `<button type="button" class="inbox-row${isActive ? " is-active" : ""}${unread ? " is-unread" : ""}" data-inbox-kind="${item.kind}" data-inbox-id="${esc(item.id)}"><span class="inbox-unread-slot">${unread ? '<span class="inbox-unread-dot" aria-label="Unread"></span>' : ""}</span>${avatarHtml}<span class="inbox-row-body"><span class="inbox-row-top"><span class="inbox-row-name">${esc(item.name)}</span><span class="inbox-row-time">${esc(time)}</span></span><span class="inbox-row-sub${previewLive ? " is-live" : ""}">${esc(previewText)}</span></span></button>`;

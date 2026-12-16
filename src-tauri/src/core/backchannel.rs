@@ -7,7 +7,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::config::{load_agent_registry, AgentProfile};
+use crate::config::{read_agent_registry, AgentProfile};
 
 const MAX_ACTIVITY_STEPS: usize = 4;
 const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
@@ -535,13 +535,19 @@ pub fn extract_backchannel_tags(reply: &str) -> (String, Vec<String>) {
 pub fn format_backchannel_prompt_block(
     root_data_dir: &Path,
     self_agent_id: &str,
-    self_name: &str,
+    _self_name: &str,
 ) -> Option<String> {
-    let reg = load_agent_registry(root_data_dir, self_name, None);
+    let reg = read_agent_registry(root_data_dir);
+    let display_names: HashMap<String, String> = reg
+        .agents
+        .iter()
+        .filter(|a| !a.name.trim().is_empty())
+        .map(|a| (a.id.to_ascii_lowercase(), a.name.clone()))
+        .collect();
     let peers: Vec<&AgentProfile> = reg
         .agents
         .iter()
-        .filter(|a| a.id != self_agent_id)
+        .filter(|a| !a.id.eq_ignore_ascii_case(self_agent_id))
         .collect();
     let state = load_backchannel(root_data_dir);
     let recent: Vec<&BackchannelMessage> = state.messages.iter().rev().take(6).collect();
@@ -562,7 +568,12 @@ pub fn format_backchannel_prompt_block(
             .collect();
         lines.push(format!("- Other agents here: {}", peer_desc.join(", ")));
     }
-    let live_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
+    let mut live_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
+    for work in live_work.values_mut() {
+        if let Some(dn) = display_names.get(&work.agent_id.to_ascii_lowercase()) {
+            work.agent_name = Some(dn.clone());
+        }
+    }
     if let Some(peer_work) = crate::core::backchannel_tasks::format_live_peer_work_summary(
         &live_work,
         Some(self_agent_id),
@@ -573,7 +584,15 @@ pub fn format_backchannel_prompt_block(
         lines.push("- Recent backchannel messages:".to_string());
         for m in recent.into_iter().rev() {
             let preview: String = m.content.chars().take(180).collect();
-            lines.push(format!("  [{}] {}", m.sender_name, preview));
+            let sender = if m.sender_id == "user" {
+                m.sender_name.as_str()
+            } else {
+                display_names
+                    .get(&m.sender_id.to_ascii_lowercase())
+                    .map(String::as_str)
+                    .unwrap_or(m.sender_name.as_str())
+            };
+            lines.push(format!("  [{sender}] {preview}"));
         }
     }
     lines.push(
@@ -906,5 +925,71 @@ mod tests {
         assert!(charged > tired);
         let topical_tired = score_open_room_candidate(0.55, false, 0.20);
         assert!(topical_tired > charged);
+    }
+
+    #[test]
+    fn format_backchannel_prompt_block_preserves_primary_display_name_for_secondary_agents() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("subcore_bc_roster_{nanos}"));
+        let reg = crate::config::AgentRegistry {
+            active_id: "primary".into(),
+            agents: vec![
+                AgentProfile {
+                    id: "primary".into(),
+                    name: "Alpha".into(),
+                    tagline: Some("builder".into()),
+                    accent: "#38bdf8".into(),
+                    is_primary: true,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+                AgentProfile {
+                    id: "beta".into(),
+                    name: "Beta".into(),
+                    tagline: None,
+                    accent: "#f472b6".into(),
+                    is_primary: false,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+                AgentProfile {
+                    id: "legacy_slug".into(),
+                    name: "Gamma".into(),
+                    tagline: Some("critic".into()),
+                    accent: "#34d399".into(),
+                    is_primary: false,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+            ],
+        };
+        crate::config::save_agent_registry(&dir, &reg).unwrap();
+        append_backchannel_message(
+            &dir,
+            "legacy_slug",
+            "OldSlugName",
+            "#34d399",
+            None,
+            "checking the roster",
+            None,
+        )
+        .unwrap();
+
+        let prompt = format_backchannel_prompt_block(&dir, "beta", "Beta")
+            .expect("backchannel prompt block");
+        assert!(
+            prompt.contains("- Other agents here: Alpha (builder), Gamma (critic)"),
+            "expected primary & renamed display names intact, got:\n{prompt}"
+        );
+        assert!(
+            !prompt.contains("- Other agents here: Beta"),
+            "secondary agent self_name must never overwrite primary agent name:\n{prompt}"
+        );
+        assert!(
+            prompt.contains("  [Gamma] checking the roster"),
+            "recent messages should reflect current display name:\n{prompt}"
+        );
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

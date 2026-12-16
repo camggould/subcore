@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::config::{load_agent_registry, Settings};
+use crate::config::{read_agent_registry, Settings};
 use crate::core::backchannel::resolve_root_data_dir;
 use crate::core::peer_dms::load_peer_dm_recent;
 use crate::core::rooms::{get_room_meta, load_room_log, RoomMeta, DEFAULT_ROOM_ID};
@@ -394,8 +394,8 @@ pub(crate) fn load_recent_channel_context(
     input: &StudioHandoffInput,
     settings: &Settings,
     db: &EpisodicDb,
-    agent_name: &str,
-    agent_tagline: Option<&str>,
+    _agent_name: &str,
+    _agent_tagline: Option<&str>,
 ) -> (ChannelPromptContext, Vec<String>) {
     let mut recent_self_msgs = db.get_recent_assistant_messages(10);
     match &input.origin {
@@ -413,12 +413,12 @@ pub(crate) fn load_recent_channel_context(
                     .take(5)
                     .map(|m| m.content.clone()),
             );
-            let reg = load_agent_registry(&root_data_dir, agent_name, agent_tagline);
+            let reg = read_agent_registry(&root_data_dir);
             let peers: Vec<String> = reg
                 .agents
                 .iter()
                 .filter(|a| {
-                    a.id != settings.agent_id
+                    !a.id.eq_ignore_ascii_case(&settings.agent_id)
                         && room_meta.as_ref().is_none_or(|rm| rm.includes_agent(&a.id))
                 })
                 .map(|a| a.name.clone())
@@ -437,7 +437,17 @@ pub(crate) fn load_recent_channel_context(
                     .rev()
                     .map(|m| {
                         let body: String = m.content.replace('\n', " ").chars().take(240).collect();
-                        format!("[{}] {}", m.sender_name, body)
+                        let sender = if m.sender_id == "user" {
+                            m.sender_name.as_str()
+                        } else {
+                            reg.agents
+                                .iter()
+                                .find(|a| a.id.eq_ignore_ascii_case(&m.sender_id))
+                                .map(|a| a.name.as_str())
+                                .filter(|n| !n.trim().is_empty())
+                                .unwrap_or(m.sender_name.as_str())
+                        };
+                        format!("[{sender}] {body}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -464,7 +474,7 @@ pub(crate) fn load_recent_channel_context(
         }
         StudioOrigin::PeerDm { peer_id, peer_name, .. } => {
             let root_data_dir = resolve_root_data_dir(&settings.config_path);
-            let reg = load_agent_registry(&root_data_dir, agent_name, agent_tagline);
+            let reg = read_agent_registry(&root_data_dir);
             let resolved_peer_name = reg
                 .agents
                 .iter()
@@ -489,7 +499,14 @@ pub(crate) fn load_recent_channel_context(
                     .iter()
                     .map(|m| {
                         let body: String = m.content.replace('\n', " ").chars().take(240).collect();
-                        format!("[{}] {}", m.from_name, body)
+                        let sender = reg
+                            .agents
+                            .iter()
+                            .find(|a| a.id.eq_ignore_ascii_case(&m.from_id))
+                            .map(|a| a.name.as_str())
+                            .filter(|n| !n.trim().is_empty())
+                            .unwrap_or(m.from_name.as_str());
+                        format!("[{sender}] {body}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n");

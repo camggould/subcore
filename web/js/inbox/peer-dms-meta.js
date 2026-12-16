@@ -55,9 +55,19 @@ export function groupPeerMessages(messages = [], participants = []) {
 }
 
 export function buildPeerDmPreview(thread) {
+  const participants = Array.isArray(thread?.participants) ? thread.participants : [];
   const active = Array.isArray(thread?.active_agents) ? thread.active_agents : [];
   if (active.length) {
-    const names = active.slice(0, 2).map((a) => a.name || a.agent_id).join(", ");
+    const names = active
+      .slice(0, 2)
+      .map((a) => {
+        const aid = String(a?.agent_id || "").trim();
+        const part = aid
+          ? participants.find((p) => String(p?.id || "").toLowerCase() === aid.toLowerCase())
+          : null;
+        return String(part?.name || a?.name || aid || "Agent").trim();
+      })
+      .join(", ");
     return { text: `${names} replying…`, live: true };
   }
   if (thread?.last_snippet) {
