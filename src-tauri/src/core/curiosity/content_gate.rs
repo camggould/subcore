@@ -134,19 +134,19 @@ const KEBAB_CODE_PREFIXES: &[&str] = &[
     "workspace-", "organism-", "unclaimed-", "bench-", "test-", "web-", "eval-", "agent-",
 ];
 
-fn is_harness_noise(low: &str) -> bool {
+pub(super) fn is_harness_noise(low: &str) -> bool {
     HARNESS_NOISE_WORDS.contains(&low)
 }
 
-fn is_generic_collision(low: &str) -> bool {
+pub(super) fn is_generic_collision(low: &str) -> bool {
     GENERIC_COLLISION_WORDS.contains(&low)
 }
 
-fn is_itunes_collision(low: &str) -> bool {
+pub(super) fn is_itunes_collision(low: &str) -> bool {
     is_harness_noise(low) || is_generic_collision(low) || ITUNES_COLLISION_WORDS.contains(&low)
 }
 
-fn is_stopword(low: &str) -> bool {
+pub(super) fn is_stopword(low: &str) -> bool {
     STOPWORDS.contains(&low)
 }
 
@@ -171,7 +171,7 @@ fn is_version_token(low: &str) -> bool {
         && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-fn is_code_or_path_token(raw: &str) -> bool {
+pub(super) fn is_code_or_path_token(raw: &str) -> bool {
     let low = raw.to_ascii_lowercase();
     if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("www.") {
         return true;
@@ -200,99 +200,15 @@ fn is_code_or_path_token(raw: &str) -> bool {
     false
 }
 
-fn strip_bracket_tags(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut depth = 0usize;
-    for ch in input.chars() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                if depth > 0 {
-                    depth -= 1;
-                    out.push(' ');
-                }
-            }
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
 /// Strictly sanitize an outbound foraging query before hitting external search APIs.
-/// Returns `None` if no substantive anchor tokens remain (e.g. `"build_studio season"`).
+/// Delegates to `query_relevance::analyze_query_context` so code/harness stripping cannot
+/// collapse a dev task (`"CreateTaskInput default"`, `"studio work"`) into an ambiguous
+/// single-word query (`"default"`, `"work"`, `"nav"`, `"spin-up"`).
 pub(super) fn sanitize_query(raw_query: &str, is_music: bool) -> Option<String> {
-    let raw = raw_query.trim();
-    if raw.is_empty() || (raw.starts_with('<') && raw.ends_with('>')) {
-        return None;
-    }
-
-    let debracketed = strip_bracket_tags(raw);
-    let mut kept: Vec<String> = Vec::new();
-    let mut specific_anchors: Vec<String> = Vec::new();
-
-    for piece in debracketed.split_whitespace() {
-        let trimmed = piece.trim_matches(|c: char| {
-            matches!(c, '"' | ',' | ';' | ':' | '(' | ')' | '{' | '}' | '!' | '?' | '.' | '#')
-        });
-        if trimmed.is_empty() || is_code_or_path_token(trimmed) {
-            continue;
-        }
-        // Keep alphanumeric words (allowing internal apostrophe, hyphen, ampersand)
-        let clean: String = trimmed
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '\'' | '-' | '&'))
-            .collect();
-        let low = clean.to_ascii_lowercase().trim_matches('\'').to_string();
-        if low.is_empty() || low.chars().all(|c| c.is_ascii_digit()) {
-            continue;
-        }
-        if is_harness_noise(&low) {
-            continue;
-        }
-        kept.push(clean);
-        // Split hyphenated terms (e.g. "local-first") when evaluating specific anchors
-        for part in low.split('-').filter(|p| !p.is_empty()) {
-            if !is_stopword(part)
-                && !is_harness_noise(part)
-                && !is_generic_collision(part)
-                && part.len() >= 2
-                && !(is_music && is_itunes_collision(part))
-            {
-                specific_anchors.push(part.to_string());
-            }
-        }
-    }
-
-    while kept
-        .first()
-        .is_some_and(|t| is_stopword(&t.to_ascii_lowercase()))
-    {
-        kept.remove(0);
-    }
-    while kept
-        .last()
-        .is_some_and(|t| is_stopword(&t.to_ascii_lowercase()))
-    {
-        kept.pop();
-    }
-
-    if kept.is_empty() || specific_anchors.is_empty() {
-        return None;
-    }
-    if specific_anchors.len() == 1 && specific_anchors[0].len() < 4 {
-        return None;
-    }
-
-    let sanitized = kept.join(" ");
-    if sanitized.is_empty() {
-        None
-    } else {
-        Some(sanitized)
-    }
+    super::query_relevance::analyze_query_context(raw_query, is_music).map(|ctx| ctx.sanitized_query)
 }
 
-fn word_tokens(text: &str) -> Vec<String> {
+pub(super) fn word_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
@@ -593,66 +509,21 @@ fn jaccard_4grams(a: &str, b: &str) -> f64 {
     }
 }
 
-/// Verify that a fetched Wikipedia / HN / ArXiv / RSS hit actually matches specific
-/// (non-generic) query anchors rather than a fuzzy typo or generic-word collision
-/// (e.g. `"trim the fat"` -> `"TimTheTatman"`, `"draft project"` -> `"Drax Project"`).
+/// Verify that a fetched Wikipedia / HN / ArXiv / RSS hit actually matches the query's
+/// specific topic context rather than a single ambiguous keyword or fuzzy typo collision.
 pub(super) fn is_relevant_to_query(query: &str, title: &str, body: &str) -> bool {
-    let all_anchors: Vec<String> = substantive_tokens(query)
-        .into_iter()
-        .filter(|t| t.len() >= 3 && !is_harness_noise(t))
-        .collect();
-    let specific_anchors: Vec<String> = all_anchors
-        .iter()
-        .filter(|t| !is_generic_collision(t))
-        .cloned()
-        .collect();
-    if specific_anchors.is_empty() {
-        return false;
-    }
-    let title_toks: HashSet<String> = word_tokens(title).into_iter().collect();
-    let body_prefix: String = body.chars().take(1600).collect();
-    let body_toks: HashSet<String> = word_tokens(&body_prefix).into_iter().collect();
+    super::query_relevance::is_topic_relevant(query, query, title, body)
+}
 
-    let matches_in = |anchor: &str, set: &HashSet<String>| -> bool {
-        if set.contains(anchor) {
-            return true;
-        }
-        if anchor.len() >= 6 {
-            let root = &anchor[..6];
-            return set.iter().any(|w| w.starts_with(root));
-        }
-        if anchor.len() == 5 {
-            let stem = &anchor[..4];
-            return set.iter().any(|w| w.starts_with(stem) && w.len() <= 9);
-        }
-        false
-    };
-
-    let specific_title_hits = specific_anchors
-        .iter()
-        .filter(|a| matches_in(a, &title_toks))
-        .count();
-    let specific_combined_hits = specific_anchors
-        .iter()
-        .filter(|a| matches_in(a, &title_toks) || matches_in(a, &body_toks))
-        .count();
-    let total_combined_hits = all_anchors
-        .iter()
-        .filter(|a| matches_in(a, &title_toks) || matches_in(a, &body_toks))
-        .count();
-
-    if specific_anchors.len() == 1 {
-        if specific_combined_hits == 0 {
-            return false;
-        }
-        if all_anchors.len() >= 2 {
-            specific_title_hits >= 1 || total_combined_hits >= 2
-        } else {
-            true
-        }
-    } else {
-        specific_combined_hits >= 2
-    }
+/// Variant preserving the original unsanitized query alongside the sanitized search string
+/// so post-fetch relevance can detect context collapse and enforce multi-anchor coherence.
+pub(super) fn is_relevant_to_query_with_raw(
+    raw_query: &str,
+    clean_query: &str,
+    title: &str,
+    body: &str,
+) -> bool {
+    super::query_relevance::is_topic_relevant(raw_query, clean_query, title, body)
 }
 
 /// Detect zero-delta repeat hops in multi-hop foraging (e.g. Hop 3 repeating Hop 1's abstract).
