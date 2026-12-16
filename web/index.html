@@ -1490,221 +1490,232 @@
             <button type="button" role="tab" aria-selected="false" data-settings-section="learning" class="settings-subnav-btn">Learning</button>
           </div>
 
-        <div data-pref-panel="setup" class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0 basis-full sm:basis-0 sm:flex-1">
-              <div class="text-[13.5px] font-semibold text-[#f0f0f2]">Subcore Configuration</div>
-              <div id="cfgPathLabel" class="text-[11.5px] font-mono text-[#7c7c8a] mt-0.5 truncate" title="./data/subcore.config.json">./data/subcore.config.json</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
+        <div data-pref-panel="setup" class="setup-stack">
+          <div class="setup-toolbar">
+            <h2 class="setup-page-title">Configuration</h2>
+            <div class="setup-toolbar-actions">
               <button id="btnOpenOnboardingFromSettings" type="button" class="ui-btn">Guided Setup</button>
-              <button id="btnSaveFullConfig" type="button" class="ui-btn ui-btn-accent">Save Changes</button>
+              <button id="btnSaveFullConfig" type="button" class="ui-btn ui-btn-accent">Save</button>
             </div>
           </div>
 
           <div id="cfgSaveFeedback" class="hidden text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/25 bg-emerald-500/10 text-emerald-300 break-words"></div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <label class="flex flex-col gap-1.5 min-w-0">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Your Name</span>
-              <input id="cfgUserName" type="text" placeholder="Alex" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-            </label>
-            <label class="flex flex-col gap-1.5 min-w-0">
-              <span class="text-[11.5px] font-medium text-[#c8ccd8]">Companion Name</span>
-              <input id="cfgAgentName" type="text" placeholder="Subcore" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-            </label>
-          </div>
-
-          <div class="rounded-2xl bg-[#16161d] border border-white/[0.07] p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="text-[13px] font-semibold text-[#f0f0f2]">Companion Voice</div>
-                <div class="text-[11.5px] text-[#8a8a94]">Voice used by this companion on live calls.</div>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <select id="cfgVoiceSelect" aria-label="Companion voice" class="bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12.5px] text-[#f0f2f8] cursor-pointer focus:outline-none focus:border-[#3b76ff]">
-                  <option value="am_michael">Michael</option>
-                </select>
-                <button id="btnPreviewVoice" type="button" class="ui-btn shrink-0">Preview</button>
+          <section class="setup-card" aria-label="Identity">
+            <div class="setup-card-body">
+              <div class="setup-grid-2">
+                <label class="setup-field">
+                  <span class="setup-label">Your Name</span>
+                  <input id="cfgUserName" type="text" placeholder="Alex" class="setup-input" />
+                </label>
+                <label class="setup-field">
+                  <span class="setup-label">Companion Name</span>
+                  <input id="cfgAgentName" type="text" placeholder="Subcore" class="setup-input" />
+                </label>
               </div>
             </div>
-            <div class="pt-3 border-t border-white/[0.06] space-y-2.5">
-              <div class="flex items-center justify-between gap-4">
-                <div class="min-w-0 flex-1">
-                  <div class="text-[12.5px] font-medium text-[#e4e6ee]">Fast Voice Reflex</div>
-                  <div id="cfgVoiceReflexLabel" class="text-[11px] text-[#8a8a94] break-words">Off — all live voice turns go directly to the main brain.</div>
+          </section>
+
+          <section class="setup-card" aria-label="Voice">
+            <div class="setup-row setup-row--wrap">
+              <div class="setup-row-text">
+                <div class="setup-row-title">Voice</div>
+              </div>
+              <div class="setup-row-controls">
+                <select id="cfgVoiceSelect" aria-label="Companion voice" class="setup-select setup-select--inline">
+                  <option value="am_michael">Michael</option>
+                </select>
+                <button id="btnPreviewVoice" type="button" class="ui-btn setup-btn-inline shrink-0">Preview</button>
+              </div>
+            </div>
+            <div class="setup-row-group">
+              <div class="setup-row-inner">
+                <div class="setup-row-text">
+                  <div class="setup-row-title">Fast Voice Reflex</div>
+                  <div id="cfgVoiceReflexLabel" class="setup-card-sub">Off</div>
                 </div>
-                <button id="cfgVoiceReflexToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Fast voice reflex front-end">
+                <button id="cfgVoiceReflexToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Fast voice reflex">
                   <span></span>
                 </button>
               </div>
-              <div id="cfgVoiceReflexFields" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label class="flex flex-col gap-1 min-w-0">
-                  <span class="text-[11px] font-medium text-[#c8ccd8]">Reflex Server URL (optional)</span>
-                  <input id="cfgVoiceReflexUrl" type="text" placeholder="Blank uses Layer-2 Reflex Model" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              <div id="cfgVoiceReflexFields" class="hidden setup-grid-2">
+                <label class="setup-field">
+                  <span class="setup-label">Reflex Server URL</span>
+                  <input id="cfgVoiceReflexUrl" type="text" placeholder="Default local reflex" class="setup-input" />
                 </label>
-                <label class="flex flex-col gap-1 min-w-0">
-                  <span class="text-[11px] font-medium text-[#c8ccd8]">Reflex Model (optional)</span>
-                  <input id="cfgVoiceReflexModel" type="text" placeholder="e.g. qwen2.5:3b" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                <label class="setup-field">
+                  <span class="setup-label">Reflex Model</span>
+                  <input id="cfgVoiceReflexModel" type="text" placeholder="qwen2.5:3b" class="setup-input" />
                 </label>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="pt-4 border-t border-white/[0.07] space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <div class="text-[13px] font-semibold text-[#f0f0f2]">Cortical LLM Backend</div>
-                <div class="text-[11.5px] text-[#8a8a94]">Stateless reasoning backend invoked on novel turns, coding Studio, and tools.</div>
+          <section class="setup-card" aria-label="Model">
+            <div class="setup-card-head setup-card-head--divided">
+              <div class="setup-card-heading">
+                <div class="setup-card-title">Model</div>
               </div>
-              <button id="btnCfgTestCortex" type="button" class="ui-btn shrink-0">Test Connection</button>
+              <button id="btnCfgTestCortex" type="button" class="ui-btn shrink-0">Test</button>
             </div>
-            <div id="cfgCortexTestResult" class="hidden text-[12px] rounded-xl px-3.5 py-2 border break-words"></div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Provider</span>
-                <select id="cfgCortexProvider" class="w-full min-w-0 max-w-full bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]">
-                  <option value="auto">Auto-detect (CLI or API)</option>
-                  <option value="agy">Antigravity CLI (agy)</option>
-                  <option value="codex_cli">OpenAI Codex CLI (ChatGPT)</option>
-                  <option value="claude_cli">Claude Code CLI (claude)</option>
-                  <option value="openai_compat">OpenAI / OpenRouter / Ollama API</option>
-                  <option value="anthropic">Anthropic (Claude API)</option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Model</span>
-                <input id="cfgCortexModel" type="text" placeholder="gpt-4o-mini / claude-sonnet-4-5 / default" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Base URL (optional)</span>
-                <input id="cfgCortexUrl" type="text" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Key</span>
-                <input id="cfgCortexKey" type="password" autocomplete="off" placeholder="sk-... (optional for local Ollama / agy)" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-            </div>
-          </div>
-
-          <div class="pt-4 border-t border-white/[0.07] space-y-3">
-            <div class="min-w-0">
-              <div class="text-[13px] font-semibold text-[#f0f0f2]">Local Layer-2 Reflex Model</div>
-              <div id="cfgSmallBackendLabel" class="text-[11.5px] text-[#8a8a94] break-words">Leave URL blank on macOS to use Apple's on-device ~3B Foundation Model.</div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Local Server URL (optional)</span>
-                <input id="cfgSmallUrl" type="text" placeholder="http://127.0.0.1:11434/v1" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Local Model Name</span>
-                <input id="cfgSmallModel" type="text" placeholder="qwen2.5:3b" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-            </div>
-          </div>
-
-          <div class="pt-4 border-t border-white/[0.07] space-y-3">
-            <div class="flex items-center justify-between gap-4">
-              <div class="min-w-0 flex-1">
-                <div class="text-[13px] font-semibold text-[#f0f0f2]">Simulated Sensors (Demo Mode)</div>
-                <div class="text-[11.5px] text-[#8a8a94]">Off by default. Enable only to test with synthetic biometrics and telemetry.</div>
+            <div class="setup-card-body">
+              <div id="cfgCortexTestResult" class="hidden text-[12px] rounded-xl px-3.5 py-2 border break-words"></div>
+              <div class="setup-grid-2">
+                <label class="setup-field">
+                  <span class="setup-label">Provider</span>
+                  <select id="cfgCortexProvider" class="setup-select">
+                    <option value="auto">Auto-detect (CLI or API)</option>
+                    <option value="agy">Antigravity CLI (agy)</option>
+                    <option value="codex_cli">OpenAI Codex CLI (ChatGPT)</option>
+                    <option value="claude_cli">Claude Code CLI (claude)</option>
+                    <option value="openai_compat">OpenAI / OpenRouter / Ollama API</option>
+                    <option value="anthropic">Anthropic (Claude API)</option>
+                  </select>
+                </label>
+                <label class="setup-field">
+                  <span class="setup-label">Model</span>
+                  <input id="cfgCortexModel" type="text" placeholder="Default" class="setup-input" />
+                </label>
               </div>
-              <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Simulated sensors demo mode">
-                <span></span>
-              </button>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Latitude (solar rhythm)</span>
-                <input id="cfgLat" type="text" placeholder="e.g. 37.7749" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-              </label>
-              <label class="flex flex-col gap-1.5 min-w-0">
-                <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Longitude</span>
-                <input id="cfgLon" type="text" placeholder="e.g. -122.4194" class="w-full min-w-0 bg-[#0d0d13] border border-white/[0.09] rounded-xl px-3 py-2 text-[12.5px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+              <label class="setup-field">
+                <span class="setup-label">API Key</span>
+                <input id="cfgCortexKey" type="password" autocomplete="off" placeholder="Optional for CLI / local" class="setup-input" />
               </label>
             </div>
-          </div>
+          </section>
 
-          <div class="pt-4 border-t border-white/[0.07] space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <div class="text-[13px] font-semibold text-[#f0f0f2]">App Updates</div>
-                <div id="cfgUpdateStatus" class="text-[11.5px] text-[#8a8a94] mt-0.5 break-words">Checking version…</div>
+          <section class="setup-card" aria-label="Updates">
+            <div class="setup-card-head">
+              <div class="setup-card-heading">
+                <div class="setup-card-title">Updates</div>
+                <div id="cfgUpdateStatus" class="setup-card-sub">Checking version…</div>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="setup-row-controls">
                 <button id="btnCheckUpdates" type="button" class="ui-btn">Check</button>
                 <button id="btnDownloadUpdate" type="button" class="hidden ui-btn ui-btn-accent">Download</button>
               </div>
             </div>
-
-            <div id="cfgLocalBuildBar" class="hidden rounded-xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-              <div class="min-w-0 basis-full sm:basis-0 sm:flex-1">
-                <div id="cfgLocalBuildStatus" class="text-[12px] text-[#e4e6ee] truncate">Checking main…</div>
-                <div id="cfgLocalBuildSub" class="text-[11px] text-[#8a8a94] truncate mt-0.5"></div>
+            <div class="setup-updates-bars">
+              <div id="cfgLocalBuildBar" class="hidden setup-action-bar">
+                <div class="setup-action-bar-text">
+                  <div id="cfgLocalBuildStatus" class="setup-action-bar-title">Checking main…</div>
+                  <div id="cfgLocalBuildSub" class="setup-action-bar-sub"></div>
+                </div>
+                <button id="btnLocalRebuild" type="button" class="ui-btn ui-btn-accent shrink-0">Pull &amp; Rebuild</button>
               </div>
-              <button id="btnLocalRebuild" type="button" class="ui-btn ui-btn-accent shrink-0">Pull &amp; Rebuild</button>
-            </div>
-
-            <div id="cfgIosDeployBar" class="hidden rounded-xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-              <div class="min-w-0 basis-full sm:basis-0 sm:flex-1">
-                <div id="cfgIosDeployStatus" class="text-[12px] text-[#e4e6ee] truncate">Checking iOS…</div>
-                <div id="cfgIosDeploySub" class="text-[11px] text-[#8a8a94] truncate mt-0.5"></div>
+              <div id="cfgIosDeployBar" class="hidden setup-action-bar">
+                <div class="setup-action-bar-text">
+                  <div id="cfgIosDeployStatus" class="setup-action-bar-title">Checking iOS…</div>
+                  <div id="cfgIosDeploySub" class="setup-action-bar-sub"></div>
+                </div>
+                <button id="btnDeployIos" type="button" class="ui-btn shrink-0">Deploy iOS</button>
               </div>
-              <button id="btnDeployIos" type="button" class="ui-btn shrink-0">Deploy iOS</button>
             </div>
+          </section>
 
-            <details id="cfgLocalBuildDetails" class="group rounded-xl bg-[#0f0f15] border border-white/[0.06] px-3.5 py-2.5">
-              <summary class="list-none flex items-center justify-between gap-2 text-[12px] font-medium text-[#b4b8c6] hover:text-[#f0f2f8] cursor-pointer select-none">
-                <span class="min-w-0">Local Dev Build (Mac &amp; iPhone from merged main)</span>
-                <svg class="w-3.5 h-3.5 shrink-0 text-[#7c7f8c] transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
-              </summary>
-              <div class="mt-3 space-y-3">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label class="flex flex-col gap-1 min-w-0">
-                    <span class="text-[11px] font-medium text-[#b8bcc8]">Local repo path</span>
-                    <input id="cfgLocalRepoPath" type="text" placeholder="/path/to/subcore" class="w-full min-w-0 bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+          <details id="cfgAdvancedDetails" class="setup-card setup-disclosure">
+            <summary class="setup-disclosure-summary">
+              <span class="setup-card-title">Advanced</span>
+              <svg class="setup-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
+            </summary>
+            <div class="setup-disclosure-body">
+              <div class="setup-adv-section">
+                <label class="setup-field">
+                  <span class="setup-label">API Base URL</span>
+                  <input id="cfgCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="setup-input" />
+                </label>
+              </div>
+
+              <div class="setup-adv-section">
+                <div class="setup-card-heading">
+                  <div class="setup-row-title">Local Reflex Model</div>
+                  <div id="cfgSmallBackendLabel" class="setup-card-sub">On-device default</div>
+                </div>
+                <div class="setup-grid-2">
+                  <label class="setup-field">
+                    <span class="setup-label">Server URL</span>
+                    <input id="cfgSmallUrl" type="text" placeholder="http://127.0.0.1:11434/v1" class="setup-input" />
                   </label>
-                  <label class="flex flex-col gap-1 min-w-0">
-                    <span class="text-[11px] font-medium text-[#b8bcc8]">Codesign identity (optional)</span>
-                    <input id="cfgCodesignIdentity" type="text" placeholder="Developer ID Application: ..." class="w-full min-w-0 bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
+                  <label class="setup-field">
+                    <span class="setup-label">Model</span>
+                    <input id="cfgSmallModel" type="text" placeholder="qwen2.5:3b" class="setup-input" />
                   </label>
                 </div>
-                <div class="space-y-1.5 pt-1 border-t border-white/[0.05]">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-medium text-[#b8bcc8] min-w-0">Paired iPhone UDID (wireless iOS deploy)</span>
-                    <button id="btnScanIosDevices" type="button" class="ui-btn text-[11px] py-1 px-2 shrink-0">Scan</button>
+              </div>
+
+              <div class="setup-adv-section">
+                <div class="setup-toggle-row">
+                  <div class="setup-row-text">
+                    <div class="setup-row-title">Simulated Sensors</div>
                   </div>
-                  <select id="cfgIosDeviceSelect" class="hidden w-full min-w-0 max-w-full bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] text-[#f0f2f8] focus:outline-none focus:border-[#3b76ff]"></select>
-                  <input id="cfgIosDeviceId" type="text" placeholder="Optional — click Scan to detect paired iPhone" class="w-full min-w-0 bg-[#0a0a0f] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-[12px] font-mono text-[#f0f2f8] placeholder:text-[#555564] focus:outline-none focus:border-[#3b76ff]" />
-                  <div id="cfgIosDeviceHint" class="text-[11px] text-[#7c7f8c] break-words">Uses ios/LocalSigning.xcconfig (gitignored) and Xcode devicectl.</div>
-                </div>
-                <div class="flex items-center justify-between gap-3 pt-1">
-                  <div class="min-w-0 flex-1">
-                    <div class="text-[12px] font-medium text-[#e4e6ee]">Auto-deploy iOS on rebuild</div>
-                    <div class="text-[11px] text-[#7c7f8c] break-words">Automatically install onto paired iPhone after Mac rebuild when merged commits touch <code class="font-mono text-[10.5px]">ios/</code>.</div>
-                  </div>
-                  <button id="cfgAutoDeployIosToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Auto-deploy iOS on rebuild">
+                  <button id="cfgMockHardwareToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Simulated sensors">
                     <span></span>
                   </button>
                 </div>
-                <div class="flex items-center justify-between gap-3 pt-1">
-                  <div class="min-w-0 flex-1">
-                    <div class="text-[12px] font-medium text-[#e4e6ee]">Allow agents to trigger rebuild &amp; iOS deploy</div>
-                    <div class="text-[11px] text-[#7c7f8c] break-words">Permits <code class="font-mono text-[10.5px]">&lt;rebuild_app /&gt;</code> and <code class="font-mono text-[10.5px]">&lt;deploy_ios /&gt;</code> after you merge to main.</div>
-                  </div>
-                  <button id="cfgAllowAgentRebuildToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Allow agents to trigger rebuild">
-                    <span></span>
-                  </button>
+                <div class="setup-grid-2">
+                  <label class="setup-field">
+                    <span class="setup-label">Latitude</span>
+                    <input id="cfgLat" type="text" placeholder="37.7749" class="setup-input" />
+                  </label>
+                  <label class="setup-field">
+                    <span class="setup-label">Longitude</span>
+                    <input id="cfgLon" type="text" placeholder="-122.4194" class="setup-input" />
+                  </label>
                 </div>
               </div>
-            </details>
-          </div>
 
-          <div class="pt-4 border-t border-white/[0.07] space-y-2.5">
-            <div class="text-[12.5px] font-semibold text-[#d4d8e4]">Detected Local Capabilities</div>
-            <div id="cfgDiagnosticsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px]"></div>
-          </div>
+              <div class="setup-adv-section">
+                <details id="cfgLocalBuildDetails" class="setup-subdisclosure">
+                  <summary class="setup-subdisclosure-summary">
+                    <span>Local Dev Build</span>
+                    <svg class="setup-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
+                  </summary>
+                  <div class="setup-subdisclosure-body">
+                    <div class="setup-grid-2">
+                      <label class="setup-field">
+                        <span class="setup-label">Repo Path</span>
+                        <input id="cfgLocalRepoPath" type="text" placeholder="/path/to/subcore" class="setup-input" />
+                      </label>
+                      <label class="setup-field">
+                        <span class="setup-label">Codesign Identity</span>
+                        <input id="cfgCodesignIdentity" type="text" placeholder="Developer ID Application: …" class="setup-input" />
+                      </label>
+                    </div>
+                    <div class="setup-field">
+                      <div class="setup-field-head">
+                        <span class="setup-label">Paired iPhone UDID</span>
+                        <button id="btnScanIosDevices" type="button" class="ui-btn text-[11px] py-1 px-2 shrink-0">Scan</button>
+                      </div>
+                      <select id="cfgIosDeviceSelect" class="hidden setup-select"></select>
+                      <input id="cfgIosDeviceId" type="text" placeholder="Optional — scan to detect" class="setup-input" />
+                      <div id="cfgIosDeviceHint" class="setup-hint">Uses local Xcode signing and devicectl.</div>
+                    </div>
+                    <div class="setup-toggle-row">
+                      <div class="setup-row-text">
+                        <div class="setup-row-title">Auto-deploy iOS on rebuild</div>
+                      </div>
+                      <button id="cfgAutoDeployIosToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Auto-deploy iOS on rebuild">
+                        <span></span>
+                      </button>
+                    </div>
+                    <div class="setup-toggle-row">
+                      <div class="setup-row-text">
+                        <div class="setup-row-title">Allow agent rebuild &amp; deploy</div>
+                      </div>
+                      <button id="cfgAllowAgentRebuildToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Allow agent rebuild and deploy">
+                        <span></span>
+                      </button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              <div class="setup-adv-section">
+                <div class="setup-row-title">Local Capabilities</div>
+                <div id="cfgDiagnosticsList" class="setup-grid-2 text-[12px]"></div>
+              </div>
+            </div>
+          </details>
         </div>
 
           <div data-pref-panel="permissions" id="permissionsSettingsPanel" class="hidden"></div>

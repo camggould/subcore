@@ -120,3 +120,66 @@ test("sidebar cleanup, full-screen settings markup, and traffic-light-clear togg
   assert.match(inboxCss, /--sc-collapsed-toggle-left:\s*(9[2-9]|1[0-4][0-9])px/);
   assert.match(settingsCss, /#settingsView\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?inset:\s*0;/);
 });
+
+test("Preferences > Setup removes raw config path, unifies input/select heights, and tucks advanced fields into a collapsed disclosure", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const settingsCss = fs.readFileSync(path.join(WEB_DIR, "settings.css"), "utf8");
+
+  const setupMatch = html.match(/<div data-pref-panel="setup"[\s\S]*?<div data-pref-panel="permissions"/);
+  assert.ok(setupMatch, "setup panel markup should exist");
+  const setupHtml = setupMatch[0];
+
+  // Raw monospace config path removed from Setup UI.
+  assert.equal(setupHtml.includes('id="cfgPathLabel"'), false);
+
+  // All primary and advanced Setup form controls remain mounted in the DOM.
+  for (const id of [
+    "btnOpenOnboardingFromSettings",
+    "btnSaveFullConfig",
+    "cfgSaveFeedback",
+    "cfgUserName",
+    "cfgAgentName",
+    "cfgVoiceSelect",
+    "btnPreviewVoice",
+    "cfgVoiceReflexToggle",
+    "cfgVoiceReflexFields",
+    "cfgVoiceReflexUrl",
+    "cfgVoiceReflexModel",
+    "btnCfgTestCortex",
+    "cfgCortexTestResult",
+    "cfgCortexProvider",
+    "cfgCortexModel",
+    "cfgCortexKey",
+    "cfgUpdateStatus",
+    "btnCheckUpdates",
+    "btnDownloadUpdate",
+    "cfgLocalBuildBar",
+    "cfgIosDeployBar",
+    "cfgAdvancedDetails",
+  ]) {
+    assert.ok(setupHtml.includes(`id="${id}"`), `expected Setup panel to keep #${id}`);
+  }
+
+  // Advanced/developer controls live inside collapsed <details id="cfgAdvancedDetails">.
+  const advMatch = setupHtml.match(/<details id="cfgAdvancedDetails"[^>]*>([\s\S]*?)<\/details>\s*<\/div>\s*<div data-pref-panel="permissions"/);
+  assert.ok(advMatch, "Advanced disclosure should wrap developer controls");
+  assert.equal(/<details id="cfgAdvancedDetails"[^>]*\bopen\b/.test(setupHtml), false, "Advanced disclosure must default collapsed");
+  const advHtml = advMatch[1];
+  for (const advId of [
+    "cfgCortexUrl",
+    "cfgSmallBackendLabel",
+    "cfgSmallUrl",
+    "cfgSmallModel",
+    "cfgMockHardwareToggle",
+    "cfgLat",
+    "cfgLon",
+    "cfgLocalBuildDetails",
+    "cfgDiagnosticsList",
+  ]) {
+    assert.ok(advHtml.includes(`id="${advId}"`), `expected #${advId} inside Advanced disclosure`);
+  }
+
+  // Unified form control height and native select reset for WebKit/Safari parity.
+  assert.match(settingsCss, /\.setup-input,\s*\.setup-select\s*\{[\s\S]*?height:\s*38px;/);
+  assert.match(settingsCss, /\.setup-select\s*\{[\s\S]*?appearance:\s*none;[\s\S]*?-webkit-appearance:\s*none;/);
+});
