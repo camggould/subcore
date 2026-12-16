@@ -28,13 +28,9 @@ fn routing_env(
     let dir = std::env::temp_dir().join(format!("subcore_studio_routing_{tag}_{nanos}"));
     std::fs::create_dir_all(dir.join("gallery")).unwrap();
     std::fs::create_dir_all(dir.join("sandbox")).unwrap();
-    let mut settings = Settings::load();
+    let mut settings = Settings::for_test(&dir);
     settings.agent_id = agent_id.to_string();
     settings.mock_hardware = mock_hardware;
-    settings.config_path = dir.join("subcore.config.json");
-    settings.db_path = dir.join("subcortical.db");
-    settings.gallery_dir = dir.join("gallery");
-    settings.sandbox_dir = dir.join("sandbox");
     settings.user_name = "Alex".to_string();
     let db = EpisodicDb::open(&settings.db_path).unwrap();
     let fabric = Arc::new(Mutex::new(PatternFabric::load_or_seed(&db)));
@@ -182,11 +178,9 @@ async fn busy_studio_delegate_queues_exact_origin_for_custom_room_and_peer_dm() 
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("subcore_queue_origin_{nanos}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut settings = Settings::load();
+    let mut settings = Settings::for_test(&dir);
     settings.agent_id = "alpha".to_string();
     settings.mock_hardware = true;
-    settings.config_path = dir.join("subcore.config.json");
-    settings.db_path = dir.join("subcortical.db");
     settings.gallery_dir = dir.join("gallery");
     settings.sandbox_dir = dir.join("sandbox");
     let state = AppState::new(settings).unwrap();

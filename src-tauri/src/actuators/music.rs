@@ -969,7 +969,7 @@ mod tests {
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let db = EpisodicDb::open(&path).unwrap();
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
 
         set_playlist_meta(&db, "Late Night Ink", Some("Quiet midnight finds.")).unwrap();
@@ -1079,7 +1079,7 @@ mod tests {
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
         let db = EpisodicDb::open(&path).unwrap();
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
 
         let now = Utc::now();

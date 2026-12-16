@@ -1070,7 +1070,7 @@ mod tests {
 
     #[tokio::test]
     async fn sensitive_totem_actions_always_stage_and_never_auto_execute() {
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
 
         let res = execute_totem_action(&settings, "unlock", "Front Door", None, None).await;

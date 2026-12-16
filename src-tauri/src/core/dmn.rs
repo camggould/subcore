@@ -560,7 +560,7 @@ mod tests {
             None,
             false,
         );
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test_ephemeral();
         settings.mock_hardware = true;
         settings.inner_notebook_path = std::env::temp_dir().join(format!(
             "subcore_dmn_nb_{}.md",

@@ -445,15 +445,9 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("subcore_studio_ctx_{tag}_{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut settings = Settings::load();
+        let mut settings = Settings::for_test(&dir);
         settings.agent_id = "alpha".to_string();
         settings.user_name = "Alex".to_string();
-        settings.config_path = dir.join("subcore.config.json");
-        settings.db_path = dir.join("subcortical.db");
-        crate::config::set_runtime_config_for_path(
-            &settings.config_path,
-            crate::config::SubcoreFileConfig::default(),
-        );
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         (dir, settings, db)
     }

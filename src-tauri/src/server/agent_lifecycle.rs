@@ -423,7 +423,7 @@ mod tests {
         cfg.sandboxes = sandboxes;
         crate::config::save_file_config(&root.join("subcore.config.json"), &cfg).unwrap();
 
-        let primary_settings = Settings::for_agent_dir(&Settings::load(), &crate::config::AgentProfile::default(), root);
+        let primary_settings = Settings::for_agent_dir(&Settings::for_test(root), &crate::config::AgentProfile::default(), root);
         Arc::new(AgentHub::boot(Arc::new(AppState::new(primary_settings).unwrap())))
     }
 

@@ -652,6 +652,7 @@ pub struct SubcoreFileConfig {
 }
 
 static RUNTIME_CONFIG: OnceLock<RwLock<SubcoreFileConfig>> = OnceLock::new();
+static RUNTIME_CONFIG_PATH: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
 static RUNTIME_CONFIG_BY_PATH: OnceLock<RwLock<HashMap<PathBuf, SubcoreFileConfig>>> =
     OnceLock::new();
 
@@ -659,12 +660,26 @@ fn runtime_lock() -> &'static RwLock<SubcoreFileConfig> {
     RUNTIME_CONFIG.get_or_init(|| RwLock::new(SubcoreFileConfig::default()))
 }
 
+fn runtime_path_lock() -> &'static RwLock<Option<PathBuf>> {
+    RUNTIME_CONFIG_PATH.get_or_init(|| RwLock::new(None))
+}
+
 fn runtime_by_path_lock() -> &'static RwLock<HashMap<PathBuf, SubcoreFileConfig>> {
     RUNTIME_CONFIG_BY_PATH.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 fn normalize_cfg_key(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if !parent.as_os_str().is_empty() {
+            if let Ok(canon_parent) = fs::canonicalize(parent) {
+                return canon_parent.join(name);
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
 pub fn current_runtime_config() -> SubcoreFileConfig {
@@ -672,6 +687,10 @@ pub fn current_runtime_config() -> SubcoreFileConfig {
         .read()
         .map(|g| g.clone())
         .unwrap_or_default()
+}
+
+pub fn runtime_config_path() -> Option<PathBuf> {
+    runtime_path_lock().read().ok().and_then(|g| g.clone())
 }
 
 pub fn runtime_config_for_path(path: &Path) -> Option<SubcoreFileConfig> {
@@ -685,6 +704,13 @@ pub fn runtime_config_for_path(path: &Path) -> Option<SubcoreFileConfig> {
 pub fn set_runtime_config(cfg: SubcoreFileConfig) {
     if let Ok(mut g) = runtime_lock().write() {
         *g = cfg;
+    }
+}
+
+fn set_runtime_config_primary(path: &Path, cfg: SubcoreFileConfig) {
+    set_runtime_config(cfg);
+    if let Ok(mut g) = runtime_path_lock().write() {
+        *g = Some(normalize_cfg_key(path));
     }
 }
 
@@ -702,11 +728,27 @@ pub fn remove_runtime_config_for_path(path: &Path) {
         map.remove(path);
         map.remove(&key);
     }
+    let cleared_primary = if let Ok(mut tracked) = runtime_path_lock().write() {
+        if tracked.as_ref().is_some_and(|p| *p == key || *p == path) {
+            *tracked = None;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if cleared_primary {
+        set_runtime_config(SubcoreFileConfig::default());
+    }
 }
 
 #[cfg(test)]
 pub fn clear_runtime_config_cache() {
     set_runtime_config(SubcoreFileConfig::default());
+    if let Ok(mut tracked) = runtime_path_lock().write() {
+        *tracked = None;
+    }
     if let Ok(mut map) = runtime_by_path_lock().write() {
         map.clear();
     }
@@ -747,7 +789,7 @@ pub fn save_file_config(path: &Path, cfg: &SubcoreFileConfig) -> Result<(), Stri
         .components()
         .any(|c| c.as_os_str() == "agents");
     if !is_nested_agent {
-        set_runtime_config(cfg.clone());
+        set_runtime_config_primary(path, cfg.clone());
     }
     Ok(())
 }
@@ -1055,7 +1097,7 @@ impl Settings {
                 .unwrap_or_else(|| data_dir.join("subcore.config.json").to_string_lossy().into_owned()),
         );
         let file_cfg = load_file_config(&config_path);
-        set_runtime_config(file_cfg.clone());
+        set_runtime_config_primary(&config_path, file_cfg.clone());
         set_runtime_config_for_path(&config_path, file_cfg.clone());
 
         let user_name = clean_opt(&file_cfg.user_name)
@@ -1408,17 +1450,57 @@ impl Settings {
         s
     }
 
+    /// Build a deterministic, host-isolated `Settings` scoped inside `dir` for unit tests.
+    /// Never reads host `./data/subcore.config.json`, host `.env`, or global `RUNTIME_CONFIG`.
+    #[cfg(test)]
+    pub fn for_test(dir: &Path) -> Self {
+        let mut s = Self::default();
+        s.config_path = dir.join("subcore.config.json");
+        s.db_path = dir.join("subcortical.db");
+        s.dreams_path = dir.join("dreams.md");
+        s.inner_notebook_path = dir.join("inner_notebook.md");
+        s.sandbox_dir = dir.join("sandbox");
+        s.gallery_dir = dir.join("gallery");
+        s.mock_hardware = true;
+        s
+    }
+
+    /// Build a unique, host-isolated `Settings` pointing at an ephemeral temp directory
+    /// without touching the filesystem until the test writes to it.
+    #[cfg(test)]
+    pub fn for_test_ephemeral() -> Self {
+        static TEST_COUNTER: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let n = TEST_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = env::temp_dir().join(format!(
+            "subcore_test_isolated_{}_{}",
+            std::process::id(),
+            n
+        ));
+        Self::for_test(&dir)
+    }
+
+    fn resolve_runtime_config(&self) -> SubcoreFileConfig {
+        if let Some(rt) = runtime_config_for_path(&self.config_path) {
+            return rt;
+        }
+        if self.is_primary_agent {
+            let default_sentinel = Path::new("./data/subcore.config.json");
+            let normalized = normalize_cfg_key(&self.config_path);
+            let matches_tracked = runtime_config_path()
+                .as_ref()
+                .is_some_and(|tracked| *tracked == normalized);
+            if self.config_path == default_sentinel || matches_tracked {
+                return current_runtime_config();
+            }
+        }
+        load_file_config(&self.config_path)
+    }
+
     /// Returns a snapshot of `Settings` merged with any live edits saved from the Mac app UI
     /// so onboarding & config changes take effect immediately without restarting the hub.
     pub fn effective(&self) -> Self {
-        let rt = runtime_config_for_path(&self.config_path)
-            .unwrap_or_else(|| {
-                if self.is_primary_agent {
-                    current_runtime_config()
-                } else {
-                    load_file_config(&self.config_path)
-                }
-            });
+        let rt = self.resolve_runtime_config();
         let mut s = self.clone();
         if let Some(v) = clean_opt(&rt.user_name) {
             s.user_name = v;
@@ -1544,7 +1626,7 @@ impl Settings {
     }
 
     pub fn effective_user_name(&self) -> String {
-        let rt = runtime_config_for_path(&self.config_path).unwrap_or_else(current_runtime_config);
+        let rt = self.resolve_runtime_config();
         clean_opt(&rt.user_name)
             .unwrap_or_else(|| self.user_name.clone())
     }
@@ -1694,3 +1776,7 @@ mod tests {
         assert_eq!(unsafe_sb.resolve_dir(&default_dir), PathBuf::from("/tmp/agent_b/sandbox/bad"));
     }
 }
+
+#[cfg(test)]
+#[path = "config_isolation_tests.rs"]
+mod isolation_tests;

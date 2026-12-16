@@ -160,7 +160,7 @@ mod tests {
             creative_timeout_sec: 180,
             creative_max_steps: 20,
             bsky_enabled: false,
-            ..Settings::default()
+            ..Settings::for_test_ephemeral()
         };
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         ensure_memory_initialized(&settings, &db);

@@ -140,7 +140,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut cfg = SubcoreFileConfig { onboarding_completed: true, agent_name: Some("Alpha".into()), mock_hardware: Some(true), ..Default::default() };
         crate::config::save_file_config(&root.join("subcore.config.json"), &cfg).unwrap();
-        let hub = Arc::new(AgentHub::boot(Arc::new(AppState::new(Settings::for_agent_dir(&Settings::load(), &AgentProfile::default(), &root)).unwrap())));
+        let hub = Arc::new(AgentHub::boot(Arc::new(AppState::new(Settings::for_agent_dir(&Settings::for_test(&root), &AgentProfile::default(), &root)).unwrap())));
 
         let beta_prof = AgentProfile { id: "beta".into(), name: "Beta".into(), tagline: None, accent: "#34d399".into(), is_primary: false, created_at: chrono::Utc::now().to_rfc3339() };
         let beta_dir = crate::config::agent_data_dir(&root, &beta_prof);

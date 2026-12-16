@@ -629,14 +629,9 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("subcore_rebuild_test_{tag}_{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut settings = crate::config::Settings::load();
+        let mut settings = crate::config::Settings::for_test(&dir);
         settings.agent_id = "worker".to_string();
         settings.mock_hardware = true;
-        settings.config_path = dir.join("subcore.config.json");
-        settings.db_path = dir.join("subcortical.db");
-        settings.gallery_dir = dir.join("gallery");
-        settings.sandbox_dir = dir.join("sandbox");
-        settings.inner_notebook_path = dir.join("inner_notebook.md");
         (dir, Arc::new(AppState::new(settings).unwrap()))
     }
 
