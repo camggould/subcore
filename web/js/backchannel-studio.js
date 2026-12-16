@@ -1,7 +1,11 @@
 // Native ES module for Backchannel multi-agent Studio top-of-chat cards and inspector modal.
 import {
-  resolveStudioTaskTitle,
+  distinctPaletteMap,
+  paletteStops,
+  phaseOffset,
   renderBackchannelStudioStrip,
+  resolveStudioTaskTitle,
+  sampleHue,
 } from "./backchannel-studio-strip.js";
 
 export { resolveStudioTaskTitle };
@@ -107,8 +111,13 @@ function renderStudioModal() {
   if (modalSig === lastModalSig) return;
   lastModalSig = modalSig;
 
+  const modalStops =
+    distinctPaletteMap(cachedParticipants).get(agent.id) || paletteStops(agent.id, agent.accent);
+  const modalHue = sampleHue(phaseOffset(agent.id), modalStops);
+  modal.style.setProperty("--flow-h", modalHue.toFixed(1));
+
   if (glowEl) {
-    glowEl.style.background = `radial-gradient(60% 100% at 20% 0%, ${accent}2b, transparent 72%)`;
+    glowEl.style.background = `radial-gradient(60% 100% at 20% 0%, hsla(${modalHue.toFixed(1)}, 88%, 58%, 0.22), transparent 72%)`;
   }
 
   if (tabsEl) {
@@ -171,7 +180,7 @@ function renderStudioModal() {
   if (barEl) {
     const pct = st.active ? computeProgressPct(st) : 100;
     barEl.style.width = `${pct}%`;
-    barEl.style.background = accent;
+    barEl.style.background = `hsl(${modalHue.toFixed(1)}, 86%, 62%)`;
     barEl.parentElement?.classList.toggle("opacity-40", !st.active);
   }
   if (stepsEl) {

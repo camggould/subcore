@@ -250,7 +250,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   padding-bottom: var(--sc-composer-fade-h, 48px);
 }
 #bcMessagesScroll {
-  padding-top: var(--bc-top-inset, calc(var(--sc-top-bar-h, 48px) + 20px));
+  padding-top: var(--bc-top-inset, calc(var(--sc-top-bar-h, 48px) + var(--bc-activity-bar-h, 44px) + 20px));
 }
 #backchannelStageView:has(#bcStudioStrip:not(.hidden)),
 #backchannelStageView[data-studio-strip-active="true"] {
@@ -279,10 +279,14 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   z-index: 2;
   pointer-events: auto;
 }
+.bc-top-chrome > .bc-activity-bar,
 .bc-top-chrome > .bc-studio-strip {
   position: relative;
   z-index: 1;
   pointer-events: none;
+}
+.bc-top-chrome > .bc-activity-bar > .bc-stage-actions {
+  pointer-events: auto;
 }
 .bc-top-chrome > .bc-top-fade,
 .peer-dm-top-chrome > .peer-dm-top-fade {
@@ -299,7 +303,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 }
 .bc-room-title-btn:hover { background: var(--sc-surface-hover); }
 .bc-tasks-btn {
-  height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--sc-border);
+  height: 36px; padding: 0 11px; border-radius: 12px; border: 1px solid var(--sc-border);
   background: var(--sc-surface); color: var(--sc-muted); font-size: 12px; font-weight: 500;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   cursor: pointer; transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
@@ -492,7 +496,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     min-height: var(--sc-top-bar-h);
-    padding: 8px 24px !important;
+    padding: 8px 24px 4px !important;
   }
   .bc-stage-center {
     grid-column: 2;
