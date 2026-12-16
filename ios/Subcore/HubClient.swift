@@ -993,6 +993,20 @@ final class HubClient: ObservableObject {
         _ = await postJSON("/api/vision/live-frame", method: "DELETE", agentId: agentId, timeout: 5)
     }
 
+    func sendLiveVisionSnapshot(jpegData: Data? = nil, prompt: String? = nil, agentId: String? = nil) async throws -> LiveVisionSnapshotResponse {
+        if liveVisionLocalOnlyLock && !isHubLocalOrTailscale {
+            throw HubError.server("Live Vision is restricted to local Wi-Fi or Tailscale networks in Settings.")
+        }
+        var body: [String: Any] = ["voice": self.voice(for: agentId)]
+        if let jpegData { body["jpeg_base64"] = jpegData.base64EncodedString() }
+        if let prompt, !prompt.isEmpty { body["prompt"] = prompt }
+        return try await requestJSON("/api/vision/live-snapshot", as: LiveVisionSnapshotResponse.self, body: body, agentId: agentId, timeout: 35)
+    }
+
+    func fetchVjepaStatus(agentId: String? = nil) async -> VjepaStatusResponse? {
+        await fetchDecoded("/api/vision/vjepa/status", as: VjepaStatusResponse.self, agentId: agentId)
+    }
+
     func isConnectionEnabled(_ key: String) -> Bool {
         guard let rule = activeConnections[key] else { return true }
         return rule.enabled

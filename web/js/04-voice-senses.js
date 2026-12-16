@@ -236,11 +236,32 @@ function startContinuousVoiceSession() {
 function endContinuousVoiceSession() {
   voiceSessionActive = false;
   import("./js/voice-stream.js").then((m) => m.cancelActiveVoiceStream()).catch(() => {});
+  import("./facetime-call.js").then((m) => m.stopFaceTimeVideo()).catch(() => {});
   stopVoiceCaptureResources();
   try { voicePlayer.pause(); } catch {}
   setVoicePhase("idle", "Voice session ended");
   document.getElementById("localVoiceBar")?.classList.add("hidden");
   ttsChip.setAttribute("aria-pressed", "false");
+}
+
+async function playFaceTimeReaction(resp, { force = false } = {}) {
+  if (!voiceSessionActive || !resp) return;
+  if (!force && (voiceModePhase === "speaking" || voiceModePhase === "thinking")) return;
+  const statusEl = document.getElementById("voiceStatusLine");
+  if (resp.reply_text && statusEl) statusEl.textContent = resp.reply_text;
+  if (!resp.audio_base64) { if (force && voiceSessionActive) setTimeout(() => beginVoiceListenTurn(), 220); return; }
+  stopVoiceCaptureResources();
+  setVoicePhase("speaking");
+  try {
+    const { base64AudioToBlobUrl } = await import("./voice-stream.js");
+    if (voiceBlobUrl?.startsWith("blob:")) URL.revokeObjectURL(voiceBlobUrl);
+    voiceBlobUrl = base64AudioToBlobUrl(resp.audio_base64, resp.audio_mime || "audio/wav");
+    document.getElementById("btnVoiceReplay")?.classList.remove("hidden");
+    voicePlayer.src = voiceBlobUrl; voicePlayer.volume = 1.0; voicePlayer.currentTime = 0;
+    const resume = () => { if (voiceSessionActive) setTimeout(() => beginVoiceListenTurn(), 220); };
+    voicePlayer.onended = resume; voicePlayer.onerror = resume;
+    await voicePlayer.play();
+  } catch { if (voiceSessionActive) setVoicePhase("paused"); }
 }
 
 document.getElementById("btnVoiceReplay")?.addEventListener("click", () => {
@@ -293,11 +314,13 @@ async function stopVoiceCaptureAndSend(transcript) {
   try {
     const voiceSel = document.getElementById("voiceModelSelect");
     const selectedVoice = voiceSel ? voiceSel.value : "am_michael";
+    const includeLiveFrame = await import("./facetime-call.js").then((m) => m.isFaceTimeVideoActive()).catch(() => false);
     const payload = {
       transcript: cleanTx,
       pcm16_base64: pcmB64,
       sample_rate: 16000,
       voice: selectedVoice,
+      include_live_frame: includeLiveFrame,
     };
     const { runStreamingVoiceTurn } = await import("./js/voice-stream.js");
     const replayBtn = document.getElementById("btnVoiceReplay");
@@ -349,6 +372,21 @@ async function stopVoiceCaptureAndSend(transcript) {
 
 document.getElementById("btnVoiceClose")?.addEventListener("click", () => {
   endContinuousVoiceSession();
+});
+
+document.getElementById("btnVoiceCamera")?.addEventListener("click", async () => {
+  const ft = await import("./facetime-call.js").catch(() => null);
+  if (!ft) return;
+  if (ft.isFaceTimeVideoActive()) ft.stopFaceTimeVideo();
+  else await ft.startFaceTimeVideo({ onReaction: playFaceTimeReaction, onStatus: (msg) => setVoicePhase(voiceModePhase, msg) });
+});
+
+document.getElementById("btnVoiceSnapshot")?.addEventListener("click", async () => {
+  const ft = await import("./facetime-call.js").catch(() => null);
+  if (!ft) return;
+  setVoicePhase("thinking", "Taking vision snapshot…");
+  const resp = await ft.captureFaceTimeSnapshot({ onReaction: playFaceTimeReaction });
+  if (!resp && voiceSessionActive) setVoicePhase("listening", "Snapshot unavailable — listening");
 });
 
 document.getElementById("btnVoiceHold")?.addEventListener("click", () => {

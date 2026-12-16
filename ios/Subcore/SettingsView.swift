@@ -546,6 +546,7 @@ private struct VoiceSettingsView: View {
 
 private struct LiveVisionSettingsView: View {
     @EnvironmentObject var hub: HubClient
+    @State private var worldModelLabel = "Heuristic"
 
     var body: some View {
         Form {
@@ -561,6 +562,8 @@ private struct LiveVisionSettingsView: View {
 
                 Toggle("Local / Tailscale Only", isOn: $hub.liveVisionLocalOnlyLock)
                     .tint(Color(hex: 0x34D399))
+
+                LabeledContent("World Model", value: worldModelLabel)
             } footer: {
                 Text("Frames stay strictly in volatile Mac RAM during an active call and are cleared immediately when you hang up or leave the app. Thermal fallback steps cadence from 8 Hz to 2 Hz to audio-only when the phone warms up.")
             }
@@ -569,6 +572,14 @@ private struct LiveVisionSettingsView: View {
         .background(SubcoreTheme.canvas)
         .navigationTitle("Live Vision")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard let snap = await hub.fetchVjepaStatus() else { return }
+            if !snap.enabled { worldModelLabel = "Heuristic" }
+            else if snap.reachable {
+                let dev = snap.health?.device
+                worldModelLabel = (dev != nil && dev != "unloaded") ? "V-JEPA 2 · \(dev!)" : "V-JEPA 2 · Standby"
+            } else { worldModelLabel = "Offline · Heuristic" }
+        }
     }
 }
 

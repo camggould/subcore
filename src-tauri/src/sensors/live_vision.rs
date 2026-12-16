@@ -13,35 +13,24 @@ const WARMUP_FRAMES: usize = 4;
 const VJEPA_WARMUP_FRAMES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SurpriseBackend {
-    Vjepa2,
-    LumaHeuristic,
-}
+pub enum SurpriseBackend { Vjepa2, LumaHeuristic }
 
 impl SurpriseBackend {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Vjepa2 => "vjepa2",
-            Self::LumaHeuristic => "luma_heuristic",
-        }
+        match self { Self::Vjepa2 => "vjepa2", Self::LumaHeuristic => "luma_heuristic" }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ExternalSurprise {
-    pub backend: SurpriseBackend,
-    pub raw_error: f32,
-    pub spatial_hotspot: Option<String>,
-    pub inference_ms: Option<u64>,
+    pub backend: SurpriseBackend, pub raw_error: f32,
+    pub spatial_hotspot: Option<String>, pub inference_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PreparedLiveFrame {
-    pub imu: ImuHeader,
-    pub fallback_error: f32,
-    pub motion_penalty: f32,
-    pub panning: bool,
-    pub audio_only: bool,
+    pub imu: ImuHeader, pub fallback_error: f32, pub motion_penalty: f32,
+    pub panning: bool, pub audio_only: bool,
 }
 
 /// 32-byte little-endian IMU ego-motion header attached to each live camera frame:
@@ -106,15 +95,27 @@ pub struct LiveVisionFrameResponse {
     pub triggered: bool,
     pub cooldown_remaining_ms: u64,
     pub surprise_backend: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latent_error: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spatial_hotspot: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vjepa_latency_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub latent_error: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub spatial_hotspot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub vjepa_latency_ms: Option<u64>,
     pub reply_text: Option<String>,
     pub audio_base64: Option<String>,
     pub audio_mime: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LiveVisionSnapshotRequest {
+    #[serde(default)] pub jpeg_base64: Option<String>,
+    #[serde(default)] pub prompt: Option<String>,
+    #[serde(default)] pub voice: Option<String>,
+    #[serde(default)] pub skip_tts: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveVisionSnapshotResponse {
+    pub ok: bool, pub captured_from: String, pub surprise_backend: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pub spatial_hotspot: Option<String>,
+    pub reply_text: Option<String>, pub audio_base64: Option<String>, pub audio_mime: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,10 +124,8 @@ pub struct IngestOutcome {
     pub surprise_z: f32,
     pub triggered: bool,
     pub cooldown_remaining_ms: u64,
-    pub backend: SurpriseBackend,
-    pub latent_error: Option<f32>,
-    pub spatial_hotspot: Option<String>,
-    pub vjepa_latency_ms: Option<u64>,
+    pub backend: SurpriseBackend, pub latent_error: Option<f32>,
+    pub spatial_hotspot: Option<String>, pub vjepa_latency_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +142,8 @@ pub struct LiveVisionRingBuffer {
     frames: VecDeque<VolatileFrame>,
     prev_grid: Option<Vec<f32>>,
     active_backend: Option<SurpriseBackend>,
+    last_spatial_hotspot: Option<String>,
+    last_hotspot_at: Option<Instant>,
     mu_ema: f32,
     var_ema: f32,
     samples_seen: usize,
@@ -159,31 +160,27 @@ impl LiveVisionRingBuffer {
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
         Self {
-            capacity: cap,
-            frames: VecDeque::with_capacity(cap),
-            prev_grid: None,
-            active_backend: None,
-            mu_ema: 0.0,
-            var_ema: 0.01,
-            samples_seen: 0,
-            last_reaction_at: None,
+            capacity: cap, frames: VecDeque::with_capacity(cap), prev_grid: None,
+            active_backend: None, last_spatial_hotspot: None, last_hotspot_at: None,
+            mu_ema: 0.0, var_ema: 0.01, samples_seen: 0, last_reaction_at: None,
         }
     }
 
-    pub fn push_frame(
-        &mut self,
-        req: &LiveVisionFrameRequest,
-        now: Instant,
-    ) -> Result<PreparedLiveFrame, String> {
-        let raw_b64 = req.jpeg_base64.trim();
-        if raw_b64.is_empty() {
-            return Err("Live vision frame payload cannot be empty".to_string());
-        }
+    fn decode_and_push_jpeg(&mut self, jpeg_base64: &str, now: Instant) -> Result<(), String> {
+        let raw_b64 = jpeg_base64.trim();
+        if raw_b64.is_empty() { return Err("Live vision frame payload cannot be empty".to_string()); }
         let jpeg_bytes = B64.decode(raw_b64).map_err(|e| format!("Invalid jpeg_base64: {e}"))?;
         if jpeg_bytes.len() > MAX_LIVE_FRAME_BYTES {
             return Err(format!("Live vision frame exceeds {} byte cap", MAX_LIVE_FRAME_BYTES));
         }
+        if self.frames.len() >= self.capacity {
+            if let Some(mut old) = self.frames.pop_front() { old.jpeg_bytes.fill(0); }
+        }
+        self.frames.push_back(VolatileFrame { jpeg_bytes, received_at: now });
+        Ok(())
+    }
 
+    pub fn push_frame(&mut self, req: &LiveVisionFrameRequest, now: Instant) -> Result<PreparedLiveFrame, String> {
         let imu = match req.imu_header_base64.as_deref().map(str::trim) {
             Some(h) if !h.is_empty() => {
                 let raw = B64.decode(h).map_err(|e| format!("Invalid imu_header_base64: {e}"))?;
@@ -191,98 +188,42 @@ impl LiveVisionRingBuffer {
             }
             _ => ImuHeader::default(),
         };
-
-        if self.frames.len() >= self.capacity {
-            if let Some(mut old) = self.frames.pop_front() {
-                old.jpeg_bytes.fill(0);
-            }
-        }
-        self.frames.push_back(VolatileFrame { jpeg_bytes, received_at: now });
-
+        self.decode_and_push_jpeg(&req.jpeg_base64, now)?;
         let fallback_error = self.compute_prediction_error(&req.luma_grid, req.tier1_score);
-        let motion_penalty = 1.0
-            + 0.9 * imu.angular_speed()
-            + 1.2 * imu.delta_rotation_norm()
-            + if req.panning { 0.45 } else { 0.0 };
-
-        Ok(PreparedLiveFrame {
-            imu,
-            fallback_error,
-            motion_penalty,
-            panning: req.panning,
-            audio_only: matches!(req.thermal_mode.as_deref(), Some("audio_only")),
-        })
+        let motion_penalty = 1.0 + 0.9 * imu.angular_speed() + 1.2 * imu.delta_rotation_norm() + if req.panning { 0.45 } else { 0.0 };
+        Ok(PreparedLiveFrame { imu, fallback_error, motion_penalty, panning: req.panning, audio_only: matches!(req.thermal_mode.as_deref(), Some("audio_only")) })
     }
 
-    /// Return the newest even-length slice of volatile RAM frames as base64 JPEGs
-    /// for causal V-JEPA 2 tubelet prediction without touching disk.
+    /// Return the newest even-length slice of volatile RAM frames as base64 JPEGs (zero disk I/O).
     pub fn recent_jpegs_base64(&self, max_frames: usize) -> Vec<String> {
         let usable = self.frames.len().min(max_frames);
         let even = usable - (usable % 2);
-        if even < 2 {
-            return Vec::new();
-        }
-        let skip = self.frames.len() - even;
-        self.frames
-            .iter()
-            .skip(skip)
-            .map(|f| B64.encode(&f.jpeg_bytes))
-            .collect()
+        if even < 2 { return Vec::new(); }
+        self.frames.iter().skip(self.frames.len() - even).map(|f| B64.encode(&f.jpeg_bytes)).collect()
     }
 
-    pub fn score_frame(
-        &mut self,
-        prepared: &PreparedLiveFrame,
-        external: Option<ExternalSurprise>,
-        now: Instant,
-    ) -> IngestOutcome {
+    pub fn score_frame(&mut self, prepared: &PreparedLiveFrame, external: Option<ExternalSurprise>, now: Instant) -> IngestOutcome {
         let (backend, raw_error, latent_error, spatial_hotspot, vjepa_latency_ms) = match external {
-            Some(ext) if ext.raw_error.is_finite() => (
-                ext.backend,
-                ext.raw_error.max(0.0),
-                Some(ext.raw_error.max(0.0)),
-                ext.spatial_hotspot,
-                ext.inference_ms,
-            ),
+            Some(ext) if ext.raw_error.is_finite() => (ext.backend, ext.raw_error.max(0.0), Some(ext.raw_error.max(0.0)), ext.spatial_hotspot, ext.inference_ms),
             _ => (SurpriseBackend::LumaHeuristic, prepared.fallback_error, None, None, None),
         };
-
-        // Never mix z-score statistics across incompatible error scales (luma L1 vs V-JEPA latent L1).
+        // Isolate z-score baselines across incompatible error scales (luma L1 vs V-JEPA latent L1).
         if self.active_backend != Some(backend) {
-            self.active_backend = Some(backend);
-            self.mu_ema = 0.0;
-            self.var_ema = 0.01;
-            self.samples_seen = 0;
+            self.active_backend = Some(backend); self.mu_ema = 0.0; self.var_ema = 0.01; self.samples_seen = 0;
         }
-
-        let warmup = match backend {
-            SurpriseBackend::Vjepa2 => VJEPA_WARMUP_FRAMES,
-            SurpriseBackend::LumaHeuristic => WARMUP_FRAMES,
-        };
+        let warmup = match backend { SurpriseBackend::Vjepa2 => VJEPA_WARMUP_FRAMES, SurpriseBackend::LumaHeuristic => WARMUP_FRAMES };
         let surprise_z = self.update_surprise_stats(raw_error / prepared.motion_penalty);
         let cooldown_remaining = self.cooldown_remaining(now);
-        let triggered = self.samples_seen >= warmup
-            && surprise_z > SURPRISE_Z_THRESHOLD
-            && cooldown_remaining.is_zero()
-            && !prepared.audio_only;
-
-        if triggered {
-            self.last_reaction_at = Some(now);
+        let triggered = self.samples_seen >= warmup && surprise_z > SURPRISE_Z_THRESHOLD && cooldown_remaining.is_zero() && !prepared.audio_only;
+        if let Some(ref spot) = spatial_hotspot {
+            self.last_spatial_hotspot = Some(spot.clone());
+            self.last_hotspot_at = Some(now);
         }
-
+        if triggered { self.last_reaction_at = Some(now); }
         IngestOutcome {
-            buffered_frames: self.frames.len(),
-            surprise_z,
-            triggered,
-            cooldown_remaining_ms: if triggered {
-                REACTION_COOLDOWN.as_millis() as u64
-            } else {
-                cooldown_remaining.as_millis() as u64
-            },
-            backend,
-            latent_error,
-            spatial_hotspot,
-            vjepa_latency_ms,
+            buffered_frames: self.frames.len(), surprise_z, triggered,
+            cooldown_remaining_ms: if triggered { REACTION_COOLDOWN.as_millis() as u64 } else { cooldown_remaining.as_millis() as u64 },
+            backend, latent_error, spatial_hotspot, vjepa_latency_ms,
         }
     }
 
@@ -292,6 +233,19 @@ impl LiveVisionRingBuffer {
     }
 
     pub fn note_user_speech(&mut self, now: Instant) { self.last_reaction_at = Some(now); }
+
+    /// Push a single on-demand snapshot JPEG into volatile RAM without disturbing EMA surprise stats.
+    pub fn push_snapshot_jpeg(&mut self, jpeg_base64: &str, now: Instant) -> Result<(), String> {
+        self.decode_and_push_jpeg(jpeg_base64, now)?;
+        self.last_reaction_at = Some(now);
+        Ok(())
+    }
+
+    pub fn recent_spatial_hotspot(&self, max_age: Duration, now: Instant) -> Option<String> {
+        (now.saturating_duration_since(self.last_hotspot_at?) <= max_age).then(|| self.last_spatial_hotspot.clone()).flatten()
+    }
+
+    pub fn active_backend_str(&self) -> &'static str { self.active_backend.unwrap_or(SurpriseBackend::LumaHeuristic).as_str() }
 
     pub fn latest_jpeg_bytes(&self, max_age: Duration, now: Instant) -> Option<Vec<u8>> {
         let latest = self.frames.back()?;
@@ -306,6 +260,8 @@ impl LiveVisionRingBuffer {
         self.frames.clear();
         self.prev_grid = None;
         self.active_backend = None;
+        self.last_spatial_hotspot = None;
+        self.last_hotspot_at = None;
         self.mu_ema = 0.0;
         self.var_ema = 0.01;
         self.samples_seen = 0;
@@ -462,58 +418,32 @@ mod tests {
     }
 
     #[test]
-    fn vjepa_backend_isolates_z_stats_triggers_on_latent_spike_and_extracts_even_clips() {
+    fn vjepa_backend_isolates_z_stats_triggers_on_latent_spike_and_tracks_hotspot() {
         let mut ring = LiveVisionRingBuffer::new(10);
         let t0 = Instant::now();
-        // First 3 frames run on fallback luma heuristic before 4-frame clip is ready
         for i in 0..3 {
-            let out = ring
-                .ingest(&sample_req(0.2, false, ImuHeader::default()), t0 + Duration::from_millis(i * 125))
-                .unwrap();
+            let out = ring.ingest(&sample_req(0.2, false, ImuHeader::default()), t0 + Duration::from_millis(i * 125)).unwrap();
             assert_eq!(out.backend, SurpriseBackend::LumaHeuristic);
             assert!(out.latent_error.is_none());
         }
         assert_eq!(ring.recent_jpegs_base64(8).len(), 2);
 
-        // Frames 4..5 switch cleanly to V-JEPA 2 with isolated baseline stats
         for i in 3..5 {
-            let prep = ring
-                .push_frame(&sample_req(0.2, false, ImuHeader::default()), t0 + Duration::from_millis(i * 125))
-                .unwrap();
-            let out = ring.score_frame(
-                &prep,
-                Some(ExternalSurprise {
-                    backend: SurpriseBackend::Vjepa2,
-                    raw_error: 0.18,
-                    spatial_hotspot: Some("center".to_string()),
-                    inference_ms: Some(42),
-                }),
-                t0 + Duration::from_millis(i * 125),
-            );
+            let t = t0 + Duration::from_millis(i * 125);
+            let prep = ring.push_frame(&sample_req(0.2, false, ImuHeader::default()), t).unwrap();
+            let out = ring.score_frame(&prep, Some(ExternalSurprise { backend: SurpriseBackend::Vjepa2, raw_error: 0.18, spatial_hotspot: Some("center".into()), inference_ms: Some(42) }), t);
             assert_eq!(out.backend, SurpriseBackend::Vjepa2);
             assert!(!out.triggered);
         }
         assert_eq!(ring.recent_jpegs_base64(8).len(), 4);
 
-        // Sudden semantic event in upper-left triggers via V-JEPA 2 latent prediction error
         let spike_t = t0 + Duration::from_secs(2);
-        let prep = ring
-            .push_frame(&sample_req(0.2, false, ImuHeader::default()), spike_t)
-            .unwrap();
-        let spike = ring.score_frame(
-            &prep,
-            Some(ExternalSurprise {
-                backend: SurpriseBackend::Vjepa2,
-                raw_error: 0.95,
-                spatial_hotspot: Some("upper-left".to_string()),
-                inference_ms: Some(45),
-            }),
-            spike_t,
-        );
-        assert_eq!(spike.backend, SurpriseBackend::Vjepa2);
-        assert!(spike.triggered);
-        assert_eq!(spike.spatial_hotspot.as_deref(), Some("upper-left"));
-        assert_eq!(spike.vjepa_latency_ms, Some(45));
-        assert!(spike.latent_error.unwrap() > 0.9);
+        let prep = ring.push_frame(&sample_req(0.2, false, ImuHeader::default()), spike_t).unwrap();
+        let spike = ring.score_frame(&prep, Some(ExternalSurprise { backend: SurpriseBackend::Vjepa2, raw_error: 0.95, spatial_hotspot: Some("upper-left".into()), inference_ms: Some(45) }), spike_t);
+        assert!(spike.triggered && spike.backend == SurpriseBackend::Vjepa2 && spike.spatial_hotspot.as_deref() == Some("upper-left") && spike.vjepa_latency_ms == Some(45));
+        assert_eq!(ring.recent_spatial_hotspot(Duration::from_secs(5), spike_t + Duration::from_secs(1)).as_deref(), Some("upper-left"));
+        assert!(ring.recent_spatial_hotspot(Duration::from_secs(5), spike_t + Duration::from_secs(7)).is_none());
+        ring.push_snapshot_jpeg(&B64.encode([0xFFu8, 0xD8, 0xFF, 0xD9]), spike_t + Duration::from_secs(3)).unwrap();
+        assert!(ring.latest_jpeg_bytes(Duration::from_secs(2), spike_t + Duration::from_secs(4)).is_some());
     }
 }

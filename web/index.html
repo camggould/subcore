@@ -1231,9 +1231,12 @@
         <div class="edge-blur-fade edge-blur-fade-bottom chat-composer-fade" aria-hidden="true"></div>
       </div>
 
-      <!-- Continuous Hands-Free Local Voice Card with Reactive Plasma Orb -->
+      <!-- Continuous Hands-Free Local Voice / FaceTime Card -->
       <div id="localVoiceBar" class="hidden max-w-2xl w-full mx-auto mb-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-[#121422] via-[#0e1019] to-[#0b0c13] border border-sky-400/25 shadow-lg shadow-sky-950/25 shrink-0">
         <div class="flex items-center gap-3.5">
+          <div id="faceTimePreviewWrap" class="hidden relative w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-white/[0.14] bg-black transition-all">
+            <video id="faceTimeVideo" autoplay muted playsinline class="w-full h-full object-cover scale-x-[-1] block"></video>
+          </div>
           <button id="btnVoiceHold" type="button" title="Tap to pause or resume listening" class="relative w-14 h-14 rounded-full overflow-hidden shrink-0 cursor-pointer focus:outline-none">
             <canvas id="voiceOrbCanvas" width="128" height="128" class="w-full h-full block"></canvas>
           </button>
@@ -1252,6 +1255,8 @@
                 </select>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btnVoiceCamera" type="button" title="Toggle camera" aria-label="Toggle camera" aria-pressed="false" class="ui-btn px-2 py-1 text-[11px] flex items-center justify-center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+                <button id="btnVoiceSnapshot" type="button" title="Vision snapshot" aria-label="Vision snapshot" class="hidden ui-btn px-2 py-1 text-[11px] flex items-center justify-center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
                 <button id="btnVoiceReplay" type="button" title="Replay last reply" class="hidden ui-btn px-2 py-1 text-[11px]">Replay</button>
                 <button id="btnVoiceClose" type="button" class="ui-btn px-2.5 py-1 text-[11px] text-rose-200 hover:text-white">End</button>
               </div>
@@ -2491,6 +2496,7 @@
   <script type="module" src="./js/permissions/index.js"></script>
   <script type="module" src="./js/settings/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
+  <script type="module" src="./js/facetime-call.js"></script>
   <script type="module" src="./js/vjepa-settings.js"></script>
   <script type="module" src="./js/composer-stt.js"></script>
 </body>

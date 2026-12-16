@@ -1,8 +1,5 @@
 // Native ES module: V-JEPA 2 live vision settings & honest sidecar status probe.
-
-function apiUrl(path) {
-  return typeof globalThis.resolveHubAssetUrl === "function" ? globalThis.resolveHubAssetUrl(path) : path;
-}
+const apiUrl = (path) => (typeof globalThis.resolveHubAssetUrl === "function" ? globalThis.resolveHubAssetUrl(path) : path);
 
 export async function syncVjepaSettings(cfg) {
   if (!cfg) return;
@@ -15,31 +12,21 @@ export async function syncVjepaSettings(cfg) {
   if (fields) fields.classList.toggle("hidden", !enabled);
   if (urlEl) urlEl.value = cfg.vjepa_url || "";
   if (!labelEl) return;
-  if (!enabled) {
-    labelEl.textContent = "Off";
-    return;
-  }
+  if (!enabled) { labelEl.textContent = "Off"; return; }
   labelEl.textContent = "Checking sidecar…";
   try {
     const res = await fetch(apiUrl("/api/vision/vjepa/status"));
     if (!res.ok) throw new Error();
     const snap = await res.json();
     const dev = snap?.health?.device;
-    labelEl.textContent = snap?.reachable
-      ? (dev && dev !== "unloaded" ? `Active · ${dev}` : "Active · standby")
-      : "Sidecar offline (using heuristic fallback)";
-  } catch {
-    labelEl.textContent = "Enabled";
-  }
+    labelEl.textContent = snap?.reachable ? (dev && dev !== "unloaded" ? `Active · ${dev}` : "Active · standby") : "Sidecar offline (using heuristic fallback)";
+  } catch { labelEl.textContent = "Enabled"; }
 }
 
 export function readVjepaConfigPayload() {
   const toggle = document.getElementById("cfgVjepaToggle");
   if (!toggle) return {};
-  return {
-    vjepa_enabled: toggle.getAttribute("aria-checked") === "true",
-    vjepa_url: (document.getElementById("cfgVjepaUrl")?.value || "").trim(),
-  };
+  return { vjepa_enabled: toggle.getAttribute("aria-checked") === "true", vjepa_url: (document.getElementById("cfgVjepaUrl")?.value || "").trim() };
 }
 
 function wireVjepaToggle() {

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::IntoResponse;
 use axum::Json;
 use serde::Deserialize;
 use tokio_stream::wrappers::BroadcastStream;
@@ -13,7 +14,8 @@ use tokio_stream::StreamExt;
 use crate::core::monologue::InternalMonologue;
 use crate::core::voice::{VoiceTurnRequest, VoiceTurnResponse};
 use crate::sensors::live_vision::{
-    ExternalSurprise, LiveVisionFrameRequest, LiveVisionFrameResponse, SurpriseBackend,
+    ExternalSurprise, LiveVisionFrameRequest, LiveVisionFrameResponse, LiveVisionSnapshotRequest,
+    LiveVisionSnapshotResponse, SurpriseBackend,
 };
 use crate::sensors::vjepa::{
     VjepaClient, VjepaStatusSnapshot, MAX_VJEPA_CLIP_FRAMES, MIN_VJEPA_CLIP_FRAMES,
@@ -383,6 +385,13 @@ pub(super) async fn api_voice_turn(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+fn live_vision_turn_request(transcript: String, voice: Option<String>, skip_tts: bool) -> VoiceTurnRequest {
+    VoiceTurnRequest {
+        transcript, pcm16_base64: None, sample_rate: 16000, speaker_name_hint: None,
+        voice, skip_tts, include_live_frame: true, bypass_reflex: true,
+    }
+}
+
 pub(super) async fn api_live_vision_frame(
     State(state): State<Arc<AppState>>,
     Json(body): Json<LiveVisionFrameRequest>,
@@ -391,119 +400,104 @@ pub(super) async fn api_live_vision_frame(
     let eff = state.settings.effective();
     let (prepared, clip_frames) = {
         let mut ring = state.live_vision.lock().await;
-        let prep = ring
-            .push_frame(&body, now)
-            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-        let clip = if eff.vjepa_enabled && !prep.audio_only {
-            ring.recent_jpegs_base64(MAX_VJEPA_CLIP_FRAMES)
-        } else {
-            Vec::new()
-        };
+        let prep = ring.push_frame(&body, now).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        let clip = if eff.vjepa_enabled && !prep.audio_only { ring.recent_jpegs_base64(MAX_VJEPA_CLIP_FRAMES) } else { Vec::new() };
         (prep, clip)
     };
-
     // Release the ring-buffer lock before awaiting optional local V-JEPA 2 sidecar inference.
-    let external = if eff.vjepa_enabled
-        && !prepared.audio_only
-        && clip_frames.len() >= MIN_VJEPA_CLIP_FRAMES
-    {
+    let external = if eff.vjepa_enabled && !prepared.audio_only && clip_frames.len() >= MIN_VJEPA_CLIP_FRAMES {
         let base_url = VjepaClient::resolve_base_url(eff.vjepa_url.as_deref());
         let mut client = state.vjepa.lock().await;
-        client
-            .predict_surprise(&base_url, clip_frames, prepared.imu, prepared.panning, now)
-            .await
-            .map(|pred| ExternalSurprise {
-                backend: SurpriseBackend::Vjepa2,
-                raw_error: pred.latent_surprise,
-                spatial_hotspot: pred.spatial_hotspot,
-                inference_ms: Some(pred.inference_ms),
-            })
-    } else {
-        None
-    };
-
-    let outcome = {
-        let mut ring = state.live_vision.lock().await;
-        ring.score_frame(&prepared, external, now)
-    };
+        client.predict_surprise(&base_url, clip_frames, prepared.imu, prepared.panning, now).await.map(|pred| ExternalSurprise {
+            backend: SurpriseBackend::Vjepa2, raw_error: pred.latent_surprise,
+            spatial_hotspot: pred.spatial_hotspot, inference_ms: Some(pred.inference_ms),
+        })
+    } else { None };
+    let outcome = state.live_vision.lock().await.score_frame(&prepared, external, now);
 
     if outcome.triggered && outcome.backend == SurpriseBackend::Vjepa2 {
-        let spot = outcome
-            .spatial_hotspot
-            .as_deref()
-            .unwrap_or("center");
-        let _ = state
-            .emit_activation(
-                "vjepa2",
-                (outcome.surprise_z / 6.0).clamp(0.6, 1.0) as f64,
-                0.25,
-                format!("V-JEPA 2 visual surprise ({spot})"),
-                format!(
-                    "latent_err {:.3} · z {:.2} · {}ms",
-                    outcome.latent_error.unwrap_or(0.0),
-                    outcome.surprise_z,
-                    outcome.vjepa_latency_ms.unwrap_or(0)
-                ),
-            )
-            .await;
+        let spot = outcome.spatial_hotspot.as_deref().unwrap_or("center");
+        let _ = state.emit_activation(
+            "vjepa2", (outcome.surprise_z / 6.0).clamp(0.6, 1.0) as f64, 0.25,
+            format!("V-JEPA 2 visual surprise ({spot})"),
+            format!("latent_err {:.3} · z {:.2} · {}ms", outcome.latent_error.unwrap_or(0.0), outcome.surprise_z, outcome.vjepa_latency_ms.unwrap_or(0)),
+        ).await;
     }
 
-    let mut reply_text = None;
-    let mut audio_base64 = None;
-    let mut audio_mime = None;
-
+    let (mut reply_text, mut audio_base64, mut audio_mime) = (None, None, None);
     if outcome.triggered && !state.chat_in_flight.load(std::sync::atomic::Ordering::SeqCst) {
         let prompt = match outcome.spatial_hotspot.as_deref() {
-            Some(spot) if spot != "center" => format!(
-                "Something noticeably changed near the {spot} of the live camera frame. React briefly out loud in 1 natural sentence only if it is genuinely worth mentioning."
-            ),
+            Some(spot) if spot != "center" => format!("Something noticeably changed near the {spot} of the live camera frame. React briefly out loud in 1 natural sentence only if it is genuinely worth mentioning."),
             _ => "Something noticeably changed in the live camera frame. React briefly out loud in 1 natural sentence only if it is genuinely worth mentioning.".to_string(),
         };
-        if let Ok(turn) = state
-            .process_voice_turn(VoiceTurnRequest {
-                transcript: prompt,
-                pcm16_base64: None,
-                sample_rate: 16000,
-                speaker_name_hint: None,
-                voice: body.voice.clone(),
-                skip_tts: false,
-                include_live_frame: true,
-                bypass_reflex: true,
-            })
-            .await
-        {
-            reply_text = Some(turn.reply_text);
-            audio_base64 = turn.audio_base64;
-            audio_mime = turn.audio_mime;
+        if let Ok(turn) = state.process_voice_turn(live_vision_turn_request(prompt, body.voice.clone(), false)).await {
+            reply_text = Some(turn.reply_text); audio_base64 = turn.audio_base64; audio_mime = turn.audio_mime;
         }
     }
 
     Ok(Json(LiveVisionFrameResponse {
-        ok: true,
-        buffered_frames: outcome.buffered_frames,
-        surprise_z: outcome.surprise_z,
-        triggered: outcome.triggered,
-        cooldown_remaining_ms: outcome.cooldown_remaining_ms,
-        surprise_backend: outcome.backend.as_str().to_string(),
-        latent_error: outcome.latent_error,
-        spatial_hotspot: outcome.spatial_hotspot,
-        vjepa_latency_ms: outcome.vjepa_latency_ms,
-        reply_text,
-        audio_base64,
-        audio_mime,
+        ok: true, buffered_frames: outcome.buffered_frames, surprise_z: outcome.surprise_z,
+        triggered: outcome.triggered, cooldown_remaining_ms: outcome.cooldown_remaining_ms,
+        surprise_backend: outcome.backend.as_str().to_string(), latent_error: outcome.latent_error,
+        spatial_hotspot: outcome.spatial_hotspot, vjepa_latency_ms: outcome.vjepa_latency_ms,
+        reply_text, audio_base64, audio_mime,
     }))
 }
 
-pub(super) async fn api_live_vision_vjepa_status(
-    State(state): State<Arc<AppState>>,
-) -> Json<VjepaStatusSnapshot> {
+pub(super) async fn api_live_vision_vjepa_status(State(state): State<Arc<AppState>>) -> Json<VjepaStatusSnapshot> {
     let eff = state.settings.effective();
-    let mut client = state.vjepa.lock().await;
-    Json(
-        client
-            .probe_status(eff.vjepa_enabled, eff.vjepa_url.as_deref())
-            .await,
-    )
+    Json(state.vjepa.lock().await.probe_status(eff.vjepa_enabled, eff.vjepa_url.as_deref()).await)
+}
+
+pub(super) async fn api_live_vision_snapshot_get(
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let hdrs = [(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")];
+    if let Some(bytes) = state.live_vision.lock().await.latest_jpeg_bytes(Duration::from_secs(10), std::time::Instant::now()) {
+        return Ok((hdrs, bytes));
+    }
+    if state.settings.effective().connections.ambient_vision.can_read() {
+        let vis = state.vision.lock().await;
+        if vis.state.enabled && vis.state.allow_llm_glances {
+            if let Ok(bytes) = std::fs::read(crate::vision_latest_frame_path(&state.settings)) {
+                if !bytes.is_empty() { return Ok((hdrs, bytes)); }
+            }
+        }
+    }
+    Err((StatusCode::NOT_FOUND, "No active live vision snapshot available".to_string()))
+}
+
+pub(super) async fn api_live_vision_snapshot_post(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<LiveVisionSnapshotRequest>,
+) -> Result<Json<LiveVisionSnapshotResponse>, (StatusCode, String)> {
+    let now = std::time::Instant::now();
+    let (captured_from, backend, hotspot) = {
+        let mut ring = state.live_vision.lock().await;
+        let source = match body.jpeg_base64.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(b64) => { ring.push_snapshot_jpeg(b64, now).map_err(|e| (StatusCode::BAD_REQUEST, e))?; "request" }
+            None => "ring_buffer",
+        };
+        if ring.latest_jpeg_bytes(Duration::from_secs(10), now).is_none() {
+            return Err((StatusCode::BAD_REQUEST, "No fresh live camera frame available for snapshot".to_string()));
+        }
+        (source.to_string(), ring.active_backend_str().to_string(), ring.recent_spatial_hotspot(Duration::from_secs(10), now))
+    };
+
+    let (mut reply_text, mut audio_base64, mut audio_mime) = (None, None, None);
+    if !state.chat_in_flight.load(std::sync::atomic::Ordering::SeqCst) {
+        let prompt = body.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            .unwrap_or("Take a quick look at this live camera snapshot and react concisely out loud in 1-2 natural sentences.")
+            .to_string();
+        if let Ok(turn) = state.process_voice_turn(live_vision_turn_request(prompt, body.voice.clone(), body.skip_tts)).await {
+            reply_text = Some(turn.reply_text); audio_base64 = turn.audio_base64; audio_mime = turn.audio_mime;
+        }
+    }
+
+    Ok(Json(LiveVisionSnapshotResponse {
+        ok: true, captured_from, surprise_backend: backend, spatial_hotspot: hotspot,
+        reply_text, audio_base64, audio_mime,
+    }))
 }
 
 pub(super) async fn api_live_vision_clear(
@@ -516,138 +510,61 @@ pub(super) async fn api_live_vision_clear(
 #[cfg(test)]
 mod live_vision_vjepa_tests {
     use std::sync::{Arc, Mutex as StdMutex};
-
     use axum::{extract::State, routing::{get, post}, Json, Router};
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
-
     use super::*;
     use crate::config::{save_file_config, Settings, SubcoreFileConfig};
 
     #[derive(Clone)]
-    struct MockSidecar {
-        scores: Arc<StdMutex<Vec<(f32, &'static str)>>>,
-    }
+    struct MockSidecar { scores: Arc<StdMutex<Vec<(f32, &'static str)>>> }
 
     async fn mock_health() -> Json<Value> {
-        Json(json!({
-            "status": "ok",
-            "engine": "vjepa2",
-            "model": "facebook/vjepa2-vitl-fpc64-256",
-            "device": "mps",
-            "loaded": true,
-            "tubelet_size": 2,
-            "patch_size": 16,
-            "crop_size": 256
-        }))
+        Json(json!({"status":"ok","engine":"vjepa2","model":"facebook/vjepa2-vitl-fpc64-256","device":"mps","loaded":true,"tubelet_size":2,"patch_size":16,"crop_size":256}))
     }
-
     async fn mock_predict(State(st): State<MockSidecar>, Json(body): Json<Value>) -> Json<Value> {
         let mut q = st.scores.lock().unwrap();
         let (score, spot) = if q.len() > 1 { q.remove(0) } else { q[0] };
         let n = body["frames_b64"].as_array().map(|a| a.len()).unwrap_or(0);
-        Json(json!({
-            "ok": true,
-            "engine": "vjepa2",
-            "model": "facebook/vjepa2-vitl-fpc64-256",
-            "device": "mps",
-            "latent_surprise": score,
-            "mean_latent_error": score * 0.7,
-            "peak_patch_error": score * 1.2,
-            "cosine_distance": 0.2,
-            "spatial_hotspot": spot,
-            "clip_frames": n,
-            "num_tubelets": n / 2,
-            "inference_ms": 37
-        }))
+        Json(json!({"ok":true,"engine":"vjepa2","model":"facebook/vjepa2-vitl-fpc64-256","device":"mps","latent_surprise":score,"mean_latent_error":score*0.7,"peak_patch_error":score*1.2,"cosine_distance":0.2,"spatial_hotspot":spot,"clip_frames":n,"num_tubelets":n/2,"inference_ms":37}))
     }
-
     fn make_frame(luma: f32) -> LiveVisionFrameRequest {
-        LiveVisionFrameRequest {
-            jpeg_base64: B64.encode([0xFFu8, 0xD8, 0xFF, 0xD9]),
-            imu_header_base64: None,
-            luma_grid: vec![luma; 64],
-            tier1_score: 0.01,
-            panning: false,
-            thermal_mode: Some("8hz".to_string()),
-            voice: None,
-        }
+        LiveVisionFrameRequest { jpeg_base64: B64.encode([0xFFu8, 0xD8, 0xFF, 0xD9]), imu_header_base64: None, luma_grid: vec![luma; 64], tier1_score: 0.01, panning: false, thermal_mode: Some("8hz".into()), voice: None }
     }
 
     #[tokio::test]
-    async fn live_vision_endpoint_routes_to_vjepa2_sidecar_and_reports_hotspot() {
-        let sidecar_state = MockSidecar {
-            scores: Arc::new(StdMutex::new(vec![
-                (0.15, "center"),
-                (0.16, "center"),
-                (0.95, "upper-right"),
-            ])),
-        };
-        let app = Router::new()
-            .route("/health", get(mock_health))
-            .route("/predict-surprise", post(mock_predict))
-            .with_state(sidecar_state);
+    async fn live_vision_routes_to_vjepa2_and_serves_volatile_snapshots() {
+        let app = Router::new().route("/health", get(mock_health)).route("/predict-surprise", post(mock_predict))
+            .with_state(MockSidecar { scores: Arc::new(StdMutex::new(vec![(0.15, "center"), (0.16, "center"), (0.95, "upper-right")])) });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
+        tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
 
-        let root = std::env::temp_dir().join(format!(
-            "subcore-vjepa-e2e-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = std::env::temp_dir().join(format!("subcore-vjepa-e2e-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&root).unwrap();
         let mut cfg = SubcoreFileConfig::default();
-        cfg.onboarding_completed = true;
-        cfg.mock_hardware = Some(true);
-        cfg.vjepa_enabled = Some(true);
-        cfg.vjepa_url = Some(format!("http://{addr}"));
+        cfg.onboarding_completed = true; cfg.mock_hardware = Some(true);
+        cfg.vjepa_enabled = Some(true); cfg.vjepa_url = Some(format!("http://{addr}"));
         save_file_config(&root.join("subcore.config.json"), &cfg).unwrap();
 
-        let settings = Settings::for_test(&root);
-        let state = Arc::new(AppState::new(settings).unwrap());
-        // Suppress actual LLM/TTS turn on trigger so this unit test stays 100% deterministic
-        state
-            .chat_in_flight
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let state = Arc::new(AppState::new(Settings::for_test(&root)).unwrap());
+        state.chat_in_flight.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        // Frames 1..3 warm the ring buffer on luma_heuristic before 4-frame V-JEPA clip is ready
-        for _ in 0..3 {
-            let Json(resp) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3)))
-                .await
-                .unwrap();
-            assert_eq!(resp.surprise_backend, "luma_heuristic");
-            assert!(!resp.triggered);
-        }
-
-        // Frames 4..5 establish V-JEPA 2 latent baseline
-        for _ in 0..2 {
-            let Json(resp) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3)))
-                .await
-                .unwrap();
-            assert_eq!(resp.surprise_backend, "vjepa2");
-            assert!(!resp.triggered);
-        }
-
-        // Frame 6 triggers on V-JEPA 2 semantic latent spike even though luma grid is unchanged!
-        let Json(spike) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3)))
-            .await
-            .unwrap();
-        assert_eq!(spike.surprise_backend, "vjepa2");
-        assert!(spike.triggered);
-        assert_eq!(spike.spatial_hotspot.as_deref(), Some("upper-right"));
-        assert_eq!(spike.vjepa_latency_ms, Some(37));
+        for _ in 0..3 { let Json(r) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3))).await.unwrap(); assert_eq!(r.surprise_backend, "luma_heuristic"); assert!(!r.triggered); }
+        for _ in 0..2 { let Json(r) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3))).await.unwrap(); assert_eq!(r.surprise_backend, "vjepa2"); assert!(!r.triggered); }
+        let Json(spike) = api_live_vision_frame(State(state.clone()), Json(make_frame(0.3))).await.unwrap();
+        assert!(spike.triggered && spike.surprise_backend == "vjepa2" && spike.spatial_hotspot.as_deref() == Some("upper-right") && spike.vjepa_latency_ms == Some(37));
 
         let Json(status) = api_live_vision_vjepa_status(State(state.clone())).await;
-        assert!(status.enabled && status.reachable);
-        assert_eq!(status.predictions_served, 3);
-        assert_eq!(status.last_spatial_hotspot.as_deref(), Some("upper-right"));
+        assert!(status.enabled && status.reachable && status.predictions_served == 3 && status.last_spatial_hotspot.as_deref() == Some("upper-right"));
 
+        assert!(api_live_vision_snapshot_get(State(state.clone())).await.is_ok());
+        let Json(snap) = api_live_vision_snapshot_post(State(state.clone()), Json(LiveVisionSnapshotRequest { jpeg_base64: Some(B64.encode([0xFFu8, 0xD8, 0xFF, 0xD9])), prompt: None, voice: None, skip_tts: true })).await.unwrap();
+        assert!(snap.ok && snap.captured_from == "request" && snap.surprise_backend == "vjepa2" && snap.spatial_hotspot.as_deref() == Some("upper-right"));
+
+        let _ = api_live_vision_clear(State(state.clone())).await.unwrap();
+        assert!(api_live_vision_snapshot_get(State(state.clone())).await.is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

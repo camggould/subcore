@@ -32,6 +32,11 @@ struct LiveVisionCallView: View {
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture { wakeControls() }
+                    Color.white
+                        .opacity(controller.snapshotFlash ? 0.34 : 0)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .animation(.easeOut(duration: 0.22), value: controller.snapshotFlash)
                 } else if let blockNotice = controller.blockNotice {
                     VStack(spacing: 14) {
                         Image(systemName: "video.slash.fill").font(.system(size: 32, weight: .medium)).foregroundStyle(.white.opacity(0.65))
@@ -114,9 +119,17 @@ struct LiveVisionCallView: View {
     }
 
     private var floatingCallBar: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 18) {
             callButton(systemName: "arrow.triangle.2.circlepath.camera.fill", fg: .white, bg: Color.white.opacity(0.16), label: "Flip camera") {
                 wakeControls(); controller.flipCamera()
+            }
+            callButton(
+                systemName: "camera.viewfinder",
+                fg: controller.isTakingSnapshot ? .black : .white,
+                bg: controller.isTakingSnapshot ? .white : Color.white.opacity(0.16),
+                label: "Vision snapshot"
+            ) {
+                wakeControls(); controller.captureVisionSnapshot()
             }
             callButton(
                 systemName: controller.isMuted ? "mic.slash.fill" : "mic.fill",
@@ -242,6 +255,8 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     @Published var isCameraRunning = false
     @Published var isMuted = false
     @Published var isCompanionPulsing = false
+    @Published var isTakingSnapshot = false
+    @Published var snapshotFlash = false
     @Published var cameraPosition: AVCaptureDevice.Position = .back
     @Published var blockNotice: String?
     private(set) var isRequestingPermission = false
@@ -259,6 +274,7 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
     private nonisolated(unsafe) var prevLumaGrid: [Float]?
     private nonisolated(unsafe) var lastFrameSentAt: TimeInterval = 0
     private nonisolated(unsafe) var frameUploadInFlight = false
+    private var latestFrameJpeg: Data?
     private nonisolated(unsafe) var targetResolution: Int = 256
     private nonisolated(unsafe) var thermalFallbackEnabled: Bool = true
 
@@ -329,9 +345,37 @@ final class LiveVisionCallController: NSObject, ObservableObject, AVAudioPlayerD
         if !isMuted { startOpenMicIfAllowed() }
     }
 
+    func captureVisionSnapshot() {
+        guard callActive, isCameraRunning, !isTakingSnapshot, let hub = activeHub else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        snapshotFlash = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(160))
+            self?.snapshotFlash = false
+        }
+        isTakingSnapshot = true
+        tearDownMicCapture()
+        isSpeakingOrThinking = true
+        let jpeg = latestFrameJpeg
+        let aid = targetAgentId
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isTakingSnapshot = false }
+            if let resp = try? await hub.sendLiveVisionSnapshot(jpegData: jpeg, agentId: aid),
+               self.callActive,
+               let b64 = resp.audioBase64,
+               let audioData = Data(base64Encoded: b64) {
+                self.playCompanionAudio(audioData)
+            } else {
+                self.isSpeakingOrThinking = false
+                if self.callActive && !self.isMuted { self.startOpenMicIfAllowed() }
+            }
+        }
+    }
+
     func endCall(hub: HubClient? = nil) {
         guard !hasCleanedUp else { return }
-        hasCleanedUp = true; callActive = false; isSpeakingOrThinking = false
+        hasCleanedUp = true; callActive = false; isSpeakingOrThinking = false; latestFrameJpeg = nil
         tearDownMicCapture()
         streamTask?.cancel(); streamTask = nil
         audioQueue.removeAll(); streamFinished = true
@@ -694,6 +738,7 @@ extension LiveVisionCallController: AVCaptureVideoDataOutputSampleBufferDelegate
         lastFrameSentAt = now; frameUploadInFlight = true
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.latestFrameJpeg = jpegData
             defer { self.captureQueue.async { [weak self] in self?.frameUploadInFlight = false } }
             guard self.callActive, let hub = self.activeHub else { return }
             if let response = try? await hub.sendLiveVisionFrame(

@@ -1,4 +1,5 @@
 // Entrypoint for the Inbox-first Web UI: coordinates ES modules with Subcore's live views.
+import { startFaceTimeVideo } from "../facetime-call.js";
 import { mountInboxChrome } from "./chrome.js";
 import { mountPeerDmStage } from "./peer-dms.js";
 import { mountInboxRail } from "./rail.js";
@@ -131,10 +132,17 @@ function closeContactCard() {
   notify();
 }
 
-async function startFaceTime(agentId) {
+async function startVoiceCall(agentId) {
   await selectDm(agentId);
   const chip = document.getElementById("ttsChip");
   if (chip && chip.getAttribute("aria-pressed") !== "true") chip.click();
+}
+
+async function startFaceTime(agentId) {
+  await startVoiceCall(agentId);
+  await startFaceTimeVideo({
+    onReaction: (resp, opts) => globalThis.playFaceTimeReaction?.(resp, opts),
+  });
 }
 
 async function openStoryFor(agentId) {
@@ -155,6 +163,7 @@ function bootInbox() {
     closeContactCard,
     toggleContactCard: () => (inboxState.contactCard.open ? closeContactCard() : openContactCardFor(inboxState.activeThread.id)),
     startFaceTime,
+    startVoiceCall,
     openStoryFor,
     showMobileInbox: () => setMobilePane("inbox"),
     toggleSidebar: () => {
