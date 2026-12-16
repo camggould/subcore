@@ -221,6 +221,13 @@ pub(super) async fn api_set_config(
             }
             ident.updated_at = chrono::Utc::now();
             crate::save_agent_identity(&state.db, &ident);
+            let root_dir = crate::core::backchannel::resolve_root_data_dir(&state.settings.config_path);
+            let _ = crate::config::sync_agent_registry_identity(
+                &root_dir,
+                &state.settings.agent_id,
+                Some(&ident.name),
+                ident.tagline.as_deref(),
+            );
             // Update empty default playlist name to match the newly chosen companion name
             let pl = load_playlist_snapshot(&state.db);
             if pl.tracks.is_empty() {
@@ -240,6 +247,13 @@ pub(super) async fn api_set_config(
         ident.tagline = cfg.agent_tagline.clone();
         ident.updated_at = chrono::Utc::now();
         crate::save_agent_identity(&state.db, &ident);
+        let root_dir = crate::core::backchannel::resolve_root_data_dir(&state.settings.config_path);
+        let _ = crate::config::sync_agent_registry_identity(
+            &root_dir,
+            &state.settings.agent_id,
+            None,
+            ident.tagline.as_deref(),
+        );
     }
 
     if let Some(v) = body.cortex_provider {

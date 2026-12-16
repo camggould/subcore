@@ -48,10 +48,17 @@ export function mountPeerDmStage(actions) {
     clearBtn?.classList.toggle("hidden", count === 0);
   }
 
-  function renderTyping(activeAgents = []) {
+  function renderTyping(activeAgents = [], participants = []) {
     if (!typingEl) return;
     if (!activeAgents.length) { typingEl.classList.add("hidden"); typingEl.innerHTML = ""; return; }
-    typingEl.innerHTML = `<span class="peer-dm-typing-pill">${activeAgents.map((a) => esc(a.name || a.agent_id)).join(", ")} replying…</span>`;
+    const names = activeAgents.map((a) => {
+      const aid = String(a?.agent_id || "").trim();
+      const part = aid
+        ? participants.find((p) => String(p?.id || "").toLowerCase() === aid.toLowerCase())
+        : null;
+      return esc(String(part?.name || a?.name || aid || "Agent").trim());
+    });
+    typingEl.innerHTML = `<span class="peer-dm-typing-pill">${names.join(", ")} replying…</span>`;
     typingEl.classList.remove("hidden");
   }
 
@@ -66,7 +73,7 @@ export function mountPeerDmStage(actions) {
       participants.map((p) => [p.id, p.name, p.accent, p.avatar_url]),
     ]);
     renderHeader(thread);
-    renderTyping(activeAgents);
+    renderTyping(activeAgents, participants);
     if (sig === lastRenderSig) return;
     lastRenderSig = sig;
 

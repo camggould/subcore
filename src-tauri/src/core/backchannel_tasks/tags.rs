@@ -106,7 +106,7 @@ fn resolve_owner(
     if q.eq_ignore_ascii_case("user") || q.eq_ignore_ascii_case("human") || (!uname.is_empty() && q.eq_ignore_ascii_case(uname)) {
         return Some(("user".to_string(), if uname.is_empty() { "User".to_string() } else { uname.to_string() }));
     }
-    let reg = load_agent_registry(root_data_dir, self_agent_name, None);
+    let reg = read_agent_registry(root_data_dir);
     for agent in reg.agents {
         if agent.id.eq_ignore_ascii_case(q) || agent.name.eq_ignore_ascii_case(q) {
             return Some((agent.id, agent.name));
@@ -368,6 +368,12 @@ pub fn format_tasks_prompt_block_with_live_work_in_room(
     now: DateTime<Utc>,
 ) -> String {
     let views = list_task_views_with_work(root_data_dir, live_studio_work, now);
+    let registry_names: HashMap<String, String> = read_agent_registry(root_data_dir)
+        .agents
+        .into_iter()
+        .filter(|a| !a.name.trim().is_empty())
+        .map(|a| (a.id.to_ascii_lowercase(), a.name))
+        .collect();
     let mut open_all: Vec<&BackchannelTaskView> = views
         .iter()
         .filter(|v| v.task.status != TaskStatus::Done)
@@ -402,8 +408,10 @@ pub fn format_tasks_prompt_block_with_live_work_in_room(
         for v in &open {
             let t = &v.task;
             let owner = t
-                .assignee_name
+                .assignee_id
                 .as_deref()
+                .and_then(|aid| registry_names.get(&aid.to_ascii_lowercase()).map(String::as_str))
+                .or(t.assignee_name.as_deref())
                 .map(|n| format!("@{n}"))
                 .unwrap_or_else(|| "unassigned".to_string());
             let prio = if t.priority == TaskPriority::High {
@@ -496,7 +504,11 @@ pub fn format_tasks_prompt_block_with_live_work_in_room(
         .collect();
     unshown_studios.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
     for work in unshown_studios {
-        let who = work.agent_name.as_deref().unwrap_or(&work.agent_id);
+        let who = registry_names
+            .get(&work.agent_id.to_ascii_lowercase())
+            .map(String::as_str)
+            .or(work.agent_name.as_deref())
+            .unwrap_or(&work.agent_id);
         let self_tag = if self_agent_id.is_some_and(|s| s.eq_ignore_ascii_case(&work.agent_id)) {
             " (you)"
         } else {
@@ -535,7 +547,16 @@ pub fn format_tasks_prompt_block_with_live_work_in_room(
         if label.is_empty() {
             continue;
         }
-        live_work_lines.push(format!("- @{}: {label}", act.name));
+        let act_name = registry_names
+            .get(&act.agent_id.to_ascii_lowercase())
+            .map(String::as_str)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(if act.name.trim().is_empty() {
+                act.agent_id.as_str()
+            } else {
+                act.name.as_str()
+            });
+        live_work_lines.push(format!("- @{act_name}: {label}"));
     }
 
     if !live_work_lines.is_empty() {

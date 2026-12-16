@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, Mutex};
 use tracing::warn;
 
 use crate::actuators::{has_iphone_push_channel, ActuatorRequest, MotorCortex};
-use crate::config::{load_agent_registry, Settings};
+use crate::config::{read_agent_registry, Settings};
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::backchannel::{
     resolve_root_data_dir, start_room_agent_activity, update_room_agent_progress_for_run,
@@ -53,13 +53,8 @@ enum HandoffActivityGuard {
     PeerDm(PeerDmActivityGuard),
 }
 
-fn resolve_agent_accent(
-    root_data_dir: &Path,
-    agent_id: &str,
-    agent_name: &str,
-    agent_tagline: Option<&str>,
-) -> String {
-    load_agent_registry(root_data_dir, agent_name, agent_tagline)
+fn resolve_agent_accent(root_data_dir: &Path, agent_id: &str) -> String {
+    read_agent_registry(root_data_dir)
         .agents
         .into_iter()
         .find(|a| a.id.eq_ignore_ascii_case(agent_id))
@@ -67,14 +62,8 @@ fn resolve_agent_accent(
         .unwrap_or_else(|| "#38bdf8".to_string())
 }
 
-fn resolve_peer_display_name(
-    root_data_dir: &Path,
-    peer_id: &str,
-    fallback_name: &str,
-    self_name: &str,
-    self_tagline: Option<&str>,
-) -> String {
-    load_agent_registry(root_data_dir, self_name, self_tagline)
+fn resolve_peer_display_name(root_data_dir: &Path, peer_id: &str, fallback_name: &str) -> String {
+    read_agent_registry(root_data_dir)
         .agents
         .into_iter()
         .find(|a| a.id.eq_ignore_ascii_case(peer_id))
@@ -340,12 +329,7 @@ pub(crate) async fn deliver_studio_handoff(
 ) -> StudioHandoffOutcome {
     let root_data_dir = resolve_root_data_dir(&settings.config_path);
     let ident = load_agent_identity(db);
-    let agent_accent = resolve_agent_accent(
-        &root_data_dir,
-        &settings.agent_id,
-        &ident.name,
-        ident.tagline.as_deref(),
-    );
+    let agent_accent = resolve_agent_accent(&root_data_dir, &settings.agent_id);
 
     let activity_guard: Option<HandoffActivityGuard> = match &input.origin {
         StudioOrigin::Backchannel { room_id } => {
@@ -475,13 +459,7 @@ pub(crate) async fn deliver_studio_handoff(
                 peer_body.push_str("\n\n");
                 peer_body.push_str(&studio_card);
             }
-            let resolved_peer_name = resolve_peer_display_name(
-                &root_data_dir,
-                peer_id,
-                peer_name,
-                &ident.name,
-                ident.tagline.as_deref(),
-            );
+            let resolved_peer_name = resolve_peer_display_name(&root_data_dir, peer_id, peer_name);
             let delivery = append_peer_dm_message(
                 &root_data_dir,
                 &settings.agent_id,

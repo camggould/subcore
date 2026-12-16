@@ -499,6 +499,35 @@ pub(crate) fn extract_and_apply_identity_tags(
     append_notes(current, &notes)
 }
 
+/// Apply `<set_avatar>` / `<set_identity>` tags and immediately propagate any name/tagline
+/// updates to `agents.json` and the agent's `subcore.config.json` so rosters stay consistent.
+pub(crate) fn extract_and_apply_identity_tags_with_sync(
+    reply: &str,
+    db: &EpisodicDb,
+    settings: &Settings,
+) -> String {
+    let before = load_agent_identity(db);
+    let cleaned = extract_and_apply_identity_tags(reply, db, &settings.gallery_dir);
+    let after = load_agent_identity(db);
+    if after.name != before.name || after.tagline != before.tagline {
+        let root_dir = crate::core::backchannel::resolve_root_data_dir(&settings.config_path);
+        let _ = crate::config::sync_agent_registry_identity(
+            &root_dir,
+            &settings.agent_id,
+            Some(&after.name),
+            after.tagline.as_deref(),
+        );
+        let mut cfg = crate::config::load_file_config(&settings.config_path);
+        cfg.agent_name = Some(after.name.clone());
+        if after.tagline != before.tagline {
+            cfg.agent_tagline = after.tagline.clone();
+        }
+        let _ = crate::config::save_file_config(&settings.config_path, &cfg);
+        crate::config::set_runtime_config_for_path(&settings.config_path, cfg);
+    }
+    cleaned
+}
+
 pub(crate) fn extract_and_apply_scheduled_checkin(reply: &str, db: &EpisodicDb) -> String {
     let mut cleaned = reply.to_string();
     let Some(tag) = extract_xml_tag_once(&mut cleaned, "schedule_checkin", false, UnclosedTag::Break, "") else {

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -317,12 +317,45 @@ pub fn agent_data_dir(root_data_dir: &Path, profile: &AgentProfile) -> PathBuf {
     }
 }
 
-pub fn load_agent_registry(root_data_dir: &Path, primary_name: &str, primary_tagline: Option<&str>) -> AgentRegistry {
+static REGISTRY_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn registry_io_lock() -> &'static Mutex<()> {
+    REGISTRY_IO_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn read_registry_raw(root_data_dir: &Path) -> AgentRegistry {
     let path = agent_registry_path(root_data_dir);
-    let mut reg = fs::read_to_string(&path)
+    fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str::<AgentRegistry>(&raw).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn ensure_registry_active_id(reg: &mut AgentRegistry) {
+    if reg.active_id.trim().is_empty() || !reg.agents.iter().any(|a| a.id == reg.active_id) {
+        reg.active_id = reg
+            .agents
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|| "primary".to_string());
+    }
+}
+
+/// Read `agents.json` without overwriting the primary agent's display name.
+/// Safe for secondary agents, prompt builders, and task/handoff resolvers.
+pub fn read_agent_registry(root_data_dir: &Path) -> AgentRegistry {
+    let mut reg = read_registry_raw(root_data_dir);
+    if !reg.agents.iter().any(|a| a.is_primary || a.id == "primary") {
+        reg.agents.insert(0, AgentProfile::default());
+    } else if let Some(primary) = reg.agents.iter_mut().find(|a| a.is_primary || a.id == "primary") {
+        primary.is_primary = true;
+    }
+    ensure_registry_active_id(&mut reg);
+    reg
+}
+
+pub fn load_agent_registry(root_data_dir: &Path, primary_name: &str, primary_tagline: Option<&str>) -> AgentRegistry {
+    let mut reg = read_registry_raw(root_data_dir);
 
     if !reg.agents.iter().any(|a| a.is_primary || a.id == "primary") {
         reg.agents.insert(
@@ -341,25 +374,78 @@ pub fn load_agent_registry(root_data_dir: &Path, primary_name: &str, primary_tag
         if !primary_name.trim().is_empty() {
             primary.name = primary_name.to_string();
         }
+        if let Some(tag) = primary_tagline.map(str::trim).filter(|s| !s.is_empty()) {
+            primary.tagline = Some(tag.to_string());
+        }
     }
 
-    if reg.active_id.trim().is_empty() || !reg.agents.iter().any(|a| a.id == reg.active_id) {
-        reg.active_id = reg
-            .agents
-            .first()
-            .map(|a| a.id.clone())
-            .unwrap_or_else(|| "primary".to_string());
-    }
+    ensure_registry_active_id(&mut reg);
     reg
 }
 
 pub fn save_agent_registry(root_data_dir: &Path, reg: &AgentRegistry) -> Result<(), String> {
+    let _guard = registry_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    write_agent_registry_unlocked(root_data_dir, reg)
+}
+
+fn write_agent_registry_unlocked(root_data_dir: &Path, reg: &AgentRegistry) -> Result<(), String> {
     fs::create_dir_all(root_data_dir)
         .map_err(|e| format!("failed to create data directory: {e}"))?;
     let path = agent_registry_path(root_data_dir);
     let json = serde_json::to_string_pretty(reg)
         .map_err(|e| format!("failed to serialize agent registry: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+/// Synchronize an agent's live display name (and optional tagline) into `agents.json`
+/// so disk-backed rosters, prompt blocks, and task lookups never drift from `AgentIdentity`.
+pub fn sync_agent_registry_identity(
+    root_data_dir: &Path,
+    agent_id: &str,
+    name: Option<&str>,
+    tagline: Option<&str>,
+) -> Result<(), String> {
+    let target_id = agent_id.trim();
+    if target_id.is_empty() {
+        return Ok(());
+    }
+    let clean_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(40).collect::<String>());
+    let clean_tagline = tagline
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(80).collect::<String>());
+    if clean_name.is_none() && clean_tagline.is_none() {
+        return Ok(());
+    }
+    let _guard = registry_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = read_agent_registry(root_data_dir);
+    let Some(entry) = reg
+        .agents
+        .iter_mut()
+        .find(|a| a.id.eq_ignore_ascii_case(target_id))
+    else {
+        return Ok(());
+    };
+    let mut changed = false;
+    if let Some(n) = clean_name {
+        if entry.name != n {
+            entry.name = n;
+            changed = true;
+        }
+    }
+    if let Some(t) = clean_tagline {
+        if entry.tagline.as_deref() != Some(t.as_str()) {
+            entry.tagline = Some(t);
+            changed = true;
+        }
+    }
+    if changed {
+        write_agent_registry_unlocked(root_data_dir, &reg)?;
+    }
+    Ok(())
 }
 
 /// User-configurable interactive sandbox / co-dev lab registered in `data/subcore.config.json`

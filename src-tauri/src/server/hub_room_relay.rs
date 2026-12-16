@@ -6,7 +6,7 @@ use tracing::{info, warn};
 
 use crate::AppState;
 
-use super::hub::AgentHub;
+use super::hub::{resolve_entry_display_name, AgentHub};
 
 impl AgentHub {
     /// Lightweight pure-Rust background impulse loop (~0 mW idle): periodically checks whether
@@ -78,24 +78,26 @@ impl AgentHub {
                 let Some((_score, prof, st)) = best else {
                     continue;
                 };
-                let all_names: Vec<String> = hub
+                let all_roster: Vec<(String, String)> = hub
                     .entries
                     .read()
                     .map(|map| {
                         order
                             .iter()
                             .filter_map(|id| {
-                                map.get(id)
-                                    .map(|e| crate::load_agent_identity(&e.state.db).name)
+                                map.get(id).map(|e| {
+                                    (id.clone(), resolve_entry_display_name(&e.profile, &e.state))
+                                })
                             })
                             .collect()
                     })
                     .unwrap_or_default();
                 let ident = crate::load_agent_identity(&st.db);
-                let peers_line = all_names
+                let self_display_name = resolve_entry_display_name(&prof, &st);
+                let peers_line = all_roster
                     .iter()
-                    .filter(|n| **n != ident.name)
-                    .cloned()
+                    .filter(|(id, _)| id != &prof.id)
+                    .map(|(_, n)| n.clone())
                     .collect::<Vec<_>>()
                     .join(", ");
                 let peers_str = if peers_line.is_empty() {
@@ -116,7 +118,7 @@ impl AgentHub {
                         if crate::core::backchannel::append_backchannel_message(
                             &hub.root_data_dir,
                             &prof.id,
-                            &ident.name,
+                            &self_display_name,
                             &prof.accent,
                             ident.avatar_url.clone(),
                             &text,
@@ -130,7 +132,7 @@ impl AgentHub {
                                     now, true,
                                 ),
                             );
-                            info!("Autonomous Backchannel impulse posted by '{}'", ident.name);
+                            info!("Autonomous Backchannel impulse posted by '{}'", self_display_name);
                         }
                     }
                     Ok(None) => {
@@ -248,8 +250,8 @@ impl AgentHub {
                     .iter()
                     .filter_map(|id| {
                         map.get(id).map(|e| {
-                            let ident_name = crate::load_agent_identity(&e.state.db).name;
-                            (e.profile.clone(), Arc::clone(&e.state), ident_name)
+                            let display_name = resolve_entry_display_name(&e.profile, &e.state);
+                            (e.profile.clone(), Arc::clone(&e.state), display_name)
                         })
                     })
                     .collect()
@@ -387,7 +389,7 @@ impl AgentHub {
             1
         };
 
-        let all_names: Vec<String> = self
+        let all_roster: Vec<(String, String)> = self
             .entries
             .read()
             .map(|map| {
@@ -395,8 +397,9 @@ impl AgentHub {
                     .iter()
                     .filter(|id| room.includes_agent(id))
                     .filter_map(|id| {
-                        map.get(id)
-                            .map(|e| crate::load_agent_identity(&e.state.db).name)
+                        map.get(id).map(|e| {
+                            (id.clone(), resolve_entry_display_name(&e.profile, &e.state))
+                        })
                     })
                     .collect()
             })
@@ -451,10 +454,11 @@ impl AgentHub {
                     break;
                 };
                 let ident = crate::load_agent_identity(&st.db);
-                let peers_line = all_names
+                let display_name = resolve_entry_display_name(&prof, &st);
+                let peers_line = all_roster
                     .iter()
-                    .filter(|n| **n != ident.name)
-                    .cloned()
+                    .filter(|(id, _)| id != &prof.id)
+                    .map(|(_, n)| n.clone())
                     .collect::<Vec<_>>()
                     .join(", ");
                 let peers_str = if peers_line.is_empty() {
@@ -474,14 +478,14 @@ impl AgentHub {
                             &others,
                         )
                         .await;
-                    (prof, ident, mode, res)
+                    (prof, ident, display_name, mode, res)
                 });
             }
             slot_index += batch_slots;
 
             while let Some(joined) = join_set.join_next().await {
                 match joined {
-                    Ok((prof, ident, mode, Ok(Some(reply_text)))) => {
+                    Ok((prof, ident, display_name, mode, Ok(Some(reply_text)))) => {
                         if responded >= max_responders {
                             continue;
                         }
@@ -510,7 +514,7 @@ impl AgentHub {
                             &self.root_data_dir,
                             &room.id,
                             &prof.id,
-                            &ident.name,
+                            &display_name,
                             &prof.accent,
                             ident.avatar_url.clone(),
                             &reply_text,
@@ -521,8 +525,8 @@ impl AgentHub {
                             responded += 1;
                         }
                     }
-                    Ok((_prof, _ident, _mode, Ok(None))) => {}
-                    Ok((prof, _ident, _mode, Err(err))) => {
+                    Ok((_prof, _ident, _display_name, _mode, Ok(None))) => {}
+                    Ok((prof, _ident, _display_name, _mode, Err(err))) => {
                         warn!("Backchannel reply failed for '{}': {err}", prof.id);
                     }
                     Err(err) => warn!("Backchannel reply task panicked: {err}"),

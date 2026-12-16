@@ -44,7 +44,18 @@ fn summarize_thread(meta: PeerDmThreadMeta, chip_map: &HashMap<&str, &Participan
     let last_sender_name = meta.last_sender_id.as_deref()
         .and_then(|sid| chip_map.get(sid).map(|c| c.name.clone()))
         .or(meta.last_sender_name);
-    let active_agents = snapshot_peer_dm_activity(&meta.id);
+    let mut active_agents = snapshot_peer_dm_activity(&meta.id);
+    for act in &mut active_agents {
+        if let Some(chip) = chip_map.get(act.agent_id.as_str()) {
+            if !chip.name.trim().is_empty() {
+                act.name = chip.name.clone();
+            }
+            act.accent = chip.accent.clone();
+            if chip.avatar_url.is_some() {
+                act.avatar_url = chip.avatar_url.clone();
+            }
+        }
+    }
     PeerDmThreadSummary {
         thread_id: meta.id, agent_ids: meta.agent_ids, participants, message_count: meta.message_count,
         active_agents, last_message_id: meta.last_message_id, last_sender_id: meta.last_sender_id,

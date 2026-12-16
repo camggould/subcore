@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use crate::core::rooms::{
 use crate::AppState;
 
 use super::backchannel_api::collect_hub_workspaces;
-use super::hub::AgentHub;
+use super::hub::{resolve_entry_display_name, AgentHub};
 
 type ApiResult = Result<Json<serde_json::Value>, (StatusCode, String)>;
 
@@ -142,23 +143,52 @@ pub(super) fn participant_chip(prof: &AgentProfile, ident: &crate::AgentIdentity
     ParticipantChip { id: prof.id.clone(), name, accent: prof.accent.clone(), avatar_url: ident.avatar_url.clone() }
 }
 
+fn enrich_room_activity(
+    mut active: Vec<BackchannelAgentActivity>,
+    chip_map: &HashMap<&str, &ParticipantChip>,
+) -> Vec<BackchannelAgentActivity> {
+    for item in &mut active {
+        if let Some(chip) = chip_map.get(item.agent_id.as_str()) {
+            if !chip.name.trim().is_empty() {
+                item.name = chip.name.clone();
+            }
+            item.accent = chip.accent.clone();
+            if chip.avatar_url.is_some() {
+                item.avatar_url = chip.avatar_url.clone();
+            }
+        }
+    }
+    active
+}
+
 fn build_room_summaries(hub: &AgentHub, all_chips: &[ParticipantChip]) -> Vec<RoomThreadSummary> {
+    let chip_map: HashMap<&str, &ParticipantChip> = all_chips.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut rooms: Vec<RoomThreadSummary> = list_rooms(&hub.root_data_dir)
         .into_iter()
         .map(|meta| {
             let log = load_room_log(&hub.root_data_dir, &meta.id);
             let last = log.messages.last();
             let members = all_chips.iter().filter(|c| meta.includes_agent(&c.id)).cloned().collect();
+            let last_sender_name = last.map(|m| {
+                if m.sender_id == "user" {
+                    m.sender_name.clone()
+                } else {
+                    chip_map
+                        .get(m.sender_id.as_str())
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| m.sender_name.clone())
+                }
+            });
             RoomThreadSummary {
                 room_id: meta.id.clone(),
                 name: meta.name,
                 member_ids: meta.member_ids,
                 members,
                 auto_reply: meta.auto_reply,
-                active_agents: snapshot_room_activity(&meta.id),
+                active_agents: enrich_room_activity(snapshot_room_activity(&meta.id), &chip_map),
                 last_message_id: last.map(|m| m.id),
                 last_snippet: last.map(|m| snippet_preview(&m.content)),
-                last_sender_name: last.map(|m| m.sender_name.clone()),
+                last_sender_name,
                 last_at: last.map(|m| m.timestamp.clone()),
             }
         })
@@ -252,15 +282,13 @@ pub(super) async fn api_rooms_clear(
 pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> serde_json::Value {
     let log = load_room_log(&hub.root_data_dir, &room.id);
     let mut participants = Vec::new();
+    let mut room_chips = Vec::new();
     let mut live_studio_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
     for (profile, state) in ordered_agent_entries(hub) {
         if !room.includes_agent(&profile.id) { continue; }
         let ident = crate::load_agent_identity(&state.db);
-        let display_name = if ident.name.trim().is_empty() {
-            profile.name.clone()
-        } else {
-            ident.name.clone()
-        };
+        let chip = participant_chip(&profile, &ident);
+        let display_name = chip.name.clone();
         let studio = state.studio_status.lock().await.clone();
         if studio.active {
             super::backchannel_tasks_api::merge_studio_loop_into_live_work(
@@ -278,14 +306,17 @@ pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> s
             "avatar_url": ident.avatar_url,
             "studio": studio,
         }));
+        room_chips.push(chip);
     }
+    let chip_map: HashMap<&str, &ParticipantChip> =
+        room_chips.iter().map(|c| (c.id.as_str(), c)).collect();
     serde_json::json!({
         "room": room,
         "auto_reply": room.auto_reply,
         "messages": log.messages,
         "participants": participants,
         "workspaces": collect_hub_workspaces(hub).await,
-        "active_agents": snapshot_room_activity(&room.id),
+        "active_agents": enrich_room_activity(snapshot_room_activity(&room.id), &chip_map),
         "tasks": crate::core::backchannel_tasks::list_task_views_for_room_with_work(
             &hub.root_data_dir,
             &room.id,
@@ -381,10 +412,11 @@ pub(super) async fn spark_room_inner(
         return Err((StatusCode::BAD_REQUEST, "No eligible agents available in this room.".to_string()));
     };
     let ident = crate::load_agent_identity(&st.db);
+    let self_display_name = resolve_entry_display_name(&prof, &st);
     let peers_line = members
         .iter()
-        .map(|(_, s)| crate::load_agent_identity(&s.db).name)
-        .filter(|n| *n != ident.name)
+        .filter(|(p, _)| p.id != prof.id)
+        .map(|(p, s)| resolve_entry_display_name(p, s))
         .collect::<Vec<_>>()
         .join(", ");
     let peers_str = if peers_line.is_empty() { "none yet".to_string() } else { peers_line };
@@ -397,7 +429,7 @@ pub(super) async fn spark_room_inner(
         return Ok(serde_json::json!({ "ok": true, "room_id": room.id, "message": null }));
     };
     let msg = append_room_message(
-        &hub.root_data_dir, &room.id, &prof.id, &ident.name, &prof.accent, ident.avatar_url.clone(), &text, None,
+        &hub.root_data_dir, &room.id, &prof.id, &self_display_name, &prof.accent, ident.avatar_url.clone(), &text, None,
     )
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(serde_json::json!({ "ok": true, "room_id": room.id, "message": msg }))
@@ -455,5 +487,32 @@ mod tests {
         assert_eq!(snippet_preview("[[image:/gallery/bc-1.jpg]]"), "Photo");
         assert_eq!(snippet_preview("[[image:/gallery/bc-1.jpg]]\nCheck this frame"), "Check this frame");
         assert_eq!(snippet_preview("[[peer_dm:{\"direction\":\"in\"}]]\nhey quick question"), "hey quick question");
+    }
+
+    #[test]
+    fn enrich_room_activity_replaces_stale_or_internal_names_with_live_chip_names() {
+        let chip = ParticipantChip {
+            id: "legacy_slug".into(),
+            name: "Nova".into(),
+            accent: "#34d399".into(),
+            avatar_url: Some("/gallery/nova.png".into()),
+        };
+        let mut chip_map = HashMap::new();
+        chip_map.insert(chip.id.as_str(), &chip);
+        let active = vec![BackchannelAgentActivity {
+            agent_id: "legacy_slug".into(),
+            name: "OldSlugName".into(),
+            accent: "#38bdf8".into(),
+            avatar_url: None,
+            kind: "thinking".into(),
+            label: "Thinking…".into(),
+            steps: vec![],
+            started_at_ms: 1,
+            updated_at_ms: 2,
+        }];
+        let enriched = enrich_room_activity(active, &chip_map);
+        assert_eq!(enriched[0].name, "Nova");
+        assert_eq!(enriched[0].accent, "#34d399");
+        assert_eq!(enriched[0].avatar_url.as_deref(), Some("/gallery/nova.png"));
     }
 }

@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::config::load_agent_registry;
+use crate::config::read_agent_registry;
 
 const MAX_BACKCHANNEL_TASKS: usize = 100;
 const MAX_TITLE_CHARS: usize = 160;

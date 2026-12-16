@@ -27,7 +27,7 @@ export function normalizeActiveAgents(activeAgents, participants = []) {
     if (!raw || !raw.agent_id || seen.has(raw.agent_id)) continue;
     seen.add(raw.agent_id);
     const part = byPartId.get(raw.agent_id);
-    const name = String(raw.name || part?.name || "Agent").trim() || "Agent";
+    const name = String(part?.name || raw.name || "Agent").trim() || "Agent";
     const accent = String((part && part.accent) || raw.accent || "#38bdf8");
     const avatarUrl = String((part && part.avatar_url) || raw.avatar_url || "");
     const kind = String(raw.kind || "thinking");

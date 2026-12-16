@@ -846,10 +846,10 @@ impl AppState {
                 };
 
                 let parsed_studio = extract_studio_tags(&raw_step);
-                let after_ident = extract_and_apply_identity_tags(
+                let after_ident = extract_and_apply_identity_tags_with_sync(
                     &parsed_studio.cleaned_reply,
                     &db,
-                    &settings.gallery_dir,
+                    &settings,
                 );
                 let after_priv =
                     extract_and_apply_private_notes(&after_ident, &settings.inner_notebook_path);

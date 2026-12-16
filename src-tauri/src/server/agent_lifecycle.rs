@@ -226,6 +226,13 @@ pub(super) async fn api_agents_update(
         let Some(entry) = map.get_mut(&id) else {
             return Err((StatusCode::NOT_FOUND, format!("Agent '{id}' not found.")));
         };
+        let live_ident = crate::load_agent_identity(&entry.state.db);
+        if !live_ident.name.trim().is_empty() {
+            entry.profile.name = live_ident.name.trim().chars().take(40).collect();
+        }
+        if let Some(tag) = live_ident.tagline.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            entry.profile.tagline = Some(tag.chars().take(80).collect());
+        }
         if let Some(ref raw_name) = body.name {
             let trimmed = raw_name.trim();
             if trimmed.is_empty() {

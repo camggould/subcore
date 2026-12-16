@@ -77,7 +77,7 @@ impl AppState {
 
         let bc_root = crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
         let ident = load_agent_identity(&self.db);
-        let reg = crate::config::load_agent_registry(&bc_root, &ident.name, ident.tagline.as_deref());
+        let reg = crate::config::read_agent_registry(&bc_root);
         let my_accent = reg
             .agents
             .iter()
@@ -161,7 +161,7 @@ impl AppState {
         let had_schedule_or_ping =
             after_checkin != parsed_studio.cleaned_reply || after_ping != after_checkin;
         let after_identity =
-            extract_and_apply_identity_tags(&after_ping, &self.db, &self.settings.gallery_dir);
+            extract_and_apply_identity_tags_with_sync(&after_ping, &self.db, &self.settings);
         let after_speaker = extract_and_apply_speaker_tags(&after_identity, &self.db);
         let after_private =
             extract_and_apply_private_notes(&after_speaker, &self.settings.inner_notebook_path);
@@ -214,11 +214,7 @@ impl AppState {
             let bc_root =
                 crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
             let ident_bc = load_agent_identity(&self.db);
-            let reg_bc = crate::config::load_agent_registry(
-                &bc_root,
-                &ident_bc.name,
-                ident_bc.tagline.as_deref(),
-            );
+            let reg_bc = crate::config::read_agent_registry(&bc_root);
             let accent = reg_bc
                 .agents
                 .iter()
@@ -968,16 +964,13 @@ impl AppState {
         let ident = load_agent_identity(&self.db);
         let root_data_dir =
             crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-        let my_accent = crate::config::load_agent_registry(
-            &root_data_dir,
-            &ident.name,
-            ident.tagline.as_deref(),
-        )
-        .agents
-        .into_iter()
-        .find(|a| a.id == self.settings.agent_id)
-        .map(|a| a.accent)
-        .unwrap_or_else(|| "#38bdf8".to_string());
+        let reg = crate::config::read_agent_registry(&root_data_dir);
+        let my_accent = reg
+            .agents
+            .iter()
+            .find(|a| a.id == self.settings.agent_id)
+            .map(|a| a.accent.clone())
+            .unwrap_or_else(|| "#38bdf8".to_string());
         let activity_room_id = room_id.to_string();
         let activity_agent_id = self.settings.agent_id.clone();
         let _bc_activity_guard = crate::core::backchannel::start_room_agent_activity(
@@ -1054,7 +1047,17 @@ impl AppState {
                         .as_ref()
                         .map(|rp| format!(" (replying to {}: \"{}\")", rp.sender, rp.snippet.chars().take(60).collect::<String>()))
                         .unwrap_or_default();
-                    let mut line = format!("[#{}] [{}]{} {}", m.id, m.sender_name, reply_tag, m.content);
+                    let speaker_name = if m.sender_id == "user" {
+                        m.sender_name.as_str()
+                    } else {
+                        reg.agents
+                            .iter()
+                            .find(|a| a.id.eq_ignore_ascii_case(&m.sender_id))
+                            .map(|a| a.name.as_str())
+                            .filter(|n| !n.trim().is_empty())
+                            .unwrap_or(m.sender_name.as_str())
+                    };
+                    let mut line = format!("[#{}] [{}]{} {}", m.id, speaker_name, reply_tag, m.content);
                     // Resolve uploaded Backchannel images to real disk paths so agents can visually inspect them
                     let mut rest = m.content.as_str();
                     while let Some(s) = rest.find("[[image:/gallery/") {

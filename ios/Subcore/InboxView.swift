@@ -307,7 +307,17 @@ struct InboxView: View {
             if !snippet.isEmpty { return dm.lastRole == "user" ? "You: \(snippet)" : snippet }
             return dm.tagline?.isEmpty == false ? dm.tagline! : dm.mood.capitalized
         case .room(let room):
-            if let first = room.activeAgents.first { return "\(first.name) is replying…" }
+            if !room.activeAgents.isEmpty {
+                let memberById = Dictionary(room.members.map { ($0.id.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
+                let names = room.activeAgents.prefix(2).map { agent -> String in
+                    if let live = memberById[agent.agentId.lowercased()]?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+                        return live
+                    }
+                    let direct = agent.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return direct.isEmpty ? agent.agentId : direct
+                }
+                return names.count == 1 ? "\(names[0]) is replying…" : "\(names.joined(separator: ", ")) replying…"
+            }
             let snippet = (room.lastSnippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !snippet.isEmpty else { return "\(room.members.count) in room" }
             if let sender = room.lastSenderName, !sender.isEmpty { return "\(sender): \(snippet)" }

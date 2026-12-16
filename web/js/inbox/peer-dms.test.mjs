@@ -70,3 +70,16 @@ test("buildPeerDmPreview prioritizes live replying state over static snippet", (
     live: false,
   });
 });
+
+test("buildPeerDmPreview prefers live participant display name over stale activity name or id", () => {
+  assert.deepEqual(
+    buildPeerDmPreview({
+      participants: [
+        { id: "primary", name: "Alpha" },
+        { id: "legacy_slug", name: "Nova" },
+      ],
+      active_agents: [{ agent_id: "legacy_slug", name: "OldName" }],
+    }),
+    { text: "Nova replying…", live: true },
+  );
+});
