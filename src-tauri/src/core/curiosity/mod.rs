@@ -3,6 +3,7 @@ mod fetchers;
 mod forage;
 mod impulse;
 mod pocket_sweep;
+mod query_relevance;
 mod scrape_gate;
 
 use std::fs;
@@ -271,6 +272,21 @@ impl CuriosityEngine {
         }
     }
 
+    /// Returns true if `raw` is either a direct URL or a substantive, non-ambiguous topic
+    /// that survives phrase-context sanitization (prevents dev/UI chores like `"studio work"`
+    /// or `"CreateTaskInput default"` from triggering off-topic web searches).
+    pub fn is_searchable_topic(raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if Self::extract_first_url(trimmed).is_some() {
+            return true;
+        }
+        let is_music = Self::categorize_topic(trimmed) == "music";
+        content_gate::sanitize_query(trimmed, is_music).is_some()
+    }
+
     /// Zero-token interest extraction from real user messages.
     /// Picks up explicit curiosity phrases ("getting into X", "curious about X", "obsessed with X")
     /// as well as organic domain threads so Subcore's curiosity naturally co-evolves with your chats.
@@ -279,6 +295,8 @@ impl CuriosityEngine {
         if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.split_whitespace().count() < 4 {
             return Vec::new();
         }
+        // Normalize curly apostrophes while keeping original ASCII casing so camelCase code
+        // identifiers (`CreateTaskInput`) survive until `sanitize_query` inspects them.
         let normalized = trimmed.replace('’', "'");
         let lower = normalized.to_ascii_lowercase();
         let mut seeds: Vec<(String, &'static str, f64)> = Vec::new();
@@ -322,8 +340,8 @@ impl CuriosityEngine {
         ];
         for (prefix, weight) in steering_prefixes {
             if let Some(pos) = lower.find(prefix) {
-                let orig_tail = &normalized[pos + prefix.len()..];
-                let orig_clause: String = orig_tail
+                let tail_orig = &normalized[pos + prefix.len()..];
+                let clause_orig: String = tail_orig
                     .split(|c: char| matches!(c, '.' | ',' | '?' | '!' | ';' | '\n'))
                     .next()
                     .unwrap_or("")
@@ -331,8 +349,8 @@ impl CuriosityEngine {
                     .take(6)
                     .collect::<Vec<_>>()
                     .join(" ");
-                let orig_clean = orig_clause
-                    .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                let orig_clean = clause_orig
+                    .trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '<' | '>' | '#' | '@'))
                     .trim();
                 let clean = orig_clean.to_ascii_lowercase();
                 let word_cnt = clean.split_whitespace().count();
@@ -342,13 +360,12 @@ impl CuriosityEngine {
                 ]
                 .iter()
                 .any(|f| clean.starts_with(f));
-                if (1..=6).contains(&word_cnt)
-                    && clean.len() >= 4
-                    && !starts_filler
-                    && content_gate::sanitize_query(orig_clean, false).is_some()
-                {
-                    let cat = Self::categorize_topic(&clean);
-                    seeds.push((clean, cat, *weight));
+                if (1..=6).contains(&word_cnt) && clean.len() >= 4 && !starts_filler {
+                    if let Some(sanitized) = content_gate::sanitize_query(orig_clean, false) {
+                        let topic = sanitized.to_ascii_lowercase();
+                        let cat = Self::categorize_topic(&topic);
+                        seeds.push((topic, cat, *weight));
+                    }
                 }
             }
         }
@@ -763,16 +780,31 @@ mod tests {
     }
 
     #[test]
-    fn seed_extractor_and_interest_picker_reject_generic_dev_task_collisions() {
+    fn seed_extractor_and_interest_picker_reject_ambiguous_dev_task_queries() {
         assert!(CuriosityEngine::extract_seeds_from_text("Please focus on studio work right now").is_empty());
         assert!(CuriosityEngine::extract_seeds_from_text("Can you look into CreateTaskInput default today?").is_empty());
         assert!(CuriosityEngine::extract_seeds_from_text("Let us dig into unclip sidebar left nav").is_empty());
         assert!(CuriosityEngine::extract_seeds_from_text("Please prioritize draft PR #68 project").is_empty());
+        assert!(CuriosityEngine::extract_seeds_from_text("Please focus on spin up studio").is_empty());
 
-        let (db, path) = temp_db("picker_filter");
+        let good = CuriosityEngine::extract_seeds_from_text("I'm curious about default mode network dynamics lately");
+        assert!(
+            good.iter().any(|(t, _, _)| t.contains("default mode network")),
+            "expected valid phrase-context seed to survive, got {good:?}"
+        );
+        let stripped = CuriosityEngine::extract_seeds_from_text("Can you look into CreateTaskInput caching architecture");
+        assert!(
+            stripped.iter().any(|(t, _, _)| t == "caching architecture"),
+            "expected stripped camelCase identifier not to leak into stored seed, got {stripped:?}"
+        );
+
+        let (db, path) = temp_db("picker_query_relevance");
         db.upsert_interest("studio-work", "studio work", "ideas", 0.99).unwrap();
         db.upsert_interest("revisit-comfort", "revisit_comfort", "ideas", 0.98).unwrap();
         db.upsert_interest("opt-screen", "<optimize base screen experience>", "ideas", 0.95).unwrap();
+        db.upsert_interest("createtaskinput-default", "CreateTaskInput default", "ideas", 0.98).unwrap();
+        db.upsert_interest("spin-up-studio", "spin up studio", "ideas", 0.97).unwrap();
+        db.upsert_interest("unclip-sidebar-left-nav", "unclip sidebar left nav", "ideas", 0.96).unwrap();
         db.upsert_interest("reservoir-computing", "reservoir computing echo state networks", "science", 0.55).unwrap();
 
         let engine = CuriosityEngine::new(None);
@@ -824,5 +856,27 @@ mod tests {
         .unwrap();
         assert_eq!(CuriosityEngine::count_notebook_entries(&path), 2);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn forage_with_mode_rejects_ambiguous_forced_topic_without_polluting_interests() {
+        let (db, path) = temp_db("forage_reject_ambiguous");
+        let mut settings = Settings::for_test_ephemeral();
+        settings.mock_hardware = false;
+        let mut engine = CuriosityEngine::new(None);
+
+        let err = engine
+            .forage_with_mode(&db, &settings, Some("CreateTaskInput default"), None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("Rejected ambiguous"), "unexpected error: {err}");
+        assert!(
+            db.list_interests(10)
+                .unwrap()
+                .iter()
+                .all(|i| i.slug != "createtaskinput-default"),
+            "ambiguous forced_topic must not pollute interests table"
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

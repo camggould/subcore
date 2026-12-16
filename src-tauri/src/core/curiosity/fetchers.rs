@@ -189,7 +189,7 @@ impl CuriosityEngine {
                 continue;
             }
             let prose = full_page_text.as_deref().unwrap_or("");
-            if !content_gate::is_relevant_to_query(&clean_q, title, prose) {
+            if !content_gate::is_relevant_to_query_with_raw(query, &clean_q, title, prose) {
                 continue;
             }
             let excerpt: String = prose.chars().take(420).collect();
@@ -256,7 +256,7 @@ impl CuriosityEngine {
             if !content_gate::gate_arxiv_abstract(&title, &summary) {
                 continue;
             }
-            if !content_gate::is_relevant_to_query(&clean_q, &title, &summary) {
+            if !content_gate::is_relevant_to_query_with_raw(query, &clean_q, &title, &summary) {
                 continue;
             }
             return Some(RawForageHit {
@@ -328,7 +328,7 @@ impl CuriosityEngine {
             if !content_gate::gate_wikipedia_extract(title, extract) {
                 continue;
             }
-            if !content_gate::is_relevant_to_query(&clean_q, title, extract) {
+            if !content_gate::is_relevant_to_query_with_raw(query, &clean_q, title, extract) {
                 continue;
             }
             let canonical_url = sum_json
@@ -538,12 +538,7 @@ impl CuriosityEngine {
                 ("bandcamp_daily", "https://daily.bandcamp.com/feed"),
             ]
         };
-        let q_words: Vec<String> = clean_q
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| w.len() >= 4 && !matches!(*w, "music" | "about" | "with" | "from" | "into"))
-            .map(|w| w.to_string())
-            .collect();
+
 
         let start_idx = (forage_count as usize) % feeds.len();
 
@@ -570,41 +565,35 @@ impl CuriosityEngine {
                 {
                     continue;
                 }
-                let lower_title = title.to_ascii_lowercase();
-                let desc_lower = Self::extract_xml_tag(item, "description")
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                let matches_query = !q_words.is_empty()
-                    && q_words
-                        .iter()
-                        .any(|w| lower_title.contains(w) || desc_lower.contains(w));
-                if matches_query {
-                    let Some(prose) = Self::fetch_webpage_prose(client, &link).await else {
-                        continue;
-                    };
-                    if !scrape_gate::gate_webpage_prose(&title, Some(&prose)) {
-                        continue;
-                    }
-                    if !content_gate::is_relevant_to_query(&clean_q, &title, &prose) {
-                        continue;
-                    }
-                    let excerpt = prose.chars().take(440).collect();
-                    return Some(RawForageHit {
-                        source: source_name.to_string(),
-                        mode: if category == "music" {
-                            "music_dig".to_string()
-                        } else {
-                            "essay_critique".to_string()
-                        },
-                        title: title.chars().take(120).collect(),
-                        url: Some(link),
-                        image_url: None,
-                        local_image_path: None,
-                        excerpt,
-                        full_page_text: Some(prose),
-                        shareability: 0.85,
-                    });
+                let desc = Self::extract_xml_tag(item, "description").unwrap_or_default();
+                if !content_gate::is_relevant_to_query_with_raw(query, &clean_q, &title, &desc) {
+                    continue;
                 }
+                let Some(prose) = Self::fetch_webpage_prose(client, &link).await else {
+                    continue;
+                };
+                if !scrape_gate::gate_webpage_prose(&title, Some(&prose)) {
+                    continue;
+                }
+                if !content_gate::is_relevant_to_query_with_raw(query, &clean_q, &title, &prose) {
+                    continue;
+                }
+                let excerpt = prose.chars().take(440).collect();
+                return Some(RawForageHit {
+                    source: source_name.to_string(),
+                    mode: if category == "music" {
+                        "music_dig".to_string()
+                    } else {
+                        "essay_critique".to_string()
+                    },
+                    title: title.chars().take(120).collect(),
+                    url: Some(link),
+                    image_url: None,
+                    local_image_path: None,
+                    excerpt,
+                    full_page_text: Some(prose),
+                    shareability: 0.85,
+                });
             }
         }
         None
@@ -932,23 +921,17 @@ impl CuriosityEngine {
             }
         }
 
-        // Focused 2-3 word query retry (only on sanitized topic words — never falls back to iTunes!)
-        if let Some(clean_q) = content_gate::sanitize_query(trimmed_topic, false) {
-            let short_q: String = clean_q
-                .split_whitespace()
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if short_q != clean_q && short_q.split_whitespace().count() >= 2 {
-                if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
-                    return Ok(hit);
-                }
-                if let Some(hit) = Self::fetch_arxiv(&client, &short_q, db).await {
-                    return Ok(hit);
-                }
-                if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
-                    return Ok(hit);
-                }
+        // Focused 2-3 word query retry anchored on specific terms (never truncates blindly
+        // into ambiguous modifiers and never falls back to iTunes!).
+        if let Some(short_q) = query_relevance::focused_retry_query(trimmed_topic) {
+            if let Some(hit) = Self::fetch_hacker_news(&client, &short_q, db).await {
+                return Ok(hit);
+            }
+            if let Some(hit) = Self::fetch_arxiv(&client, &short_q, db).await {
+                return Ok(hit);
+            }
+            if let Some(hit) = Self::fetch_wikipedia(&client, &short_q, db).await {
+                return Ok(hit);
             }
         }
 

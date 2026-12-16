@@ -292,6 +292,11 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
+            if !settings.mock_hardware && !Self::is_searchable_topic(raw) {
+                return Err(format!(
+                    "Rejected ambiguous or non-topical curiosity query before foraging: '{raw}'"
+                ));
+            }
             let slug = Self::slugify(raw);
             let cat = Self::categorize_topic(raw);
             let _ = db.upsert_interest(&slug, raw, cat, 0.30);

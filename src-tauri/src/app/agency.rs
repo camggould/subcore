@@ -343,8 +343,14 @@ impl AppState {
                         } else {
                             None
                         };
+                        // Drop non-topical dev/studio pull topics before foraging so curiosity
+                        // falls back to a genuine Interest Graph entry instead of searching
+                        // ambiguous fragments like "studio work" or "CreateTaskInput default".
+                        let forage_topic = pull_topic
+                            .as_deref()
+                            .filter(|t| CuriosityEngine::is_searchable_topic(t));
                         match self
-                            .trigger_curiosity_forage(pull_topic.as_deref(), mode)
+                            .trigger_curiosity_forage(forage_topic, mode)
                             .await
                         {
                             Ok(exp) => {
