@@ -135,6 +135,7 @@ pub fn build_companion_router(app_state: Arc<AppState>) -> Router {
             "/api/vision/live-frame",
             post(api_live_vision_frame).delete(api_live_vision_clear),
         )
+        .route("/api/vision/vjepa/status", get(api_live_vision_vjepa_status))
         .route("/api/dmn", get(api_dmn))
         .route("/api/dmn/wander", post(api_dmn_wander))
         .route("/api/brain/stream", get(api_brain_stream))

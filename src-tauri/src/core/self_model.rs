@@ -85,6 +85,8 @@ pub struct SelfModelVisionStatus {
     pub last_glance_age_min: Option<i64>,
     pub latest_frame_path: Option<String>,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub vjepa_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +253,7 @@ impl HarnessSelfModel {
             last_glance_age_min: vis_age_min,
             latest_frame_path: vis_frame_path,
             last_error: vis_state.last_error,
+            vjepa_enabled: settings.vjepa_enabled,
         };
 
         let curiosity = SelfModelCuriosityStatus {
@@ -423,9 +426,15 @@ impl HarnessSelfModel {
             )
         };
 
+        let vjepa_note = if self.vision.vjepa_enabled {
+            " | Live Vision World Model: local V-JEPA 2 active on live camera calls"
+        } else {
+            ""
+        };
         let vision_line = if !self.vision.enabled {
-            "OFF (disabled by user privacy toggle — do not claim to see through the camera)."
-                .to_string()
+            format!(
+                "OFF (disabled by user privacy toggle — do not claim to see through the camera).{vjepa_note}"
+            )
         } else {
             let cadence = if self.vision.interval_sec == 0 {
                 "on-demand only".to_string()
@@ -458,7 +467,7 @@ impl HarnessSelfModel {
                 " | ambient lighting/motion cues only (raw camera frames not shared)".to_string()
             };
             format!(
-                "ONLINE ({cadence}, camera #{}) — {cue} ({luma_str}, {age_str}){frame_note}",
+                "ONLINE ({cadence}, camera #{}) — {cue} ({luma_str}, {age_str}){frame_note}{vjepa_note}",
                 self.vision.device_index
             )
         };
