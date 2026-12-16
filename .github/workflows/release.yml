@@ -26,6 +26,13 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      - name: Prepend active rustup toolchain to PATH
+        run: |
+          TOOLCHAIN_BIN="$(dirname "$(rustup which rustc)")"
+          echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
+          "$TOOLCHAIN_BIN/rustc" --version
+          "$TOOLCHAIN_BIN/cargo" --version
+
       - name: Run test suite before packaging
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
