@@ -1612,6 +1612,24 @@
               </div>
 
               <div class="setup-adv-section">
+                <div class="setup-toggle-row">
+                  <div class="setup-row-text">
+                    <div class="setup-row-title">V-JEPA 2 Live Vision</div>
+                    <div id="cfgVjepaLabel" class="setup-card-sub">Off</div>
+                  </div>
+                  <button id="cfgVjepaToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="V-JEPA 2 live vision">
+                    <span></span>
+                  </button>
+                </div>
+                <div id="cfgVjepaFields" class="hidden setup-list setup-list--inset">
+                  <label class="setup-form-row" for="cfgVjepaUrl">
+                    <span class="setup-label">Sidecar URL</span>
+                    <input id="cfgVjepaUrl" type="text" placeholder="http://127.0.0.1:8091" class="setup-input" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="setup-adv-section">
                 <div class="setup-card-heading">
                   <div class="setup-row-title">Local Reflex Model</div>
                   <div id="cfgSmallBackendLabel" class="setup-card-sub">On-device default</div>
@@ -2473,6 +2491,7 @@
   <script type="module" src="./js/permissions/index.js"></script>
   <script type="module" src="./js/settings/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
+  <script type="module" src="./js/vjepa-settings.js"></script>
   <script type="module" src="./js/composer-stt.js"></script>
 </body>
 </html>

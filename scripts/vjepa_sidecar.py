@@ -177,7 +177,7 @@ class Vjepa2Engine:
             for raw_b64 in frames_b64[-usable:]:
                 with Image.open(io.BytesIO(base64.b64decode(raw_b64))) as img:
                     frames.append(np.asarray(img.convert("RGB"), dtype=np.uint8))
-            video_np = np.stack(frames, axis=0)
+            video_np = np.transpose(np.stack(frames, axis=0), (0, 3, 1, 2))  # (T, C, H, W)
 
             grid_side = max(1, self._crop_size // self._patch_size)
             ctx_idx, tgt_idx, num_tubelets, ppt = build_causal_tubelet_masks(usable, self._tubelet_size, grid_side)

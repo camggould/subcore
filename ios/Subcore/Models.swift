@@ -1365,6 +1365,10 @@ struct LiveVisionFrameResponse: Codable {
     let surpriseZ: Float
     let triggered: Bool
     let cooldownRemainingMs: UInt64
+    let surpriseBackend: String?
+    let latentError: Float?
+    let spatialHotspot: String?
+    let vjepaLatencyMs: UInt64?
     let replyText: String?
     let audioBase64: String?
     let audioMime: String?
