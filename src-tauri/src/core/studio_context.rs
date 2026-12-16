@@ -450,6 +450,10 @@ mod tests {
         settings.user_name = "Alex".to_string();
         settings.config_path = dir.join("subcore.config.json");
         settings.db_path = dir.join("subcortical.db");
+        crate::config::set_runtime_config_for_path(
+            &settings.config_path,
+            crate::config::SubcoreFileConfig::default(),
+        );
         let db = EpisodicDb::open(&settings.db_path).unwrap();
         (dir, settings, db)
     }
@@ -592,6 +596,7 @@ mod tests {
                 pr_url: None,
                 created_by: "Alex".into(),
                 actor: TaskActor::Human,
+                ..Default::default()
             },
         )
         .unwrap();
