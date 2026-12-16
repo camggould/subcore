@@ -107,8 +107,8 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING[@]}"
           security default-keychain -d user -s "$KEYCHAIN_PATH"
 
-          echo "Available code signing identities in build keychain:"
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          echo "Code signing identities loaded:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | tail -n 1
           rm -f "$CERT_PATH"
 
       - name: Build Tauri macOS bundle (signed & notarized when Apple secrets are set)
