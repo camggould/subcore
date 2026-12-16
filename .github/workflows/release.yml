@@ -29,16 +29,29 @@ jobs:
       - name: Run test suite before packaging
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
-      - name: Bundle Anomaly Totem smart-home sidecars (totem & totemd)
+      - name: Bundle optional smart-home sidecars (totem & totemd)
         run: |
           mkdir -p src-tauri/binaries
-          export TOTEM_INSTALL_DIR="$RUNNER_TEMP/totem"
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install \
-            | bash -s -- --no-modify-path
-          cp "$TOTEM_INSTALL_DIR/bin/totem" "src-tauri/binaries/totem-aarch64-apple-darwin"
-          cp "$TOTEM_INSTALL_DIR/bin/totemd" "src-tauri/binaries/totemd-aarch64-apple-darwin"
-          chmod +x src-tauri/binaries/totem-aarch64-apple-darwin src-tauri/binaries/totemd-aarch64-apple-darwin
-          cat > src-tauri/tauri.release.conf.json <<'EOF'
+          TOTEM_BIN=""
+          TOTEMD_BIN=""
+          if [ -x "$HOME/.totem/bin/totem" ] && [ -x "$HOME/.totem/bin/totemd" ]; then
+            TOTEM_BIN="$HOME/.totem/bin/totem"
+            TOTEMD_BIN="$HOME/.totem/bin/totemd"
+          else
+            export TOTEM_INSTALL_DIR="$RUNNER_TEMP/totem"
+            curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install \
+              | bash -s -- --no-modify-path || true
+            if [ -x "$TOTEM_INSTALL_DIR/bin/totem" ] && [ -x "$TOTEM_INSTALL_DIR/bin/totemd" ]; then
+              TOTEM_BIN="$TOTEM_INSTALL_DIR/bin/totem"
+              TOTEMD_BIN="$TOTEM_INSTALL_DIR/bin/totemd"
+            fi
+          fi
+
+          if [ -n "$TOTEM_BIN" ] && [ -n "$TOTEMD_BIN" ]; then
+            cp "$TOTEM_BIN" "src-tauri/binaries/totem-aarch64-apple-darwin"
+            cp "$TOTEMD_BIN" "src-tauri/binaries/totemd-aarch64-apple-darwin"
+            chmod +x src-tauri/binaries/totem-aarch64-apple-darwin src-tauri/binaries/totemd-aarch64-apple-darwin
+            cat > src-tauri/tauri.release.conf.json <<'EOF'
           {
             "bundle": {
               "externalBin": [
@@ -48,7 +61,11 @@ jobs:
             }
           }
           EOF
-          ls -lh src-tauri/binaries/
+            ls -lh src-tauri/binaries/
+          else
+            echo "Optional totem sidecars not found; packaging core bundle without externalBin."
+            echo '{}' > src-tauri/tauri.release.conf.json
+          fi
 
       - name: Import Apple signing certificate (if configured)
         env:
