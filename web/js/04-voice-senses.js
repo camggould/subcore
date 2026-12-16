@@ -837,6 +837,7 @@ function drawAmbientCanvases(now) {
   if (document.hidden || now - ambientLastFrame < 33) return; // ~30fps cap
   ambientLastFrame = now;
   const t = now * 0.001;
+  const isLight = document.documentElement.dataset.theme === "light";
 
   if (activeHubTab === "overview") {
     // 1. Full-Bleed Harmonized Resonance & Endocrine Chemical Tide Field
@@ -874,12 +875,14 @@ function drawAmbientCanvases(now) {
       const speedScale = (0.50 + (1 - sat * 0.38) * (0.42 + itch * 0.7 + bored * 0.5 + arousal * 0.8 + agit * 1.15)) * (1 - quiet * 0.38);
 
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
+      ctx.globalCompositeOperation = isLight ? "source-over" : "lighter";
 
       // Full-card atmospheric wash driven by live chemical tide
       const g1 = ctx.createRadialGradient(w * (0.34 + 0.08 * Math.sin(t * 0.3)), h * 0.42, 14, w * 0.42, h * 0.44, w * 0.72);
-      g1.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 92%, ${agit > 0.3 ? 52 : 56}%, ${(0.20 + Math.max(warmth, agit, drive) * 0.20).toFixed(3)})`);
-      g1.addColorStop(0.55, `hsla(${((baseHue + (agit > 0.25 ? 16 : 28)) % 360).toFixed(1)}, 86%, 44%, ${(0.08 + energy * 0.08).toFixed(3)})`);
+      const washL1 = isLight ? 60 : (agit > 0.3 ? 52 : 56);
+      const washA1 = isLight ? (0.12 + Math.max(warmth, agit, drive) * 0.14) : (0.20 + Math.max(warmth, agit, drive) * 0.20);
+      g1.addColorStop(0, `hsla(${baseHue.toFixed(1)}, 88%, ${washL1}%, ${washA1.toFixed(3)})`);
+      g1.addColorStop(0.55, `hsla(${((baseHue + (agit > 0.25 ? 16 : 28)) % 360).toFixed(1)}, 82%, ${isLight ? 56 : 44}%, ${(isLight ? 0.05 + energy * 0.05 : 0.08 + energy * 0.08).toFixed(3)})`);
       g1.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = g1;
       ctx.fillRect(0, 0, w, h);
@@ -888,7 +891,7 @@ function drawAmbientCanvases(now) {
         const secHue = agit > 0.25 ? 352 : (bonding > 0.52 ? 330 : (itch >= bored ? 196 : 265));
         const secStrength = Math.max(itch, bored, strain, bonding * 0.6);
         const g2 = ctx.createRadialGradient(w * 0.76, h * 0.48, 8, w * 0.76, h * 0.48, w * 0.50);
-        g2.addColorStop(0, `hsla(${secHue}, 94%, 60%, ${(0.09 + secStrength * 0.22).toFixed(3)})`);
+        g2.addColorStop(0, `hsla(${secHue}, 86%, ${isLight ? 58 : 60}%, ${(isLight ? 0.06 + secStrength * 0.14 : 0.09 + secStrength * 0.22).toFixed(3)})`);
         g2.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = g2;
         ctx.fillRect(0, 0, w, h);
@@ -909,10 +912,14 @@ function drawAmbientCanvases(now) {
           const y = h * rb.yOff + Math.sin(u * rb.freq * Math.PI + t * rb.speed) * rb.amp * env + tension;
           if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
         }
-        ctx.strokeStyle = `hsla(${rb.hue.toFixed(1)}, 95%, 68%, ${Math.min(0.88, rb.a).toFixed(3)})`;
+        ctx.strokeStyle = isLight
+          ? `hsla(${rb.hue.toFixed(1)}, 84%, 44%, ${Math.min(0.82, rb.a * 1.05).toFixed(3)})`
+          : `hsla(${rb.hue.toFixed(1)}, 95%, 68%, ${Math.min(0.88, rb.a).toFixed(3)})`;
         ctx.lineWidth = rb.lw;
-        ctx.shadowColor = `hsla(${rb.hue.toFixed(1)}, 100%, 62%, 0.65)`;
-        ctx.shadowBlur = 14;
+        ctx.shadowColor = isLight
+          ? `hsla(${rb.hue.toFixed(1)}, 88%, 52%, 0.35)`
+          : `hsla(${rb.hue.toFixed(1)}, 100%, 62%, 0.65)`;
+        ctx.shadowBlur = isLight ? 8 : 14;
         ctx.stroke();
       }
       ctx.restore();
@@ -1046,11 +1053,17 @@ function drawAmbientCanvases(now) {
           const b = posById.get(e.target);
           if (!a || !b) continue;
           const liveBoost = Math.max(a.cell.activation || 0, b.cell.activation || 0);
-          const alpha = Math.min(0.26, 0.04 + (e.weight || 0.2) * 0.11 + liveBoost * 0.14);
-          ctx.strokeStyle = liveBoost > 0.35
-            ? `rgba(176, 206, 245, ${alpha.toFixed(3)})`
-            : `rgba(148, 163, 198, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = 0.55 + (e.weight || 0.2) * 0.65;
+          const alpha = isLight
+            ? Math.min(0.42, 0.10 + (e.weight || 0.2) * 0.16 + liveBoost * 0.16)
+            : Math.min(0.26, 0.04 + (e.weight || 0.2) * 0.11 + liveBoost * 0.14);
+          ctx.strokeStyle = isLight
+            ? (liveBoost > 0.35
+                ? `rgba(2, 132, 199, ${alpha.toFixed(3)})`
+                : `rgba(71, 85, 118, ${alpha.toFixed(3)})`)
+            : (liveBoost > 0.35
+                ? `rgba(176, 206, 245, ${alpha.toFixed(3)})`
+                : `rgba(148, 163, 198, ${alpha.toFixed(3)})`);
+          ctx.lineWidth = (isLight ? 0.7 : 0.55) + (e.weight || 0.2) * 0.65;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
@@ -1079,14 +1092,14 @@ function drawAmbientCanvases(now) {
           const adapt = c.adaptation || 0;
           const val = c.valence || 0;
 
-          let baseColor = "#8b98b2";
-          if (c.kind === "person") baseColor = "#60b8e8";
-          else if (c.kind === "bridge") baseColor = "#b593e8";
-          else if (c.kind === "skill") baseColor = "#52c49c";
-          else if (c.kind === "intention") baseColor = "#e6b45c";
-          else if (val >= 0.22) baseColor = "#dfa154";
-          else if (val <= -0.22) baseColor = "#df7a8e";
-          else baseColor = "#8d96d6";
+          let baseColor = isLight ? "#64748b" : "#8b98b2";
+          if (c.kind === "person") baseColor = isLight ? "#0284c7" : "#60b8e8";
+          else if (c.kind === "bridge") baseColor = isLight ? "#7c3aed" : "#b593e8";
+          else if (c.kind === "skill") baseColor = isLight ? "#059669" : "#52c49c";
+          else if (c.kind === "intention") baseColor = isLight ? "#d97706" : "#e6b45c";
+          else if (val >= 0.22) baseColor = isLight ? "#d97706" : "#dfa154";
+          else if (val <= -0.22) baseColor = isLight ? "#e11d48" : "#df7a8e";
+          else baseColor = isLight ? "#4f46e5" : "#8d96d6";
 
           const dimFactor = Math.max(0.32, 1 - adapt * 0.58);
           const coreR = (1.7 + vit * 1.4 + mye * 1.5 + act * 1.6);
@@ -1107,7 +1120,7 @@ function drawAmbientCanvases(now) {
 
           // Subtle thin halo for armed intentions or open multi-day tension
           if ((c.motor && c.motor.armed) || (c.tension || 0) >= 0.40) {
-            const ringCol = (c.tension || 0) >= 0.40 ? "#e6b45c" : baseColor;
+            const ringCol = (c.tension || 0) >= 0.40 ? (isLight ? "#d97706" : "#e6b45c") : baseColor;
             ctx.strokeStyle = `${ringCol}66`;
             ctx.lineWidth = 1.0;
             ctx.beginPath();
@@ -1115,7 +1128,9 @@ function drawAmbientCanvases(now) {
             ctx.stroke();
           }
 
-          ctx.globalAlpha = Math.min(0.92, (0.32 + vit * 0.34 + act * 0.32) * dimFactor);
+          ctx.globalAlpha = isLight
+            ? Math.min(0.96, (0.52 + vit * 0.28 + act * 0.26) * dimFactor)
+            : Math.min(0.92, (0.32 + vit * 0.34 + act * 0.32) * dimFactor);
           ctx.fillStyle = baseColor;
           ctx.beginPath();
           ctx.arc(p.x, p.y, coreR, 0, Math.PI * 2);
@@ -1134,7 +1149,7 @@ function drawAmbientCanvases(now) {
             ctx.save();
             ctx.setLineDash([4, 6]);
             ctx.lineDashOffset = -t * 10;
-            ctx.strokeStyle = "rgba(230, 180, 92, 0.42)";
+            ctx.strokeStyle = isLight ? "rgba(217, 119, 6, 0.55)" : "rgba(230, 180, 92, 0.42)";
             ctx.lineWidth = 1.15;
             ctx.beginPath();
             ctx.moveTo(sx, sy);
@@ -1161,8 +1176,8 @@ function drawAmbientCanvases(now) {
           const px = na.x + (nb.x - na.x) * pulse.t;
           const py = na.y + (nb.y - na.y) * pulse.t;
           const gr = ctx.createRadialGradient(px, py, 0.3, px, py, 5.5);
-          gr.addColorStop(0, "rgba(224, 242, 254, 0.85)");
-          gr.addColorStop(0.5, "rgba(125, 211, 252, 0.35)");
+          gr.addColorStop(0, isLight ? "rgba(2, 132, 199, 0.92)" : "rgba(224, 242, 254, 0.85)");
+          gr.addColorStop(0.5, isLight ? "rgba(56, 189, 248, 0.42)" : "rgba(125, 211, 252, 0.35)");
           gr.addColorStop(1, "rgba(0,0,0,0)");
           ctx.fillStyle = gr;
           ctx.beginPath();
@@ -1180,11 +1195,11 @@ function drawAmbientCanvases(now) {
       const w = ac.width, h = ac.height;
       ctx.clearRect(0, 0, w, h);
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
+      ctx.globalCompositeOperation = isLight ? "source-over" : "lighter";
       const orbs = [
-        { x: w * (0.25 + 0.14 * Math.sin(t * 0.32)), y: h * (0.3 + 0.12 * Math.cos(t * 0.28)), r: w * 0.42, c: "rgba(139, 92, 246, 0.28)" },
-        { x: w * (0.76 + 0.12 * Math.cos(t * 0.25)), y: h * (0.65 + 0.15 * Math.sin(t * 0.36)), r: w * 0.38, c: "rgba(56, 189, 248, 0.20)" },
-        { x: w * (0.5 + 0.18 * Math.sin(t * 0.19 + 1.4)), y: h * 0.45, r: w * 0.32, c: "rgba(232, 121, 249, 0.16)" },
+        { x: w * (0.25 + 0.14 * Math.sin(t * 0.32)), y: h * (0.3 + 0.12 * Math.cos(t * 0.28)), r: w * 0.42, c: isLight ? "rgba(139, 92, 246, 0.14)" : "rgba(139, 92, 246, 0.28)" },
+        { x: w * (0.76 + 0.12 * Math.cos(t * 0.25)), y: h * (0.65 + 0.15 * Math.sin(t * 0.36)), r: w * 0.38, c: isLight ? "rgba(14, 165, 233, 0.11)" : "rgba(56, 189, 248, 0.20)" },
+        { x: w * (0.5 + 0.18 * Math.sin(t * 0.19 + 1.4)), y: h * 0.45, r: w * 0.32, c: isLight ? "rgba(217, 70, 239, 0.09)" : "rgba(232, 121, 249, 0.16)" },
       ];
       for (const o of orbs) {
         const g = ctx.createRadialGradient(o.x, o.y, 4, o.x, o.y, o.r);
@@ -1203,7 +1218,7 @@ function drawAmbientCanvases(now) {
       const w = pc.width, h = pc.height;
       ctx.clearRect(0, 0, w, h);
       // Grid lines
-      ctx.strokeStyle = "rgba(255,255,255,0.04)";
+      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(255,255,255,0.04)";
       ctx.lineWidth = 1;
       for (let y = 25; y < h; y += 25) {
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
@@ -1218,10 +1233,10 @@ function drawAmbientCanvases(now) {
         const y = h - (0.18 + Math.min(0.75, base * 0.65 + ripple)) * h;
         if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
       }
-      ctx.strokeStyle = "#22d3ee";
+      ctx.strokeStyle = isLight ? "#0891b2" : "#22d3ee";
       ctx.lineWidth = 1.9;
-      ctx.shadowColor = "rgba(34, 211, 238, 0.7)";
-      ctx.shadowBlur = 10;
+      ctx.shadowColor = isLight ? "rgba(8, 145, 178, 0.35)" : "rgba(34, 211, 238, 0.7)";
+      ctx.shadowBlur = isLight ? 6 : 10;
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
@@ -1235,10 +1250,10 @@ function drawAmbientCanvases(now) {
       const hue = (vm.hue + Math.sin(t * 0.35) * 14 + 360) % 360;
       ctx.clearRect(0, 0, w, h);
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
+      ctx.globalCompositeOperation = isLight ? "source-over" : "lighter";
       const bloom = ctx.createRadialGradient(w * 0.5, h * 0.52, 8, w * 0.5, h * 0.52, w * 0.52);
-      bloom.addColorStop(0, `hsla(${hue}, 95%, 60%, 0.28)`);
-      bloom.addColorStop(0.5, `hsla(${(hue + 24) % 360}, 90%, 48%, 0.12)`);
+      bloom.addColorStop(0, `hsla(${hue}, 88%, ${isLight ? 58 : 60}%, ${isLight ? 0.16 : 0.28})`);
+      bloom.addColorStop(0.5, `hsla(${(hue + 24) % 360}, 84%, ${isLight ? 54 : 48}%, ${isLight ? 0.07 : 0.12})`);
       bloom.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = bloom;
       ctx.fillRect(0, 0, w, h);
@@ -1254,14 +1269,16 @@ function drawAmbientCanvases(now) {
           const y = h * 0.52
             + Math.sin(xn * vm.freq * 2.2 - t * 1.3 + rn * 1.1) * (h * 0.27 * vm.amp) * env
             + (rn - 0.5) * 26 * Math.cos(xn * 4.5 + t * 0.7) * env;
-          ctx.fillStyle = `hsla(${hue}, 94%, ${56 + cw * 24}%, ${(0.12 + 0.5 * env * cw).toFixed(3)})`;
+          ctx.fillStyle = isLight
+            ? `hsla(${hue}, 82%, ${42 + cw * 12}%, ${(0.14 + 0.42 * env * cw).toFixed(3)})`
+            : `hsla(${hue}, 94%, ${56 + cw * 24}%, ${(0.12 + 0.5 * env * cw).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(xn * w, y, 1.1 + 1.2 * env, 0, Math.PI * 2);
           ctx.fill();
         }
       }
       // Glowing harmonic spine
-      for (const lw of [{ w: 2.3, l: 78, a: 0.9, ph: 0 }, { w: 1.4, l: 64, a: 0.45, ph: 1.2 }]) {
+      for (const lw of [{ w: 2.3, l: isLight ? 42 : 78, a: 0.9, ph: 0 }, { w: 1.4, l: isLight ? 50 : 64, a: 0.45, ph: 1.2 }]) {
         ctx.beginPath();
         for (let i = 0; i <= 90; i++) {
           const xn = i / 90;
@@ -1269,10 +1286,10 @@ function drawAmbientCanvases(now) {
           const y = h * 0.52 + Math.sin(xn * vm.freq * 2.1 - t * 1.35 + lw.ph) * (h * 0.27 * vm.amp) * env;
           if (i === 0) ctx.moveTo(xn * w, y); else ctx.lineTo(xn * w, y);
         }
-        ctx.strokeStyle = `hsla(${hue}, 98%, ${lw.l}%, ${lw.a})`;
+        ctx.strokeStyle = `hsla(${hue}, ${isLight ? 86 : 98}%, ${lw.l}%, ${lw.a})`;
         ctx.lineWidth = lw.w;
-        ctx.shadowColor = `hsla(${hue}, 100%, 64%, 0.85)`;
-        ctx.shadowBlur = 16;
+        ctx.shadowColor = `hsla(${hue}, 90%, ${isLight ? 52 : 64}%, ${isLight ? 0.35 : 0.85})`;
+        ctx.shadowBlur = isLight ? 8 : 16;
         ctx.stroke();
       }
       ctx.restore();
@@ -1298,10 +1315,10 @@ function drawAmbientCanvases(now) {
         const y = h * 0.58 - amp * (h * 0.45);
         if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
       }
-      ctx.strokeStyle = "#fb7185";
+      ctx.strokeStyle = isLight ? "#e11d48" : "#fb7185";
       ctx.lineWidth = 2;
-      ctx.shadowColor = "rgba(251, 113, 133, 0.75)";
-      ctx.shadowBlur = 9;
+      ctx.shadowColor = isLight ? "rgba(225, 29, 72, 0.35)" : "rgba(251, 113, 133, 0.75)";
+      ctx.shadowBlur = isLight ? 5 : 9;
       ctx.stroke();
       ctx.shadowBlur = 0;
     }

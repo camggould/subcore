@@ -469,7 +469,7 @@
 :root[data-theme="light"] :is(.ring-\[\#121217\], .ring-\[\#0a0a0c\]) { --tw-ring-color: var(--sc-bg); }
 
 /* Typography Contrast Tiers */
-:root[data-theme="light"] :is(.text-\[\#f8fafc\], .text-\[\#f8f9fc\], .text-\[\#f7f8fc\], .text-\[\#f7f2f4\], .text-\[\#fdf2f5\], .text-\[\#f6f4ff\], .text-\[\#f4f7fb\], .text-\[\#f4f6fb\], .text-\[\#f4f6fa\], .text-\[\#f4f4f8\], .text-\[\#f4f4f6\], .text-\[\#f4f2ff\], .text-\[\#f2f6ff\], .text-\[\#f2f5ff\], .text-\[\#f2f4f8\], .text-\[\#f0f2f8\], .text-\[\#f0f0f2\], .text-\[\#eef2f8\], .text-\[\#eef0f6\], .text-\[\#eceef6\], .text-\[\#e8eefc\]\/80, .text-\[\#e8ecf4\], .text-\[\#e6e8f2\], .text-\[\#e6e8f0\], .text-\[\#e6e7f0\]\/90, .text-\[\#e4e9f7\]\/85, .text-\[\#e4e8f0\], .text-\[\#e4e6f0\], .text-\[\#e4e6ee\], .text-\[\#e4e4ec\], .text-\[\#e4e4e7\]) {
+:root[data-theme="light"] :is(.text-\[\#f8fafc\], .text-\[\#f8f9fc\], .text-\[\#f7f8fc\], .text-\[\#f7f2f4\], .text-\[\#fdf2f5\], .text-\[\#f6f4ff\], .text-\[\#f4f7fb\], .text-\[\#f4f6fb\], .text-\[\#f4f6fa\], .text-\[\#f4f4f8\], .text-\[\#f4f4f6\], .text-\[\#f4f2ff\], .text-\[\#f2f6ff\], .text-\[\#f2f5ff\], .text-\[\#f2f4f8\], .text-\[\#f0f2f8\], .text-\[\#f0f0f2\], .text-\[\#eef2f8\], .text-\[\#eef0f6\], .text-\[\#eceef6\], .text-\[\#e8eefc\]\/80, .text-\[\#e8ecf4\], .text-\[\#e6e8f2\], .text-\[\#e6e8f0\], .text-\[\#e6e7f0\]\/90, .text-\[\#e4e9f7\]\/85, .text-\[\#e4e8f0\], .text-\[\#e4e6f0\], .text-\[\#e4e6ee\], .text-\[\#e4e4ec\], .text-\[\#e4e4e7\], .text-white\/95, .text-white\/90, .text-white\/85) {
   color: var(--sc-fg);
 }
 :root[data-theme="light"] :is(.text-\[\#dfe3ee\], .text-\[\#dce2f4\]\/65, .text-\[\#d8dce8\], .text-\[\#d8dae4\], .text-\[\#d8ccff\], .text-\[\#d6dcf0\], .text-\[\#d4d8e6\], .text-\[\#d4d8e4\], .text-\[\#d4d8e2\], .text-\[\#d4d6e0\], .text-\[\#d4d4dc\], .text-\[\#d4d4d8\], .text-\[\#cfd5e6\]\/70, .text-\[\#cfd3df\], .text-\[\#c8d4f0\], .text-\[\#c8ccd8\], .text-\[\#c8cad6\], .text-\[\#c6c4dc\], .text-\[\#c4c8d6\], .text-\[\#c4c8d4\], .text-\[\#c4c4cc\], .text-\[\#c2c7d8\], .text-\[\#b8bcc8\], .text-\[\#b4b9c8\], .text-\[\#b4b8c6\], .text-\[\#b4b7c4\], .text-\[\#aeb3c2\]) {
@@ -501,35 +501,70 @@
 :root[data-theme="light"] .group:hover .group-hover\:text-rose-100 { color: #9f1239; }
 :root[data-theme="light"] :is(.text-violet-100, .text-violet-100\/80, .text-violet-200, .text-violet-200\/55, .text-violet-200\/60, .text-violet-200\/70, .text-violet-200\/85, .text-violet-300, .text-violet-300\/80, .text-indigo-300) { color: #6d28d9; }
 
-/* Intentional Dark-Canvas Surfaces (Full-Bleed Media Viewers & Live Canvas Widgets) */
+/* Light-Native Agent Canvas Widgets (Resonance, Mind Field, Obsessions, Vitality, Vibe Hero) */
+:root[data-theme="light"] [data-grid-widget="resonance"] {
+  background: linear-gradient(180deg, #ffffff 0%, #f8faff 100%) !important;
+  border-color: var(--sc-border) !important;
+}
+:root[data-theme="light"] [data-grid-widget="resonance"] > .bg-gradient-to-b {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.14) 46%, rgba(255, 255, 255, 0.84) 100%) !important;
+}
+:root[data-theme="light"] #brainMapSection {
+  background: linear-gradient(180deg, #ffffff 0%, #f5f7fc 100%) !important;
+  border-color: var(--sc-border) !important;
+}
+:root[data-theme="light"] #brainMapSection > .bg-gradient-to-b {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(248, 250, 254, 0.05) 44%, rgba(247, 249, 253, 0.88) 100%) !important;
+}
+:root[data-theme="light"] #brainMapSection #valWorkMem {
+  color: #4c1d95;
+}
+:root[data-theme="light"] #dmnSection {
+  background: linear-gradient(155deg, rgba(139, 92, 246, 0.08) 0%, #ffffff 48%, #f8f6ff 100%) !important;
+  border-color: rgba(124, 58, 237, 0.18) !important;
+}
+:root[data-theme="light"] #mindObsessionsPreview > :not(:last-child) {
+  border-color: rgba(124, 58, 237, 0.12) !important;
+}
+:root[data-theme="light"] [data-grid-widget="vitality"] {
+  background: linear-gradient(180deg, #ffffff 0%, #f6f9fc 100%) !important;
+  border-color: var(--sc-border) !important;
+}
+:root[data-theme="light"] [data-grid-widget="vitality"] > .bg-gradient-to-b {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.72) 55%, rgba(255, 255, 255, 0.92) 100%) !important;
+}
+:root[data-theme="light"] [data-grid-widget="vitality"] circle[stroke="rgba(255,255,255,0.08)"] {
+  stroke: rgba(15, 23, 42, 0.1);
+}
+:root[data-theme="light"] [data-grid-widget="vibe_hero"] {
+  background: #ffffff !important;
+  border-color: var(--sc-border) !important;
+}
+:root[data-theme="light"] [data-grid-widget="vibe_hero"] .bg-\[\#080910\] {
+  background: linear-gradient(180deg, #f3f6fc 0%, #f9fbff 100%) !important;
+}
+:root[data-theme="light"] [data-grid-widget="vibe_hero"] .from-\[\#111118\] {
+  background: linear-gradient(to top, #ffffff 0%, transparent 100%) !important;
+}
+
+/* Intentional Dark-Canvas Surfaces (Full-Bleed Media Viewers Only) */
 :root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) { color-scheme: dark; }
 :root[data-theme="light"] #storyViewerCard { background-color: #090a10 !important; border-color: rgba(255, 255, 255, 0.14) !important; }
 :root[data-theme="light"] #mediaLightboxModal .bg-\[\#0a0a0e\]\/85 { background-color: rgba(10, 10, 14, 0.88) !important; }
-:root[data-theme="light"] :is([data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) {
-  color-scheme: dark;
-  border-color: rgba(15, 23, 42, 0.16) !important;
-  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.12) !important;
-}
-:root[data-theme="light"] [data-grid-widget="resonance"] { background-color: #101016 !important; }
-:root[data-theme="light"] #brainMapSection { background-color: #0e0f15 !important; }
-:root[data-theme="light"] [data-grid-widget="vitality"] { background-color: #101118 !important; }
-:root[data-theme="light"] [data-grid-widget="vibe_hero"] { background-color: #111118 !important; }
-:root[data-theme="light"] [data-grid-widget="vibe_hero"] .bg-\[\#080910\] { background-color: #080910 !important; }
-
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-white, .text-white\/95, .text-white\/85, .text-\[\#f8fafc\], .text-\[\#f7f8fc\], .text-\[\#f6f4ff\], .text-\[\#f4f4f8\], .text-\[\#f4f4f6\], .text-\[\#f0f2f8\], .text-\[\#f0f0f2\], .text-\[\#e4e4ec\], .text-\[\#e8eefc\]\/80) {
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-white, .text-white\/95, .text-white\/85, .text-\[\#f8fafc\], .text-\[\#f7f8fc\], .text-\[\#f6f4ff\], .text-\[\#f4f6fa\], .text-\[\#f4f4f8\], .text-\[\#f4f4f6\], .text-\[\#f0f2f8\], .text-\[\#f0f0f2\], .text-\[\#e4e4ec\], .text-\[\#d4d8e6\], .text-\[\#e8eefc\]\/80) {
   color: #f4f5fa !important;
 }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-\[\#c2c7d8\], .text-\[\#d8ccff\], .text-\[\#9fa7be\], .text-\[\#9a9aa6\], .text-\[\#8a8e9c\], .text-\[\#7c8090\], .text-white\/60, .text-white\/55, .text-white\/50) {
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-\[\#c2c7d8\], .text-\[\#d8ccff\], .text-\[\#9fa7be\], .text-\[\#9aa0b4\], .text-\[\#9a9aa6\], .text-\[\#8a8fa4\], .text-\[\#8a8e9c\], .text-\[\#7c8090\], .text-white\/60, .text-white\/55, .text-white\/50) {
   color: rgba(226, 232, 240, 0.78) !important;
 }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-sky-300, .text-\[\#93c5fd\]) { color: #7dd3fc !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) .text-cyan-300 { color: #67e8f9 !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-emerald-300, .text-emerald-300\/85, .text-emerald-300\/90) { color: #6ee7b7 !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-violet-300, .text-violet-200\/60, .text-violet-100\/80) { color: #ddd6fe !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) .text-amber-300 { color: #fcd34d !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.text-rose-200\/90, .text-rose-100) { color: #fecdd3 !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.border-white\/\[0\.06\], .border-white\/\[0\.07\], .border-white\/\[0\.08\], .border-white\/10, .border-white\/\[0\.12\]) { border-color: rgba(255, 255, 255, 0.11) !important; }
-:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal, [data-grid-widget="resonance"], #brainMapSection, #dmnSection, [data-grid-widget="vitality"], [data-grid-widget="vibe_hero"]) :is(.bg-white\/\[0\.05\], .bg-white\/\[0\.06\], .bg-white\/\[0\.08\], .bg-white\/10, .bg-white\/15) { background-color: rgba(255, 255, 255, 0.1) !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-sky-300, .text-\[\#93c5fd\]) { color: #7dd3fc !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) .text-cyan-300 { color: #67e8f9 !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-emerald-300, .text-emerald-300\/85, .text-emerald-300\/90) { color: #6ee7b7 !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-violet-300, .text-violet-200\/60, .text-violet-100\/80) { color: #ddd6fe !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) .text-amber-300 { color: #fcd34d !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.text-rose-200\/90, .text-rose-100) { color: #fecdd3 !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.border-white\/\[0\.06\], .border-white\/\[0\.07\], .border-white\/\[0\.08\], .border-white\/10, .border-white\/\[0\.12\]) { border-color: rgba(255, 255, 255, 0.11) !important; }
+:root[data-theme="light"] :is(#storyViewerModal, #mediaLightboxModal) :is(.bg-white\/\[0\.05\], .bg-white\/\[0\.06\], .bg-white\/\[0\.08\], .bg-white\/10, .bg-white\/15) { background-color: rgba(255, 255, 255, 0.1) !important; }
 :root[data-theme="light"] #storyViewerModal :is(input, textarea) {
   background-color: rgba(255, 255, 255, 0.1) !important;
   color: #ffffff !important;

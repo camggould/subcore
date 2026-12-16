@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.3.4)"
+        description: "Release tag (e.g. v0.5.0)"
         required: true
-        default: "v0.3.4"
+        default: "v0.5.0"
 
 permissions:
   contents: write
@@ -17,17 +17,14 @@ permissions:
 jobs:
   build-macos:
     name: Build & Publish macOS (.dmg)
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust stable
+      - name: Ensure Rust stable toolchain (aarch64-apple-darwin)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
-
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
 
       - name: Run test suite before packaging
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml -- --test-threads=1
@@ -68,6 +65,10 @@ jobs:
           KEYCHAIN_PASS="$(uuidgen)"
           CERT_PATH="$RUNNER_TEMP/signing-cert.p12"
 
+          # Snapshot existing user keychain state so self-hosted Macs always restore cleanly.
+          security default-keychain -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/' > "$RUNNER_TEMP/prev-default-keychain.txt"
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/' | sed '/^$/d' > "$RUNNER_TEMP/prev-keychains.txt"
+
           printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_PATH"
           security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -77,9 +78,8 @@ jobs:
 
           EXISTING=()
           while IFS= read -r line; do
-            cleaned="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/')"
-            [ -n "$cleaned" ] && EXISTING+=("$cleaned")
-          done < <(security list-keychains -d user)
+            [ -n "$line" ] && EXISTING+=("$line")
+          done < "$RUNNER_TEMP/prev-keychains.txt"
           security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING[@]}"
           security default-keychain -d user -s "$KEYCHAIN_PATH"
 
@@ -103,24 +103,38 @@ jobs:
             ## Subcore for macOS (Apple Silicon)
 
             1. Download and open the `.dmg`, then drag **Subcore** into **Applications**.
-            2. Launch **Subcore** — the 3-step Guided Onboarding opens automatically to name your companion and pick your reasoning backend (**Antigravity CLI**, **OpenAI Codex CLI**, **Claude Code CLI**, **OpenAI / OpenRouter / Ollama API**, or **Anthropic API**).
+            2. Launch **Subcore** — guided onboarding sets up your first agent and reasoning backend (**Codex CLI**, **Claude Code CLI**, **Antigravity CLI**, OpenAI, Anthropic, OpenRouter, or Ollama).
             3. All companion memory, databases, and config stay 100% local.
 
             ### Highlights
-            - **Two-Stage Conversational Closure Gate**: Pure-Rust 0-token gating (emoji reactions, short acks, explicit no-reply cues, question-aware so answers to questions never get swallowed) backed by fast on-device `SmallModel` triage before waking the cortex.
-            - **One-Click In-Place Self-Updater**: Clicking **Update** in the sidebar or Preferences downloads the signed/notarized `.app.tar.gz`, verifies the Developer ID signature and team ID, swaps `Subcore.app` atomically, and relaunches automatically.
-            - **macOS Hardened Runtime Entitlements**: Signed & notarized builds include `audio-input`, `camera`, and `apple-events` entitlements for voice calls, soundscape, vision glances, and Apple Music.
-            - **Activity-Aware CLI Streaming (Codex, Claude Code & Antigravity)**: Live JSONL tool/MCP/file streaming with per-event idle timeouts, writable working dirs, and automatic `--add-dir` mounting for sandboxes & local repos.
+            - **Refreshed Identity & Light-Native Theme**: New app icon across macOS, web, and iOS, plus full Light & Dark Mode with light-native surfaces and contrast-tuned canvas visualizations (`Resonance & Drives`, `Mind Field`, `Obsessions`, `Vitality`, `Vibe Hero`).
+            - **Unified Inbox, Backchannel & Peer DMs**: Color-coded live Studio cards in Backchannel, shared Task Triage queue (`#id`, active Studio linkage, stale-claim surfacing), inline replies, reactions, and peer-to-peer agent DMs.
+            - **Two-Tier Voice Reflex & Streaming TTS**: Sub-second voice reflex front-end with main-brain handoff, first-sentence streaming TTS (local Kokoro-82M or macOS `say` with per-agent voices), and on-device macOS `SFSpeechRecognizer` dictation.
+            - **Isolated Worktree Sandboxes & Remote iOS OTA**: Parallel per-agent git worktrees with shared Cargo target caches, Draft-PR guardrails, one-click in-place desktop self-updater, and optional `tailwind push` iOS OTA delivery over Tailscale.
 
-            > See [README.md](https://github.com/${{ github.repository }}) for optional iPhone companion setup over Tailscale and local voice.
+            > See [README.md](https://github.com/${{ github.repository }}) for setup, iOS companion builds, and local voice.
           releaseDraft: false
           prerelease: false
           args: "--target aarch64-apple-darwin --config ${{ github.workspace }}/src-tauri/tauri.release.conf.json"
 
-      - name: Clean up temporary signing keychain
+      - name: Restore user keychain & clean temporary build artifacts
         if: always()
         run: |
+          if [ -f "$RUNNER_TEMP/prev-keychains.txt" ]; then
+            PREV=()
+            while IFS= read -r line; do
+              [ -n "$line" ] && PREV+=("$line")
+            done < "$RUNNER_TEMP/prev-keychains.txt"
+            if [ "${#PREV[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${PREV[@]}" || true
+            fi
+          fi
+          if [ -f "$RUNNER_TEMP/prev-default-keychain.txt" ]; then
+            PREV_DEFAULT="$(cat "$RUNNER_TEMP/prev-default-keychain.txt")"
+            [ -n "$PREV_DEFAULT" ] && security default-keychain -d user -s "$PREV_DEFAULT" || true
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/subcore-signing.keychain-db"
           if [ -f "$KEYCHAIN_PATH" ]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi
+          rm -rf src-tauri/binaries src-tauri/tauri.release.conf.json "$RUNNER_TEMP/prev-keychains.txt" "$RUNNER_TEMP/prev-default-keychain.txt" "$RUNNER_TEMP/signing-cert.p12"

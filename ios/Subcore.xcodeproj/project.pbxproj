@@ -13,34 +13,37 @@
 		0F68CFA5CF41E0286ADAA833 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B4F03BD4242AEA2C31BCDEB /* Theme.swift */; };
 		2FEEA29DA94EBB47404C7AAC /* InboxModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C65735694C5BA8EBFB1A343 /* InboxModels.swift */; };
 		3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */; };
+		3B904B83CF657DEC1F97DDAC /* PeerDmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06781CE3A3C0C0C99CF6930C /* PeerDmModels.swift */; };
+		4031A7455A0357E8D29B9117 /* RichActionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4603A5E2DDCC05D5BD529548 /* RichActionCardView.swift */; };
+		409A2AACD98355CF9A40CA32 /* PeerDmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B89BEBF02B95EAFFAB7F69 /* PeerDmView.swift */; };
 		488AE576F07874ECB3FAC712 /* MusicController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C98ABF2400C38EC47E43877 /* MusicController.swift */; };
+		5D89EF2D9B6C31897284801D /* MentionStyling.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A303A031ACF581C9E59F1D /* MentionStyling.swift */; };
 		6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED7CDD22903FFB845E486A /* SettingsView.swift */; };
 		803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */; };
 		80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8508B11E5784112A24CCCF76 /* KeychainHelper.swift */; };
-		D5E6F7A8B9C0415C6D7E8F90 /* BackchannelRoomInfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E6F7A8B9C0415C6D7E8F91 /* BackchannelRoomInfoSheet.swift */; };
 		904A3DE0DC01ECC9509619AB /* BackchannelTasksSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1A9B8D2CCC882704448DDE /* BackchannelTasksSheet.swift */; };
 		911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */; };
 		9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070A2BB04C4B7C93EFB95F65 /* Models.swift */; };
 		9F885EEDF2A0C51A7AED6FED /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58F309612C4F19D91C098D52 /* HubClient.swift */; };
+		AA848D687787344B2564E3A4 /* BackchannelRoomInfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A51B2D50CFC4BA8F74F703 /* BackchannelRoomInfoSheet.swift */; };
 		B17B40CE727AA491A308995E /* VibeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98CAF871CF3710007079FCF /* VibeView.swift */; };
 		B24D80A1EA36F3A9195C9428 /* SubcoreApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */; };
 		BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DEFC8EE806360E064F443E /* PushManager.swift */; };
 		C04B8C06B828BD609B3E2AE8 /* LiveVisionCallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66F27640919A4A669108D14 /* LiveVisionCallView.swift */; };
-		D1E2F3A4B5C60718293A4B5C /* PeerDmModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */; };
-		D2E3F4A5B6C718293A4B5C6D /* PeerDmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */; };
-		D3E4F5A6B7C8293A4B5C6D7E /* RichActionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */; };
-		D4E5F6A7B8C9304B5C6D7E8F /* MentionStyling.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */; };
 		DE861C5C2F19FDD05A32D3AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 91E270047AAD27E079A402E7 /* Assets.xcassets */; };
 		E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */; };
 		F91FDEC964519B6C159C56F3 /* InboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662F1E25D057BDC4D9280BB5 /* InboxView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		06781CE3A3C0C0C99CF6930C /* PeerDmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmModels.swift; sourceTree = "<group>"; };
 		070A2BB04C4B7C93EFB95F65 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		21A51B2D50CFC4BA8F74F703 /* BackchannelRoomInfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackchannelRoomInfoSheet.swift; sourceTree = "<group>"; };
 		24DEFC8EE806360E064F443E /* PushManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushManager.swift; sourceTree = "<group>"; };
 		3C65735694C5BA8EBFB1A343 /* InboxModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxModels.swift; sourceTree = "<group>"; };
 		3C98ABF2400C38EC47E43877 /* MusicController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicController.swift; sourceTree = "<group>"; };
 		4292E2ECF93CFDDD3BF07611 /* Subcore.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Subcore.entitlements; sourceTree = "<group>"; };
+		4603A5E2DDCC05D5BD529548 /* RichActionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichActionCardView.swift; sourceTree = "<group>"; };
 		4A5270CB6069FCDBA1FEB33A /* SubcoreApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcoreApp.swift; sourceTree = "<group>"; };
 		4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAvatarView.swift; sourceTree = "<group>"; };
 		4B4F03BD4242AEA2C31BCDEB /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -54,15 +57,12 @@
 		A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActuatorsView.swift; sourceTree = "<group>"; };
 		A66F27640919A4A669108D14 /* LiveVisionCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveVisionCallView.swift; sourceTree = "<group>"; };
 		A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosTelemetryBridge.swift; sourceTree = "<group>"; };
-		D5E6F7A8B9C0415C6D7E8F91 /* BackchannelRoomInfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackchannelRoomInfoSheet.swift; sourceTree = "<group>"; };
 		AD1A9B8D2CCC882704448DDE /* BackchannelTasksSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackchannelTasksSheet.swift; sourceTree = "<group>"; };
 		B72C91F17CD30CB0B1CD2A29 /* Subcore.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Subcore.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmModels.swift; sourceTree = "<group>"; };
-		D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmView.swift; sourceTree = "<group>"; };
-		D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichActionCardView.swift; sourceTree = "<group>"; };
-		D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionStyling.swift; sourceTree = "<group>"; };
+		C0B89BEBF02B95EAFFAB7F69 /* PeerDmView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerDmView.swift; sourceTree = "<group>"; };
 		D35AD4694343BFBFC7631E2F /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		E98CAF871CF3710007079FCF /* VibeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeView.swift; sourceTree = "<group>"; };
+		F4A303A031ACF581C9E59F1D /* MentionStyling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionStyling.swift; sourceTree = "<group>"; };
 		FAEF1597556AD1D75C4517E1 /* FlowStudioCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowStudioCard.swift; sourceTree = "<group>"; };
 		FCED7CDD22903FFB845E486A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -82,7 +82,7 @@
 				A13C5ED1683FD563E3F8F960 /* ActuatorsView.swift */,
 				4AEA1559F46EFDA7603E7DCF /* AgentAvatarView.swift */,
 				91E270047AAD27E079A402E7 /* Assets.xcassets */,
-				D5E6F7A8B9C0415C6D7E8F91 /* BackchannelRoomInfoSheet.swift */,
+				21A51B2D50CFC4BA8F74F703 /* BackchannelRoomInfoSheet.swift */,
 				AD1A9B8D2CCC882704448DDE /* BackchannelTasksSheet.swift */,
 				D35AD4694343BFBFC7631E2F /* ChatView.swift */,
 				7597E5A5EDF39A41EF77852D /* ComposerView.swift */,
@@ -94,13 +94,13 @@
 				A7969155F971DAB25539C8D6 /* IosTelemetryBridge.swift */,
 				8508B11E5784112A24CCCF76 /* KeychainHelper.swift */,
 				A66F27640919A4A669108D14 /* LiveVisionCallView.swift */,
+				F4A303A031ACF581C9E59F1D /* MentionStyling.swift */,
 				070A2BB04C4B7C93EFB95F65 /* Models.swift */,
 				3C98ABF2400C38EC47E43877 /* MusicController.swift */,
-				D1E2F3A4B5C60718293A4B5D /* PeerDmModels.swift */,
-				D2E3F4A5B6C718293A4B5C6E /* PeerDmView.swift */,
-				D3E4F5A6B7C8293A4B5C6D7F /* RichActionCardView.swift */,
-				D4E5F6A7B8C9304B5C6D7E90 /* MentionStyling.swift */,
+				06781CE3A3C0C0C99CF6930C /* PeerDmModels.swift */,
+				C0B89BEBF02B95EAFFAB7F69 /* PeerDmView.swift */,
 				24DEFC8EE806360E064F443E /* PushManager.swift */,
+				4603A5E2DDCC05D5BD529548 /* RichActionCardView.swift */,
 				61436CE1446E7CDDCDFA898C /* SandboxWebView.swift */,
 				FCED7CDD22903FFB845E486A /* SettingsView.swift */,
 				4292E2ECF93CFDDD3BF07611 /* Subcore.entitlements */,
@@ -191,7 +191,7 @@
 			files = (
 				803A8122DA7D0EB9F116D1F1 /* ActuatorsView.swift in Sources */,
 				3AA6EBA911AC6878E248B372 /* AgentAvatarView.swift in Sources */,
-				D5E6F7A8B9C0415C6D7E8F90 /* BackchannelRoomInfoSheet.swift in Sources */,
+				AA848D687787344B2564E3A4 /* BackchannelRoomInfoSheet.swift in Sources */,
 				904A3DE0DC01ECC9509619AB /* BackchannelTasksSheet.swift in Sources */,
 				02022D3F7C608656B5A750F2 /* ChatView.swift in Sources */,
 				034A9A131EBF9E1845908FBA /* ComposerView.swift in Sources */,
@@ -202,13 +202,13 @@
 				E91B0A11667634897AE98E30 /* IosTelemetryBridge.swift in Sources */,
 				80A5DADF2308E5B9D87B6799 /* KeychainHelper.swift in Sources */,
 				C04B8C06B828BD609B3E2AE8 /* LiveVisionCallView.swift in Sources */,
+				5D89EF2D9B6C31897284801D /* MentionStyling.swift in Sources */,
 				9AB5F8968AB91A3E81F42E7A /* Models.swift in Sources */,
 				488AE576F07874ECB3FAC712 /* MusicController.swift in Sources */,
-				D1E2F3A4B5C60718293A4B5C /* PeerDmModels.swift in Sources */,
-				D2E3F4A5B6C718293A4B5C6D /* PeerDmView.swift in Sources */,
-				D3E4F5A6B7C8293A4B5C6D7E /* RichActionCardView.swift in Sources */,
-				D4E5F6A7B8C9304B5C6D7E8F /* MentionStyling.swift in Sources */,
+				3B904B83CF657DEC1F97DDAC /* PeerDmModels.swift in Sources */,
+				409A2AACD98355CF9A40CA32 /* PeerDmView.swift in Sources */,
 				BBE4A70B8D82CE973EB18083 /* PushManager.swift in Sources */,
+				4031A7455A0357E8D29B9117 /* RichActionCardView.swift in Sources */,
 				911A830580D3A5A30A04E3F1 /* SandboxWebView.swift in Sources */,
 				6D06598ADB699E100B99C808 /* SettingsView.swift in Sources */,
 				B24D80A1EA36F3A9195C9428 /* SubcoreApp.swift in Sources */,
@@ -302,7 +302,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -321,7 +321,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -371,7 +371,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -384,7 +384,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
