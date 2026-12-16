@@ -1,4 +1,4 @@
-// Native ES module: first-sentence SSE TTS streaming queue & Settings voice picker.
+// Native ES module: first-sentence SSE TTS streaming queue & per-agent voice controls.
 
 const DEFAULT_VOICE_ID = "am_michael";
 let activeAbortController = null;
@@ -190,7 +190,6 @@ export async function ensureVoiceCatalog(agentId = null) {
 }
 
 export async function syncAgentVoiceSelection(preferredVoice = null) {
-  const cfgSel = document.getElementById("cfgVoiceSelect");
   const barSel = document.getElementById("voiceModelSelect");
   const agentId = currentAgentId();
   let selected = (preferredVoice || "").trim() || null;
@@ -206,12 +205,9 @@ export async function syncAgentVoiceSelection(preferredVoice = null) {
   }
   selected = selected || readStoredVoice(agentId) || DEFAULT_VOICE_ID;
   if (voices) {
-    populateVoiceSelect(cfgSel, voices, selected);
     populateVoiceSelect(barSel, voices, selected);
-  } else {
-    for (const el of [cfgSel, barSel]) {
-      if (el && [...el.options].some((o) => o.value === selected)) el.value = selected;
-    }
+  } else if (barSel && [...barSel.options].some((o) => o.value === selected)) {
+    barSel.value = selected;
   }
   writeStoredVoice(selected, agentId);
 }
@@ -220,10 +216,8 @@ async function persistSelectedVoice(voiceId) {
   if (!voiceId) return;
   const agentId = currentAgentId();
   writeStoredVoice(voiceId, agentId);
-  for (const id of ["cfgVoiceSelect", "voiceModelSelect"]) {
-    const el = document.getElementById(id);
-    if (el && el.value !== voiceId) el.value = voiceId;
-  }
+  const barSel = document.getElementById("voiceModelSelect");
+  if (barSel && barSel.value !== voiceId) barSel.value = voiceId;
   try {
     await fetch(apiUrl("/api/config"), {
       method: "POST",
@@ -268,12 +262,6 @@ export async function previewVoiceById(voiceId, btn = null, agentId = null) {
   }
 }
 
-async function previewSelectedVoice() {
-  const voice = document.getElementById("cfgVoiceSelect")?.value || readStoredVoice() || DEFAULT_VOICE_ID;
-  const btn = document.getElementById("btnPreviewVoice");
-  await previewVoiceById(voice, btn, currentAgentId());
-}
-
 export function syncVoiceReflexSettings(cfg) {
   if (!cfg) return;
   const toggle = document.getElementById("cfgVoiceReflexToggle");
@@ -304,11 +292,8 @@ export function readVoiceReflexConfigPayload() {
 }
 
 async function wireVoicePickerControls() {
-  const cfgSel = document.getElementById("cfgVoiceSelect");
   const barSel = document.getElementById("voiceModelSelect");
-  cfgSel?.addEventListener("change", () => persistSelectedVoice(cfgSel.value));
   barSel?.addEventListener("change", () => persistSelectedVoice(barSel.value));
-  document.getElementById("btnPreviewVoice")?.addEventListener("click", () => previewSelectedVoice());
   const reflexToggle = document.getElementById("cfgVoiceReflexToggle");
   reflexToggle?.addEventListener("click", () => {
     const next = reflexToggle.getAttribute("aria-checked") !== "true";

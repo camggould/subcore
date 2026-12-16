@@ -1501,53 +1501,12 @@
 
           <div id="cfgSaveFeedback" class="hidden text-[12px] rounded-xl px-3.5 py-2 border border-emerald-400/25 bg-emerald-500/10 text-emerald-300 break-words"></div>
 
-          <section class="setup-card" aria-label="Identity">
-            <div class="setup-card-body">
-              <div class="setup-grid-2">
-                <label class="setup-field">
-                  <span class="setup-label">Your Name</span>
-                  <input id="cfgUserName" type="text" placeholder="Alex" class="setup-input" />
-                </label>
-                <label class="setup-field">
-                  <span class="setup-label">Companion Name</span>
-                  <input id="cfgAgentName" type="text" placeholder="Subcore" class="setup-input" />
-                </label>
-              </div>
-            </div>
-          </section>
-
-          <section class="setup-card" aria-label="Voice">
-            <div class="setup-row setup-row--wrap">
-              <div class="setup-row-text">
-                <div class="setup-row-title">Voice</div>
-              </div>
-              <div class="setup-row-controls">
-                <select id="cfgVoiceSelect" aria-label="Companion voice" class="setup-select setup-select--inline">
-                  <option value="am_michael">Michael</option>
-                </select>
-                <button id="btnPreviewVoice" type="button" class="ui-btn setup-btn-inline shrink-0">Preview</button>
-              </div>
-            </div>
-            <div class="setup-row-group">
-              <div class="setup-row-inner">
-                <div class="setup-row-text">
-                  <div class="setup-row-title">Fast Voice Reflex</div>
-                  <div id="cfgVoiceReflexLabel" class="setup-card-sub">Off</div>
-                </div>
-                <button id="cfgVoiceReflexToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Fast voice reflex">
-                  <span></span>
-                </button>
-              </div>
-              <div id="cfgVoiceReflexFields" class="hidden setup-grid-2">
-                <label class="setup-field">
-                  <span class="setup-label">Reflex Server URL</span>
-                  <input id="cfgVoiceReflexUrl" type="text" placeholder="Default local reflex" class="setup-input" />
-                </label>
-                <label class="setup-field">
-                  <span class="setup-label">Reflex Model</span>
-                  <input id="cfgVoiceReflexModel" type="text" placeholder="qwen2.5:3b" class="setup-input" />
-                </label>
-              </div>
+          <section class="setup-card" aria-label="Profile">
+            <div class="setup-list">
+              <label class="setup-form-row" for="cfgUserName">
+                <span class="setup-label">Your Name</span>
+                <input id="cfgUserName" type="text" placeholder="Alex" class="setup-input" />
+              </label>
             </div>
           </section>
 
@@ -1558,26 +1517,24 @@
               </div>
               <button id="btnCfgTestCortex" type="button" class="ui-btn shrink-0">Test</button>
             </div>
-            <div class="setup-card-body">
-              <div id="cfgCortexTestResult" class="hidden text-[12px] rounded-xl px-3.5 py-2 border break-words"></div>
-              <div class="setup-grid-2">
-                <label class="setup-field">
-                  <span class="setup-label">Provider</span>
-                  <select id="cfgCortexProvider" class="setup-select">
-                    <option value="auto">Auto-detect (CLI or API)</option>
-                    <option value="agy">Antigravity CLI (agy)</option>
-                    <option value="codex_cli">OpenAI Codex CLI (ChatGPT)</option>
-                    <option value="claude_cli">Claude Code CLI (claude)</option>
-                    <option value="openai_compat">OpenAI / OpenRouter / Ollama API</option>
-                    <option value="anthropic">Anthropic (Claude API)</option>
-                  </select>
-                </label>
-                <label class="setup-field">
-                  <span class="setup-label">Model</span>
-                  <input id="cfgCortexModel" type="text" placeholder="Default" class="setup-input" />
-                </label>
-              </div>
-              <label class="setup-field">
+            <div id="cfgCortexTestResult" class="hidden setup-inline-banner text-[12px] rounded-xl px-3.5 py-2 border break-words"></div>
+            <div class="setup-list">
+              <label class="setup-form-row" for="cfgCortexProvider">
+                <span class="setup-label">Provider</span>
+                <select id="cfgCortexProvider" class="setup-select">
+                  <option value="auto">Auto-detect (CLI or API)</option>
+                  <option value="agy">Antigravity CLI (agy)</option>
+                  <option value="codex_cli">OpenAI Codex CLI (ChatGPT)</option>
+                  <option value="claude_cli">Claude Code CLI (claude)</option>
+                  <option value="openai_compat">OpenAI / OpenRouter / Ollama API</option>
+                  <option value="anthropic">Anthropic (Claude API)</option>
+                </select>
+              </label>
+              <label class="setup-form-row" for="cfgCortexModel">
+                <span class="setup-label">Model</span>
+                <input id="cfgCortexModel" type="text" placeholder="Default" class="setup-input" />
+              </label>
+              <label class="setup-form-row" for="cfgCortexKey">
                 <span class="setup-label">API Key</span>
                 <input id="cfgCortexKey" type="password" autocomplete="off" placeholder="Optional for CLI / local" class="setup-input" />
               </label>
@@ -1619,11 +1576,35 @@
               <svg class="setup-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
             </summary>
             <div class="setup-disclosure-body">
+              <div class="setup-adv-section setup-adv-section--flush">
+                <div class="setup-list">
+                  <label class="setup-form-row" for="cfgCortexUrl">
+                    <span class="setup-label">API Base URL</span>
+                    <input id="cfgCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="setup-input" />
+                  </label>
+                </div>
+              </div>
+
               <div class="setup-adv-section">
-                <label class="setup-field">
-                  <span class="setup-label">API Base URL</span>
-                  <input id="cfgCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="setup-input" />
-                </label>
+                <div class="setup-toggle-row">
+                  <div class="setup-row-text">
+                    <div class="setup-row-title">Fast Voice Reflex</div>
+                    <div id="cfgVoiceReflexLabel" class="setup-card-sub">Off</div>
+                  </div>
+                  <button id="cfgVoiceReflexToggle" class="dh-toggle dh-toggle-sm shrink-0" type="button" role="switch" aria-checked="false" aria-label="Fast voice reflex">
+                    <span></span>
+                  </button>
+                </div>
+                <div id="cfgVoiceReflexFields" class="hidden setup-list setup-list--inset">
+                  <label class="setup-form-row" for="cfgVoiceReflexUrl">
+                    <span class="setup-label">Reflex Server URL</span>
+                    <input id="cfgVoiceReflexUrl" type="text" placeholder="Default local reflex" class="setup-input" />
+                  </label>
+                  <label class="setup-form-row" for="cfgVoiceReflexModel">
+                    <span class="setup-label">Reflex Model</span>
+                    <input id="cfgVoiceReflexModel" type="text" placeholder="qwen2.5:3b" class="setup-input" />
+                  </label>
+                </div>
               </div>
 
               <div class="setup-adv-section">
@@ -1631,12 +1612,12 @@
                   <div class="setup-row-title">Local Reflex Model</div>
                   <div id="cfgSmallBackendLabel" class="setup-card-sub">On-device default</div>
                 </div>
-                <div class="setup-grid-2">
-                  <label class="setup-field">
+                <div class="setup-list setup-list--inset">
+                  <label class="setup-form-row" for="cfgSmallUrl">
                     <span class="setup-label">Server URL</span>
                     <input id="cfgSmallUrl" type="text" placeholder="http://127.0.0.1:11434/v1" class="setup-input" />
                   </label>
-                  <label class="setup-field">
+                  <label class="setup-form-row" for="cfgSmallModel">
                     <span class="setup-label">Model</span>
                     <input id="cfgSmallModel" type="text" placeholder="qwen2.5:3b" class="setup-input" />
                   </label>
@@ -1652,12 +1633,12 @@
                     <span></span>
                   </button>
                 </div>
-                <div class="setup-grid-2">
-                  <label class="setup-field">
+                <div class="setup-list setup-list--inset">
+                  <label class="setup-form-row" for="cfgLat">
                     <span class="setup-label">Latitude</span>
                     <input id="cfgLat" type="text" placeholder="37.7749" class="setup-input" />
                   </label>
-                  <label class="setup-field">
+                  <label class="setup-form-row" for="cfgLon">
                     <span class="setup-label">Longitude</span>
                     <input id="cfgLon" type="text" placeholder="-122.4194" class="setup-input" />
                   </label>
@@ -1671,24 +1652,26 @@
                     <svg class="setup-disclosure-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 5 13 10 7 15"/></svg>
                   </summary>
                   <div class="setup-subdisclosure-body">
-                    <div class="setup-grid-2">
-                      <label class="setup-field">
+                    <div class="setup-list setup-list--inset">
+                      <label class="setup-form-row" for="cfgLocalRepoPath">
                         <span class="setup-label">Repo Path</span>
                         <input id="cfgLocalRepoPath" type="text" placeholder="/path/to/subcore" class="setup-input" />
                       </label>
-                      <label class="setup-field">
+                      <label class="setup-form-row" for="cfgCodesignIdentity">
                         <span class="setup-label">Codesign Identity</span>
                         <input id="cfgCodesignIdentity" type="text" placeholder="Developer ID Application: …" class="setup-input" />
                       </label>
-                    </div>
-                    <div class="setup-field">
-                      <div class="setup-field-head">
+                      <div class="setup-form-row setup-form-row--top">
                         <span class="setup-label">Paired iPhone UDID</span>
-                        <button id="btnScanIosDevices" type="button" class="ui-btn text-[11px] py-1 px-2 shrink-0">Scan</button>
+                        <div class="setup-control-stack">
+                          <div class="setup-input-with-btn">
+                            <input id="cfgIosDeviceId" type="text" placeholder="Optional — scan to detect" class="setup-input" />
+                            <button id="btnScanIosDevices" type="button" class="ui-btn shrink-0">Scan</button>
+                          </div>
+                          <select id="cfgIosDeviceSelect" class="hidden setup-select"></select>
+                          <div id="cfgIosDeviceHint" class="setup-hint">Uses local Xcode signing and devicectl.</div>
+                        </div>
                       </div>
-                      <select id="cfgIosDeviceSelect" class="hidden setup-select"></select>
-                      <input id="cfgIosDeviceId" type="text" placeholder="Optional — scan to detect" class="setup-input" />
-                      <div id="cfgIosDeviceHint" class="setup-hint">Uses local Xcode signing and devicectl.</div>
                     </div>
                     <div class="setup-toggle-row">
                       <div class="setup-row-text">
@@ -1712,7 +1695,7 @@
 
               <div class="setup-adv-section">
                 <div class="setup-row-title">Local Capabilities</div>
-                <div id="cfgDiagnosticsList" class="setup-grid-2 text-[12px]"></div>
+                <div id="cfgDiagnosticsList" class="setup-diag-list"></div>
               </div>
             </div>
           </details>
@@ -2139,7 +2122,7 @@
           <span class="w-3 h-3 rounded-full bg-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.9)]"></span>
           <div>
             <div class="text-[16px] font-semibold text-[#f8fafc] tracking-tight">Welcome to Subcore</div>
-            <div id="obStepSubtitle" class="text-[12.5px] text-[#94a3b8]">Step 1 of 3 — Name your companion</div>
+            <div id="obStepSubtitle" class="text-[12.5px] text-[#94a3b8]">Step 1 of 3 — Your profile</div>
           </div>
         </div>
         <div class="flex items-center gap-3">
@@ -2153,27 +2136,18 @@
       </div>
 
       <div class="flex-1 overflow-y-auto px-7 py-6 space-y-5">
-        <!-- Step 1: Identity -->
+        <!-- Step 1: Profile -->
         <div data-ob-step="0" class="space-y-5">
           <div>
-            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">Who is waking up?</h3>
+            <h3 class="text-[22px] font-semibold text-[#f8fafc] tracking-tight">What should Subcore call you?</h3>
             <p class="text-[13.5px] text-[#94a3b8] mt-1 leading-relaxed">
-              Subcore keeps all continuity locally in an O(1) bounded Rust cell graph on your machine. Set your name and give your companion a starting identity—it can evolve its own name and avatar later.
+              Each agent has its own name and voice. Set your name here so every agent knows who you are.
             </p>
           </div>
-          <div class="grid grid-cols-2 gap-4">
-            <label class="space-y-1.5">
-              <span class="text-[12px] font-medium text-[#d4d8e4]">Your name</span>
-              <input id="obUserName" type="text" placeholder="Alex" class="w-full bg-[#0a0a10] border border-white/[0.11] rounded-xl px-3.5 py-2.5 text-[14px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
-            <label class="space-y-1.5">
-              <span class="text-[12px] font-medium text-[#d4d8e4]">Companion name</span>
-              <input id="obAgentName" type="text" placeholder="Subcore" class="w-full bg-[#0a0a10] border border-white/[0.11] rounded-xl px-3.5 py-2.5 text-[14px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
-            </label>
-          </div>
-          <div class="text-[12px] text-[#7c8498]">
-            Saved locally to <code class="font-mono text-sky-300/90">./data/subcore.config.json</code> (gitignored, never leaves your device).
-          </div>
+          <label class="block space-y-1.5">
+            <span class="text-[12px] font-medium text-[#d4d8e4]">Your name</span>
+            <input id="obUserName" type="text" placeholder="Alex" class="w-full bg-[#0a0a10] border border-white/[0.11] rounded-xl px-3.5 py-2.5 text-[14px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+          </label>
         </div>
 
         <!-- Step 2: Cortical LLM Backend -->
@@ -2215,18 +2189,18 @@
             <button type="button" data-ob-preset="ollama" class="ui-btn text-[11.5px] py-1 px-2.5">Local Ollama</button>
           </div>
 
-          <div id="obApiFields" class="grid grid-cols-2 gap-3">
-            <label class="space-y-1.5">
+          <div id="obApiFields" class="space-y-3">
+            <label class="block space-y-1.5">
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">Model</span>
-              <input id="obCortexModel" type="text" placeholder="gpt-4o-mini" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+              <input id="obCortexModel" type="text" placeholder="gpt-4o-mini" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
             </label>
-            <label class="space-y-1.5">
+            <label class="block space-y-1.5">
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Base URL</span>
-              <input id="obCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+              <input id="obCortexUrl" type="text" placeholder="https://api.openai.com/v1" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
             </label>
-            <label class="col-span-2 space-y-1.5">
+            <label class="block space-y-1.5">
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">API Key</span>
-              <input id="obCortexKey" type="password" autocomplete="off" placeholder="Paste API key (leave blank for local Ollama)" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+              <input id="obCortexKey" type="password" autocomplete="off" placeholder="Paste API key (leave blank for local Ollama)" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
             </label>
           </div>
 
@@ -2245,20 +2219,20 @@
             </p>
           </div>
 
-          <div class="grid grid-cols-2 gap-3.5">
-            <label class="space-y-1.5">
+          <div class="space-y-3">
+            <label class="block space-y-1.5">
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Latitude (optional solar rhythm)</span>
-              <input id="obLat" type="text" placeholder="e.g. 37.7749" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+              <input id="obLat" type="text" placeholder="e.g. 37.7749" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
             </label>
-            <label class="space-y-1.5">
+            <label class="block space-y-1.5">
               <span class="text-[11.5px] font-medium text-[#c8ccd8]">Coarse Longitude</span>
-              <input id="obLon" type="text" placeholder="e.g. -122.4194" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] font-mono text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
+              <input id="obLon" type="text" placeholder="e.g. -122.4194" class="w-full bg-[#0a0a10] border border-white/[0.10] rounded-xl px-3 py-2 text-[13px] text-[#f8fafc] placeholder:text-[#525666] focus:outline-none focus:border-sky-400" />
             </label>
           </div>
 
           <div class="space-y-2">
             <div class="text-[12px] font-medium text-[#94a3b8]">Detected on this machine</div>
-            <div id="obDiagnosticsGrid" class="grid grid-cols-2 gap-2 text-[12px]"></div>
+            <div id="obDiagnosticsGrid" class="setup-diag-list"></div>
           </div>
           <div class="text-[12px] text-[#7c8498]">
             You can wire optional Bluesky, smart lights, music, and interactive Sandboxes anytime from the sidebar.
