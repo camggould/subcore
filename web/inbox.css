@@ -58,12 +58,13 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
 }
 .inbox-search-input::placeholder { color: var(--sc-faint); }
 .inbox-search-input:focus { border-color: var(--sc-unread); }
+.inbox-tabs-wrap { padding: 0 12px 8px; }
 .inbox-rail-tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 0 12px 8px; padding: 3px;
+  width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3px; padding: 3px;
   border-radius: 10px; background: var(--sc-input-bg); border: 1px solid var(--sc-border);
 }
 .inbox-rail-tab {
-  height: 27px; border-radius: 7px; border: 1px solid transparent; background: transparent;
+  min-width: 0; height: 27px; border-radius: 7px; border: 1px solid transparent; background: transparent;
   color: var(--sc-muted); font-size: 12px; font-weight: 500; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -474,7 +475,7 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   #inboxShell[data-sidebar-ready="true"] #inboxRail {
     transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, border-color 140ms ease;
   }
-  #inboxRail > * { min-width: var(--sc-rail-width); }
+  #inboxRail > * { min-width: calc(var(--sc-rail-width) - 1px); }
   .inbox-rail-head {
     height: var(--sc-top-bar-h); padding: 0 50px 0 var(--sc-traffic-clearance);
     justify-content: flex-end; flex-shrink: 0;
