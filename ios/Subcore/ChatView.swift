@@ -2924,9 +2924,6 @@ struct BackchannelRoomView: View {
         if studioCount > 0 {
             return ("\(studioCount) in studio", true)
         }
-        if !hub.backchannelAutoReply {
-            return ("Paused", false)
-        }
         let count = hub.backchannelParticipants.count
         guard count > 0 else { return nil }
         return (count == 1 ? "1 agent" : "\(count) agents", false)

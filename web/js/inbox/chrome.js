@@ -14,8 +14,6 @@ export function mountInboxChrome(actions) {
   const roomForm = document.getElementById("roomModalForm");
   const roomNameInput = document.getElementById("roomModalNameInput");
   const roomMembersList = document.getElementById("roomModalMembers");
-  const roomAutoWrap = document.getElementById("roomModalAutoWrap");
-  const roomAutoToggle = document.getElementById("roomModalAutoToggle");
   const roomClearBtn = document.getElementById("btnRoomModalClear");
   const roomDeleteBtn = document.getElementById("btnRoomModalDelete");
   const roomSubmitBtn = document.getElementById("btnRoomModalSubmit");
@@ -93,8 +91,6 @@ export function mountInboxChrome(actions) {
     if (roomModalTitle) roomModalTitle.textContent = mode === "info" ? "Room Info" : "New Group Room";
     if (roomSubmitBtn) roomSubmitBtn.textContent = mode === "info" ? "Save" : "Create Room";
     if (roomNameInput) roomNameInput.value = room ? room.name : "";
-    if (roomAutoWrap) roomAutoWrap.classList.toggle("hidden", mode !== "info");
-    if (roomAutoToggle && room) roomAutoToggle.checked = room.auto_reply !== false;
     if (roomClearBtn) roomClearBtn.classList.toggle("hidden", mode !== "info" || !room);
     if (roomDeleteBtn) roomDeleteBtn.classList.toggle("hidden", !room || room.room_id === "general");
 
@@ -136,7 +132,7 @@ export function mountInboxChrome(actions) {
     roomError?.classList.add("hidden");
     try {
       if (roomModalMode === "info" && roomModalTargetId) {
-        await updateRoom(roomModalTargetId, { name, member_ids: memberIds, auto_reply: Boolean(roomAutoToggle?.checked) });
+        await updateRoom(roomModalTargetId, { name, member_ids: memberIds });
         await refreshInbox();
         if (typeof globalThis.loadBackchannel === "function") await globalThis.loadBackchannel(false);
         closeRoomModal();

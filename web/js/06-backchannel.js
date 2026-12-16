@@ -486,7 +486,6 @@ async function loadBackchannel(scrollIfNew = false) {
     const data = await r.json();
     if (reqSeq !== bcLoadSeq || targetRoom !== activeRoomId) return;
     const prevLastId = bcMessagesCache.length ? bcMessagesCache[bcMessagesCache.length - 1].id : 0;
-    bcAutoReply = data.auto_reply !== false;
     bcMessagesCache = Array.isArray(data.messages) ? data.messages : [];
     bcParticipantsCache = Array.isArray(data.participants) ? data.participants : [];
     bcMentionsModulePromise

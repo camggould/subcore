@@ -9,17 +9,14 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::config::AgentProfile;
-use crate::core::backchannel::{
-    snapshot_room_activity, BackchannelAddressMode, BackchannelAgentActivity,
-};
+use crate::core::backchannel::{snapshot_room_activity, BackchannelAgentActivity};
 use crate::core::rooms::{
     append_room_message, clear_room_messages, create_room, delete_room, get_room_meta, list_rooms,
     load_room_log, toggle_room_reaction, update_room, RoomMeta, RoomPatch, DEFAULT_ROOM_ID,
 };
 use crate::AppState;
 
-use super::backchannel_api::collect_hub_workspaces;
-use super::hub::{resolve_entry_display_name, AgentHub};
+use super::hub::AgentHub;
 
 type ApiResult = Result<Json<serde_json::Value>, (StatusCode, String)>;
 
@@ -57,7 +54,6 @@ pub struct RoomThreadSummary {
     pub name: String,
     pub member_ids: Vec<String>,
     pub members: Vec<ParticipantChip>,
-    pub auto_reply: bool,
     pub active_agents: Vec<BackchannelAgentActivity>,
     pub last_message_id: Option<u64>,
     pub last_snippet: Option<String>,
@@ -75,7 +71,6 @@ pub(super) struct CreateRoomPayload {
 pub(super) struct UpdateRoomPayload {
     #[serde(default)] name: Option<String>,
     #[serde(default)] member_ids: Option<Vec<String>>,
-    #[serde(default)] auto_reply: Option<bool>,
     #[serde(default)] archived: Option<bool>,
 }
 
@@ -97,11 +92,6 @@ pub(super) struct RoomImagePayload {
 pub(super) struct RoomReactPayload {
     pub(super) message_id: u64,
     pub(super) emoji: String,
-}
-
-#[derive(Deserialize, Default)]
-pub(super) struct RoomSparkPayload {
-    #[serde(default)] pub(super) agent_id: Option<String>,
 }
 
 fn err_to_http(e: String) -> (StatusCode, String) {
@@ -184,7 +174,6 @@ fn build_room_summaries(hub: &AgentHub, all_chips: &[ParticipantChip]) -> Vec<Ro
                 name: meta.name,
                 member_ids: meta.member_ids,
                 members,
-                auto_reply: meta.auto_reply,
                 active_agents: enrich_room_activity(snapshot_room_activity(&meta.id), &chip_map),
                 last_message_id: last.map(|m| m.id),
                 last_snippet: last.map(|m| snippet_preview(&m.content)),
@@ -260,7 +249,7 @@ pub(super) async fn api_rooms_create(
 pub(super) async fn api_rooms_update(
     State(hub): State<Arc<AgentHub>>, AxumPath(room_id): AxumPath<String>, Json(body): Json<UpdateRoomPayload>,
 ) -> ApiResult {
-    let patch = RoomPatch { name: body.name, member_ids: body.member_ids, auto_reply: body.auto_reply, archived: body.archived };
+    let patch = RoomPatch { name: body.name, member_ids: body.member_ids, archived: body.archived };
     let room = update_room(&hub.root_data_dir, &room_id, patch).map_err(err_to_http)?;
     Ok(Json(serde_json::json!({ "ok": true, "room": room })))
 }
@@ -312,10 +301,8 @@ pub(super) async fn build_room_detail_json(hub: &AgentHub, room: &RoomMeta) -> s
         room_chips.iter().map(|c| (c.id.as_str(), c)).collect();
     serde_json::json!({
         "room": room,
-        "auto_reply": room.auto_reply,
         "messages": log.messages,
         "participants": participants,
-        "workspaces": collect_hub_workspaces(hub).await,
         "active_agents": enrich_room_activity(snapshot_room_activity(&room.id), &chip_map),
         "tasks": crate::core::backchannel_tasks::list_task_views_for_room_with_work(
             &hub.root_data_dir,
@@ -393,54 +380,6 @@ pub(super) async fn api_rooms_react(
     Ok(Json(react_room_message_inner(&hub, &room_id, &body)?))
 }
 
-pub(super) async fn spark_room_inner(
-    hub: &AgentHub, room_id: &str, body: RoomSparkPayload,
-) -> Result<serde_json::Value, (StatusCode, String)> {
-    let room = get_room_meta(&hub.root_data_dir, room_id)
-        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Room '{room_id}' not found.")))?;
-    let log = load_room_log(&hub.root_data_dir, &room.id);
-    let last_sender = log.messages.last().map(|m| m.sender_id.as_str()).unwrap_or("");
-    let members: Vec<(AgentProfile, Arc<AppState>)> = ordered_agent_entries(hub)
-        .into_iter().filter(|(p, _)| room.includes_agent(&p.id)).collect();
-
-    let picked = if let Some(req_id) = body.agent_id.as_deref() {
-        members.iter().find(|(p, _)| p.id == req_id).cloned()
-    } else {
-        members.iter().find(|(p, _)| p.id.as_str() != last_sender).or_else(|| members.first()).cloned()
-    };
-    let Some((prof, st)) = picked else {
-        return Err((StatusCode::BAD_REQUEST, "No eligible agents available in this room.".to_string()));
-    };
-    let ident = crate::load_agent_identity(&st.db);
-    let self_display_name = resolve_entry_display_name(&prof, &st);
-    let peers_line = members
-        .iter()
-        .filter(|(p, _)| p.id != prof.id)
-        .map(|(p, s)| resolve_entry_display_name(p, s))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let peers_str = if peers_line.is_empty() { "none yet".to_string() } else { peers_line };
-
-    let Some(text) = st
-        .compose_room_reply(&room.id, &peers_str, &log.messages, BackchannelAddressMode::AutonomousImpulse, &[])
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    else {
-        return Ok(serde_json::json!({ "ok": true, "room_id": room.id, "message": null }));
-    };
-    let msg = append_room_message(
-        &hub.root_data_dir, &room.id, &prof.id, &self_display_name, &prof.accent, ident.avatar_url.clone(), &text, None,
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(serde_json::json!({ "ok": true, "room_id": room.id, "message": msg }))
-}
-
-pub(super) async fn api_rooms_spark(
-    State(hub): State<Arc<AgentHub>>, AxumPath(room_id): AxumPath<String>, Json(body): Json<RoomSparkPayload>,
-) -> ApiResult {
-    Ok(Json(spark_room_inner(&hub, &room_id, body).await?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,7 +395,7 @@ mod tests {
 
     fn room(id: &str, name: &str, last_at: Option<&str>) -> RoomThreadSummary {
         RoomThreadSummary {
-            room_id: id.into(), name: name.into(), member_ids: vec![], members: vec![], auto_reply: true,
+            room_id: id.into(), name: name.into(), member_ids: vec![], members: vec![],
             active_agents: vec![], last_message_id: last_at.map(|_| 1), last_snippet: None,
             last_sender_name: None, last_at: last_at.map(str::to_string),
         }

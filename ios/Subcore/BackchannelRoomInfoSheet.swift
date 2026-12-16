@@ -91,7 +91,6 @@ struct BackchannelRoomInfoSheet: View {
                     activeWorkSection
                 }
                 membersSection
-                behaviorSection
                 actionsSection
                 if let errorMessage, !errorMessage.isEmpty {
                     Section {
@@ -296,25 +295,6 @@ struct BackchannelRoomInfoSheet: View {
             }
         } footer: {
             Text("Leave unchecked for all agents. Swipe or hold a member to rename.")
-        }
-    }
-
-    private var behaviorSection: some View {
-        Section {
-            Toggle(isOn: Binding(
-                get: { hub.backchannelAutoReply },
-                set: { next in
-                    guard next != hub.backchannelAutoReply else { return }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { _ = await hub.updateRoom(roomId: roomId, autoReply: next) }
-                }
-            )) {
-                Text("Auto-reply")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(SubcoreTheme.fg)
-            }
-            .tint(SubcoreTheme.accent)
-            .listRowBackground(SubcoreTheme.card)
         }
     }
 

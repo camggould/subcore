@@ -21,7 +21,6 @@ struct RoomThreadSummary: Codable, Identifiable, Equatable {
     let roomId, name: String
     let memberIds: [String]
     let members: [InboxParticipantChip]
-    let autoReply: Bool
     let activeAgents: [BackchannelAgentActivity]
     let lastMessageId: Int?
     let lastSnippet, lastSenderName, lastAt: String?
@@ -39,7 +38,6 @@ struct InboxResponse: Codable {
 struct RoomMetaItem: Codable, Identifiable, Equatable {
     let id, name: String
     let memberIds: [String]
-    let autoReply: Bool
     let createdAt: String?
     let archived: Bool?
 }

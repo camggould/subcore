@@ -330,7 +330,7 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   assert.doesNotMatch(iosChat, /sparkBackchannel|isSparking|Prompt a reply|Prompting…|prompt a reply from the menu|Room settings|slider\.horizontal\.3/);
   assert.doesNotMatch(iosHub, /func sparkBackchannel|\/spark/);
 
-  // iOS Room Info sheet supports room rename, member management, member rename, auto-reply, clear history, and delete room
+  // iOS Room Info sheet supports room rename, member management, member rename, clear history, and delete room (no auto-reply toggle)
   assert.match(iosChat, /BackchannelRoomInfoSheet\(/);
   assert.match(iosProj, /BackchannelRoomInfoSheet\.swift in Sources/);
   assert.match(iosRoomInfo, /navigationTitle\("Room Info"\)/);
@@ -342,6 +342,30 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   assert.match(iosHub, /func clearRoomHistory\(roomId:/);
   assert.match(iosHub, /func deleteRoom\(roomId:/);
   assert.match(iosHub, /func updateAgent\(id:/);
+
+  // Backchannel workspaces, spark, and auto-reply stay removed across Web, iOS, and Rust
+  const settingsHubJs = readFileSync(join(WEB_DIR, "js/05-settings-hub.js"), "utf8");
+  const iosInboxModels = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/InboxModels.swift"), "utf8");
+  const iosModels = readFileSync(join(dirname(WEB_DIR), "ios/Subcore/Models.swift"), "utf8");
+  const serverModRs = readFileSync(join(dirname(WEB_DIR), "src-tauri/src/server/mod.rs"), "utf8");
+  const roomsApiRs = readFileSync(join(dirname(WEB_DIR), "src-tauri/src/server/rooms_api.rs"), "utf8");
+  const bcApiRs = readFileSync(join(dirname(WEB_DIR), "src-tauri/src/server/backchannel_api.rs"), "utf8");
+  const relayRs = readFileSync(join(dirname(WEB_DIR), "src-tauri/src/server/hub_room_relay.rs"), "utf8");
+  const roomsCoreRs = readFileSync(join(dirname(WEB_DIR), "src-tauri/src/core/rooms.rs"), "utf8");
+  assert.doesNotMatch(indexHtml, /roomModalAutoWrap|roomModalAutoToggle|Auto-reply between agents/);
+  assert.doesNotMatch(chromeJs, /roomAutoWrap|roomAutoToggle|auto_reply/);
+  assert.doesNotMatch(settingsHubJs, /\bbcAutoReply\b/);
+  assert.doesNotMatch(bcJs, /\bbcAutoReply\b|auto_reply/);
+  assert.doesNotMatch(iosRoomInfo, /backchannelAutoReply|Auto-reply|autoReply/);
+  assert.doesNotMatch(iosChat, /backchannelAutoReply/);
+  assert.doesNotMatch(iosHub, /backchannelAutoReply|autoReply|auto_reply/);
+  assert.doesNotMatch(iosInboxModels, /autoReply/);
+  assert.doesNotMatch(iosModels, /autoReply/);
+  assert.doesNotMatch(serverModRs, /api_rooms_spark|\/rooms\/\{id\}\/spark/);
+  assert.doesNotMatch(roomsApiRs, /api_rooms_spark|spark_room_inner|RoomSparkPayload|collect_hub_workspaces|auto_reply/);
+  assert.doesNotMatch(bcApiRs, /collect_hub_workspaces|WorkspaceActivity|inspect_git_workspace/);
+  assert.doesNotMatch(relayRs, /auto_reply/);
+  assert.doesNotMatch(roomsCoreRs, /\bpub auto_reply\b|default_auto_reply/);
 });
 
 test("docked Studio activity banner adapts cleanly to desktop light mode while preserving dark mode", () => {
