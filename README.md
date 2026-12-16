@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="web/assets/icon.png" alt="Subcore logo" width="96" />
+
 # Subcore
 
 **A local-first, low-energy multi-agent companion app for macOS and iOS.**
