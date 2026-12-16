@@ -498,10 +498,6 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
     grid-column: 2;
     justify-self: center;
   }
-  .bc-stage-participants {
-    grid-column: 3;
-    justify-self: end;
-  }
   #inboxShell[data-sidebar-ready="true"] .peer-dm-stage-head {
     transition: padding-left 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -536,7 +532,6 @@ body { background: var(--sc-bg) !important; color: var(--sc-fg) !important; }
   body[data-mobile-pane="inbox"] #appHeader { display: none !important; }
   #appHeader { padding-left: 12px; padding-right: 12px; }
   #btnSidebarToggle, .inbox-dm-top-drag, #bcRoomTitle { display: none !important; }
-  .bc-stage-participants { order: -1; }
   #hubEnergyAura { display: none !important; }
   #inboxRail { width: 100%; border-right: 0; }
   #inboxShell[data-mobile-pane="inbox"] #inboxStageWrap { display: none !important; }

@@ -274,16 +274,19 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   const bcJs = readFileSync(join(WEB_DIR, "js/06-backchannel.js"), "utf8");
   const studioJs = readFileSync(join(WEB_DIR, "js/backchannel-studio.js"), "utf8");
 
-  // Git status pill and `…` room overflow menu are completely removed
+  // Git status pill, `…` room overflow menu, and header agent avatar strip are completely removed
   assert.doesNotMatch(indexHtml, /id="bcWorkspacePillWrap"|id="btnBcWorkspacePill"/);
   assert.doesNotMatch(indexHtml, /id="bcRoomSettingsWrap"|id="btnBcRoomSettings"|id="bcRoomSettingsPopover"/);
   assert.doesNotMatch(indexHtml, /id="btnBcAutoToggle"|id="btnBcSpark"|id="bcRoomSettingsWorkspaces"|id="btnBcClear"/);
-  assert.doesNotMatch(bcJs, /btnBcRoomSettings|bcRoomSettingsPopover|btnBcAutoToggle|btnBcSpark|btnBcClear|btnBcRoomInfo/);
-  assert.doesNotMatch(appCss, /\.bc-settings-item\b/);
-  assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover|#bcRoomSettingsPopover|\.bc-settings-item\b/);
+  assert.doesNotMatch(indexHtml, /id="bcParticipantsWrap"|id="bcParticipantsRow"|id="bcRosterPopover"/);
+  assert.doesNotMatch(bcJs, /btnBcRoomSettings|bcRoomSettingsPopover|btnBcAutoToggle|btnBcSpark|btnBcClear|btnBcRoomInfo|subcore:bc-popover-open/);
+  assert.doesNotMatch(studioJs, /bcParticipantsWrap|bcParticipantsRow|bcRosterPopover|btnBcRosterToggle|bc-idle-avatar-btn|bc-live-avatar-btn|bc-studio-avatar-compact|bc-roster-overflow-btn/);
+  assert.doesNotMatch(inboxCss, /\.bc-stage-participants\b/);
+  assert.doesNotMatch(appCss, /\.bc-settings-item\b|\.bc-idle-avatar-btn\b|\.bc-live-avatar-btn\b|\.bc-studio-avatar-compact\b|\.bc-roster-overflow-btn\b|\.bc-hide-mobile\b|\.bc-hide-desktop\b|@keyframes bcLivePulse\b/);
+  assert.doesNotMatch(lightCss, /#btnBcWorkspacePill|#bcWorkspacePopover|#bcRoomSettingsPopover|#bcRosterPopover|\.bc-settings-item\b|\.bc-roster-overflow-btn\b/);
 
   // Centered header cluster pairs #bcRoomTitle right next to the Tasks-only action without colliding with #appHeader actions
-  const centerMatch = indexHtml.match(/<div[^>]*class="bc-stage-center[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div id="bcParticipantsWrap"/);
+  const centerMatch = indexHtml.match(/<div[^>]*class="bc-stage-center[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<div id="bcStudioStrip"/);
   assert.ok(centerMatch, "bc-stage-center container must wrap room title and Tasks action");
   assert.match(centerMatch[1], /id="bcRoomTitle"[\s\S]*?class="bc-stage-actions/);
   const actionsMatch = indexHtml.match(/<div class="bc-stage-actions[^>]*>([\s\S]*?)<\/div>/);
@@ -303,13 +306,10 @@ test("Backchannel top bar stays decluttered: Tasks-only right action, Clear hist
   assert.match(chromeJs, /clearRoomHistory/);
   assert.match(apiJs, /export const clearRoomHistory/);
 
-  // Centered 3-column desktop header, unified 28px avatar boxes, and narrower centered studio strip cards
+  // Centered 3-column desktop header and narrower centered studio strip cards
   assert.match(inboxCss, /\.bc-stage-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*1fr auto 1fr;[^}]*min-height:\s*var\(--sc-top-bar-h\);[^}]*padding:\s*8px 24px !important;/s);
   assert.match(inboxCss, /\.bc-stage-center\s*\{[^}]*grid-column:\s*2;[^}]*justify-self:\s*center;/s);
-  assert.match(inboxCss, /\.bc-stage-participants\s*\{[^}]*grid-column:\s*3;[^}]*justify-self:\s*end;/s);
   assert.match(inboxCss, /\.bc-room-title-btn\s*\{[^}]*height:\s*32px;[^}]*line-height:\s*32px;[^}]*max-width:/s);
-  assert.match(appCss, /\.bc-idle-avatar-btn\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*width:\s*28px;[^}]*height:\s*28px;/s);
-  assert.match(studioJs, /class="bc-idle-avatar-btn/);
   assert.match(appCss, /\.bc-studio-strip-track\s*\{[^}]*width:\s*fit-content;[^}]*max-width:\s*min\(100%, 680px\);[^}]*margin-inline:\s*auto;/s);
   assert.match(appCss, /\.bc-studio-strip-track\.is-single\s*\{[^}]*width:\s*min\(100%, 380px\);/s);
   assert.match(appCss, /\.bc-studio-card\s*\{[^}]*max-width:\s*268px;/s);

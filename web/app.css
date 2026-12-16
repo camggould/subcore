@@ -1362,93 +1362,6 @@ details > summary::-webkit-details-marker {
     min-width: 232px;
     max-width: 232px;
   }
-  .bc-hide-mobile {
-    display: none !important;
-  }
-  .bc-roster-overflow-btn {
-    height: 26px;
-    padding: 0 7px;
-  }
-}
-@media (min-width: 640px) {
-  .bc-hide-desktop {
-    display: none !important;
-  }
-}
-.bc-studio-avatar-compact {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 999px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: transform 140ms ease;
-}
-.bc-studio-avatar-compact:hover {
-  transform: scale(1.05);
-}
-.bc-idle-avatar-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 999px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 140ms ease, transform 140ms ease;
-}
-.bc-idle-avatar-btn:hover {
-  background: var(--sc-surface-hover, rgba(255, 255, 255, 0.08));
-  transform: scale(1.04);
-}
-.bc-idle-avatar-btn > span,
-.bc-live-avatar-btn > span {
-  width: 26px;
-  height: 26px;
-}
-.bc-roster-overflow-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  color: #c2c6d4;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-.bc-roster-overflow-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.2);
-  color: #f8fafc;
-}
-@media (max-width: 639px) {
-  .bc-roster-overflow-btn.bc-roster-overflow-live-mobile {
-    background: rgba(56, 189, 248, 0.12);
-    border-color: rgba(56, 189, 248, 0.36);
-    color: #bae6fd;
-  }
-}
-@media (min-width: 640px) {
-  .bc-roster-overflow-btn.bc-roster-overflow-live-desktop {
-    background: rgba(56, 189, 248, 0.12);
-    border-color: rgba(56, 189, 248, 0.36);
-    color: #bae6fd;
-  }
 }
 .bc-mention-bar {
   scrollbar-width: none;
@@ -1456,29 +1369,6 @@ details > summary::-webkit-details-marker {
 }
 .bc-mention-bar::-webkit-scrollbar {
   display: none;
-}
-@keyframes bcLivePulse {
-  0%, 100% {
-    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 72%, transparent),
-      0 0 0 4px color-mix(in srgb, var(--bc-accent, #38bdf8) 16%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--bc-accent, #38bdf8) 95%, transparent),
-      0 0 0 5.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 28%, transparent);
-  }
-}
-.bc-live-avatar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  animation: bcLivePulse 1.8s ease-in-out infinite;
-  transition: transform 140ms ease;
-}
-.bc-live-avatar-btn:hover {
-  transform: scale(1.04);
 }
 .bsky-post-card {
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.10) 0%, rgba(18, 20, 28, 0.96) 55%, rgba(13, 14, 20, 0.98) 100%);
@@ -1556,9 +1446,3 @@ details > summary::-webkit-details-marker {
 .rich-chat-card-details { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 7px 0 0 35px; }
 .rich-chat-card-detail-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .rich-chat-card-detail-list li { font-size: 11px; line-height: 1.4; color: #b4b7c4; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) {
-  .bc-live-avatar-btn {
-    animation: none;
-    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bc-accent, #38bdf8) 80%, transparent);
-  }
-}
