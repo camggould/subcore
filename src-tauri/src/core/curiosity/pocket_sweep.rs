@@ -202,6 +202,16 @@ pub(super) fn experience_junk_reason(
         return Some("css_or_boilerplate_scrape");
     }
 
+    if scrape_gate::is_webpage_scrape_source(&exp.source)
+        && scrape_gate::looks_like_raw_nav_chrome_dump(&exp.excerpt)
+    {
+        return Some("nav_chrome_only_scrape");
+    }
+
+    if let Some(reason) = scrape_gate::reflection_indicates_empty_or_mismatch(&exp.reflection) {
+        return Some(reason);
+    }
+
     if exp.source.eq_ignore_ascii_case("itunes_music")
         && content_gate::is_soundtrack_noise_entry(title_t, &exp.excerpt, "")
     {
@@ -347,6 +357,74 @@ mod tests {
                 false,
             ),
             Some("css_or_boilerplate_scrape")
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "spin-up-vm",
+                    "hacker_news",
+                    "Show HN: Trivial script to spin up a Debian VM",
+                    Some("https://gist.github.com/example/123456"),
+                    "Skip to content Search Gists Search Gists Sign in Sign up You signed in with another tab or window. Reload to refresh your session. Dismiss alert.",
+                    "The scraped page only contains GitHub Gist navigation chrome and a header, with none of the actual script or documentation text.",
+                    0.74,
+                ),
+                &terms,
+                false,
+            ),
+            Some("nav_chrome_only_scrape")
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "learning-culture",
+                    "hacker_news",
+                    "Learning at work is work",
+                    Some("https://sloanreview.mit.edu/article/example/"),
+                    "Topics Data, AI, & Machine Learning Innovation Leadership Managing Technology Marketing Operations Social Responsibility Strategy Workplace, Teams, & Culture All Topics Our Research Big ideas Research Projects AI-Driven Transformation",
+                    "This scrape only captured the MIT Sloan Management Review site navigation and the article header.",
+                    0.74,
+                ),
+                &terms,
+                false,
+            ),
+            Some("nav_chrome_only_scrape")
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "browser-defaults",
+                    "hacker_news",
+                    "Outlook opens links in Edge by default",
+                    Some("https://support.microsoft.com/en-us/topic/example"),
+                    "Skip to main content Support Microsoft 365 Office Microsoft 365 Outlook Microsoft Teams OneDrive Microsoft Copilot OneNote Windows more ... Surface PC Accessories Xbox PC Gaming HoloLens Surface Hub Hardware warranties Account & billing Community forums",
+                    "The scraped text only captured the Microsoft Support site's top navigation menu, with none of the actual article body.",
+                    0.74,
+                ),
+                &terms,
+                false,
+            ),
+            Some("nav_chrome_only_scrape")
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "ui-navigation",
+                    "arxiv",
+                    "Three-Step Nav: A Hierarchical Global-Local Planner for Zero-Shot Vision-and-Language Navigation",
+                    Some("http://arxiv.org/abs/2604.26946v2"),
+                    "Breakthrough progress in vision-based navigation through unknown environments has been achieved by multimodal LLMs.",
+                    "This is a keyword mismatch on \"nav\"—it's an embodied AI paper rather than UI sidebars.",
+                    0.78,
+                ),
+                &terms,
+                false,
+            ),
+            Some("keyword_mismatch_reflection")
         );
 
         assert_eq!(

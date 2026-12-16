@@ -27,6 +27,61 @@ const HARNESS_NOISE_WORDS: &[&str] = &[
     "skill", "skills", "cron", "webhook", "apns", "debug", "debugging",
     "stub", "stubs", "snippet", "snippets", "metadata", "wrapper", "filter",
     "filtering", "query", "queries", "critique", "dig", "studio", "build",
+    "rebase", "rebuild", "redeploy", "worktree", "backchannel", "subcortex",
+    "unclip", "tabber", "ios", "macos", "xcode", "swiftui", "tauri", "dmg",
+    "ipa", "devicectl", "ota", "bypass", "ping", "pinging", "pinged",
+    "facetime", "restart", "recovery", "handoff", "handoffs", "triage",
+    "dedup", "dedupe", "refactor", "bugfix", "hotfix", "lint", "linter",
+    "checkout", "stash", "upstream",
+];
+
+/// Generic English / UI / dev-task nouns and verbs that are valid modifiers inside a specific
+/// topic phrase (e.g. `"default mode network"`, `"jupyter notebook"`), but MUST NOT qualify as
+/// standalone query anchors or satisfy relevance matching on their own.
+const GENERIC_COLLISION_WORDS: &[&str] = &[
+    "work", "works", "working", "default", "defaults", "project", "projects",
+    "task", "tasks", "draft", "drafts", "spin", "spinning", "card", "cards",
+    "bar", "bars", "tab", "tabs", "list", "lists", "menu", "menus", "nav",
+    "title", "titles", "header", "headers", "footer", "footers", "button",
+    "buttons", "badge", "badges", "strip", "strips", "divider", "collapse",
+    "collapsed", "toolbar", "dropdown", "modal", "popover", "tooltip",
+    "remove", "removed", "removing", "delete", "add", "adding", "update",
+    "change", "changes", "force", "forced", "pass", "passing", "check",
+    "checks", "clean", "cleanup", "polish", "polishing", "fix", "fixes",
+    "fixed", "bug", "bugs", "finish", "finished", "done", "complete",
+    "simple", "basic", "general", "common", "standard", "normal", "main",
+    "origin", "core", "base", "root", "item", "items", "entry", "entries",
+    "page", "pages", "site", "view", "views", "screen", "window", "panel",
+    "section", "block", "box", "line", "lines", "text", "word", "words",
+    "name", "names", "label", "labels", "icon", "icons", "image", "images",
+    "photo", "avatar", "avatars", "status", "state", "mode", "type", "kind",
+    "form", "part", "piece", "thing", "things", "stuff", "note", "notes",
+    "notebook", "notebooks", "file", "files", "folder", "path", "link",
+    "links", "url", "code", "script", "app", "apps", "system", "systems",
+    "model", "models", "data", "info", "help", "support", "guide", "docs",
+    "doc", "manual", "report", "summary", "review", "idea", "ideas",
+    "thought", "thoughts", "plan", "step", "steps", "way", "time", "day",
+    "week", "year", "life", "world", "home", "place", "group", "team",
+    "user", "users", "people", "person", "human", "issue", "issues",
+    "problem", "error", "warning", "alert", "message", "messages", "reply",
+    "replies", "chat", "call", "send", "share", "auto", "live", "active",
+    "free", "fast", "slow", "short", "long", "deep", "quick", "brief",
+    "fresh", "recent", "late", "early", "daily", "weekly", "redundant",
+    "extra", "missing", "broken", "stale", "empty", "blank", "yank",
+    "yanking", "gut", "gutting", "trim", "trimming", "drop", "dropping",
+    "wrap", "wrapping", "clip", "clipping", "pin", "pinning", "hang",
+    "hanging", "move", "moving", "turn", "turning", "show", "showing",
+    "hide", "hiding", "sync", "load", "loading", "save", "saving", "read",
+    "reading", "write", "writing", "edit", "editing", "copy", "paste",
+    "search", "find", "look", "watch", "play", "playing", "skip", "skipped",
+    "retry", "reset", "clear", "flush", "sweep", "layout", "style", "theme",
+    "color", "colors", "font", "size", "width", "height", "border", "shadow",
+    "blur", "fade", "session", "volume", "scroll", "padding", "margin",
+    "spacing", "experience", "optimize", "troubleshooting", "arena",
+    "today", "tonight", "tomorrow", "yesterday", "lately", "soon", "later",
+    "always", "never", "maybe", "probably", "actually", "basically", "really",
+    "please", "thanks", "instead", "around", "something", "anything",
+    "everything", "nothing", "someone", "anyone", "everyone",
 ];
 
 const ITUNES_COLLISION_WORDS: &[&str] = &[
@@ -59,6 +114,13 @@ const STOPWORDS: &[&str] = &[
     "more", "than", "then", "also", "only", "been", "being", "their", "there", "here",
     "they", "them", "these", "those", "some", "such", "all", "any", "each", "very",
     "of", "in", "on", "at", "to", "by", "as", "is", "it", "be", "or", "an", "so", "if",
+    "up", "down", "off", "onto", "upon", "via", "per", "get", "got", "let", "put", "set",
+    "run", "use", "used", "make", "made", "take", "keep", "give", "go", "going", "come",
+    "leave", "pull", "push", "open", "close", "closed", "start", "stop", "end", "still",
+    "already", "again", "now", "too", "much", "many", "most", "other", "own", "same",
+    "whole", "full", "both", "few", "first", "last", "next", "new", "old", "big", "small",
+    "tiny", "little", "good", "bad", "real", "right", "left", "top", "bottom", "high",
+    "low", "back", "front", "through",
 ];
 
 const CODE_FILE_EXTS: &[&str] = &[
@@ -76,8 +138,12 @@ fn is_harness_noise(low: &str) -> bool {
     HARNESS_NOISE_WORDS.contains(&low)
 }
 
+fn is_generic_collision(low: &str) -> bool {
+    GENERIC_COLLISION_WORDS.contains(&low)
+}
+
 fn is_itunes_collision(low: &str) -> bool {
-    is_harness_noise(low) || ITUNES_COLLISION_WORDS.contains(&low)
+    is_harness_noise(low) || is_generic_collision(low) || ITUNES_COLLISION_WORDS.contains(&low)
 }
 
 fn is_stopword(low: &str) -> bool {
@@ -113,7 +179,7 @@ fn is_code_or_path_token(raw: &str) -> bool {
     if raw.starts_with('-') && raw.len() >= 2 {
         return true;
     }
-    if raw.contains('/') || raw.contains('\\') {
+    if raw.contains('/') || raw.contains('\\') || raw.contains('<') || raw.contains('>') {
         return true;
     }
     if raw.contains('_') {
@@ -157,17 +223,17 @@ fn strip_bracket_tags(input: &str) -> String {
 /// Returns `None` if no substantive anchor tokens remain (e.g. `"build_studio season"`).
 pub(super) fn sanitize_query(raw_query: &str, is_music: bool) -> Option<String> {
     let raw = raw_query.trim();
-    if raw.is_empty() {
+    if raw.is_empty() || (raw.starts_with('<') && raw.ends_with('>')) {
         return None;
     }
 
     let debracketed = strip_bracket_tags(raw);
     let mut kept: Vec<String> = Vec::new();
-    let mut anchors: Vec<String> = Vec::new();
+    let mut specific_anchors: Vec<String> = Vec::new();
 
     for piece in debracketed.split_whitespace() {
         let trimmed = piece.trim_matches(|c: char| {
-            matches!(c, '"' | ',' | ';' | ':' | '(' | ')' | '{' | '}' | '!' | '?' | '.')
+            matches!(c, '"' | ',' | ';' | ':' | '(' | ')' | '{' | '}' | '!' | '?' | '.' | '#')
         });
         if trimmed.is_empty() || is_code_or_path_token(trimmed) {
             continue;
@@ -185,9 +251,15 @@ pub(super) fn sanitize_query(raw_query: &str, is_music: bool) -> Option<String> 
             continue;
         }
         kept.push(clean);
-        if !is_stopword(&low) && low.len() >= 2 {
-            if !(is_music && is_itunes_collision(&low)) {
-                anchors.push(low);
+        // Split hyphenated terms (e.g. "local-first") when evaluating specific anchors
+        for part in low.split('-').filter(|p| !p.is_empty()) {
+            if !is_stopword(part)
+                && !is_harness_noise(part)
+                && !is_generic_collision(part)
+                && part.len() >= 2
+                && !(is_music && is_itunes_collision(part))
+            {
+                specific_anchors.push(part.to_string());
             }
         }
     }
@@ -205,10 +277,10 @@ pub(super) fn sanitize_query(raw_query: &str, is_music: bool) -> Option<String> 
         kept.pop();
     }
 
-    if kept.is_empty() || anchors.is_empty() {
+    if kept.is_empty() || specific_anchors.is_empty() {
         return None;
     }
-    if anchors.len() == 1 && anchors[0].len() < 4 {
+    if specific_anchors.len() == 1 && specific_anchors[0].len() < 4 {
         return None;
     }
 
@@ -271,7 +343,7 @@ pub(super) fn gate_hacker_news_hit(title: &str, prose: Option<&str>) -> bool {
     let Some(body) = prose.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    if contains_empty_substance_wrapper(body) {
+    if contains_empty_substance_wrapper(body) || super::scrape_gate::is_nav_chrome_or_shell(body) {
         return false;
     }
 
@@ -521,14 +593,20 @@ fn jaccard_4grams(a: &str, b: &str) -> f64 {
     }
 }
 
-/// Verify that a fetched Wikipedia / HN / RSS hit actually matches the sanitized query
-/// rather than a fuzzy typo collision (e.g. `"trim the fat"` -> `"TimTheTatman"`).
+/// Verify that a fetched Wikipedia / HN / ArXiv / RSS hit actually matches specific
+/// (non-generic) query anchors rather than a fuzzy typo or generic-word collision
+/// (e.g. `"trim the fat"` -> `"TimTheTatman"`, `"draft project"` -> `"Drax Project"`).
 pub(super) fn is_relevant_to_query(query: &str, title: &str, body: &str) -> bool {
-    let anchors: Vec<String> = substantive_tokens(query)
+    let all_anchors: Vec<String> = substantive_tokens(query)
         .into_iter()
         .filter(|t| t.len() >= 3 && !is_harness_noise(t))
         .collect();
-    if anchors.is_empty() {
+    let specific_anchors: Vec<String> = all_anchors
+        .iter()
+        .filter(|t| !is_generic_collision(t))
+        .cloned()
+        .collect();
+    if specific_anchors.is_empty() {
         return false;
     }
     let title_toks: HashSet<String> = word_tokens(title).into_iter().collect();
@@ -550,16 +628,30 @@ pub(super) fn is_relevant_to_query(query: &str, title: &str, body: &str) -> bool
         false
     };
 
-    let title_hits = anchors.iter().filter(|a| matches_in(a, &title_toks)).count();
-    let combined_hits = anchors
+    let specific_title_hits = specific_anchors
+        .iter()
+        .filter(|a| matches_in(a, &title_toks))
+        .count();
+    let specific_combined_hits = specific_anchors
+        .iter()
+        .filter(|a| matches_in(a, &title_toks) || matches_in(a, &body_toks))
+        .count();
+    let total_combined_hits = all_anchors
         .iter()
         .filter(|a| matches_in(a, &title_toks) || matches_in(a, &body_toks))
         .count();
 
-    if anchors.len() == 1 {
-        combined_hits >= 1
+    if specific_anchors.len() == 1 {
+        if specific_combined_hits == 0 {
+            return false;
+        }
+        if all_anchors.len() >= 2 {
+            specific_title_hits >= 1 || total_combined_hits >= 2
+        } else {
+            true
+        }
     } else {
-        title_hits >= 1 || combined_hits >= 2
+        specific_combined_hits >= 2
     }
 }
 
@@ -699,6 +791,69 @@ mod tests {
             "research-backed life simplification subtraction",
             "Why people systematically overlook subtractive changes",
             "A Nature study by Adams et al. shows people default to additive solutions rather than subtraction when simplifying systems."
+        ));
+    }
+
+    #[test]
+    fn sanitize_query_blocks_generic_keyword_collisions_and_dev_task_phrases() {
+        assert_eq!(sanitize_query("studio work", false), None);
+        assert_eq!(sanitize_query("CreateTaskInput default", false), None);
+        assert_eq!(sanitize_query("spin up studio", false), None);
+        assert_eq!(sanitize_query("draft PR #68 project", false), None);
+        assert_eq!(sanitize_query("unclip sidebar left nav", false), None);
+        assert_eq!(sanitize_query("force rebuild button on skipped card", false), None);
+        assert_eq!(
+            sanitize_query("remove top bar divider redundant title collapse", false),
+            None
+        );
+        assert_eq!(sanitize_query("rebuild notebook", false), None);
+        assert_eq!(sanitize_query("rebase PR 92 onto origin main", false), None);
+        assert_eq!(sanitize_query("yanking the whole avatar strip", false), None);
+        assert_eq!(sanitize_query("close all tabs finish task leave on time", false), None);
+        assert_eq!(sanitize_query("<optimize base screen experience>", false), None);
+        assert_eq!(sanitize_query("revisit_comfort", false), None);
+
+        // Generic modifiers paired with real domain anchors MUST still pass
+        assert_eq!(
+            sanitize_query("default mode network", false).as_deref(),
+            Some("default mode network")
+        );
+        assert_eq!(
+            sanitize_query("jupyter notebook", false).as_deref(),
+            Some("jupyter notebook")
+        );
+        assert_eq!(
+            sanitize_query("continual learning and adaptive systems", false).as_deref(),
+            Some("continual learning and adaptive systems")
+        );
+    }
+
+    #[test]
+    fn relevance_gate_blocks_generic_word_and_arxiv_collisions() {
+        assert!(!is_relevant_to_query(
+            "draft project",
+            "Drax Project",
+            "Drax Project are a New Zealand pop and R&B band formed in Wellington in 2014."
+        ));
+        assert!(!is_relevant_to_query(
+            "studio work",
+            "Workweek and weekend",
+            "The weekdays and weekend are the complementary parts of the week devoted to labour and rest."
+        ));
+        assert!(!is_relevant_to_query(
+            "unclip sidebar left nav",
+            "Three-Step Nav: A Hierarchical Global-Local Planner for Zero-Shot Vision-and-Language Navigation",
+            "Breakthrough progress in vision-based navigation through unknown environments has been achieved by multimodal LLMs."
+        ));
+        assert!(!is_relevant_to_query(
+            "eminem music",
+            "Positivity-Preserving Analysis of Numerical Schemes for Ideal Magnetohydrodynamics",
+            "Numerical schemes provably preserving the positivity of density and pressure are desirable for MHD."
+        ));
+        assert!(is_relevant_to_query(
+            "continual learning and adaptive systems",
+            "Meta-Learning Representations for Continual Learning",
+            "A continual learning agent should build on existing knowledge to adapt quickly while minimizing catastrophic forgetting."
         ));
     }
 
