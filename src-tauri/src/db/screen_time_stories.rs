@@ -447,7 +447,20 @@ impl EpisodicDb {
             }) {
                 for (ts, src, title) in rows.flatten() {
                     let sl = src.to_ascii_lowercase();
-                    let cat = if sl.contains("music") || sl.contains("itunes") || sl.contains("bandcamp") {
+                    let cat = if sl.contains("music")
+                        || sl.contains("itunes")
+                        || sl.contains("bandcamp")
+                        || sl.starts_with("nts_")
+                        || sl.starts_with("kexp_")
+                        || matches!(
+                            sl.as_str(),
+                            "aquarium_drunkard"
+                                | "the_quietus"
+                                | "a_closer_listen"
+                                | "foxy_digitalis"
+                                | "post_trash"
+                        )
+                    {
                         "music"
                     } else {
                         "curiosity"

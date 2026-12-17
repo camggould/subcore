@@ -14,8 +14,8 @@ impl EpisodicDb {
         let is_url = lower_t.starts_with("http://") || lower_t.starts_with("https://");
         let max_len = if is_url { 240 } else { 96 };
         let looks_like_harness_junk = clean_topic.chars().count() > max_len
-            || lower_t.contains("build_studio")
-            || lower_t.contains("explore_novelty")
+            || crate::core::curiosity::CuriosityEngine::is_internal_tag(clean_topic)
+            || crate::core::curiosity::CuriosityEngine::is_internal_tag(clean_slug)
             || lower_t.contains("state.json")
             || lower_t.contains("server-side")
             || clean_topic.contains('<')

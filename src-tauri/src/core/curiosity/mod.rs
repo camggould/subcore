@@ -2,6 +2,7 @@ mod content_gate;
 mod fetchers;
 mod forage;
 mod impulse;
+mod music_discovery;
 mod pocket_sweep;
 mod query_relevance;
 mod scrape_gate;
@@ -270,6 +271,13 @@ impl CuriosityEngine {
             let slug = Self::slugify(topic);
             let _ = db.upsert_interest(&slug, topic, cat, sal);
         }
+    }
+
+    /// Returns true if `raw` matches an internal Subcore agency/curiosity action or mode tag
+    /// (snake_case, kebab-case, or space-separated — e.g. `explore_novelty`, `explore-novelty`,
+    /// `explore novelty`, `revisit_comfort`, `browse_feed`, `build_studio`).
+    pub fn is_internal_tag(raw: &str) -> bool {
+        content_gate::is_internal_action_or_mode_tag(raw)
     }
 
     /// Returns true if `raw` is either a direct URL or a substantive, non-ambiguous topic

@@ -109,7 +109,7 @@ impl CuriosityEngine {
         None
     }
 
-    async fn fetch_webpage_prose(client: &reqwest::Client, url: &str) -> Option<String> {
+    pub(super) async fn fetch_webpage_prose(client: &reqwest::Client, url: &str) -> Option<String> {
         let lower = url.to_ascii_lowercase();
         if lower.contains("youtube.com")
             || lower.contains("youtu.be")
@@ -134,7 +134,7 @@ impl CuriosityEngine {
             return None;
         }
         let bytes = resp.bytes().await.ok()?;
-        let slice = &bytes[..bytes.len().min(256 * 1024)];
+        let slice = &bytes[..bytes.len().min(512 * 1024)];
         let html = String::from_utf8_lossy(slice);
         let prose = extract_readable_text_from_html(&html, 3000);
         if prose.len() >= 180 && !scrape_gate::is_nav_chrome_or_shell(&prose) {
@@ -355,7 +355,7 @@ impl CuriosityEngine {
 
     /// Music rabbit-hole fetcher: queries Apple's public iTunes Search API for songs & albums
     /// around a sanitized music query/artist, rejecting harness tokens, soundtrack drift, and scatter.
-    async fn fetch_itunes_music_graph(
+    pub(super) async fn fetch_itunes_music_graph(
         client: &reqwest::Client,
         query: &str,
         db: &EpisodicDb,
@@ -488,7 +488,7 @@ impl CuriosityEngine {
 
     /// Lightweight XML tag extractor for RSS/Atom feeds (Bandcamp Daily, Public Domain Review,
     /// Aquarium Drunkard, Hyperallergic) — zero extra crates needed.
-    fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
+    pub(super) fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
         let open = format!("<{tag}");
         let close = format!("</{tag}>");
         let start = block.find(&open)?;
@@ -847,22 +847,23 @@ impl CuriosityEngine {
             return Err(format!("No new unseen pages found under '{target_url}'"));
         }
 
-        let music_allowed = settings.effective().connections.apple_music.can_read();
-        let prefer_music = music_allowed
-            && (mode_hint == Some("music_dig")
-                || (mode_hint.is_none() && category == "music"));
+        let apple_music_allowed = settings.effective().connections.apple_music.can_read();
+        let prefer_music = mode_hint == Some("music_dig")
+            || (mode_hint.is_none() && category == "music");
         let prefer_art = mode_hint == Some("visual_art")
             || (mode_hint.is_none() && category == "art");
         let prefer_hn = mode_hint == Some("essay_critique")
             || (mode_hint.is_none() && (category == "tech" || category == "science" || category == "ideas" || category == "docs"));
 
         if prefer_music {
-            if let Some(hit) = Self::fetch_itunes_music_graph(&client, trimmed_topic, db).await {
-                return Ok(hit);
-            }
-            if let Some(hit) =
-                Self::fetch_culture_rss_essay(&client, trimmed_topic, "music", forage_count, db)
-                    .await
+            if let Some(hit) = music_discovery::discover_music_artifact(
+                &client,
+                trimmed_topic,
+                forage_count,
+                apple_music_allowed,
+                db,
+            )
+            .await
             {
                 return Ok(hit);
             }

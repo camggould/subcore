@@ -408,10 +408,11 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 let lead_clean = lead.trim();
                 let is_direct_url =
                     lead_clean.starts_with("http://") || lead_clean.starts_with("https://");
+                let lead_is_music = !is_direct_url && Self::categorize_topic(lead_clean) == "music";
                 let lead_sanitized = if is_direct_url {
                     lead_clean.to_string()
                 } else {
-                    match content_gate::sanitize_query(lead_clean, false) {
+                    match content_gate::sanitize_query(lead_clean, lead_is_music) {
                         Some(q) => q,
                         None => break,
                     }
