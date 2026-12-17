@@ -27,7 +27,7 @@ impl AppState {
     /// stamina & `Q(a|s)` reward), Associative Memory (64-D engrams + Rescorla-Wagner trust),
     /// and `/api/brain/stream` SSE—with 0-token Anti-Hijacking Firewall gating every mention.
     pub async fn poll_bluesky_sensory_signals(&self) -> Result<(u64, u64, u64), String> {
-        if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
+        if !self.settings.bluesky_configured() {
             return Ok((0, 0, 0));
         }
         if self
@@ -430,7 +430,7 @@ impl AppState {
         tl_cursor: &mut Option<String>,
         search_cursor: &mut Option<String>,
     ) -> Result<serde_json::Value, String> {
-        if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
+        if !self.settings.bluesky_configured() {
             return Err("Bluesky is not configured or disabled".to_string());
         }
         let now_utc = Utc::now();
@@ -943,7 +943,7 @@ impl AppState {
     /// 2. Browse live external posts (timeline or broad open-world search) so the agent breathes real
     ///    outside culture and can organically like, repost, follow, unfollow, reply, or post.
     pub async fn run_bluesky_world_pulse(&self) -> Result<serde_json::Value, String> {
-        if !self.settings.bluesky_configured() || !self.settings.bsky_enabled {
+        if !self.settings.bluesky_configured() {
             return Err("Bluesky is not configured or disabled".to_string());
         }
         let now_utc = Utc::now();

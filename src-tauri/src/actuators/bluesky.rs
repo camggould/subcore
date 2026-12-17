@@ -110,6 +110,8 @@ pub enum ExternalScreenVerdict {
 pub struct BskySession {
     pub did: String,
     pub handle: String,
+    pub identifier: String,
+    pub pds: String,
     pub access_jwt: String,
     pub created_at: DateTime<Utc>,
 }
@@ -227,7 +229,7 @@ impl BlueskyClient {
         let mut st = Self::load_state(db);
         st.configured_handle = Some(sess.handle);
         st.did = Some(sess.did);
-        st.enabled = settings.bsky_enabled;
+        st.enabled = settings.effective().bsky_enabled;
         st.recent_notifications = notifs.iter().take(10).cloned().collect();
         st.recent_feed = feed.iter().take(6).cloned().collect();
         Self::save_state(db, &st);
@@ -236,7 +238,7 @@ impl BlueskyClient {
 
     /// Live Bluesky feed & mention visibility block injected into the agent's SelfModel.
     pub fn format_prompt_block(settings: &Settings, db: &EpisodicDb) -> String {
-        if !settings.bluesky_configured() || !settings.bsky_enabled {
+        if !settings.bluesky_configured() {
             return String::new();
         }
         let st = Self::load_state(db);
@@ -333,8 +335,9 @@ impl BlueskyClient {
 
     pub fn snapshot(settings: &Settings, db: &EpisodicDb) -> BskySnapshot {
         let st = Self::load_state(db);
+        let eff = settings.effective();
         let configured = settings.bluesky_configured();
-        let handle = settings
+        let handle = eff
             .bsky_handle
             .clone()
             .or(st.configured_handle.clone());
@@ -343,7 +346,7 @@ impl BlueskyClient {
             .map(|h| format!("https://bsky.app/profile/{}", h.trim_start_matches('@')));
         BskySnapshot {
             configured,
-            enabled: configured && settings.bsky_enabled,
+            enabled: configured,
             handle,
             did: st.did,
             profile_url,
@@ -440,33 +443,41 @@ impl BlueskyClient {
     }
 
     async fn ensure_session(&mut self, settings: &Settings) -> Result<BskySession, String> {
-        if let Some(sess) = &self.session {
-            // Access JWTs on bsky.social live ~2h; refresh proactively after 75 minutes
-            if (Utc::now() - sess.created_at).num_minutes() < 75 {
-                return Ok(sess.clone());
-            }
-        }
-
-        let identifier = settings
+        let eff = settings.effective();
+        let identifier = eff
             .bsky_handle
             .as_deref()
             .map(str::trim)
+            .map(|s| s.trim_start_matches('@'))
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "BSKY_HANDLE not configured".to_string())?;
-        let password = settings
+            .ok_or_else(|| "BSKY_HANDLE not configured".to_string())?
+            .to_string();
+        let password = eff
             .bsky_app_password
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "BSKY_APP_PASSWORD not configured".to_string())?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+            .ok_or_else(|| "BSKY_APP_PASSWORD not configured".to_string())?
+            .to_string();
+        let pds = eff.bsky_pds_url.trim_end_matches('/').to_string();
+
+        if let Some(sess) = &self.session {
+            // Access JWTs on bsky.social live ~2h; refresh proactively after 75 minutes,
+            // and immediately re-authenticate if the agent's handle or PDS changed live.
+            if (Utc::now() - sess.created_at).num_minutes() < 75
+                && sess.identifier.eq_ignore_ascii_case(&identifier)
+                && sess.pds == pds
+            {
+                return Ok(sess.clone());
+            }
+        }
 
         let url = format!("{pds}/xrpc/com.atproto.server.createSession");
         let resp = self
             .http
             .post(&url)
             .json(&serde_json::json!({
-                "identifier": identifier.trim_start_matches('@'),
+                "identifier": identifier,
                 "password": password,
             }))
             .send()
@@ -491,7 +502,7 @@ impl BlueskyClient {
         let handle = body
             .get("handle")
             .and_then(|v| v.as_str())
-            .unwrap_or(identifier)
+            .unwrap_or(&identifier)
             .to_string();
         let access_jwt = body
             .get("accessJwt")
@@ -502,6 +513,8 @@ impl BlueskyClient {
         let sess = BskySession {
             did,
             handle,
+            identifier,
+            pds,
             access_jwt,
             created_at: Utc::now(),
         };
@@ -526,7 +539,7 @@ impl BlueskyClient {
         let Ok(sess) = self.ensure_session(settings).await else {
             return fallback;
         };
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/app.bsky.feed.getPostThread");
         let Ok(resp) = self
             .http
@@ -619,7 +632,7 @@ impl BlueskyClient {
         cursor: Option<&str>,
     ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/app.bsky.feed.getFeed");
         let limit_s = limit.clamp(1, 30).to_string();
         let mut params: Vec<(&str, &str)> = vec![
@@ -677,7 +690,7 @@ impl BlueskyClient {
         cursor: Option<&str>,
     ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/app.bsky.feed.getTimeline");
         let limit_s = limit.clamp(1, 30).to_string();
         let mut params: Vec<(&str, &str)> = vec![("limit", &limit_s)];
@@ -730,7 +743,7 @@ impl BlueskyClient {
         cursor: Option<&str>,
     ) -> Result<(Vec<BskyPostSummary>, Option<String>), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/app.bsky.feed.searchPosts");
         let limit_s = limit.clamp(1, 25).to_string();
         let mut params: Vec<(&str, &str)> = vec![
@@ -786,7 +799,7 @@ impl BlueskyClient {
         limit: usize,
     ) -> Result<Vec<BskyNotificationItem>, String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!(
             "{pds}/xrpc/app.bsky.notification.listNotifications?limit={}",
             limit.clamp(1, 30)
@@ -927,7 +940,7 @@ impl BlueskyClient {
         uri: &str,
     ) -> Result<BskyPostSummary, String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/app.bsky.feed.getPosts");
         let resp = self
             .http
@@ -959,7 +972,7 @@ impl BlueskyClient {
         reply_to_handle: Option<String>,
     ) -> Result<BskyPublishedPost, String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let text: String = raw_text.trim().chars().take(295).collect();
         if text.is_empty() {
             return Err("Cannot publish empty Bluesky post".to_string());
@@ -1024,7 +1037,7 @@ impl BlueskyClient {
         let mut st = Self::load_state(db);
         st.configured_handle = Some(sess.handle);
         st.did = Some(sess.did);
-        st.enabled = settings.bsky_enabled;
+        st.enabled = settings.effective().bsky_enabled;
         if reply.is_some() {
             st.replies_total += 1;
         } else {
@@ -1046,7 +1059,7 @@ impl BlueskyClient {
         cid: &str,
     ) -> Result<(), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/com.atproto.repo.createRecord");
         let resp = self
             .http
@@ -1082,7 +1095,7 @@ impl BlueskyClient {
         mime_type: &str,
     ) -> Result<serde_json::Value, String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/com.atproto.repo.uploadBlob");
         let resp = self
             .http
@@ -1180,7 +1193,7 @@ impl BlueskyClient {
         banner_path: Option<&str>,
     ) -> Result<serde_json::Value, String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
 
         // 1. Read existing `app.bsky.actor.profile` record so omitted fields stay intact
         let get_url = format!("{pds}/xrpc/com.atproto.repo.getRecord");
@@ -1268,7 +1281,7 @@ impl BlueskyClient {
             return Ok(clean.to_string());
         }
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/com.atproto.identity.resolveHandle");
         let resp = self
             .http
@@ -1296,7 +1309,7 @@ impl BlueskyClient {
         cid: &str,
     ) -> Result<(), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/com.atproto.repo.createRecord");
         let resp = self
             .http
@@ -1342,7 +1355,7 @@ impl BlueskyClient {
     ) -> Result<(), String> {
         let target_did = self.resolve_handle(settings, handle).await?;
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         // Find the follow record rkey in the agent's own repo
         let list_url = format!("{pds}/xrpc/com.atproto.repo.listRecords");
         let resp = self
@@ -1408,7 +1421,7 @@ impl BlueskyClient {
         subject_did: &str,
     ) -> Result<(), String> {
         let sess = self.ensure_session(settings).await?;
-        let pds = settings.bsky_pds_url.trim_end_matches('/');
+        let pds = sess.pds.as_str();
         let url = format!("{pds}/xrpc/com.atproto.repo.createRecord");
         let resp = self
             .http

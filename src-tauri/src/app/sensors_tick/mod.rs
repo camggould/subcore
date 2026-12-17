@@ -1068,7 +1068,7 @@ impl AppState {
             // Fast Bluesky sensory nerve (every 90s, 0 LLM tokens when quiet!):
             // Turns incoming likes, follows, reposts, replies, and mentions into real brain inputs
             // (Locus Coeruleus arousal + Insula reinforcement + Associative engrams + live SSE pulses).
-            if self.settings.bluesky_configured() && self.settings.bsky_enabled {
+            if self.settings.bluesky_configured() {
                 let signal_due = {
                     let last = self.last_bluesky_signal_at.lock().await;
                     last.map(|t| (now_utc - t).num_seconds() >= 90)
