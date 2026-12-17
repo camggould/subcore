@@ -5,11 +5,14 @@
 //! local `SmallModel` (`core::commitment`) directly into Studio execution via `agency_wake`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use chrono::{Local, Utc};
+use chrono::{DateTime, Local, Utc};
 use tracing::info;
 
+use crate::core::backchannel_tasks::{TaskActor, TaskStatus, UpdateTaskInput};
 use crate::core::commitment::{
     build_subcortex_turn_classifier_prompt, enqueue_commitment, has_dispatchable_work,
     load_commitments, mark_commitment_dispatched, parse_subcortex_turn_classification,
@@ -18,6 +21,11 @@ use crate::core::commitment::{
     CommitmentSource, EnqueueCommitmentRequest, SubcortexTurnClassification, TurnClassifierInput,
 };
 use crate::core::studio_context::format_trigger_brief;
+use crate::core::studio_continuation::{
+    evaluate_studio_continuation, load_continuation_state,
+    reset_continuation_chain_on_manual_start, save_continuation_state, ContinuationDecision,
+    ContinuationProspect, ContinuationStopReason, StudioContinuationPolicy, StudioRunOutcome,
+};
 use crate::core::studio_origin::StudioOrigin;
 use crate::core::task_trigger::TurnExecutionEvidence;
 use crate::cortex::small_model::SmallModel;
@@ -25,7 +33,7 @@ use crate::db::EpisodicDb;
 use crate::schemas::BrainActivationEvent;
 use crate::{AppState, INSULA_STATE_KV_KEY};
 
-use super::studio_tags::StudioTagParse;
+use super::studio_tags::{StudioDelegateCall, StudioTagParse};
 
 pub(crate) struct SubcortexClassifierJob {
     pub channel: CommitmentChannel,
@@ -98,6 +106,7 @@ impl AppState {
                     goal.clone(), title.clone(), phase.clone(), progress, execution_log, playable_urls, origin, explicit_task_id, prompt_context.clone(),
                 ).await
             {
+                reset_continuation_chain_on_manual_start(&self.db);
                 return true;
             }
             let queued_title = title.unwrap_or_else(|| goal.chars().take(64).collect());
@@ -329,12 +338,348 @@ pub(crate) fn reconcile_commitment_after_studio(
     if updated { save_commitments(db, &q); }
 }
 
-pub(crate) fn wake_agency_if_work_pending(
-    db: &EpisodicDb, root_data_dir: &Path, agent_id: &str, agency_wake: &tokio::sync::Notify,
-) {
+/// Enqueue a follow-up prospect emitted via `<studio_delegate ...>` from inside a running
+/// Studio session so the post-completion continuation hook can chain into it cleanly.
+pub(crate) fn enqueue_followup_delegate_from_studio(
+    db: &EpisodicDb,
+    delegate: &StudioDelegateCall,
+    origin: &StudioOrigin,
+) -> Option<(u64, String)> {
+    let raw_goal = delegate
+        .goal
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let instr = delegate.instructions.trim();
+            (!instr.is_empty()).then_some(instr)
+        })
+        .or_else(|| delegate.title.as_deref().map(str::trim).filter(|s| !s.is_empty()))?;
+    let title = delegate
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| raw_goal.chars().take(64).collect());
+    let phase = if !delegate.instructions.trim().is_empty() {
+        delegate.instructions.trim().chars().take(120).collect()
+    } else {
+        format!("Follow-up: {title}")
+    };
+    let now = Utc::now();
+    let mut q = load_commitments(db);
+    let id = enqueue_commitment(
+        &mut q,
+        EnqueueCommitmentRequest {
+            title: title.clone(),
+            goal: raw_goal.to_string(),
+            phase,
+            channel: origin.channel(),
+            room_id: origin.room_id().map(str::to_string),
+            peer_id: origin.peer_id().map(str::to_string),
+            peer_name: origin.peer_name().map(str::to_string),
+            source: CommitmentSource::StudioDelegate,
+            linked_task_id: None,
+            prompt_context: None,
+        },
+        now,
+    )?;
+    save_commitments(db, &q);
+    let _ = db.insert_episodic_event(
+        "subcortex_commitment_queued",
+        &serde_json::json!({
+            "id": id,
+            "title": title,
+            "channel": origin.channel().as_str(),
+            "source": CommitmentSource::StudioDelegate,
+            "queued_from_studio": true,
+        })
+        .to_string(),
+    );
+    Some((id, title))
+}
+
+pub(crate) fn evaluate_and_apply_studio_continuation(
+    db: &EpisodicDb,
+    root_data_dir: &Path,
+    agent_name: &str,
+    outcome: &StudioRunOutcome,
+    policy: &StudioContinuationPolicy,
+    now: DateTime<Utc>,
+) -> ContinuationDecision {
+    let prev_state = load_continuation_state(db);
+    let mut next_state = prev_state.clone();
     let q = load_commitments(db);
     let tasks = crate::core::backchannel_tasks::list_tasks(root_data_dir);
-    if has_dispatchable_work(&q, &tasks, agent_id, Utc::now()) {
-        agency_wake.notify_one();
+
+    let decision = evaluate_studio_continuation(&mut next_state, outcome, &q, &tasks, policy, now);
+    match &decision {
+        ContinuationDecision::Continue {
+            prospect,
+            next_chain_count,
+            settle_delay_secs,
+        } => {
+            if let ContinuationProspect::TriageTask { task_id, title, .. } = prospect {
+                let claim_res = crate::core::backchannel_tasks::update_task(
+                    root_data_dir,
+                    *task_id,
+                    UpdateTaskInput {
+                        status: Some(TaskStatus::Active),
+                        assignee_id: Some(Some(outcome.agent_id.clone())),
+                        assignee_name: Some(Some(if agent_name.trim().is_empty() {
+                            outcome.agent_id.clone()
+                        } else {
+                            agent_name.trim().to_string()
+                        })),
+                        actor: TaskActor::Agent(outcome.agent_id.clone()),
+                        ..Default::default()
+                    },
+                );
+                if let Err(err) = claim_res {
+                    info!(
+                        agent_id = outcome.agent_id.as_str(),
+                        task_id = *task_id,
+                        error = %err,
+                        "Studio auto-continuation skipped triage claim (concurrently updated)"
+                    );
+                    let mut fallback_state = prev_state;
+                    fallback_state.last_run_ended_at = Some(now);
+                    fallback_state.last_finished_task_id = outcome.linked_task_id;
+                    save_continuation_state(db, &fallback_state);
+                    return ContinuationDecision::Stop {
+                        reason: ContinuationStopReason::NoQueuedProspect,
+                    };
+                }
+                info!(
+                    agent_id = outcome.agent_id.as_str(),
+                    task_id = *task_id,
+                    title = title.as_str(),
+                    chain = *next_chain_count,
+                    "Studio auto-continuation claimed next triage prospect"
+                );
+            }
+            save_continuation_state(db, &next_state);
+            let _ = db.insert_episodic_event(
+                "studio_continuation",
+                &serde_json::json!({
+                    "decision": "continue",
+                    "chain_count": next_chain_count,
+                    "prospect_kind": prospect.kind_str(),
+                    "task_id": prospect.task_id(),
+                    "title": prospect.title(),
+                    "settle_delay_secs": settle_delay_secs,
+                })
+                .to_string(),
+            );
+            decision
+        }
+        ContinuationDecision::Stop { reason } => {
+            save_continuation_state(db, &next_state);
+            if reason.is_guardrail_stop() {
+                info!(
+                    agent_id = outcome.agent_id.as_str(),
+                    reason = reason.as_str(),
+                    chains = next_state.consecutive_chains,
+                    window_chains = next_state.chains_in_window,
+                    failures = next_state.consecutive_failures,
+                    "Studio auto-continuation stopped by guardrail"
+                );
+                let _ = db.insert_episodic_event(
+                    "studio_continuation",
+                    &serde_json::json!({
+                        "decision": "stop",
+                        "reason": reason.as_str(),
+                        "chain_count": next_state.consecutive_chains,
+                        "window_chains": next_state.chains_in_window,
+                        "consecutive_failures": next_state.consecutive_failures,
+                    })
+                    .to_string(),
+                );
+            }
+            decision
+        }
+    }
+}
+
+/// Evaluate post-Studio continuation under explicit loop guardrails, claim any selected
+/// `Triage` prospect atomically, and wake `agency` after a short settle delay.
+pub(crate) fn maybe_schedule_studio_continuation(
+    db: &EpisodicDb,
+    root_data_dir: &Path,
+    agent_name: &str,
+    outcome: &StudioRunOutcome,
+    studio_cancel: &Arc<AtomicBool>,
+    agency_wake: &Arc<tokio::sync::Notify>,
+    brain_tx: &tokio::sync::broadcast::Sender<BrainActivationEvent>,
+) -> ContinuationDecision {
+    let policy = StudioContinuationPolicy::from_env();
+    let now = Utc::now();
+    let decision =
+        evaluate_and_apply_studio_continuation(db, root_data_dir, agent_name, outcome, &policy, now);
+    if let ContinuationDecision::Continue {
+        ref prospect,
+        next_chain_count,
+        settle_delay_secs,
+    } = decision
+    {
+        let _ = brain_tx.send(BrainActivationEvent {
+            timestamp: now,
+            organ: "basal_ganglia".into(),
+            intensity: 0.80,
+            valence: 0.35,
+            label: format!("Studio chain #{next_chain_count} queued"),
+            detail: prospect.title().to_string(),
+        });
+        let wake = Arc::clone(agency_wake);
+        let cancel = Arc::clone(studio_cancel);
+        tokio::spawn(async move {
+            if settle_delay_secs > 0 {
+                tokio::time::sleep(Duration::from_secs(settle_delay_secs)).await;
+            }
+            if !cancel.load(Ordering::SeqCst) {
+                wake.notify_one();
+            }
+        });
+    }
+    decision
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    use super::*;
+    use crate::core::backchannel_tasks::{create_task, list_tasks, CreateTaskInput, TaskPriority};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_test_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("subcore_cont_loop_{tag}_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn continuation_claims_triage_task_atomically_and_exposes_it_to_dispatch() {
+        let dir = temp_test_dir("claim_triage");
+        let db = EpisodicDb::open(&dir.join("test.db")).unwrap();
+        let created = create_task(
+            &dir,
+            CreateTaskInput {
+                title: "Build next prospect".into(),
+                priority: Some(TaskPriority::High),
+                room_id: Some("general".into()),
+                created_by: "User".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let outcome = StudioRunOutcome {
+            agent_id: "alpha".into(),
+            finished_title: "Finished Task".into(),
+            goal: "Completed prior task".into(),
+            linked_task_id: None,
+            origin_room_id: Some("general".into()),
+            completed_cleanly: true,
+            checkpointed_cleanly: false,
+            halted_by_user: false,
+            fatigue_aborted: false,
+            wrote_any_files: true,
+            energy_after: 0.78,
+            autonomous_builds_allowed: true,
+            mock_hardware: false,
+        };
+        let now = Utc::now();
+        let dec = evaluate_and_apply_studio_continuation(
+            &db,
+            &dir,
+            "Alpha",
+            &outcome,
+            &StudioContinuationPolicy::default(),
+            now,
+        );
+        assert!(matches!(
+            dec,
+            ContinuationDecision::Continue {
+                prospect: ContinuationProspect::TriageTask { task_id, .. },
+                next_chain_count: 1,
+                ..
+            } if task_id == created.id
+        ));
+
+        let tasks = list_tasks(&dir);
+        assert_eq!(tasks[0].status, TaskStatus::Active);
+        assert_eq!(tasks[0].assignee_id.as_deref(), Some("alpha"));
+        let next = select_next_dispatchable(&load_commitments(&db), &tasks, "alpha", now)
+            .expect("claimed triage task must be immediately dispatchable");
+        assert_eq!(next.task_id, Some(created.id));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn followup_delegate_inside_studio_queues_for_continuation_and_halt_blocks_it() {
+        let dir = temp_test_dir("followup_delegate");
+        let db = EpisodicDb::open(&dir.join("test.db")).unwrap();
+        let del = StudioDelegateCall {
+            title: Some("Follow-up benchmark".into()),
+            goal: Some("Run follow-up ablation benchmark".into()),
+            instructions: "Benchmark step latency".into(),
+        };
+        let queued = enqueue_followup_delegate_from_studio(
+            &db,
+            &del,
+            &StudioOrigin::backchannel("general"),
+        );
+        assert!(queued.is_some());
+
+        let mut halted_outcome = StudioRunOutcome {
+            agent_id: "alpha".into(),
+            finished_title: "Initial Audit".into(),
+            goal: "Initial audit".into(),
+            linked_task_id: None,
+            origin_room_id: Some("general".into()),
+            completed_cleanly: false,
+            checkpointed_cleanly: false,
+            halted_by_user: true,
+            fatigue_aborted: false,
+            wrote_any_files: true,
+            energy_after: 0.80,
+            autonomous_builds_allowed: true,
+            mock_hardware: false,
+        };
+        let now = Utc::now();
+        assert_eq!(
+            evaluate_and_apply_studio_continuation(
+                &db,
+                &dir,
+                "Alpha",
+                &halted_outcome,
+                &StudioContinuationPolicy::default(),
+                now,
+            ),
+            ContinuationDecision::Stop {
+                reason: ContinuationStopReason::HaltedByUser,
+            }
+        );
+
+        halted_outcome.halted_by_user = false;
+        halted_outcome.completed_cleanly = true;
+        let dec = evaluate_and_apply_studio_continuation(
+            &db,
+            &dir,
+            "Alpha",
+            &halted_outcome,
+            &StudioContinuationPolicy::default(),
+            now + chrono::Duration::seconds(10),
+        );
+        assert!(matches!(
+            dec,
+            ContinuationDecision::Continue {
+                prospect: ContinuationProspect::QueuedCommitment { ref title, .. },
+                next_chain_count: 1,
+                ..
+            } if title == "Follow-up benchmark"
+        ));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
