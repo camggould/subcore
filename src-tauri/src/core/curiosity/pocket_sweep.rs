@@ -3,6 +3,12 @@ use std::collections::HashSet;
 
 const INTERNAL_SNAKE_BLOCKLIST: &[&str] = &[
     "build_studio",
+    "explore_novelty",
+    "revisit_comfort",
+    "browse_feed",
+    "post_story",
+    "reach_out",
+    "monologue",
     "music_dig",
     "essay_critique",
     "visual_art",
@@ -12,6 +18,7 @@ const INTERNAL_SNAKE_BLOCKLIST: &[&str] = &[
     "studio_status",
     "studio_finish",
     "studio_checkpoint",
+    "studio_delegate",
     "sandbox_exec",
     "sandbox_run",
     "sandbox_write",
@@ -20,6 +27,10 @@ const INTERNAL_SNAKE_BLOCKLIST: &[&str] = &[
     "sandbox_tinker",
     "private_note",
     "playlist_add",
+    "follow_pull",
+    "focus_interest",
+    "drop_interest",
+    "dig_deeper",
     "run_skill",
     "save_discovery",
     "mock_hardware",
@@ -484,6 +495,16 @@ mod tests {
         ))
         .unwrap();
         db.insert_agent_experience(&make_exp(
+            "explore-novelty",
+            "itunes_music",
+            "Quinn Lars Phillips — Novelty",
+            Some("https://music.apple.com/us/album/novelty/456"),
+            "Horizon - EP · House",
+            "Stale explore_novelty leak.",
+            0.84,
+        ))
+        .unwrap();
+        db.insert_agent_experience(&make_exp(
             "bioluminescent-deep-sea",
             "simulated",
             "Field Notes on bioluminescent deep sea",
@@ -524,9 +545,9 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(db.count_unshared_experiences(), 5);
+        assert_eq!(db.count_unshared_experiences(), 6);
         let swept = CuriosityEngine::sweep_stale_experiences(&db, &settings).unwrap();
-        assert_eq!(swept, 3);
+        assert_eq!(swept, 4);
         assert_eq!(db.count_unshared_experiences(), 2);
 
         let best = db.get_best_unshared_experience(0.50).unwrap().unwrap();

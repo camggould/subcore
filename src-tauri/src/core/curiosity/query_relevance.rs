@@ -181,14 +181,16 @@ fn parse_query_tokens(raw_query: &str, is_music: bool) -> Option<QueryContext> {
     }
 
     let debracketed = strip_bracket_tags(raw);
-    let mut raw_substantive_count = 0usize;
-    let mut stripped_noise_count = 0usize;
+    let (cleaned_actions, stripped_actions) =
+        content_gate::strip_internal_action_phrases(&debracketed);
+    let mut raw_substantive_count = stripped_actions;
+    let mut stripped_noise_count = stripped_actions;
     let mut kept_tokens: Vec<String> = Vec::new();
     let mut specific_anchors: Vec<String> = Vec::new();
     let mut context_modifiers: Vec<String> = Vec::new();
     let mut ordered_terms: Vec<String> = Vec::new();
 
-    for piece in debracketed.split_whitespace() {
+    for piece in cleaned_actions.split_whitespace() {
         let trimmed = piece.trim_matches(|c: char| {
             matches!(
                 c,

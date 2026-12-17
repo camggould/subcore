@@ -91,6 +91,10 @@ pub(super) fn is_webpage_scrape_source(source: &str) -> bool {
             | "url_scrape"
             | "bandcamp_daily"
             | "aquarium_drunkard"
+            | "the_quietus"
+            | "a_closer_listen"
+            | "foxy_digitalis"
+            | "post_trash"
             | "public_domain_review"
             | "hyperallergic"
     )

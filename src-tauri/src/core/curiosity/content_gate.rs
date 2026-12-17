@@ -134,6 +134,128 @@ const KEBAB_CODE_PREFIXES: &[&str] = &[
     "workspace-", "organism-", "unclaimed-", "bench-", "test-", "web-", "eval-", "agent-",
 ];
 
+const INTERNAL_ACTION_OR_MODE_PHRASES: &[&str] = &[
+    "explore novelty",
+    "revisit comfort",
+    "browse feed",
+    "post story",
+    "build studio",
+    "reach out",
+    "music dig",
+    "essay critique",
+    "sandbox tinker",
+    "follow pull",
+    "focus interest",
+    "drop interest",
+    "dig deeper",
+    "save discovery",
+    "private note",
+    "playlist add",
+    "studio delegate",
+    "itunes music",
+    "inner notebook",
+    "curiosity pressure",
+    "unshared finds",
+    "agent experiences",
+];
+
+const INTERNAL_SNAKE_ACTIONS: &[&str] = &[
+    "explore_novelty",
+    "revisit_comfort",
+    "browse_feed",
+    "post_story",
+    "build_studio",
+    "reach_out",
+    "music_dig",
+    "essay_critique",
+    "visual_art",
+    "sandbox_tinker",
+    "follow_pull",
+    "focus_interest",
+    "drop_interest",
+    "dig_deeper",
+    "save_discovery",
+    "private_note",
+    "playlist_add",
+    "studio_delegate",
+    "itunes_music",
+    "inner_notebook",
+];
+
+const INTERNAL_STANDALONE_ACTIONS: &[&str] = &["monologue", "rest"];
+
+fn norm_action_piece(raw: &str) -> String {
+    raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
+        .to_ascii_lowercase()
+        .replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Strip internal agency/curiosity action & mode tags (snake_case, kebab-case, or space-separated,
+/// e.g. `explore_novelty`, `explore-novelty`, `explore novelty`, `revisit comfort`, `build_studio`)
+/// from a raw query string and return `(cleaned, stripped_count)`.
+pub(super) fn strip_internal_action_phrases(raw: &str) -> (String, usize) {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let mut stripped = 0usize;
+    let mut i = 0usize;
+    while i < words.len() {
+        let w = words[i];
+        let w_low = w
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
+            .to_ascii_lowercase();
+        if w_low == "visual_art" || w_low == "visual-art" {
+            stripped += 1;
+            i += 1;
+            continue;
+        }
+        let one_norm = norm_action_piece(w);
+        if INTERNAL_ACTION_OR_MODE_PHRASES.contains(&one_norm.as_str())
+            || (words.len() == 1 && INTERNAL_STANDALONE_ACTIONS.contains(&one_norm.as_str()))
+        {
+            stripped += 1;
+            i += 1;
+            continue;
+        }
+        if i + 1 < words.len() {
+            let pair = format!("{one_norm} {}", norm_action_piece(words[i + 1]));
+            if INTERNAL_ACTION_OR_MODE_PHRASES.contains(&pair.as_str()) {
+                stripped += 1;
+                i += 2;
+                continue;
+            }
+        }
+        kept.push(w);
+        i += 1;
+    }
+    (kept.join(" "), stripped)
+}
+
+pub(super) fn is_internal_action_or_mode_tag(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if INTERNAL_SNAKE_ACTIONS.iter().any(|s| low.contains(s)) || low == "visual-art" {
+        return true;
+    }
+    let (cleaned, stripped) = strip_internal_action_phrases(trimmed);
+    if stripped == 0 {
+        return false;
+    }
+    cleaned
+        .split_whitespace()
+        .all(|w| {
+            let lw = w
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase();
+            lw.is_empty() || is_itunes_collision(&lw) || is_stopword(&lw)
+        })
+}
+
 pub(super) fn is_harness_noise(low: &str) -> bool {
     HARNESS_NOISE_WORDS.contains(&low)
 }
@@ -678,6 +800,46 @@ mod tests {
             None
         );
         assert_eq!(sanitize_query("rebuild notebook", false), None);
+
+        // Internal curiosity/agency tags must be blocked in snake_case, kebab-case, and space forms
+        for internal in [
+            "explore_novelty",
+            "explore-novelty",
+            "explore novelty",
+            "explore novelty music",
+            "revisit_comfort",
+            "revisit-comfort",
+            "revisit comfort",
+            "browse_feed",
+            "browse-feed",
+            "browse feed",
+            "post_story",
+            "post story",
+            "build_studio",
+            "build studio",
+            "reach_out",
+            "reach out",
+            "monologue",
+            "music_dig",
+            "music dig",
+            "visual_art",
+            "follow_pull",
+        ] {
+            assert_eq!(
+                sanitize_query(internal, false),
+                None,
+                "expected internal tag '{internal}' to be rejected for general queries"
+            );
+            assert_eq!(
+                sanitize_query(internal, true),
+                None,
+                "expected internal tag '{internal}' to be rejected for music queries"
+            );
+        }
+        // Genuine human topics must still pass cleanly
+        assert!(sanitize_query("visual art history", false).is_some());
+        assert!(sanitize_query("Hiroshi Yoshimura", true).is_some());
+        assert!(sanitize_query("ambient electronic and experimental", true).is_some());
         assert_eq!(sanitize_query("rebase PR 92 onto origin main", false), None);
         assert_eq!(sanitize_query("yanking the whole avatar strip", false), None);
         assert_eq!(sanitize_query("close all tabs finish task leave on time", false), None);
