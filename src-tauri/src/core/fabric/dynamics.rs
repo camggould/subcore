@@ -316,6 +316,7 @@ impl PatternFabric {
             tension: if kind == "bridge" { 0.62 } else { 0.0 },
             source_action,
             source_state,
+            channel_scope: None,
             motor,
             edges: Vec::new(),
             distinct_days: 1,

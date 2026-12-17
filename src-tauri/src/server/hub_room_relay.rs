@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,144 +8,6 @@ use crate::AppState;
 use super::hub::{resolve_entry_display_name, AgentHub};
 
 impl AgentHub {
-    /// Lightweight pure-Rust background impulse loop (~0 mW idle): periodically checks whether
-    /// any agent has strong internal energy/curiosity/social drive and wants to initiate a thought
-    /// in the shared Backchannel room on its own. Strictly rate-limited and defaults to QUIET.
-    pub(super) fn spawn_autonomous_backchannel_impulses(hub: Arc<Self>) {
-        tokio::spawn(async move {
-            let mut cooldown_until: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
-            // Wait 8 minutes after boot so startup stays quiet and calm
-            tokio::time::sleep(Duration::from_secs(480)).await;
-            let mut ticker = tokio::time::interval(Duration::from_secs(360));
-            loop {
-                ticker.tick().await;
-                let bc = crate::core::backchannel::load_backchannel(&hub.root_data_dir);
-                let order = hub.order.read().map(|g| g.clone()).unwrap_or_default();
-                if order.len() < 2 {
-                    continue;
-                }
-                let now = chrono::Utc::now();
-                // Don't interrupt an active room: require >= 25 min of room quiet before an autonomous drop-in
-                if let Some(last) = bc.messages.last() {
-                    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&last.timestamp) {
-                        if (now - ts.with_timezone(&chrono::Utc)).num_minutes() < 25 {
-                            continue;
-                        }
-                    }
-                }
-                let candidates: Vec<(crate::config::AgentProfile, Arc<AppState>)> = hub
-                    .entries
-                    .read()
-                    .map(|map| {
-                        order
-                            .iter()
-                            .filter_map(|id| {
-                                map.get(id)
-                                    .map(|e| (e.profile.clone(), Arc::clone(&e.state)))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                // Pick the single agent with the highest live internal impulse (energy + drive),
-                // respecting per-agent cooldowns (45m after a post, brief 10m after a QUIET decline).
-                let mut best: Option<(f64, crate::config::AgentProfile, Arc<AppState>)> = None;
-                for (prof, st) in candidates {
-                    if let Some(until) = cooldown_until.get(&prof.id) {
-                        if now < *until {
-                            continue;
-                        }
-                    }
-                    let ins = st.insula.lock().await.snapshot(now);
-                    if ins.energy < 0.45 {
-                        continue;
-                    }
-                    let impulse = ins.energy * 0.40
-                        + ins.curiosity_debt * 0.25
-                        + ins.creative_itch * 0.25
-                        + (1.0 - ins.social_saturation) * 0.20;
-                    if impulse < 0.58 {
-                        continue;
-                    }
-                    if best.as_ref().is_none_or(|(b, _, _)| impulse > *b) {
-                        best = Some((impulse, prof, st));
-                    }
-                }
-                let Some((_score, prof, st)) = best else {
-                    continue;
-                };
-                let all_roster: Vec<(String, String)> = hub
-                    .entries
-                    .read()
-                    .map(|map| {
-                        order
-                            .iter()
-                            .filter_map(|id| {
-                                map.get(id).map(|e| {
-                                    (id.clone(), resolve_entry_display_name(&e.profile, &e.state))
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let ident = crate::load_agent_identity(&st.db);
-                let self_display_name = resolve_entry_display_name(&prof, &st);
-                let peers_line = all_roster
-                    .iter()
-                    .filter(|(id, _)| id != &prof.id)
-                    .map(|(_, n)| n.clone())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let peers_str = if peers_line.is_empty() {
-                    "none yet".to_string()
-                } else {
-                    peers_line
-                };
-                match st
-                    .compose_backchannel_reply(
-                        &peers_str,
-                        &bc.messages,
-                        crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse,
-                        &[],
-                    )
-                    .await
-                {
-                    Ok(Some(text)) => {
-                        if crate::core::backchannel::append_backchannel_message(
-                            &hub.root_data_dir,
-                            &prof.id,
-                            &self_display_name,
-                            &prof.accent,
-                            ident.avatar_url.clone(),
-                            &text,
-                            None,
-                        )
-                        .is_ok()
-                        {
-                            cooldown_until.insert(
-                                prof.id.clone(),
-                                crate::core::backchannel::autonomous_impulse_cooldown_until(
-                                    now, true,
-                                ),
-                            );
-                            info!("Autonomous Backchannel impulse posted by '{}'", self_display_name);
-                        }
-                    }
-                    Ok(None) => {
-                        cooldown_until.insert(
-                            prof.id.clone(),
-                            crate::core::backchannel::autonomous_impulse_cooldown_until(now, false),
-                        );
-                    }
-                    Err(err) => warn!(
-                        "Autonomous Backchannel impulse failed for '{}': {err}",
-                        prof.id
-                    ),
-                }
-            }
-        });
-    }
-
     pub(super) fn spawn_backchannel_relay(hub: Arc<Self>) {
         let mut rx = crate::core::rooms::room_bus().subscribe();
         let (queue_tx, mut queue_rx) =
@@ -253,6 +114,17 @@ impl AgentHub {
             .unwrap_or_default();
         if candidates.is_empty() {
             return;
+        }
+
+        // 0-token associative imprint ("who said what and where") for all room members (including bystanders).
+        let room_scope = crate::core::channel_memory::MemoryChannelScope::group_room(&room.id, &room.name);
+        let trig_key = if trigger.sender_id == "user" { "source:primary_user".into() } else { format!("peer:{}", trigger.sender_id) };
+        let (now_local, now_utc) = (chrono::Local::now(), chrono::Utc::now());
+        for (_, st, _) in &candidates {
+            let _ = crate::core::channel_memory::record_utterance_engram(
+                &st.db, &trig_key, &trigger.sender_name, &trigger.content, &room_scope, "room",
+                None, 0.0, 0.45, now_local, now_utc, st.plasticity_gate.is_locked(),
+            );
         }
 
         // Stage 1 (0 tokens): detect explicitly addressed agents (via @mention/name or direct reply_to)

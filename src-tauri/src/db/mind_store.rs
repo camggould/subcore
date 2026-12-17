@@ -172,6 +172,10 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_action TEXT", []);
         let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_state_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN speaker_label TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_kind TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_label TEXT", []);
         let vec_json = serde_json::to_string(&eng.context_vec).unwrap_or_else(|_| "[]".to_string());
         let state_json = eng
             .source_state
@@ -181,8 +185,8 @@ impl EpisodicDb {
             "INSERT INTO sensory_engrams (
                 context_vec_json, summary, speaker_key, music_cue, time_cue, location_cue,
                 valence, arousal, distinct_days_recalled, last_recalled_day, graduated, created_at,
-                source_action, source_state_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                source_action, source_state_json, speaker_label, channel_kind, channel_id, channel_label
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 vec_json,
                 eng.summary,
@@ -198,6 +202,10 @@ impl EpisodicDb {
                 eng.created_at.to_rfc3339(),
                 eng.source_action,
                 state_json,
+                eng.speaker_label,
+                eng.channel_kind,
+                eng.channel_id,
+                eng.channel_label,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -208,11 +216,16 @@ impl EpisodicDb {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_action TEXT", []);
         let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN source_state_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN speaker_label TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_kind TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE sensory_engrams ADD COLUMN channel_label TEXT", []);
         let mut stmt = conn
             .prepare(
                 "SELECT id, context_vec_json, summary, speaker_key, music_cue, time_cue,
                         location_cue, valence, arousal, distinct_days_recalled,
-                        last_recalled_day, graduated, created_at, source_action, source_state_json
+                        last_recalled_day, graduated, created_at, source_action, source_state_json,
+                        speaker_label, channel_kind, channel_id, channel_label
                  FROM sensory_engrams
                  ORDER BY id DESC
                  LIMIT ?1",
@@ -235,6 +248,10 @@ impl EpisodicDb {
                     context_vec,
                     summary: r.get(2)?,
                     speaker_key: r.get(3)?,
+                    speaker_label: r.get(15)?,
+                    channel_kind: r.get(16)?,
+                    channel_id: r.get(17)?,
+                    channel_label: r.get(18)?,
                     music_cue: r.get(4)?,
                     time_cue: r.get(5)?,
                     location_cue: r.get(6)?,

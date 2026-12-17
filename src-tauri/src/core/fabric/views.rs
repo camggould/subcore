@@ -122,19 +122,35 @@ impl PatternFabric {
     // WHOLE-BRAIN UNIFIED CONTEXT BLOCK (Black-Box Human Language for Chat & Studio)
     // =========================================================================
 
+    pub fn set_cell_channel_scope(&mut self, cell_id: u64, scope_key: impl Into<String>) {
+        if let Some(cell) = self.state.cells.iter_mut().find(|c| c.id == cell_id) {
+            cell.channel_scope = Some(scope_key.into());
+        }
+    }
+
     pub fn build_unified_mind_context(
         &self,
         speaker_key: Option<&str>,
         include_skills: bool,
     ) -> String {
+        self.build_unified_mind_context_for_scope(speaker_key, include_skills, None)
+    }
+
+    pub fn build_unified_mind_context_for_scope(
+        &self,
+        speaker_key: Option<&str>,
+        include_skills: bool,
+        query_scope: Option<&crate::core::channel_memory::MemoryChannelScope>,
+    ) -> String {
+        use crate::core::channel_memory::fabric_cell_visible_in_scope;
         let mut sections = Vec::<String>::new();
 
-        // 1. Live glowing thoughts (Working Memory = active cells across all channels)
+        // 1. Live glowing thoughts (Working Memory = active cells visible in this channel scope)
         let mut active: Vec<&PatternCell> = self
             .state
             .cells
             .iter()
-            .filter(|c| c.activation >= 0.26)
+            .filter(|c| c.activation >= 0.26 && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         active.sort_by(|a, b| {
             b.activation
@@ -170,7 +186,7 @@ impl PatternFabric {
                 let mut rel_notes = Vec::new();
                 for edge in person.edges.iter().take(4) {
                     if let Some(nb) = self.state.cells.iter().find(|c| c.id == edge.target_id) {
-                        if nb.kind != "person" {
+                        if nb.kind != "person" && fabric_cell_visible_in_scope(nb, query_scope) {
                             rel_notes.push(format!("  - {}", nb.label));
                         }
                     }
@@ -190,7 +206,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.kind == "taste" && c.valence >= 0.18 && c.adaptation < 0.40)
+            .filter(|c| c.kind == "taste" && c.valence >= 0.18 && c.adaptation < 0.40 && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         fresh_taste.sort_by(|a, b| {
             (b.vitality + b.valence)
@@ -201,7 +217,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.adaptation >= 0.45 && c.kind != "person")
+            .filter(|c| c.adaptation >= 0.45 && c.kind != "person" && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         stale_taste.sort_by(|a, b| {
             b.adaptation
@@ -236,7 +252,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.motor.as_ref().is_some_and(|m| m.kind == "intention" && m.armed))
+            .filter(|c| c.motor.as_ref().is_some_and(|m| m.kind == "intention" && m.armed) && fabric_cell_visible_in_scope(c, query_scope))
             .take(4)
             .collect();
         if !armed.is_empty() {
@@ -270,12 +286,14 @@ impl PatternFabric {
             }
         }
 
-        // 6. Latest overnight REM Bridge (#2)
-        if let Some(rem) = self.state.rem_bridges.last() {
-            sections.push(format!(
-                "Lingering overnight dream/bridge thought: {}",
-                rem.insight
-            ));
+        // 6. Latest overnight REM Bridge (#2) — omit in non-DM rooms if bridge references private DM
+        if matches!(query_scope, None | Some(crate::core::channel_memory::MemoryChannelScope::UserDm)) {
+            if let Some(rem) = self.state.rem_bridges.last() {
+                sections.push(format!(
+                    "Lingering overnight dream/bridge thought: {}",
+                    rem.insight
+                ));
+            }
         }
 
         // 7. Unresolved Multi-Day Tensions & Loose Forward Day Horizon (Zeigarnik Field)
@@ -283,7 +301,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.tension >= 0.30 && c.kind != "person")
+            .filter(|c| c.tension >= 0.30 && c.kind != "person" && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         tensions.sort_by(|a, b| {
             b.tension
@@ -299,8 +317,10 @@ impl PatternFabric {
                 .join("\n");
             sections.push(format!("Unresolved multi-day tensions you're orbiting:\n{list}"));
         }
-        if let Some(ref h) = self.state.day_horizon {
-            sections.push(format!("Loose forward feel for today: {}", h.summary));
+        if matches!(query_scope, None | Some(crate::core::channel_memory::MemoryChannelScope::UserDm)) {
+            if let Some(ref h) = self.state.day_horizon {
+                sections.push(format!("Loose forward feel for today: {}", h.summary));
+            }
         }
 
         sections.join("\n\n")

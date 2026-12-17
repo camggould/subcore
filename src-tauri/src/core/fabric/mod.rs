@@ -95,6 +95,9 @@ pub struct PatternCell {
     pub source_action: Option<String>,
     #[serde(default)]
     pub source_state: Option<Vec<f64>>,
+    /// Optional channel privacy scope (`"user_dm"`, `"room:<id>"`, `"peer_dm:<thread_id>"`, etc.)
+    #[serde(default)]
+    pub channel_scope: Option<String>,
     /// Optional armed prospective cue or myelinated skill/habit binding
     #[serde(default)]
     pub motor: Option<MotorBinding>,
