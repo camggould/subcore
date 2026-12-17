@@ -2,6 +2,7 @@ use chrono::{DateTime, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::core::substrate::policy::LinUcbArm;
+use crate::core::user_rhythm::AvailabilityPrior;
 use crate::schemas::{BasalGangliaSnapshot, StateVector, ThalamusSnapshot};
 
 const D: usize = 8;
@@ -142,19 +143,52 @@ impl BasalGanglia {
         focus_streak_min: f64,
         now: DateTime<Utc>,
     ) -> GateDecision {
-        let ctx = self.encode_context(state_vec, thalamus, focus_streak_min, now);
-        let dnd_active = ctx[7] > 0.5;
-        let score = self.score_context(&ctx);
+        self.decide_proactive_wake_with_rhythm(trigger_kind, state_vec, thalamus, focus_streak_min, now, None)
+    }
 
-        // User-explicit daily schedules respect DND/sleep only if sleep; otherwise strong positive boost
-        let effective_score = match trigger_kind {
+    /// Evaluate Go / No-Go with an optional smooth `AvailabilityPrior` from `UserRhythmModel`.
+    ///
+    /// Never hard-gates circadian quiet hours: applies `prior.score_bias` smoothly so the LinUCB
+    /// bandit can still learn late-night responsiveness (and immediately lifts when live session
+    /// presence is active). Only explicit OS Focus (`dnd` / `sleep`) acts as a hard suppressor.
+    pub fn decide_proactive_wake_with_rhythm(
+        &mut self,
+        trigger_kind: &str,
+        state_vec: &StateVector,
+        thalamus: &ThalamusSnapshot,
+        focus_streak_min: f64,
+        now: DateTime<Utc>,
+        rhythm_prior: Option<&AvailabilityPrior>,
+    ) -> GateDecision {
+        let ctx = self.encode_context(state_vec, thalamus, focus_streak_min, now);
+        let focus_mode = thalamus
+            .ios_state
+            .as_ref()
+            .and_then(|ios| ios.focus_mode.as_deref())
+            .map(|s| s.trim().to_ascii_lowercase());
+        let sleep_focus = matches!(focus_mode.as_deref(), Some("sleep"));
+        let dnd_active = ctx[7] > 0.5 || rhythm_prior.is_some_and(|p| p.focus_blocked);
+        let score = self.score_context(&ctx);
+        let rhythm_bias = rhythm_prior
+            .filter(|p| !p.focus_blocked)
+            .map(|p| p.score_bias)
+            .unwrap_or(0.0);
+
+        // User-explicit daily schedules respect Sleep Focus; otherwise strong positive boost
+        let base_score = match trigger_kind {
             "daily" => score + 0.45,
             "hrv_deviation" => score + 0.20,
             "workout_completed" => score + 0.15,
             _ => score,
         };
+        let effective_score = base_score + rhythm_bias;
 
-        let (go, reason) = if dnd_active && trigger_kind != "hrv_deviation" {
+        let (go, reason) = if sleep_focus {
+            (
+                false,
+                format!("No-Go ({trigger_kind}): iPhone Sleep Focus active (score {effective_score:.2})"),
+            )
+        } else if dnd_active && trigger_kind != "hrv_deviation" {
             (
                 false,
                 format!("No-Go ({trigger_kind}): iPhone Focus/DND active (score {effective_score:.2})"),
@@ -162,12 +196,18 @@ impl BasalGanglia {
         } else if effective_score >= self.state.go_threshold {
             (
                 true,
-                format!("Go ({trigger_kind}): expected value {effective_score:.2} >= {:.2}", self.state.go_threshold),
+                format!(
+                    "Go ({trigger_kind}): expected value {effective_score:.2} >= {:.2} (rhythm bias {rhythm_bias:+.2})",
+                    self.state.go_threshold
+                ),
             )
         } else {
             (
                 false,
-                format!("No-Go ({trigger_kind}): expected value {effective_score:.2} < {:.2}", self.state.go_threshold),
+                format!(
+                    "No-Go ({trigger_kind}): expected value {effective_score:.2} < {:.2} (rhythm bias {rhythm_bias:+.2})",
+                    self.state.go_threshold
+                ),
             )
         };
 
@@ -322,5 +362,65 @@ mod tests {
         let updated = bg.record_reward(Some(&ctx), -1.0, true);
         assert!(!updated);
         assert_eq!(bg.state.b, b_before);
+    }
+
+    #[test]
+    fn rhythm_prior_guides_3am_smoothly_and_lets_bandit_learn_late_nights() {
+        use crate::core::user_rhythm::{LocalHourSample, UserRhythmModel};
+        use chrono::NaiveDate;
+
+        let mut samples = Vec::new();
+        let base = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        for d in 0..6 {
+            for &h in &[9, 12, 15, 18, 21] {
+                samples.push(LocalHourSample {
+                    local_date: base + chrono::Duration::days(d),
+                    hour: h,
+                    is_weekend: false,
+                    age_days: 2.0,
+                });
+            }
+        }
+        let rhythm = UserRhythmModel::from_hour_samples(&samples);
+        let asleep_3am = rhythm.availability_prior_at(3, false, None, Some(300.0));
+        let awake_3am = rhythm.availability_prior_at(3, false, None, Some(8.0));
+
+        let mut bg_asleep = BasalGanglia::new(None);
+        // Set a recent nudge gap so the baseline sits near threshold and the prior actually steers Go/No-Go.
+        let now = Utc::now();
+        bg_asleep.state.last_nudge_at = Some(now - chrono::Duration::minutes(20));
+        let mut bg_awake = BasalGanglia::new(Some(bg_asleep.state.clone()));
+
+        let st = StateVector::default();
+        let mut th = Thalamus::new(None, None, None);
+        let snap = th.ingest_ios(&IosSignalPayload {
+            event_type: "focus_change".to_string(),
+            focus_mode: Some("none".to_string()),
+            ..Default::default()
+        });
+
+        let dec_asleep = bg_asleep.decide_proactive_wake_with_rhythm("social_rhythm", &st, &snap, 55.0, now, Some(&asleep_3am));
+        let dec_awake = bg_awake.decide_proactive_wake_with_rhythm("social_rhythm", &st, &snap, 55.0, now, Some(&awake_3am));
+        assert!(
+            dec_awake.score > dec_asleep.score + 0.30,
+            "live late-night presence should lift score smoothly ({} vs {})",
+            dec_awake.score,
+            dec_asleep.score
+        );
+        assert!(dec_awake.go, "active 3am late-night session should be Go: {}", dec_awake.reason);
+
+        // Even without live presence, repeated positive late-night rewards teach the bandit to Go at 3am.
+        let mut bg_learn = BasalGanglia::new(Some(bg_asleep.state.clone()));
+        bg_learn.state.last_nudge_at = Some(now - chrono::Duration::minutes(20));
+        let ctx = bg_learn.encode_context(&st, &snap, 55.0, now);
+        for _ in 0..6 {
+            bg_learn.record_reward(Some(&ctx), 1.0, false);
+        }
+        let dec_learned = bg_learn.decide_proactive_wake_with_rhythm("social_rhythm", &st, &snap, 55.0, now, Some(&asleep_3am));
+        assert!(
+            dec_learned.go && dec_learned.score > dec_asleep.score,
+            "bandit should overcome 3am quiet prior after positive late-night rewards: {}",
+            dec_learned.reason
+        );
     }
 }

@@ -10,6 +10,9 @@ use crate::schemas::ThalamusSnapshot;
 pub const DEFAULT_QUIET_START_HOUR: u32 = 23;
 pub const DEFAULT_QUIET_END_HOUR: u32 = 8;
 
+/// Soft advisory threshold below which ambient non-bandit hints treat the hour as a quiet trough.
+pub const SOFT_QUIET_AVAILABILITY_THRESHOLD: f64 = 0.30;
+
 const MIN_SAMPLES_FOR_LEARNED: usize = 8;
 const MIN_DAYS_FOR_LEARNED: usize = 3;
 const RECENCY_HALF_LIFE_DAYS: f64 = 14.0;
@@ -19,6 +22,8 @@ const MIN_QUIET_RUN_HOURS: u32 = 4;
 const FALLBACK_TROUGH_HOURS: usize = 6;
 const QUIET_RELATIVE_THRESHOLD: f64 = 0.22;
 const DAY_TYPE_SHRINKAGE_PRIOR: f64 = 3.5;
+const LIVE_PRESENCE_DECAY_MINS: f64 = 45.0;
+const LEARNED_AVAILABILITY_FLOOR: f64 = 0.06;
 
 /// A single local interaction observation `(date, hour, is_weekend)` with age in days.
 #[derive(Debug, Clone, Copy)]
@@ -64,24 +69,59 @@ impl QuietWindow {
     }
 }
 
-/// Point-in-time receptivity and quiet-window decision for proactive nudges and check-ins.
+/// Smooth continuous availability prior for contextual bandits (`LinUcbArm` routers & Basal Ganglia).
+///
+/// Never hard-gates circadian hours: explicit OS Focus (`dnd` / `sleep`) is surfaced via
+/// `focus_blocked`, while historical circadian rhythm + live-session recency flow into continuous
+/// `[0.0, 1.0]` priors so online bandits can learn late-night responsiveness instead of getting
+/// muzzle-locked by a static clock.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AvailabilityPrior {
+    /// Smooth availability probability in `0.0..=1.0` (`0.0` only when `focus_blocked`).
+    pub availability: f64,
+    /// Smooth quiet/suppression feature `1.0 - availability` in `0.0..=1.0`.
+    /// Drop-in continuous replacement for binary `quiet_hours_or_dnd` bandit features.
+    pub quiet_prior: f64,
+    /// Historical circadian availability prior (`0.0..=1.0`) before live-session recency boost.
+    pub circadian_prior: f64,
+    /// Exponentially decaying live-session presence pulse (`0.0..=1.0`) from recent user messages.
+    pub live_presence: f64,
+    /// Signed continuous score prior bias (`-0.36..=+0.15`, or `-0.85` when `focus_blocked`).
+    pub score_bias: f64,
+    /// True ONLY when explicit OS Focus (`dnd` or `sleep`) is active.
+    pub focus_blocked: bool,
+    /// Confidence in the learned historical schedule (`0.0..=1.0`).
+    pub confidence: f64,
+}
+
+impl AvailabilityPrior {
+    /// Continuous `[0.0, 1.0]` suppression feature for `LinUcbArm` slots expecting quiet/DND signal.
+    pub fn as_bandit_quiet_feature(&self) -> f64 {
+        self.quiet_prior
+    }
+}
+
+/// Point-in-time receptivity assessment and smooth bandit prior for proactive nudges and check-ins.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReceptivityAssessment {
     pub local_hour: u32,
     pub is_weekend: bool,
-    /// Continuous receptivity estimate in `0.0..=1.0` (`0.0` when blocked by Focus/DND).
+    /// Continuous availability estimate in `0.0..=1.0` (`0.0` when blocked by Focus/DND).
     pub receptivity: f64,
-    /// True if currently inside the learned/fallback quiet window or blocked by Focus/DND.
+    /// Smooth bandit-ready prior bundle (circadian + live-session presence + signed score bias).
+    pub prior: AvailabilityPrior,
+    /// Advisory quiet-window indicator (true if Focus-blocked, or inside quiet trough without live activity).
     pub in_quiet_window: bool,
-    /// True specifically when iOS Focus (`dnd` or `sleep`) is suppressing outreach.
+    /// True specifically when explicit OS Focus (`dnd` or `sleep`) is suppressing outreach.
     pub focus_blocked: bool,
-    /// Go/No-Go gate for unsolicited proactive nudges, curiosity pings, and ambient check-ins.
+    /// Hard-gate flag for unsolicited nudges: `false` ONLY on explicit OS Focus (`dnd`/`sleep`),
+    /// never hard-gated by circadian clock hours so bandits can learn late-night responsiveness.
     pub allow_proactive_nudge: bool,
     /// Gate for user-explicit or urgent check-ins (`daily`, `oneshot`, `hrv_deviation`).
     pub allow_urgent_checkin: bool,
     /// Confidence in the learned schedule (`0.0..=1.0`).
     pub confidence: f64,
-    /// Active quiet window for this day type (`weekday` or `weekend`).
+    /// Active circadian quiet window for this day type (`weekday` or `weekend`).
     pub quiet_window: QuietWindow,
     /// Next local hour expected to be receptive when currently quiet (`None` if already open).
     pub next_receptive_hour: Option<u32>,
@@ -93,8 +133,9 @@ pub struct ReceptivityAssessment {
 ///
 /// Deduplicates rapid bursts within each `(local_date, hour)` slot (max 1.0 recency-weighted
 /// presence per day-hour), applies exponential recency decay (14-day half-life), models
-/// separate weekday/weekend curves with shrinkage blending, and falls back to `23:00..08:00`
-/// quiet hours until at least 8 day-hour slots across 3 distinct days are observed.
+/// separate weekday/weekend curves with shrinkage blending, tracks live-session recency so
+/// late-night sessions smoothly raise availability, and falls back smoothly to a periodic
+/// circadian prior until enough history is observed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserRhythmModel {
     pub weekday_raw: [f64; 24],
@@ -103,6 +144,8 @@ pub struct UserRhythmModel {
     pub weekend_slots: usize,
     pub distinct_days: usize,
     pub total_timestamps: usize,
+    /// Age in minutes of the most recent observed user timestamp (`None` if no timestamps).
+    pub most_recent_age_mins: Option<f64>,
 }
 
 impl Default for UserRhythmModel {
@@ -114,8 +157,28 @@ impl Default for UserRhythmModel {
             weekend_slots: 0,
             distinct_days: 0,
             total_timestamps: 0,
+            most_recent_age_mins: None,
         }
     }
+}
+
+/// Smooth periodic cold-start availability prior (`0.10` at 03:00 -> `0.72` at 15:00, zero cliffs).
+pub fn smooth_cold_start_prior(local_hour: u32) -> f64 {
+    let h = (local_hour % 24) as f64;
+    let angle = (h - 15.0) * std::f64::consts::TAU / 24.0;
+    let wave = (0.5 * (1.0 + angle.cos())).clamp(0.0, 1.0);
+    (0.10 + 0.62 * wave.powf(0.85)).clamp(LEARNED_AVAILABILITY_FLOOR, 0.95)
+}
+
+fn live_presence_from_age(age_mins: Option<f64>) -> f64 {
+    match age_mins {
+        Some(m) if m.is_finite() && m >= 0.0 => (-m / LIVE_PRESENCE_DECAY_MINS).exp().clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
 }
 
 impl UserRhythmModel {
@@ -155,11 +218,13 @@ impl UserRhythmModel {
         let mut model = Self { total_timestamps: samples.len(), ..Self::default() };
         let mut slot_weights: HashMap<(NaiveDate, u32, bool), f64> = HashMap::new();
         let mut days: HashSet<NaiveDate> = HashSet::new();
+        let mut min_age_days: Option<f64> = None;
 
         for s in samples {
             if !s.age_days.is_finite() || s.age_days < 0.0 || s.age_days > MAX_LOOKBACK_DAYS {
                 continue;
             }
+            min_age_days = Some(min_age_days.map_or(s.age_days, |cur| cur.min(s.age_days)));
             let h = s.hour % 24;
             let weight = 0.5_f64.powf(s.age_days / RECENCY_HALF_LIFE_DAYS);
             days.insert(s.local_date);
@@ -180,6 +245,7 @@ impl UserRhythmModel {
             }
         }
         model.distinct_days = days.len();
+        model.most_recent_age_mins = min_age_days.map(|d| d * 1440.0);
         model
     }
 
@@ -237,7 +303,7 @@ impl UserRhythmModel {
         smoothed
     }
 
-    /// Derive the primary quiet window for `is_weekend` (or cold-start fallback if unlearned).
+    /// Derive the primary advisory quiet window for `is_weekend` (or cold-start fallback if unlearned).
     pub fn quiet_window(&self, is_weekend: bool) -> QuietWindow {
         if !self.is_learned() {
             return QuietWindow::default_fallback();
@@ -245,96 +311,159 @@ impl UserRhythmModel {
         extract_quiet_window(&self.smoothed_activity_curve(is_weekend))
     }
 
-    /// Continuous receptivity score (`0.0..=1.0`) for `(is_weekend, local_hour)` without Focus override.
+    /// Smooth continuous historical circadian prior (`0.06..=1.0`) for `(is_weekend, local_hour)`.
+    /// Smoothly blends the periodic cold-start prior into the learned curve as confidence grows.
     pub fn hourly_receptivity(&self, is_weekend: bool, local_hour: u32) -> f64 {
         let h = (local_hour % 24) as usize;
-        let prior = if QuietWindow::default_fallback().contains(local_hour) { 0.10 } else { 0.65 };
+        let cold = smooth_cold_start_prior(local_hour);
         if self.total_slots() == 0 {
-            return prior;
+            return cold;
         }
         let curve = self.smoothed_activity_curve(is_weekend);
-        if self.is_learned() {
-            curve[h].clamp(0.0, 1.0)
+        let learned_val = (LEARNED_AVAILABILITY_FLOOR + (1.0 - LEARNED_AVAILABILITY_FLOOR) * curve[h])
+            .clamp(LEARNED_AVAILABILITY_FLOOR, 1.0);
+        let w = self.confidence().clamp(0.0, 1.0);
+        (cold * (1.0 - w) + learned_val * w).clamp(LEARNED_AVAILABILITY_FLOOR, 1.0)
+    }
+
+    /// Compute the smooth bandit-ready `AvailabilityPrior` using `now_local` and optional `thalamus`.
+    pub fn availability_prior(&self, now_local: DateTime<Local>, thalamus: Option<&ThalamusSnapshot>) -> AvailabilityPrior {
+        let is_weekend = matches!(now_local.weekday(), Weekday::Sat | Weekday::Sun);
+        let focus_mode = thalamus
+            .and_then(|t| t.ios_state.as_ref())
+            .and_then(|ios| ios.focus_mode.as_deref());
+        self.availability_prior_at(now_local.hour(), is_weekend, focus_mode, self.most_recent_age_mins)
+    }
+
+    /// Deterministic smooth `AvailabilityPrior` for `(local_hour, is_weekend, focus_mode, recent_activity_mins)`.
+    pub fn availability_prior_at(
+        &self,
+        local_hour: u32,
+        is_weekend: bool,
+        focus_mode: Option<&str>,
+        recent_activity_mins: Option<f64>,
+    ) -> AvailabilityPrior {
+        let focus_norm = focus_mode.map(|s| s.trim().to_ascii_lowercase());
+        let focus_blocked = matches!(focus_norm.as_deref(), Some("dnd") | Some("sleep"));
+        let work_focus = matches!(focus_norm.as_deref(), Some("work"));
+
+        let confidence = self.confidence();
+        let circadian_prior = self.hourly_receptivity(is_weekend, local_hour);
+        let live_presence = live_presence_from_age(recent_activity_mins);
+
+        // Noisy-OR blend: live late-night activity smoothly lifts availability without distorting history.
+        let mut availability = (1.0 - (1.0 - circadian_prior) * (1.0 - 0.85 * live_presence))
+            .clamp(LEARNED_AVAILABILITY_FLOOR, 1.0);
+        if focus_blocked {
+            availability = 0.0;
+        } else if work_focus {
+            availability = (availability * 0.55).clamp(LEARNED_AVAILABILITY_FLOOR, 1.0);
+        }
+
+        let quiet_prior = (1.0 - availability).clamp(0.0, 1.0);
+        let score_bias = if focus_blocked {
+            -0.85
         } else {
-            let w = self.confidence() * 0.5;
-            (prior * (1.0 - w) + curve[h] * w).clamp(0.0, 1.0)
+            let centered = availability - 0.50;
+            let raw_bias = if centered < 0.0 { centered * 0.72 } else { centered * 0.30 };
+            let strength = (0.60 + 0.40 * confidence).max(live_presence);
+            (raw_bias * strength).clamp(-0.36, 0.15)
+        };
+
+        AvailabilityPrior {
+            availability: round3(availability),
+            quiet_prior: round3(quiet_prior),
+            circadian_prior: round3(circadian_prior),
+            live_presence: round3(live_presence),
+            score_bias: round3(score_bias),
+            focus_blocked,
+            confidence: round3(confidence),
         }
     }
 
-    /// Assess current receptivity and quiet-window status using `now_local` and optional `thalamus`.
+    /// Assess current receptivity and smooth prior using `now_local` and optional `thalamus`.
     pub fn assess(&self, now_local: DateTime<Local>, thalamus: Option<&ThalamusSnapshot>) -> ReceptivityAssessment {
         let is_weekend = matches!(now_local.weekday(), Weekday::Sat | Weekday::Sun);
         let focus_mode = thalamus
             .and_then(|t| t.ios_state.as_ref())
             .and_then(|ios| ios.focus_mode.as_deref());
-        self.assess_at(now_local.hour(), is_weekend, focus_mode)
+        self.assess_at_with_recency(now_local.hour(), is_weekend, focus_mode, self.most_recent_age_mins)
     }
 
     /// Deterministic timezone-pure assessment helper for `(local_hour, is_weekend, focus_mode)`.
     pub fn assess_at(&self, local_hour: u32, is_weekend: bool, focus_mode: Option<&str>) -> ReceptivityAssessment {
+        self.assess_at_with_recency(local_hour, is_weekend, focus_mode, self.most_recent_age_mins)
+    }
+
+    /// Deterministic assessment with explicit `recent_activity_mins` override (e.g. live late-night tests).
+    pub fn assess_at_with_recency(
+        &self,
+        local_hour: u32,
+        is_weekend: bool,
+        focus_mode: Option<&str>,
+        recent_activity_mins: Option<f64>,
+    ) -> ReceptivityAssessment {
         let h = local_hour % 24;
         let focus_norm = focus_mode.map(|s| s.trim().to_ascii_lowercase());
-        let focus_blocked = matches!(focus_norm.as_deref(), Some("dnd") | Some("sleep"));
         let work_focus = matches!(focus_norm.as_deref(), Some("work"));
+        let prior = self.availability_prior_at(h, is_weekend, focus_mode, recent_activity_mins);
 
         let quiet_window = self.quiet_window(is_weekend);
-        let circadian_quiet = quiet_window.contains(h);
-        let confidence = self.confidence();
-
-        let mut receptivity = self.hourly_receptivity(is_weekend, h);
-        if focus_blocked {
-            receptivity = 0.0;
-        } else if work_focus {
-            receptivity *= 0.50;
-        }
-
-        let in_quiet_window = focus_blocked || circadian_quiet;
-        let allow_proactive_nudge = !in_quiet_window;
+        let circadian_quiet = quiet_window.contains(h) && prior.availability < SOFT_QUIET_AVAILABILITY_THRESHOLD;
+        let in_quiet_window = prior.focus_blocked || circadian_quiet;
+        // Zero circadian hard gates: only explicit OS Focus (`dnd`/`sleep`) hard-blocks proactive nudges.
+        let allow_proactive_nudge = !prior.focus_blocked;
         let allow_urgent_checkin = !matches!(focus_norm.as_deref(), Some("sleep"));
-        let next_receptive_hour = if in_quiet_window && !focus_blocked {
+        let next_receptive_hour = if in_quiet_window && !prior.focus_blocked {
             self.find_next_receptive_hour(h, is_weekend, &quiet_window)
         } else {
             None
         };
 
         let day_label = if is_weekend { "weekend" } else { "weekday" };
-        let reason = if focus_blocked {
+        let reason = if prior.focus_blocked {
             format!("Suppressed: iOS Focus '{}' active", focus_norm.as_deref().unwrap_or("dnd"))
         } else if circadian_quiet {
-            let src = if quiet_window.learned { "learned" } else { "default" };
+            let src = if quiet_window.learned { "learned" } else { "prior" };
             format!(
-                "Quiet ({src} {day_label} window {:02}:00..{:02}:00, receptivity {:.0}%)",
-                quiet_window.start_hour, quiet_window.end_hour_exclusive, receptivity * 100.0
+                "Soft quiet prior ({src} {day_label} {:02}:00..{:02}:00, avail {:.0}%, bias {:+.2})",
+                quiet_window.start_hour, quiet_window.end_hour_exclusive, prior.availability * 100.0, prior.score_bias
+            )
+        } else if prior.live_presence >= 0.35 && quiet_window.contains(h) {
+            format!(
+                "Active late-night session ({day_label} {:02}:00, avail {:.0}%, live {:.0}%)",
+                h, prior.availability * 100.0, prior.live_presence * 100.0
             )
         } else if work_focus {
-            format!("Open with work-focus dampening ({day_label} {:02}:00, receptivity {:.0}%)", h, receptivity * 100.0)
+            format!("Open with work-focus dampening ({day_label} {:02}:00, avail {:.0}%)", h, prior.availability * 100.0)
         } else {
             format!(
-                "Receptive ({day_label} {:02}:00, receptivity {:.0}%, confidence {:.0}%)",
-                h, receptivity * 100.0, confidence * 100.0
+                "Receptive ({day_label} {:02}:00, avail {:.0}%, confidence {:.0}%)",
+                h, prior.availability * 100.0, prior.confidence * 100.0
             )
         };
 
         ReceptivityAssessment {
             local_hour: h,
             is_weekend,
-            receptivity: (receptivity * 1000.0).round() / 1000.0,
+            receptivity: prior.availability,
+            prior,
             in_quiet_window,
-            focus_blocked,
+            focus_blocked: prior.focus_blocked,
             allow_proactive_nudge,
             allow_urgent_checkin,
-            confidence: (confidence * 1000.0).round() / 1000.0,
+            confidence: prior.confidence,
             quiet_window,
             next_receptive_hour,
             reason,
         }
     }
 
-    /// Evaluate whether a proactive trigger kind is permitted under this assessment.
+    /// Evaluate hard-suppression eligibility for a proactive trigger kind.
     ///
-    /// User-explicit schedules (`daily`, `oneshot`) and health anomalies (`hrv_deviation`)
-    /// respect Sleep Focus via `allow_urgent_checkin`, while ambient nudges obey the learned
-    /// circadian quiet window via `allow_proactive_nudge`.
+    /// Only explicit OS Focus modes hard-block (`sleep` blocks all; `dnd` blocks non-urgent).
+    /// Circadian quiet hours are never hard-gated here—they flow as smooth `AvailabilityPrior`
+    /// features/biases into contextual bandits (`BasalGanglia` / `ChannelInstinctPolicy`).
     pub fn allows_trigger(&self, trigger_kind: &str, assessment: &ReceptivityAssessment) -> bool {
         match trigger_kind {
             "daily" | "oneshot" | "hrv_deviation" => assessment.allow_urgent_checkin,
@@ -346,7 +475,7 @@ impl UserRhythmModel {
         for offset in 1..=24 {
             let candidate = (from_hour + offset) % 24;
             if !quiet_window.contains(candidate)
-                && self.hourly_receptivity(is_weekend, candidate) >= QUIET_RELATIVE_THRESHOLD
+                && self.hourly_receptivity(is_weekend, candidate) >= SOFT_QUIET_AVAILABILITY_THRESHOLD
             {
                 return Some(candidate);
             }
@@ -443,17 +572,42 @@ mod tests {
     }
 
     #[test]
-    fn cold_start_falls_back_to_default_quiet_window() {
+    fn cold_start_exposes_smooth_prior_without_hard_gating_3am() {
         let model = UserRhythmModel::default();
         assert!(!model.is_learned());
         assert_eq!(model.confidence(), 0.0);
 
-        let late = model.assess_at(2, false, None);
-        assert!(late.in_quiet_window && !late.allow_proactive_nudge && !late.quiet_window.learned);
+        let late = model.assess_at(3, false, None);
+        assert!(late.in_quiet_window && !late.focus_blocked && !late.quiet_window.learned);
+        assert!(late.allow_proactive_nudge, "3am must not be hard-gated on top of bandits");
+        assert!(late.prior.availability > 0.05 && late.prior.availability < 0.20);
+        assert!(late.prior.quiet_prior > 0.80 && late.prior.quiet_prior < 0.95);
+        assert!(late.prior.score_bias < 0.0 && late.prior.score_bias > -0.25);
         assert_eq!(late.next_receptive_hour, Some(8));
 
-        let day = model.assess_at(14, false, None);
+        let day = model.assess_at(15, false, None);
         assert!(!day.in_quiet_window && day.allow_proactive_nudge && day.next_receptive_hour.is_none());
+        assert!(day.prior.availability > 0.65 && day.prior.score_bias > 0.0);
+
+        // Cold-start prior must be smooth (no abrupt cliff across 22->23 or 07->08).
+        for h in 0..24 {
+            let delta = (smooth_cold_start_prior(h) - smooth_cold_start_prior((h + 1) % 24)).abs();
+            assert!(delta < 0.12, "cold-start prior cliff at {h}:00 (delta={delta:.3})");
+        }
+    }
+
+    #[test]
+    fn live_late_night_activity_smoothly_lifts_3am_availability_prior() {
+        let model = UserRhythmModel::from_hour_samples(&build_schedule(0..6, &[9, 12, 15, 18, 21], false, 2.0));
+        let asleep = model.assess_at_with_recency(3, false, None, Some(300.0));
+        let late_night = model.assess_at_with_recency(3, false, None, Some(10.0));
+
+        assert!(asleep.in_quiet_window && asleep.prior.availability < 0.15 && asleep.prior.quiet_prior > 0.85);
+        assert!(!late_night.in_quiet_window, "recent 3am activity should clear advisory quiet window");
+        assert!(late_night.prior.live_presence > 0.70);
+        assert!(late_night.prior.availability > 0.65, "expected high 3am availability: {:?}", late_night.prior);
+        assert!(late_night.prior.as_bandit_quiet_feature() < 0.35);
+        assert!(late_night.prior.score_bias > 0.0);
     }
 
     #[test]
@@ -463,34 +617,36 @@ mod tests {
         assert!(model.is_learned());
 
         let midnight = model.assess_at(0, false, None);
-        assert!(midnight.allow_proactive_nudge && midnight.receptivity > 0.5);
+        assert!(!midnight.in_quiet_window && midnight.receptivity > 0.5);
 
         let morning = model.assess_at(8, false, None);
-        assert!(morning.in_quiet_window && !morning.allow_proactive_nudge && morning.quiet_window.learned);
+        assert!(morning.in_quiet_window && morning.allow_proactive_nudge && morning.quiet_window.learned);
+        assert!(morning.prior.score_bias < -0.20);
         assert!(matches!(morning.next_receptive_hour, Some(12..=14)));
     }
 
     #[test]
-    fn learns_early_bird_schedule_and_protects_late_evening() {
+    fn learns_early_bird_schedule_and_softly_quiets_late_evening() {
         let samples = build_schedule(0..5, &[5, 7, 10, 13, 16, 18], false, 2.0);
         let model = UserRhythmModel::from_hour_samples(&samples);
         assert!(model.is_learned());
-        assert!(model.assess_at(6, false, None).allow_proactive_nudge);
+        assert!(!model.assess_at(6, false, None).in_quiet_window);
 
         let late_eve = model.assess_at(22, false, None);
-        assert!(late_eve.in_quiet_window && !late_eve.allow_proactive_nudge);
+        assert!(late_eve.in_quiet_window && late_eve.allow_proactive_nudge);
+        assert!(late_eve.prior.quiet_prior > 0.80);
         assert!(matches!(late_eve.next_receptive_hour, Some(4..=6)));
     }
 
     #[test]
-    fn single_night_burst_does_not_shatter_learned_quiet_window() {
+    fn single_past_night_burst_does_not_shatter_learned_quiet_window() {
         let mut samples = build_schedule(0..6, &[9, 11, 14, 17, 19, 21], false, 2.0);
         for _ in 0..30 {
-            samples.push(sample(5, 3, false, 0.2));
+            samples.push(sample(5, 3, false, 0.25)); // 6 hours ago
         }
         let model = UserRhythmModel::from_hour_samples(&samples);
         let three_am = model.assess_at(3, false, None);
-        assert!(three_am.in_quiet_window, "single-night burst should stay quiet: {three_am:?}");
+        assert!(three_am.in_quiet_window, "stale single-night burst should stay quiet: {three_am:?}");
     }
 
     #[test]
@@ -499,9 +655,9 @@ mod tests {
         samples.extend(build_schedule(10..14, &[12, 15, 19, 22, 0, 1], true, 1.0));
         let model = UserRhythmModel::from_hour_samples(&samples);
 
-        assert!(model.assess_at(8, false, None).allow_proactive_nudge);
+        assert!(!model.assess_at(8, false, None).in_quiet_window);
         assert!(model.assess_at(8, true, None).in_quiet_window);
-        assert!(model.assess_at(0, true, None).allow_proactive_nudge);
+        assert!(!model.assess_at(0, true, None).in_quiet_window);
     }
 
     #[test]
@@ -510,16 +666,17 @@ mod tests {
         samples.extend(build_schedule(60..65, &[14, 17, 20, 23, 0, 1], false, 1.0));
         let model = UserRhythmModel::from_hour_samples(&samples);
 
-        assert!(model.assess_at(0, false, None).allow_proactive_nudge);
+        assert!(!model.assess_at(0, false, None).in_quiet_window);
         assert!(model.assess_at(7, false, None).in_quiet_window);
     }
 
     #[test]
-    fn focus_mode_overrides_receptivity_and_trigger_policy() {
+    fn explicit_focus_hard_blocks_while_circadian_trough_remains_soft_prior() {
         let model = UserRhythmModel::from_hour_samples(&build_schedule(0..5, &[9, 12, 15, 18, 21], false, 1.0));
 
         let dnd = model.assess_at(15, false, Some("dnd"));
         assert!(dnd.focus_blocked && dnd.in_quiet_window && dnd.receptivity == 0.0);
+        assert_eq!(dnd.prior.quiet_prior, 1.0);
         assert!(!model.allows_trigger("social_rhythm", &dnd));
         assert!(model.allows_trigger("hrv_deviation", &dnd));
 
@@ -527,9 +684,10 @@ mod tests {
         assert!(!model.allows_trigger("daily", &sleep) && !model.allows_trigger("hrv_deviation", &sleep));
 
         let quiet_night = model.assess_at(3, false, None);
-        assert!(!model.allows_trigger("curiosity_excitement", &quiet_night));
-        assert!(!model.allows_trigger("social_rhythm", &quiet_night));
-        assert!(model.allows_trigger("daily", &quiet_night) && model.allows_trigger("oneshot", &quiet_night));
+        assert!(quiet_night.in_quiet_window && !quiet_night.focus_blocked);
+        assert!(model.allows_trigger("curiosity_excitement", &quiet_night), "no hard circadian gate");
+        assert!(model.allows_trigger("social_rhythm", &quiet_night), "no hard circadian gate");
+        assert!(model.allows_trigger("daily", &quiet_night));
     }
 
     #[test]
@@ -538,7 +696,7 @@ mod tests {
         let model = UserRhythmModel::from_hour_samples(&build_schedule(0..4, &hours, false, 1.0));
         let qw = model.quiet_window(false);
         assert_eq!(qw.duration_hours, 0);
-        assert!(!qw.contains(3) && model.assess_at(3, false, None).allow_proactive_nudge);
+        assert!(!qw.contains(3) && !model.assess_at(3, false, None).in_quiet_window);
     }
 
     #[test]
@@ -554,12 +712,17 @@ mod tests {
         assert_eq!(model.total_timestamps, 10);
         assert_eq!(model.distinct_days, 1);
         assert!(!model.is_learned());
+        assert!(model.most_recent_age_mins.is_some_and(|m| m < 5.0));
         let _ = std::fs::remove_file(&db_path);
     }
 
     #[test]
-    fn curiosity_quiet_helper_uses_learned_rhythm_over_hardcoded_clock() {
+    fn curiosity_quiet_helper_uses_smooth_rhythm_and_live_late_night_presence() {
         let night_owl = UserRhythmModel::from_hour_samples(&build_schedule(0..5, &[14, 17, 20, 22, 23, 0, 1], false, 2.0));
+        let day_worker = UserRhythmModel::from_hour_samples(&build_schedule(0..5, &[9, 12, 15, 18, 21], false, 2.0));
+        let mut day_worker_late = day_worker.clone();
+        day_worker_late.most_recent_age_mins = Some(8.0);
+
         let th = ThalamusSnapshot {
             fused_hr: Some(62.0), fused_hrv: Some(65.0), fused_stress: Some(25.0),
             fused_sleep: Some(82.0), fused_recovery: Some(80.0), fused_energy: 0.78, fused_strain: 0.22,
@@ -567,11 +730,14 @@ mod tests {
             top_salience: vec![], ios_state: None, fusion_count: 1, last_fusion_at: Utc::now(),
         };
         let midnight = Local.with_ymd_and_hms(2026, 6, 3, 0, 15, 0).single().unwrap();
+        let three_am = Local.with_ymd_and_hms(2026, 6, 3, 3, 15, 0).single().unwrap();
         let morning = Local.with_ymd_and_hms(2026, 6, 3, 8, 15, 0).single().unwrap();
 
         assert!(CuriosityEngine::is_quiet_hours_or_dnd(midnight, &th));
         assert!(!CuriosityEngine::is_quiet_hours_or_dnd(morning, &th));
         assert!(!CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(midnight, &th, Some(&night_owl)));
         assert!(CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(morning, &th, Some(&night_owl)));
+        assert!(CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(three_am, &th, Some(&day_worker)));
+        assert!(!CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(three_am, &th, Some(&day_worker_late)));
     }
 }

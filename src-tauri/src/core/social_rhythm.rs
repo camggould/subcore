@@ -210,17 +210,18 @@ impl SocialRhythm {
         let weekend = Self::is_weekend(&now_local);
         let expectation = self.expectation_for(weekend, hour);
 
-        // Learned quiet-window guard (falling back to 23:00..06:59 when no learned model exists)
-        let in_quiet_hours = rhythm
-            .filter(|m| m.is_learned())
-            .map(|m| m.assess(now_local, Some(thalamus)).in_quiet_window)
-            .unwrap_or(!(7..=22).contains(&hour));
-        let threshold = if in_quiet_hours {
+        // Smooth availability-prior modulation (no binary clock cliff; falls back to 23:00..06:59 when None)
+        let base_threshold = if state_vec.energy < 0.45 { 0.72 } else { 0.55 };
+        let threshold = if let Some(m) = rhythm {
+            let prior = m.availability_prior(now_local, Some(thalamus));
+            if prior.focus_blocked {
+                return None;
+            }
+            (base_threshold + 0.30 * prior.quiet_prior).min(0.86)
+        } else if !(7..=22).contains(&hour) {
             0.85
-        } else if state_vec.energy < 0.45 {
-            0.72
         } else {
-            0.55
+            base_threshold
         };
 
         if expectation < threshold {

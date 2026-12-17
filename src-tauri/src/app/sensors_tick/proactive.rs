@@ -55,12 +55,7 @@ impl AppState {
             let hours_since_chat = last_user_chat_at
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
                 .unwrap_or(6.0);
-            let user_rhythm = UserRhythmModel::from_db(&self.db, now_local);
-            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(
-                now_local,
-                thalamus_snap,
-                Some(&user_rhythm),
-            );
+            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap);
             let mut cur_work = {
                 let cur = self.curiosity.lock().await;
                 CuriosityEngine::new(Some(cur.state.clone()))
@@ -297,9 +292,9 @@ impl AppState {
             }
         }
 
-        // Learned user active/quiet rhythm from local interaction timestamps (0 tokens).
+        // Learned user availability prior from local interaction timestamps (0 tokens, no hard clock gate).
         let user_rhythm = UserRhythmModel::from_db(&self.db, now_local);
-        let rhythm_assessment = user_rhythm.assess(now_local, Some(thalamus_snap));
+        let rhythm_prior = user_rhythm.availability_prior(now_local, Some(thalamus_snap));
 
         // Learned Circadian Social Rhythm Instinct (0 tokens, no cron jobs!)
         let social_trigger = {
@@ -397,21 +392,8 @@ impl AppState {
         for (checkin_id, trigger_kind, proactive_instruction, shared_exp_id, social_summary) in
             due_wakes
         {
-            // Stage 2 (Locus Coeruleus) + User Rhythm + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
+            // Stage 2 (Locus Coeruleus) + Stage 3 (Basal Ganglia w/ smooth UserRhythm prior) 0-token gate BEFORE waking LLM!
             let gate_start = Instant::now();
-            if !user_rhythm.allows_trigger(&trigger_kind, &rhythm_assessment) {
-                EnergyMeter::record_blocked_wakeup(
-                    &self.db,
-                    &self.settings,
-                    "user_rhythm_quiet_window",
-                    gate_start.elapsed().as_micros() as u64,
-                );
-                info!(
-                    "UserRhythm suppressed proactive wake ({trigger_kind}): {} — 0 LLM tokens spent.",
-                    rhythm_assessment.reason
-                );
-                continue;
-            }
             let lc_tier = {
                 let lc = self.locus_coeruleus.lock().await;
                 lc.route_proactive_trigger(&trigger_kind, false)
@@ -429,12 +411,13 @@ impl AppState {
 
             let bg_decision = {
                 let mut bg = self.basal_ganglia.lock().await;
-                let dec = bg.decide_proactive_wake(
+                let dec = bg.decide_proactive_wake_with_rhythm(
                     &trigger_kind,
                     next_state,
                     thalamus_snap,
                     focus_streak_min,
                     Utc::now(),
+                    Some(&rhythm_prior),
                 );
                 if let Ok(json) = serde_json::to_string(&bg.state) {
                     let _ = self.db.set_kv(BASAL_GANGLIA_KV_KEY, &json);
