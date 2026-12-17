@@ -1,3 +1,4 @@
+mod bandcamp_tags;
 mod radio_label;
 #[cfg(test)]
 mod tests;
@@ -24,13 +25,16 @@ const MUSIC_BLOGROLL_FEEDS: &[(&str, &str)] = &[
 ];
 
 pub(super) const SCENE_OR_GENRE_KEYWORDS: &[&str] = &[
-    "ambient", "electronic", "experimental", "jazz", "shoegaze", "post-punk", "post-rock",
-    "krautrock", "dub", "techno", "house", "hip-hop", "hip hop", "folk", "psych",
-    "psychedelic", "drone", "minimal", "synth", "modular", "tape loop", "field recording",
-    "soundscape", "modern composition", "indie", "punk", "metal", "soul", "funk",
-    "afrobeat", "cumbia", "bossa", "kankyo", "new age", "idm", "jungle", "dnb",
-    "grime", "garage", "blues", "country", "classical", "production", "downtempo",
-    "dream pop", "rock", "electro", "noise", "avant-garde",
+    "ambient", "dark ambient", "electronic", "experimental", "jazz", "shoegaze", "slowcore",
+    "post-punk", "post-rock", "math rock", "space rock", "krautrock", "kosmische", "dub",
+    "techno", "house", "hip-hop", "hip hop", "boom bap", "trip-hop", "folk", "psych",
+    "psychedelic", "drone", "minimal", "minimalism", "minimal synth", "coldwave", "synth",
+    "synth-pop", "synthwave", "modular", "tape loop", "tape loops", "field recording",
+    "field recordings", "soundscape", "electroacoustic", "musique concrete", "modern composition",
+    "modern classical", "indie", "punk", "metal", "soul", "funk", "afrobeat", "ethio-jazz",
+    "cumbia", "bossa", "kankyo", "new age", "idm", "jungle", "dnb", "drum and bass", "grime",
+    "garage", "breakbeat", "footwork", "lo-fi", "vaporwave", "blues", "country", "classical",
+    "music and production", "downtempo", "dream pop", "rock", "electro", "noise", "avant-garde",
 ];
 
 pub(super) const LABEL_HINT_SUFFIXES: &[&str] = &[
@@ -67,15 +71,23 @@ pub(super) fn strip_music_suffix(raw: &str) -> String {
 
 pub(super) fn classify_music_query(clean_query: &str) -> MusicQueryKind {
     let low = clean_query.to_ascii_lowercase();
-    if LABEL_HINT_SUFFIXES.iter().any(|s| low.ends_with(s) || low.contains(&format!("{s} "))) {
-        return MusicQueryKind::LabelOrImprint;
-    }
-    if SCENE_OR_GENRE_KEYWORDS.iter().any(|kw| {
+    let matches_scene = SCENE_OR_GENRE_KEYWORDS.iter().any(|kw| {
         low == *kw
             || low.starts_with(&format!("{kw} "))
             || low.ends_with(&format!(" {kw}"))
             || low.contains(&format!(" {kw} "))
-    }) {
+    });
+    if matches_scene
+        && ![" label", " imprint", " records", " catalog", " editions"]
+            .iter()
+            .any(|s| low.ends_with(s) || low.contains(&format!("{s} ")))
+    {
+        return MusicQueryKind::SceneOrGenre;
+    }
+    if LABEL_HINT_SUFFIXES.iter().any(|s| low.ends_with(s) || low.contains(&format!("{s} "))) {
+        return MusicQueryKind::LabelOrImprint;
+    }
+    if matches_scene {
         return MusicQueryKind::SceneOrGenre;
     }
     MusicQueryKind::ArtistOrSpecific
@@ -260,16 +272,34 @@ pub(super) async fn discover_music_artifact(
 
     match kind {
         MusicQueryKind::SceneOrGenre => {
-            if forage_count % 2 == 0 {
-                if let Some(hit) = fetch_music_blogroll_rss(client, &clean_q, kind, forage_count, db).await {
-                    return Some(hit);
+            match forage_count % 3 {
+                0 => {
+                    if let Some(hit) = bandcamp_tags::fetch_bandcamp_tag_discovery(client, &clean_q, forage_count, db).await {
+                        return Some(hit);
+                    }
+                    if let Some(hit) = radio_label::fetch_nts_radio_discovery(client, &clean_q, kind, db).await {
+                        return Some(hit);
+                    }
+                    fetch_music_blogroll_rss(client, &clean_q, kind, forage_count, db).await
                 }
-                radio_label::fetch_nts_radio_discovery(client, &clean_q, kind, db).await
-            } else {
-                if let Some(hit) = radio_label::fetch_nts_radio_discovery(client, &clean_q, kind, db).await {
-                    return Some(hit);
+                1 => {
+                    if let Some(hit) = radio_label::fetch_nts_radio_discovery(client, &clean_q, kind, db).await {
+                        return Some(hit);
+                    }
+                    if let Some(hit) = bandcamp_tags::fetch_bandcamp_tag_discovery(client, &clean_q, forage_count, db).await {
+                        return Some(hit);
+                    }
+                    fetch_music_blogroll_rss(client, &clean_q, kind, forage_count, db).await
                 }
-                fetch_music_blogroll_rss(client, &clean_q, kind, forage_count, db).await
+                _ => {
+                    if let Some(hit) = fetch_music_blogroll_rss(client, &clean_q, kind, forage_count, db).await {
+                        return Some(hit);
+                    }
+                    if let Some(hit) = bandcamp_tags::fetch_bandcamp_tag_discovery(client, &clean_q, forage_count, db).await {
+                        return Some(hit);
+                    }
+                    radio_label::fetch_nts_radio_discovery(client, &clean_q, kind, db).await
+                }
             }
         }
         MusicQueryKind::LabelOrImprint => {
@@ -301,7 +331,7 @@ pub(super) async fn discover_music_artifact(
                 return Some(hit);
             }
             if apple_music_allowed {
-                return CuriosityEngine::fetch_itunes_music_graph(client, raw_topic, db).await;
+                return CuriosityEngine::fetch_itunes_music_graph(client, &clean_q, db).await;
             }
             None
         }

@@ -426,7 +426,11 @@ impl CuriosityEngine {
                 album: album.to_string(),
                 genre: genre.to_string(),
             });
-            if lead_title.is_none() && !content_gate::is_soundtrack_noise_entry(track, album, genre) {
+            let is_noise = content_gate::is_non_music_itunes_entry(track, album, genre);
+            if lead_title.is_none()
+                && !is_noise
+                && content_gate::itunes_artist_matches_query(&clean_q, artist)
+            {
                 let candidate_title = format!("{artist} — {track}");
                 let candidate_url = item
                     .get("trackViewUrl")
@@ -443,9 +447,11 @@ impl CuriosityEngine {
                         .map(|s| s.replace("100x100bb", "600x600bb"));
                 }
             }
-            lines.push(format!(
-                "- {artist} — \"{track}\" (album: {album}, {year}, {genre})"
-            ));
+            if !is_noise {
+                lines.push(format!(
+                    "- {artist} — \"{track}\" (album: {album}, {year}, {genre})"
+                ));
+            }
         }
 
         if !content_gate::gate_itunes_results(&clean_q, &entries) {

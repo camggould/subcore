@@ -33,15 +33,25 @@ pub(super) struct KexpPlay {
     pub year: String,
     pub labels: Vec<String>,
     pub comment: String,
+    pub show_id: Option<u64>,
+}
+
+fn artist_has_any_anchor(artist: &str, anchors: &[String]) -> bool {
+    let toks: HashSet<String> = content_gate::word_tokens(artist).into_iter().collect();
+    anchors.iter().any(|a| toks.contains(a))
 }
 
 pub(super) fn nts_tracklist_find_seed(tracks: &[NtsTrack], anchors: &[String]) -> Option<usize> {
     if anchors.is_empty() {
         return None;
     }
+    // Require artist-anchored matching so non-music nouns (e.g. "cheesesteak", "bernini")
+    // cannot trigger false-positive crates purely by colliding with a random song title.
     tracks.iter().position(|t| {
         text_matches_anchors(&t.artist, anchors)
-            || text_matches_anchors(&format!("{} {}", t.artist, t.title), anchors)
+            || (anchors.len() >= 2
+                && artist_has_any_anchor(&t.artist, anchors)
+                && text_matches_anchors(&format!("{} {}", t.artist, t.title), anchors))
     })
 }
 
@@ -146,21 +156,21 @@ pub(super) fn pick_distinctive_label(plays: &[KexpPlay]) -> Option<String> {
                 continue;
             }
             let key = trimmed.to_ascii_lowercase();
+            // Skip generic major-label conglomerates during artist-to-label pivots;
+            // major-label artists pivot to KEXP DJ show co-play crates instead.
+            if GENERIC_MAJOR_LABELS.iter().any(|m| key.contains(m)) {
+                continue;
+            }
             *counts.entry(key.clone()).or_insert(0) += 1;
             canonical.entry(key).or_insert_with(|| trimmed.to_string());
         }
     }
-    let mut scored: Vec<(i32, usize, String)> = counts
+    let mut scored: Vec<(usize, String)> = counts
         .into_iter()
-        .map(|(k, c)| {
-            let name = canonical.remove(&k).unwrap_or(k);
-            let low = name.to_ascii_lowercase();
-            let indie_bonus = if GENERIC_MAJOR_LABELS.iter().any(|m| low.contains(m)) { 0 } else { 100 };
-            (indie_bonus, c, name)
-        })
+        .map(|(k, c)| (c, canonical.remove(&k).unwrap_or(k)))
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
-    scored.into_iter().next().map(|(_, _, name)| name)
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().next().map(|(_, name)| name)
 }
 
 fn parse_kexp_plays(json: &Value) -> Vec<KexpPlay> {
@@ -183,7 +193,8 @@ fn parse_kexp_plays(json: &Value) -> Vec<KexpPlay> {
                 .map(|ls| ls.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
                 .unwrap_or_default();
             let comment = p.get("comment").and_then(|v| v.as_str()).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-            Some(KexpPlay { artist: artist.to_string(), song: song.to_string(), album, year, labels, comment })
+            let show_id = p.get("show").and_then(|v| v.as_u64());
+            Some(KexpPlay { artist: artist.to_string(), song: song.to_string(), album, year, labels, comment, show_id })
         })
         .collect()
 }
@@ -348,6 +359,125 @@ pub(super) async fn fetch_nts_radio_discovery(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn format_kexp_show_hit(
+    show_id: u64,
+    program_name: &str,
+    hosts: &[String],
+    tagline: &str,
+    seed_artist: &str,
+    seed_song: &str,
+    plays: &[KexpPlay],
+    image_url: Option<String>,
+    db: &EpisodicDb,
+) -> Option<RawForageHit> {
+    let seed_low = seed_artist.to_ascii_lowercase();
+    let mut seen_tracks: HashSet<(String, String)> = HashSet::new();
+    let mut neighbors: Vec<&KexpPlay> = Vec::new();
+    for p in plays {
+        let a_low = p.artist.to_ascii_lowercase();
+        if a_low.contains(&seed_low) || seed_low.contains(&a_low) {
+            continue;
+        }
+        if !seen_tracks.insert((a_low, p.song.to_ascii_lowercase())) {
+            continue;
+        }
+        neighbors.push(p);
+        if neighbors.len() >= 12 {
+            break;
+        }
+    }
+    if neighbors.len() < 2 {
+        return None;
+    }
+
+    let show_label = if program_name.trim().is_empty() {
+        format!("Show #{show_id}")
+    } else if hosts.is_empty() {
+        program_name.trim().to_string()
+    } else {
+        format!("{} w/ {}", program_name.trim(), hosts.join(" & "))
+    };
+    let title = format!("KEXP: {show_label} (via {seed_artist})");
+    let url = format!("https://www.kexp.org/playlists/#show-{show_id}");
+    if db.has_experience_title_or_url(&title, Some(&url)) {
+        return None;
+    }
+
+    let lines: Vec<String> = neighbors
+        .iter()
+        .map(|p| {
+            let lbl = p
+                .labels
+                .iter()
+                .find(|l| is_valid_label(l))
+                .map(|l| format!(" [{l}]"))
+                .unwrap_or_default();
+            let note = if p.comment.is_empty() {
+                String::new()
+            } else {
+                format!(" — DJ note: {}", p.comment.chars().take(160).collect::<String>())
+            };
+            format!("- {} — \"{}\"{lbl}{note}", p.artist, p.song)
+        })
+        .collect();
+    let tag_line = if tagline.trim().is_empty() {
+        String::new()
+    } else {
+        format!("Show note: {}\n", tagline.trim().chars().take(240).collect::<String>())
+    };
+    let full_text = format!(
+        "KEXP DJ setlist co-play crate for \"{seed_artist}\" ({show_label}):\n\
+         {tag_line}Matched spin: {seed_artist} — \"{seed_song}\"\n\
+         Neighboring tracks sequenced in the same DJ set:\n{}",
+        lines.join("\n")
+    );
+    let excerpt = format!(
+        "KEXP {show_label} (via {seed_artist}): {}",
+        lines.iter().take(3).cloned().collect::<Vec<_>>().join(" | ")
+    );
+    Some(RawForageHit {
+        source: "kexp_show".to_string(),
+        mode: "music_dig".to_string(),
+        title: title.chars().take(120).collect(),
+        url: Some(url),
+        image_url,
+        local_image_path: None,
+        excerpt: excerpt.chars().take(440).collect(),
+        full_page_text: Some(full_text.chars().take(2800).collect()),
+        shareability: 0.86,
+    })
+}
+
+async fn fetch_kexp_show_meta(
+    client: &reqwest::Client,
+    show_id: u64,
+) -> (String, Vec<String>, String, Option<String>) {
+    let url = format!("https://api.kexp.org/v2/shows/{show_id}/?format=json");
+    let Ok(resp) = client.get(&url).send().await else {
+        return (String::new(), Vec::new(), String::new(), None);
+    };
+    if !resp.status().is_success() {
+        return (String::new(), Vec::new(), String::new(), None);
+    }
+    let Ok(json) = resp.json::<Value>().await else {
+        return (String::new(), Vec::new(), String::new(), None);
+    };
+    let program = json.get("program_name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let hosts = json
+        .get("host_names")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    let tagline = json.get("tagline").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let image = json
+        .get("image_uri")
+        .and_then(|v| v.as_str())
+        .filter(|s| s.starts_with("http"))
+        .map(str::to_string);
+    (program, hosts, tagline, image)
+}
+
 async fn fetch_kexp_plays_by_param(client: &reqwest::Client, param: &str, val: &str, limit: &str) -> Option<Vec<KexpPlay>> {
     let resp = client
         .get("https://api.kexp.org/v2/plays/")
@@ -398,6 +528,37 @@ pub(super) async fn fetch_kexp_label_discovery(
                 if let Some(hit) = format_kexp_label_hit(&label, Some(clean_query), &label_plays, db) {
                     return Some(hit);
                 }
+            }
+        }
+        // Fallback for major-label, self-released, or already-explored label artists:
+        // pull the exact human-sequenced KEXP DJ show setlist where the artist was spun.
+        let mut tried_shows: HashSet<u64> = HashSet::new();
+        for play in verified.iter().take(6) {
+            let Some(show_id) = play.show_id else { continue; };
+            if !tried_shows.insert(show_id) || tried_shows.len() > 3 {
+                continue;
+            }
+            let show_url = format!("https://www.kexp.org/playlists/#show-{show_id}");
+            if db.has_experience_title_or_url("", Some(&show_url)) {
+                continue;
+            }
+            let show_str = show_id.to_string();
+            let Some(show_plays) = fetch_kexp_plays_by_param(client, "show", &show_str, "20").await else {
+                continue;
+            };
+            let (program, hosts, tagline, image) = fetch_kexp_show_meta(client, show_id).await;
+            if let Some(hit) = format_kexp_show_hit(
+                show_id,
+                &program,
+                &hosts,
+                &tagline,
+                &play.artist,
+                &play.song,
+                &show_plays,
+                image,
+                db,
+            ) {
+                return Some(hit);
             }
         }
     }

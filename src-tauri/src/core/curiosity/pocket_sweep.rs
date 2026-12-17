@@ -224,9 +224,19 @@ pub(super) fn experience_junk_reason(
     }
 
     if exp.source.eq_ignore_ascii_case("itunes_music")
-        && content_gate::is_soundtrack_noise_entry(title_t, &exp.excerpt, "")
+        && content_gate::is_non_music_itunes_entry(title_t, &exp.excerpt, "")
     {
-        return Some("itunes_soundtrack_noise");
+        return Some("itunes_non_music_noise");
+    }
+
+    if !slug_raw.is_empty() {
+        let slug_low = slug_raw.to_ascii_lowercase();
+        let has_code_ext_slug = ["-html", "-tsx", "-ts-", "-js-", "-rs-", "-py-"]
+            .iter()
+            .any(|ext| slug_low.contains(ext));
+        if has_code_ext_slug && (slug_low.contains("studio") || slug_low.contains("index") || slug_low.contains("canvas")) {
+            return Some("tainted_code_path_slug");
+        }
     }
 
     None
@@ -453,6 +463,40 @@ mod tests {
                 false,
             ),
             None
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "music",
+                    "itunes_music",
+                    "Anthony Capozzoli & Gian Lorenzo Bernini — David",
+                    Some("https://music.apple.com/us/album/david/123"),
+                    "- Anthony Capozzoli & Gian Lorenzo Bernini — \"David\" (album: Unabellavista: Rome, 2006, Spoken Word)",
+                    "Tourist audio guide metadata noise.",
+                    0.84,
+                ),
+                &terms,
+                false,
+            ),
+            Some("itunes_non_music_noise")
+        );
+
+        assert_eq!(
+            experience_junk_reason(
+                &make_exp(
+                    "studio-v2-index-html-or-studio-v2-canvas-ts-are-",
+                    "itunes_music",
+                    "Some Track V2",
+                    Some("https://music.apple.com/us/album/v2/123"),
+                    "V2 · Electronic",
+                    "Code filename slug drift.",
+                    0.80,
+                ),
+                &terms,
+                false,
+            ),
+            Some("tainted_code_path_slug")
         );
 
         assert_eq!(
