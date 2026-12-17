@@ -753,6 +753,14 @@ pub struct SensoryEngram {
     pub context_vec: Vec<f32>,
     pub summary: String,
     pub speaker_key: Option<String>,
+    #[serde(default)]
+    pub speaker_label: Option<String>,
+    #[serde(default)]
+    pub channel_kind: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    #[serde(default)]
+    pub channel_label: Option<String>,
     pub music_cue: Option<String>,
     pub time_cue: String,
     pub location_cue: Option<String>,
@@ -776,6 +784,14 @@ pub struct AssociativeRecallHit {
     pub age_label: String,
     pub valence: f64,
     pub graduated: bool,
+    #[serde(default)]
+    pub speaker_label: Option<String>,
+    #[serde(default)]
+    pub channel_kind: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    #[serde(default)]
+    pub channel_label: Option<String>,
     #[serde(default)]
     pub reconsolidated_action: Option<(String, Vec<f64>, f64)>,
 }

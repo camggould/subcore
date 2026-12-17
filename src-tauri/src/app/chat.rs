@@ -416,8 +416,8 @@ impl AppState {
             valence: turn_valence,
             arousal: turn_emo_weight,
         };
-        let assoc_hits =
-            AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 3, now_local_turn, now_utc_turn);
+        let dm_scope = crate::core::channel_memory::MemoryChannelScope::user_dm();
+        let assoc_hits = AssociativeMemory::pattern_complete_in_scope(&self.db, &sensory_ctx, Some(&dm_scope), 3, now_local_turn, now_utc_turn);
         let turn_sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local_turn);
         let (fabric_res, fabric_appraisal) = {
             let locked = self.plasticity_gate.is_locked();
@@ -1451,17 +1451,8 @@ impl AppState {
                 fab.save(&self.db);
             }
             if user_text.split_whitespace().count() >= 5 && !state.plasticity_locked {
-                let engram_summary = format!(
-                    "{eff_speaker_label}: {}",
-                    user_text.chars().take(180).collect::<String>()
-                );
-                let _ = AssociativeMemory::record_engram(
-                    &self.db,
-                    &sensory_ctx,
-                    &engram_summary,
-                    Local::now(),
-                    now_done,
-                );
+                let engram_summary = crate::core::channel_memory::format_who_what_where(eff_speaker_label, user_text, &dm_scope);
+                let _ = AssociativeMemory::record_action_engram_in_scope(&self.db, &sensory_ctx, Some(&dm_scope), &engram_summary, None, None, Local::now(), now_done);
                 // Whole-Brain Sticking Imprint: fold or birth this interaction directly in PatternFabric
                 // and wire it to the speaker's relational cell so Studio, Bluesky, and REM all inherit it!
                 {
@@ -1479,11 +1470,13 @@ impl AppState {
                         now_done,
                         state.plasticity_locked,
                     );
-                    let (mem_id, born) = fab.mitosis_or_fold(
+                    let scope_key = dm_scope.fabric_scope_key();
+                    let (mem_id, born) = fab.mitosis_or_fold_scoped(
                         &turn_sensory_vec,
                         &engram_summary,
                         "sensory",
                         None,
+                        Some(&scope_key),
                         turn_valence as f32,
                         turn_emo_weight as f32,
                         None,

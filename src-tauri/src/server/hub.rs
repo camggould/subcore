@@ -211,7 +211,7 @@ impl AgentHub {
             }
         }
         Self::spawn_backchannel_relay(Arc::clone(self));
-        Self::spawn_autonomous_backchannel_impulses(Arc::clone(self));
+        Self::spawn_autonomous_channel_impulses(Arc::clone(self));
         Self::spawn_peer_dm_relay(Arc::clone(self));
         Self::spawn_rebuild_listener(Arc::clone(self));
         Self::spawn_ios_deploy_listener(Arc::clone(self));

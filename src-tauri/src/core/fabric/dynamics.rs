@@ -65,8 +65,8 @@ impl PatternFabric {
             if raw_sim > best_raw_sim {
                 best_raw_sim = raw_sim;
             }
-            // Adaptation/satiation smoothly mutes over-consumed clusters (never blocking armed intentions or speakers)
-            let fatigue_damp = if cell.kind == "intention" || cell.kind == "person" {
+            // Adaptation/satiation smoothly mutes over-consumed clusters (never blocking armed intentions, speakers, or places)
+            let fatigue_damp = if cell.kind == "intention" || cell.kind == "person" || cell.kind == "place" {
                 1.0
             } else {
                 1.0 - 0.52 * cell.adaptation
@@ -107,7 +107,7 @@ impl PatternFabric {
             }
 
             // Local receptor adaptation (drives aesthetic eras & starves repetitive autopilot junk!)
-            if !plasticity_locked && cell.kind != "person" && cell.kind != "intention" {
+            if !plasticity_locked && cell.kind != "person" && cell.kind != "place" && cell.kind != "intention" {
                 cell.adaptation = (cell.adaptation + 0.11 * eff_sim).clamp(0.0, 0.95);
                 if cell.adaptation >= 0.45 && cell.valence.abs() < 0.25 {
                     // Autopilot flat repetition actively demyelinates, loses vitality, & drains false tension!
@@ -184,7 +184,7 @@ impl PatternFabric {
 
         for (target_id, boost) in spread_inputs {
             if let Some(cell) = self.state.cells.iter_mut().find(|c| c.id == target_id) {
-                let damp = if cell.kind == "intention" || cell.kind == "person" {
+                let damp = if cell.kind == "intention" || cell.kind == "person" || cell.kind == "place" {
                     1.0
                 } else {
                     1.0 - 0.42 * cell.adaptation
@@ -226,38 +226,28 @@ impl PatternFabric {
 
     #[allow(clippy::too_many_arguments)]
     pub fn mitosis_or_fold(
-        &mut self,
-        cue_vec: &[f32],
-        label: &str,
-        kind: &str,
-        key: Option<&str>,
-        valence: f32,
-        arousal: f32,
-        source_action: Option<String>,
-        source_state: Option<Vec<f64>>,
-        motor: Option<MotorBinding>,
-        now: DateTime<Utc>,
-        plasticity_locked: bool,
+        &mut self, cue_vec: &[f32], label: &str, kind: &str, key: Option<&str>,
+        valence: f32, arousal: f32, source_action: Option<String>, source_state: Option<Vec<f64>>,
+        motor: Option<MotorBinding>, now: DateTime<Utc>, plasticity_locked: bool,
+    ) -> (u64, bool) {
+        self.mitosis_or_fold_scoped(cue_vec, label, kind, key, None, valence, arousal, source_action, source_state, motor, now, plasticity_locked)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mitosis_or_fold_scoped(
+        &mut self, cue_vec: &[f32], label: &str, kind: &str, key: Option<&str>, channel_scope: Option<&str>,
+        valence: f32, arousal: f32, source_action: Option<String>, source_state: Option<Vec<f64>>,
+        motor: Option<MotorBinding>, now: DateTime<Utc>, plasticity_locked: bool,
     ) -> (u64, bool) {
         let clean_label: String = label.trim().chars().take(160).collect();
-        let effective_label = if clean_label.is_empty() {
-            kind.to_string()
-        } else {
-            clean_label
-        };
+        let effective_label = if clean_label.is_empty() { kind.to_string() } else { clean_label };
 
-        // Check canonical key match first, then high-resonance prototype folding
+        // Check canonical key match first, then high-resonance prototype folding within the same privacy scope
         let match_idx = if let Some(k) = key {
-            self.state
-                .cells
-                .iter()
-                .position(|c| c.key.as_deref().is_some_and(|ck| ck.eq_ignore_ascii_case(k)))
+            self.state.cells.iter().position(|c| c.key.as_deref().is_some_and(|ck| ck.eq_ignore_ascii_case(k)))
         } else {
-            self.state
-                .cells
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.kind == kind && c.key.is_none() && c.motor.is_none() == motor.is_none())
+            self.state.cells.iter().enumerate()
+                .filter(|(_, c)| c.kind == kind && c.key.is_none() && c.motor.is_none() == motor.is_none() && c.channel_scope.as_deref() == channel_scope)
                 .map(|(i, c)| (i, Self::cosine_f32_i8(cue_vec, &c.centroid_q)))
                 .filter(|(_, sim)| *sim >= 0.74)
                 .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
@@ -310,12 +300,13 @@ impl PatternFabric {
             activation: if kind == "intention" { 0.0 } else { 0.82 },
             vitality: (0.58 + arousal * 0.28 + valence.abs() * 0.14).clamp(0.45, 1.0),
             adaptation: 0.0,
-            myelination: if kind == "skill" || kind == "person" { 0.35 } else { 0.08 },
+            myelination: if kind == "skill" || kind == "person" || kind == "place" { 0.35 } else { 0.08 },
             valence: valence.clamp(-1.0, 1.0),
             arousal: arousal.clamp(0.0, 1.0),
             tension: if kind == "bridge" { 0.62 } else { 0.0 },
             source_action,
             source_state,
+            channel_scope: channel_scope.map(|s| s.to_string()),
             motor,
             edges: Vec::new(),
             distinct_days: 1,

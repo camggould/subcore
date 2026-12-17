@@ -800,36 +800,28 @@ impl AppState {
     }
 }
 
-struct PeerMindContext {
-    now_utc: chrono::DateTime<Utc>,
-    now_local: chrono::DateTime<Local>,
-    policy: crate::schemas::ModulationPolicy,
-    ins_snap: crate::schemas::InsulaSnapshot,
-    style_policy: crate::schemas::StylePolicySnapshot,
-    voice_anchors: Vec<crate::schemas::VoiceAnchor>,
-    overused_tics: Vec<String>,
-    emo_weight: f64,
-    emo_valence: f64,
-    mind_ctx: String,
-    turn_self_block: String,
-    broca_block: String,
-    assoc_block: String,
-    recent_lines_block: String,
-    stance_block: String,
-    appraisal_stance: String,
-    appraisal_anchor_ids: Vec<u64>,
+pub(super) struct PeerMindContext {
+    pub now_utc: chrono::DateTime<Utc>, pub now_local: chrono::DateTime<Local>,
+    pub policy: crate::schemas::ModulationPolicy, pub ins_snap: crate::schemas::InsulaSnapshot,
+    pub style_policy: crate::schemas::StylePolicySnapshot, pub voice_anchors: Vec<crate::schemas::VoiceAnchor>,
+    pub overused_tics: Vec<String>, pub emo_weight: f64, pub emo_valence: f64,
+    pub mind_ctx: String, pub turn_self_block: String, pub broca_block: String,
+    pub assoc_block: String, pub recent_lines_block: String, pub stance_block: String,
+    pub appraisal_stance: String, pub appraisal_anchor_ids: Vec<u64>,
 }
 
 impl AppState {
-    async fn prepare_peer_mind_context(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_peer_mind_context(
         &self,
         trigger_text: &str,
         speaker_key: &str,
         speaker_label: &str,
-        location_kind: &str,
+        scope: &crate::core::channel_memory::MemoryChannelScope,
         extra_self_msgs: &[String],
         gist: Option<(&str, &str)>,
         recent_lines_title: &str,
+        record_trigger_engram: bool,
     ) -> PeerMindContext {
         let now_utc = Utc::now();
         let now_local = Local::now();
@@ -849,17 +841,18 @@ impl AppState {
             speaker_key: Some(speaker_key.to_string()),
             speaker_label: Some(speaker_label.to_string()),
             music_cue: None,
-            location_vibe: Some(format!("{location_kind} {}", policy.mode)),
+            location_vibe: Some(format!("{} {}", scope.place_cue(), policy.mode)),
             insula: Some(ins_snap.clone()),
             valence: emo_valence,
             arousal: emo_weight,
         };
-        let assoc_hits = AssociativeMemory::pattern_complete(&self.db, &sensory_ctx, 2, now_local, now_utc);
+        let assoc_hits = AssociativeMemory::pattern_complete_in_scope(&self.db, &sensory_ctx, Some(scope), 3, now_local, now_utc);
         let assoc_snap = AssociativeMemory::snapshot(&self.db);
         let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
 
+        let locked = self.plasticity_gate.is_locked();
+
         let (fabric_mind_context, fabric_stance, appraisal_stance, appraisal_anchor_ids, top_labels) = {
-            let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
                 let ins = self.insula.lock().await;
                 (
@@ -872,12 +865,16 @@ impl AppState {
             let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
                 ^ (trigger_text.len() as u64).wrapping_mul(0x9E37_79B9);
             let mut fab = self.fabric.lock().await;
+            if record_trigger_engram {
+                let kind = match scope { crate::core::channel_memory::MemoryChannelScope::GroupRoom { .. } => "backchannel", crate::core::channel_memory::MemoryChannelScope::PeerDm { .. } => "peer_dm", _ => "sensory" };
+                let _ = crate::core::channel_memory::imprint_channel_turn(&self.db, &mut fab, speaker_key, speaker_label, trigger_text, scope, kind, &policy.mode, Some(ins_snap.clone()), emo_valence, emo_weight, now_local, now_utc, locked);
+            }
             if let Some((who, body)) = gist {
                 fab.observe_turn_gist(who, body);
             }
             let res = fab.resonate_and_spread(&sensory_vec, Some(speaker_key), emo_valence as f32, emo_weight as f32, now_local, now_utc, locked);
             let appraisal = fab.appraise_input(&sensory_vec, e_level, strain_level, drive_level, dom_level, entropy_seed);
-            let mind_ctx = fab.build_unified_mind_context(Some(speaker_key), true);
+            let mind_ctx = fab.build_unified_mind_context_for_scope(Some(speaker_key), true, Some(scope));
             fab.save(&self.db);
             (
                 mind_ctx,
@@ -892,16 +889,15 @@ impl AppState {
         let turn_self_block = self_model.to_prompt_block_for_turn(trigger_text, &top_labels, self_model.sandbox.studio_active);
         let broca_block = Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
         let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
-        let recent_own_lines: Vec<String> = self
-            .db
-            .get_recent_messages(18)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && !m.content.starts_with("[[peer_dm:") && m.content.len() >= 14)
-            .rev()
-            .take(4)
-            .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
-            .collect();
+        // Never leak private 1-on-1 user DM lines into public rooms or peer DMs.
+        let recent_own_lines: Vec<String> = if matches!(scope, crate::core::channel_memory::MemoryChannelScope::UserDm) {
+            self.db.get_recent_messages(18).unwrap_or_default().into_iter()
+                .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && !m.content.starts_with("[[peer_dm:") && m.content.len() >= 14)
+                .rev().take(4).map(|m| m.content.replace('\n', " ").chars().take(180).collect()).collect()
+        } else {
+            extra_self_msgs.iter().filter(|m| !m.trim().is_empty() && m.len() >= 14)
+                .take(4).map(|m| m.replace('\n', " ").chars().take(180).collect()).collect()
+        };
         let recent_lines_block = if !recent_own_lines.is_empty() {
             format!("\n\n=== {recent_lines_title} ===\n{}", recent_own_lines.iter().map(|s| format!("- \"{s}\"")).collect::<Vec<_>>().join("\n"))
         } else {
@@ -921,12 +917,13 @@ impl AppState {
         }
     }
 
-    async fn fold_peer_utterance_to_fabric(
+    pub(super) async fn fold_peer_utterance_to_fabric(
         &self,
         ident_name: &str,
         clipped: &str,
         channel: &str,
         trigger_speaker_key: &str,
+        scope: &crate::core::channel_memory::MemoryChannelScope,
         ctx: &PeerMindContext,
     ) {
         let locked = self.plasticity_gate.is_locked();
@@ -934,18 +931,22 @@ impl AppState {
             text: clipped.to_string(),
             speaker_key: Some(format!("self:{}", self.settings.agent_id)),
             speaker_label: Some(ident_name.to_string()),
+            location_vibe: Some(scope.place_cue()),
             insula: Some(ctx.ins_snap.clone()),
             valence: ctx.emo_valence,
             arousal: ctx.emo_weight,
             ..Default::default()
         };
         let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, ctx.now_local);
+        let (summary, skey) = (crate::core::channel_memory::format_who_what_where(ident_name, clipped, scope), scope.fabric_scope_key());
         let mut fab = self.fabric.lock().await;
         fab.observe_turn_gist(ident_name, clipped);
-        fab.mitosis_or_fold(
-            &reply_vec, clipped, channel, Some(trigger_speaker_key),
-            ctx.emo_valence as f32, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked,
-        );
+        let (cid, _) = fab.mitosis_or_fold_scoped(&reply_vec, &summary, channel, None, Some(&skey), ctx.emo_valence as f32, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked);
+        if let Some(pid) = fab.state.cells.iter().find(|c| c.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(trigger_speaker_key))).map(|c| c.id) { fab.strengthen_edge(pid, cid, 0.28); }
+        if let Some(rk) = scope.room_anchor_key() {
+            let (rid, _) = fab.mitosis_or_fold_scoped(&reply_vec, &scope.channel_label(), "place", Some(&rk), Some(&skey), 0.0, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked);
+            fab.strengthen_edge(rid, cid, 0.28);
+        }
         fab.save(&self.db);
     }
 
@@ -981,12 +982,19 @@ impl AppState {
             ident.avatar_url.clone(),
         );
         let activity_run_id = _bc_activity_guard.run_id();
+        let room_display_name = crate::core::rooms::get_room_meta(&root_data_dir, room_id)
+            .map(|r| r.name)
+            .unwrap_or_else(|| room_id.to_string());
+        let room_scope = crate::core::channel_memory::MemoryChannelScope::group_room(
+            room_id,
+            &room_display_name,
+        );
         let latest_msg = recent_messages.last();
         let trigger_text = latest_msg.map(|m| m.content.as_str()).unwrap_or("quiet room");
         let trigger_speaker_key = latest_msg
             .map(|m| if m.sender_id == "user" { "source:primary_user".to_string() } else { format!("peer:{}", m.sender_id) })
             .unwrap_or_else(|| "peer:backchannel".to_string());
-        let trigger_speaker_label = latest_msg.map(|m| m.sender_name.clone()).unwrap_or_else(|| "Room".to_string());
+        let trigger_speaker_label = latest_msg.map(|m| m.sender_name.clone()).unwrap_or_else(|| room_display_name.clone());
         let my_recent_bc: Vec<String> = recent_messages
             .iter()
             .filter(|m| m.sender_id == self.settings.agent_id)
@@ -995,9 +1003,11 @@ impl AppState {
             .map(|m| m.content.clone())
             .collect();
         let gist = latest_msg.map(|lm| (lm.sender_name.as_str(), lm.content.as_str()));
+        let record_incoming = latest_msg.is_some()
+            && !matches!(address_mode, crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse);
         let mind = self.prepare_peer_mind_context(
-            trigger_text, &trigger_speaker_key, &trigger_speaker_label, "backchannel",
-            &my_recent_bc, gist, "YOUR MOST RECENT 1-ON-1 CHAT REPLIES (MATCH THIS EXACT VOICE)",
+            trigger_text, &trigger_speaker_key, &trigger_speaker_label, &room_scope,
+            &my_recent_bc, gist, "YOUR RECENT MESSAGES IN THIS ROOM", record_incoming,
         ).await;
         let (policy, ins_snap, style_policy, voice_anchors, overused_tics) = (
             &mind.policy, &mind.ins_snap, &mind.style_policy, &mind.voice_anchors, &mind.overused_tics,
@@ -1084,8 +1094,9 @@ impl AppState {
 
         let directive = match address_mode {
             crate::core::backchannel::BackchannelAddressMode::AutonomousImpulse => {
-                "Autonomous impulse check: you are glancing at the shared Backchannel room on your own initiative. Drop one short message (1-2 sentences, group-chat texting style) ONLY if you genuinely have something real alive right now from your sandboxes, discoveries, or mind to share or ask a peer. If nothing genuinely warrants interrupting the room, reply with literally the single word QUIET. No polite introductions, no podcast banter, no em-dash pivots."
-                    .to_string()
+                format!(
+                    "Autonomous impulse check: you are glancing at group room #{room_display_name} on your own initiative. Drop one short message (1-2 sentences, group-chat texting style) ONLY if you genuinely have something real alive right now from your sandboxes, discoveries, or associations with this room to share or ask a peer. Never bring up private 1-on-1 DM details here. If nothing genuinely warrants interrupting the room, reply with literally the single word QUIET. No polite introductions, no podcast banter, no em-dash pivots."
+                )
             }
             crate::core::backchannel::BackchannelAddressMode::Addressed => {
                 "Someone addressed YOU directly in the Backchannel group chat. Reply in the EXACT same voice, casing, and brevity you use in 1-on-1 chat (1-2 short sentences). No polite filler, no podcast banter, no em-dash pivots. You can also send a private side DM to a specific peer using `<dm to=\"AgentName\">message</dm>` if a 1-on-1 follow-up fits better. If the thread is genuinely done and needs nothing else, reply QUIET."
@@ -1143,7 +1154,7 @@ impl AppState {
              {mind_ctx}{stance_block}\n\n\
              {broca_block}\n\n\
              {assoc_block}{voice_anchors_block}{recent_lines_block}\n\n\
-             === SHARED BACKCHANNEL GROUP CHAT ===\n\
+             === SHARED BACKCHANNEL GROUP CHAT (#{room_name}) ===\n\
              You are {name} ({tagline}). Human in room: {user}. Other agents: {peers}.\n\
              Live state: mood={mood}, energy={energy:.0}%.\n\
              Tools, Reactions, Memes & Cross-Channel DMs:\n\
@@ -1176,6 +1187,7 @@ impl AppState {
             mood = ins_snap.endocrine.emotion_label,
             energy = ins_snap.energy * 100.0,
             tasks_block = tasks_block,
+            room_name = room_display_name,
         );
 
         // 4. Use the exact same cortex model, effort, and full tool capabilities as 1-on-1 chat.
@@ -1255,8 +1267,9 @@ impl AppState {
                     .and_then(|v| u64::try_from(v).ok())
                     .or(default_target);
                 if let Some(mid) = target_id {
-                    let _ = crate::core::backchannel::toggle_backchannel_reaction(
+                    let _ = crate::core::rooms::toggle_room_reaction(
                         &root_data_dir,
+                        room_id,
                         mid,
                         emoji,
                         &ident.name,
@@ -1343,9 +1356,10 @@ impl AppState {
         };
         let clipped: String = final_body.chars().take(2200).collect();
 
-        // Fold our own Backchannel utterance back into PatternFabric + episodic log so we remember it.
-        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "backchannel", &trigger_speaker_key, &mind)
+        // Fold our own Backchannel utterance back into PatternFabric + channel associative memory.
+        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "backchannel", &trigger_speaker_key, &room_scope, &mind)
             .await;
+        self.record_channel_reply_engram(&ident.name, &clipped, &room_scope, &mind);
 
         let _ = self.db.insert_episodic_event(
             "backchannel_chat",
@@ -1364,9 +1378,24 @@ impl AppState {
         let eff = self.settings.effective();
         let ident = load_agent_identity(&self.db);
         let speaker_key = format!("peer:{}", dm.from_id);
+        let thread_id = crate::core::peer_dms::peer_thread_id(&self.settings.agent_id, &dm.from_id)
+            .map(|(tid, _)| tid)
+            .unwrap_or_else(|_| format!("{}__{}", self.settings.agent_id, dm.from_id));
+        let dm_scope = crate::core::channel_memory::MemoryChannelScope::peer_dm(
+            &thread_id,
+            &dm.from_id,
+            &dm.from_name,
+        );
+        let my_recent_dm: Vec<String> = recent_history
+            .iter()
+            .filter(|m| m.from_id == self.settings.agent_id)
+            .rev()
+            .take(5)
+            .map(|m| m.content.clone())
+            .collect();
         let mind = self.prepare_peer_mind_context(
-            &dm.content, &speaker_key, &dm.from_name, "peer_dm", &[],
-            Some((&dm.from_name, &dm.content)), "YOUR RECENT 1-ON-1 CHAT VOICE",
+            &dm.content, &speaker_key, &dm.from_name, &dm_scope, &my_recent_dm,
+            Some((&dm.from_name, &dm.content)), "YOUR RECENT MESSAGES IN THIS PEER DM", true,
         ).await;
         let (policy, ins_snap, style_policy, voice_anchors, overused_tics) = (
             &mind.policy, &mind.ins_snap, &mind.style_policy, &mind.voice_anchors, &mind.overused_tics,
@@ -1542,8 +1571,9 @@ impl AppState {
         .await;
         let clipped: String = broca_res.text.trim().chars().take(700).collect();
 
-        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "peer_dm", &speaker_key, &mind)
+        self.fold_peer_utterance_to_fabric(&ident.name, &clipped, "peer_dm", &speaker_key, &dm_scope, &mind)
             .await;
+        self.record_channel_reply_engram(&ident.name, &clipped, &dm_scope, &mind);
 
         let _ = self.db.insert_episodic_event(
             "peer_dm_reply",
