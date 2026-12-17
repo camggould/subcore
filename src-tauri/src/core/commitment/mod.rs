@@ -23,7 +23,7 @@ pub const MAX_COMMITMENT_ATTEMPTS: u8 = 2;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum CommitmentSource { TaskClaim, StudioDelegate, SubcortexClassified }
+pub enum CommitmentSource { TaskClaim, StudioDelegate, SubcortexClassified, ProspectiveIntention }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

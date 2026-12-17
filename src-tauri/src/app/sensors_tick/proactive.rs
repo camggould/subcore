@@ -55,6 +55,35 @@ impl AppState {
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
                 .unwrap_or(6.0);
             let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap);
+            let armed_intentions: Vec<String> = {
+                let fab = self.fabric.lock().await;
+                fab.state
+                    .cells
+                    .iter()
+                    .filter(|c| c.motor.as_ref().is_some_and(|m| m.kind == "intention" && m.armed))
+                    .map(|c| {
+                        let p = c.motor.as_ref().map(|m| m.payload.as_str()).unwrap_or("");
+                        if p.is_empty() {
+                            c.label.clone()
+                        } else {
+                            format!("{} -> {p}", c.label)
+                        }
+                    })
+                    .take(4)
+                    .collect()
+            };
+            let root_data_dir =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let live_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
+            let alignment_ctx = crate::core::proactive_alignment::build_shared_alignment_context(
+                &root_data_dir,
+                &self.db,
+                &self.settings.agent_id,
+                &self.settings.effective_user_name(),
+                &armed_intentions,
+                &live_work,
+                now_utc,
+            );
             let mut cur_work = {
                 let cur = self.curiosity.lock().await;
                 CuriosityEngine::new(Some(cur.state.clone()))
@@ -67,6 +96,7 @@ impl AppState {
                     hours_since_chat,
                     allow_ping,
                     Some(insula_snap),
+                    Some(&alignment_ctx),
                 )
                 .await;
             {
@@ -123,17 +153,27 @@ impl AppState {
                             .unwrap_or(0.0);
                         (q_st > q_re, ins.state.energy)
                     };
-                    if !studio_beats_rest {
+                    let can_auto_studio = !self.studio_status.lock().await.active
+                        && !self
+                            .restart_recovery_pending
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                        && self
+                            .settings
+                            .effective()
+                            .connections
+                            .creative_builds
+                            .can_write_autonomous();
+                    if !studio_beats_rest || !can_auto_studio {
                         let _ = InternalMonologue::log_impulse(
                             &self.db,
                             "impulse",
                             &format!("energy {:.0}% · resting", energy_now * 100.0),
-                            &format!("Considered \"{title}\" in Studio, but rest/comfort currently feels more worthwhile at {:.0}% energy.", energy_now * 100.0),
+                            &format!("Considered \"{title}\" in Studio, but deferred (rest value or autonomy/busy guard) at {:.0}% energy.", energy_now * 100.0),
                             Some("conserve_energy".to_string()),
                             false,
                             Utc::now(),
                         );
-                        info!("Inner impulse Studio yielded to learned rest value ({:.0}% energy): {title}", energy_now * 100.0);
+                        info!("Inner impulse Studio deferred ({:.0}% energy, can_auto={can_auto_studio}): {title}", energy_now * 100.0);
                     } else {
                         info!(
                             "Inner impulse autonomously launched side-channel Creative Studio: {title}"
@@ -149,14 +189,24 @@ impl AppState {
                         );
                         self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
                             .await;
+                        let (origin, linked_task_id) =
+                            crate::core::proactive_alignment::resolve_impulse_studio_origin(
+                                &root_data_dir,
+                                &self.settings.agent_id,
+                                &title,
+                                &goal,
+                            );
                         let _ = self
-                            .spawn_creative_studio_loop(
+                            .spawn_creative_studio_loop_with_origin(
                                 goal,
                                 Some(title),
                                 phase,
                                 Some(0.05),
                                 String::new(),
                                 Vec::new(),
+                                origin,
+                                linked_task_id,
+                                None,
                             )
                             .await;
                     }
@@ -260,11 +310,29 @@ impl AppState {
         policy: &ModulationPolicy,
         anomalies: Vec<DetectedAnomaly>,
         checkins: &[ScheduledCheckin],
+        prospective_followups: &[String],
     ) {
-        // Collect all proactive wake prompts (anomaly triggers + learned social rhythm + due daily schedules)
+        // Collect all proactive wake prompts (anomaly triggers + prospective cues + learned social rhythm + due daily schedules)
         // Tuple: (optional checkin id, trigger kind, instruction, optional agent experience id to mark shared, optional social summary)
         let mut due_wakes: Vec<(Option<i64>, String, String, Option<i64>, Option<String>)> =
             Vec::new();
+
+        for instruction in prospective_followups {
+            if CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap) {
+                let _ = CuriosityEngine::append_inner_thought(
+                    &self.settings.inner_notebook_path,
+                    &format!("(held for morning) {instruction}"),
+                );
+            } else {
+                due_wakes.push((
+                    None,
+                    "prospective_intention".to_string(),
+                    instruction.clone(),
+                    None,
+                    None,
+                ));
+            }
+        }
 
         for anom in anomalies {
             info!("Subcortical anomaly detected: {}", anom.event_type);

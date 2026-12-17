@@ -339,6 +339,7 @@ impl AppState {
 
         // Living Pattern Fabric tick: smooth working-memory decay, aesthetic adaptation recovery,
         // autonomous Prospective Memory cue check, and quiet-state REM counterfactual bridging!
+        let mut prospective_followups: Vec<String> = Vec::new();
         if !self.settings.mock_hardware {
             let tick_cue_text = format!(
                 "{} {} {} {}",
@@ -434,6 +435,58 @@ impl AppState {
                     note,
                 )
                 .await;
+                match crate::core::proactive_alignment::route_triggered_intention(&intent) {
+                    crate::core::proactive_alignment::TriggeredIntentionAction::QueueStudio {
+                        title,
+                        goal,
+                    } => {
+                        if eff_conns.creative_builds.can_write_autonomous() {
+                            self.enqueue_subcortex_commitment(
+                                crate::core::commitment::EnqueueCommitmentRequest {
+                                    title: title.clone(),
+                                    goal,
+                                    phase: format!("Prospective cue: {title}"),
+                                    channel: crate::core::commitment::CommitmentChannel::Dm,
+                                    room_id: None,
+                                    peer_id: None,
+                                    peer_name: None,
+                                    source: crate::core::commitment::CommitmentSource::ProspectiveIntention,
+                                    linked_task_id: None,
+                                    prompt_context: None,
+                                },
+                            );
+                        } else {
+                            let mut ins = self.insula.lock().await;
+                            ins.nudge_cortical_pull("build_studio", 0.55, Some(goal));
+                            if let Ok(json) = serde_json::to_string(&ins.state) {
+                                let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                            }
+                        }
+                    }
+                    crate::core::proactive_alignment::TriggeredIntentionAction::ProactiveUserFollowup {
+                        instruction,
+                    } => {
+                        prospective_followups.push(instruction);
+                    }
+                    crate::core::proactive_alignment::TriggeredIntentionAction::NudgeCuriosity {
+                        topic,
+                    } => {
+                        let mut ins = self.insula.lock().await;
+                        ins.nudge_cortical_pull("explore_novelty", 0.55, Some(topic));
+                        if let Ok(json) = serde_json::to_string(&ins.state) {
+                            let _ = self.db.set_kv(INSULA_STATE_KV_KEY, &json);
+                        }
+                        self.agency_wake.notify_one();
+                    }
+                    crate::core::proactive_alignment::TriggeredIntentionAction::PrivateNote {
+                        note,
+                    } => {
+                        let _ = CuriosityEngine::append_inner_thought(
+                            &self.settings.inner_notebook_path,
+                            &note,
+                        );
+                    }
+                }
             }
             if let Some((parent_a, parent_b, bridge)) = rem_pair {
                 let agent_name = load_agent_identity(&self.db).name;
@@ -499,7 +552,21 @@ impl AppState {
 
         // Autonomous Creative Studio launch — strictly gated by the `creative_builds` connection permission
         let eff_tick_conns = self.settings.effective().connections;
-        if learned_action == "build_studio"
+        let recovery_pending = self
+            .restart_recovery_pending
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let dispatched_commitment = if !studio_active_now
+            && !recovery_pending
+            && !self.settings.mock_hardware
+            && self.has_dispatchable_commitment()
+        {
+            self.try_dispatch_next_commitment().await
+        } else {
+            false
+        };
+        if !dispatched_commitment
+            && !recovery_pending
+            && learned_action == "build_studio"
             && learned_q >= 0.45
             && !studio_active_now
             && !self.settings.mock_hardware
@@ -507,46 +574,30 @@ impl AppState {
         {
             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
             let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
-            let (auto_title, auto_goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
-                let dir_hint = arc
-                    .workspace_dir
-                    .as_deref()
-                    .map(|d| format!(" in `{d}`"))
-                    .unwrap_or_default();
-                (
-                    arc.title.clone(),
-                    format!(
-                        "Resume and deepen your ongoing multi-session arc \"{title}\" (slug `{slug}`, session #{next_s}{dir_hint}). Vision: {vision}. Where you left off: {next}. Push it meaningfully forward — capture any reusable insights with `<craft_note>`, and when you hit a solid milestone or run low on energy, pause cleanly with `<studio_checkpoint>` (or call `<studio_finish arc=\"{slug}\">` only if the whole ambition is genuinely ready to ship).",
-                        title = arc.title,
-                        slug = arc.slug,
-                        next_s = arc.sessions + 1,
-                        vision = arc.vision,
-                        next = arc.current_frontier,
-                    ),
-                )
-            } else if let Some(th) = dmn_snap.active_threads.first() {
-                (
-                    format!("Arc: {}", th.slug),
-                    format!(
-                        "You have energy and focus to investigate or build around a question you've been chewing on: {}. Check your Living Atelier below — run a concrete experiment, test a hypothesis with measurements, or start a multi-session research/engineering arc in `/workspace`. Use `<studio_checkpoint>` to hand clear findings and next steps to your future self.",
-                        th.thesis
-                    ),
-                )
-            } else {
-                (
-                    "Workbench Session".to_string(),
-                    "You have focused energy and a persistent `/workspace` workbench (see Living Atelier below). Skip throwaway sketches — pick a real question, experiment, benchmark, or engineering problem and advance it across sittings with `<studio_checkpoint>`.".to_string(),
-                )
-            };
+            let root_data_dir =
+                crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+            let agent_name = load_agent_identity(&self.db).name;
+            let live_work = crate::core::backchannel_tasks::snapshot_live_studio_work();
+            let plan = crate::core::proactive_alignment::plan_autonomous_studio_work(
+                &root_data_dir,
+                &self.settings.agent_id,
+                &agent_name,
+                &atelier_snap,
+                &dmn_snap,
+                None,
+                &live_work,
+                now_utc,
+            );
             let _ = InternalMonologue::log_impulse(
                 &self.db,
                 "impulse",
                 &format!(
-                    "Q(studio)={learned_q:.2} · energy {:.0}% · itch {:.0}%",
+                    "Q(studio)={learned_q:.2} · {} · energy {:.0}% · itch {:.0}%",
+                    plan.source_label,
                     insula_snap.energy * 100.0,
                     insula_snap.creative_itch * 100.0
                 ),
-                &format!("Learned value surface chose side-channel Studio: {auto_title}"),
+                &format!("Learned value surface chose side-channel Studio ({}): {}", plan.source_label, plan.title),
                 Some("auto_studio".to_string()),
                 true,
                 now_utc,
@@ -556,26 +607,33 @@ impl AppState {
                 0.92,
                 0.65,
                 "Autonomous Studio Launch",
-                auto_title.clone(),
+                plan.title.clone(),
             )
             .await;
             let _ = self
-                .spawn_creative_studio_loop(
-                    auto_goal,
-                    Some(auto_title),
-                    "Autonomous creative impulse".to_string(),
+                .spawn_creative_studio_loop_with_origin(
+                    plan.goal,
+                    Some(plan.title),
+                    plan.phase,
                     Some(0.05),
                     String::new(),
                     Vec::new(),
+                    plan.origin,
+                    plan.linked_task_id,
+                    None,
                 )
                 .await;
         }
 
-        // Wake the generalized CBGTC closed-loop feedback engine whenever `browse_feed` wins
-        // OR any active cortical pull is alive in the Insula!
+        // Wake the generalized CBGTC closed-loop feedback engine whenever `browse_feed` wins,
+        // any active cortical pull is alive in the Insula, or a queued commitment is ready!
         let has_live_pull = self.insula.lock().await.has_active_pull();
+        let has_pending_commitment =
+            !studio_active_now && !recovery_pending && self.has_dispatchable_commitment();
         if !self.settings.mock_hardware
-            && ((learned_action == "browse_feed" && learned_q >= 0.40) || has_live_pull)
+            && ((learned_action == "browse_feed" && learned_q >= 0.40)
+                || has_live_pull
+                || has_pending_commitment)
         {
             self.agency_wake.notify_one();
         }
@@ -1118,6 +1176,7 @@ impl AppState {
             &policy,
             anomalies,
             &checkins,
+            &prospective_followups,
         )
         .await;
     }

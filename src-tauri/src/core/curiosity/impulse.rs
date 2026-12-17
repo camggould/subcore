@@ -516,6 +516,7 @@ impl CuriosityEngine {
         hours_since_last_chat: f64,
         allow_ping: bool,
         insula: Option<&InsulaSnapshot>,
+        alignment: Option<&crate::core::proactive_alignment::SharedAlignmentContext>,
     ) -> InnerImpulseOutcome {
         let now_utc = Utc::now();
         self.state.last_impulse_check_at = Some(now_utc);
@@ -536,10 +537,14 @@ impl CuriosityEngine {
         let insula_pressure_high = insula
             .map(|i| i.boredom >= 0.65 || i.studio_urge >= 0.65)
             .unwrap_or(false);
+        let has_team_work = alignment
+            .map(|a| a.has_actionable_team_work)
+            .unwrap_or(false);
 
-        // If notebook is empty, no pocketed finds, low curiosity, AND calm Insula, stay quiet (0 tokens)
+        // If notebook is empty, no pocketed finds, no open team tasks, low curiosity, AND calm Insula, stay quiet (0 tokens)
         if notebook.trim().is_empty()
             && unshared.is_none()
+            && !has_team_work
             && self.state.curiosity_pressure < 0.45
             && !insula_pressure_high
         {
@@ -603,6 +608,10 @@ impl CuriosityEngine {
         } else {
             "CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks."
         };
+        let alignment_section = alignment
+            .filter(|a| !a.prompt_block.trim().is_empty())
+            .map(|a| format!("\n=== SHARED TEAM & USER CONTEXT ===\n{}\n", a.prompt_block))
+            .unwrap_or_default();
         let prompt = format!(
             "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
              {time_line} | ~{:.1}h since last chat | user's rough vibe: {} | allow_ping={}.\n\
@@ -610,7 +619,8 @@ impl CuriosityEngine {
              {voice_anchor}\n\
              {insula_section}\n\
              {friction_directive}\n\
-             Choose `STUDIO:` when you have a genuine pull to investigate a question, run an experiment/ablation, analyze telemetry/code, or advance an active project—especially during quiet hours!\n\n\
+             Choose `STUDIO:` when you have a genuine pull to advance an open unclaimed team task (`STUDIO: Task #N | ...`), investigate a question aligned with recent user/peer priorities, run an experiment, or advance an active project—especially during quiet hours! Never duplicate work a peer is already running.\n\
+             {alignment_section}\n\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\
              Reply with EXACTLY ONE of these formats:\n\
