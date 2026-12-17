@@ -299,6 +299,16 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             }
             let slug = Self::slugify(raw);
             let cat = Self::categorize_topic(raw);
+            let is_direct_url = Self::extract_first_url(raw).is_some();
+            if !settings.mock_hardware
+                && chosen_mode.as_deref() == Some("music_dig")
+                && !is_direct_url
+                && matches!(cat, "art" | "science" | "tech" | "docs" | "culture")
+            {
+                return Err(format!(
+                    "Rejected non-music topic ({cat}) for explicit music_dig: '{raw}'"
+                ));
+            }
             let _ = db.upsert_interest(&slug, raw, cat, 0.30);
             (slug, raw.to_string(), cat.to_string())
         } else {
@@ -423,12 +433,13 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 }
                 // Do NOT auto-pollute the durable Interest Graph with every transient hop tangent
                 let lead_cat = Self::categorize_topic(&lead_sanitized);
+                let next_mode = Self::next_hop_mode(&current_hit.mode, lead_cat, is_direct_url);
 
                 match Self::fetch_web_artifact(
                     &lead_sanitized,
                     lead_cat,
                     self.state.total_forages + (hop as u64),
-                    None,
+                    next_mode,
                     db,
                     settings,
                 )
@@ -521,6 +532,21 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         self.state.last_forage_topic = Some(topic_name);
 
         Ok(exp)
+    }
+
+    pub(super) fn next_hop_mode(
+        current_mode: &str,
+        lead_cat: &str,
+        is_direct_url: bool,
+    ) -> Option<&'static str> {
+        if current_mode == "music_dig"
+            && !is_direct_url
+            && matches!(lead_cat, "music" | "ideas")
+        {
+            Some("music_dig")
+        } else {
+            None
+        }
     }
 
     fn extract_tag_inner(text: &str, tag: &str) -> Option<String> {
@@ -636,6 +662,11 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         let body = hit.full_page_text.as_deref().unwrap_or(&hit.excerpt);
         let time_line = TemporalCortex::snapshot(db, Local::now(), Utc::now(), settings.latitude, None)
             .to_compact_line();
+        let dig_hint = if hit.mode == "music_dig" {
+            "Follow ONE concrete musical lead from the crate (a label-mate artist, record label/imprint, subgenre scene, or editorial URL—not generic adjectives): `<dig_deeper>query or url</dig_deeper>`"
+        } else {
+            "Follow ONE concrete substantive question deeper (a mechanism, paper, or real follow-up—not random obscure trivia): `<dig_deeper>query or url</dig_deeper>`"
+        };
         let prompt = format!(
             "You are {agent_name}, reading something on your own around \"{root_topic}\" (step {hop}/3).\n\
              {time_line}{trail_ctx}\n\
@@ -646,7 +677,7 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
              - No performative hipster snark, no pretending obscure trivia is profound, and no claiming things not supported by the text above.\n\
              - If the scraped content is only navigation chrome, an auth/paywall stub, missing article body, or an off-topic keyword mismatch, reply ONLY with `SKIP: <brief reason>` so it is not saved.\n\
              Optional actions (ONLY when genuinely warranted):\n\
-             - Follow ONE concrete substantive question deeper (a mechanism, paper, or real follow-up—not random obscure trivia): `<dig_deeper>query or url</dig_deeper>`\n\
+             - {dig_hint}\n\
              - Add a genuinely great track discovered here to your Apple Music playlist: `<playlist_add note=\"brief honest note\">Artist - Track Title</playlist_add>`\n\
              Otherwise omit `<dig_deeper>` and finish.",
             source = hit.source,

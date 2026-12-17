@@ -25,14 +25,16 @@ const MUSIC_BLOGROLL_FEEDS: &[(&str, &str)] = &[
 ];
 
 pub(super) const SCENE_OR_GENRE_KEYWORDS: &[&str] = &[
-    "ambient", "electronic", "experimental", "jazz", "shoegaze", "post-punk", "post-rock",
-    "krautrock", "kosmische", "dub", "techno", "house", "hip-hop", "hip hop", "boom bap",
-    "folk", "psych", "psychedelic", "drone", "minimal", "minimalism", "synth", "synth-pop",
-    "modular", "tape loop", "tape loops", "field recording", "field recordings", "soundscape",
-    "modern composition", "modern classical", "indie", "punk", "metal", "soul", "funk",
-    "afrobeat", "cumbia", "bossa", "kankyo", "new age", "idm", "jungle", "dnb",
-    "drum and bass", "grime", "garage", "breakbeat", "footwork", "lo-fi", "blues", "country",
-    "classical", "production", "downtempo", "dream pop", "rock", "electro", "noise", "avant-garde",
+    "ambient", "dark ambient", "electronic", "experimental", "jazz", "shoegaze", "slowcore",
+    "post-punk", "post-rock", "math rock", "space rock", "krautrock", "kosmische", "dub",
+    "techno", "house", "hip-hop", "hip hop", "boom bap", "trip-hop", "folk", "psych",
+    "psychedelic", "drone", "minimal", "minimalism", "minimal synth", "coldwave", "synth",
+    "synth-pop", "synthwave", "modular", "tape loop", "tape loops", "field recording",
+    "field recordings", "soundscape", "electroacoustic", "musique concrete", "modern composition",
+    "modern classical", "indie", "punk", "metal", "soul", "funk", "afrobeat", "ethio-jazz",
+    "cumbia", "bossa", "kankyo", "new age", "idm", "jungle", "dnb", "drum and bass", "grime",
+    "garage", "breakbeat", "footwork", "lo-fi", "vaporwave", "blues", "country", "classical",
+    "music and production", "downtempo", "dream pop", "rock", "electro", "noise", "avant-garde",
 ];
 
 pub(super) const LABEL_HINT_SUFFIXES: &[&str] = &[
@@ -329,7 +331,7 @@ pub(super) async fn discover_music_artifact(
                 return Some(hit);
             }
             if apple_music_allowed {
-                return CuriosityEngine::fetch_itunes_music_graph(client, raw_topic, db).await;
+                return CuriosityEngine::fetch_itunes_music_graph(client, &clean_q, db).await;
             }
             None
         }

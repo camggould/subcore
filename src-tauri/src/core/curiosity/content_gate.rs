@@ -608,7 +608,13 @@ pub(super) fn itunes_artist_matches_query(clean_query: &str, artist: &str) -> bo
     if q_anchors.is_empty() {
         return false;
     }
-    word_tokens(artist).iter().any(|at| q_anchors.contains(at))
+    let artist_toks: HashSet<String> = word_tokens(artist).into_iter().collect();
+    let hits = q_anchors.iter().filter(|q| artist_toks.contains(*q)).count();
+    if q_anchors.len() <= 2 {
+        hits == q_anchors.len()
+    } else {
+        hits >= 2 && hits * 3 >= q_anchors.len() * 2
+    }
 }
 
 /// Gate an iTunes Search API result set against TV/film soundtrack drift, spoken-word/comedy/
@@ -666,21 +672,12 @@ pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry
         return false;
     }
 
-    let q_anchors: HashSet<String> = word_tokens(clean_query)
-        .into_iter()
-        .filter(|t| !is_itunes_collision(t) && !is_stopword(t))
-        .collect();
-    if q_anchors.is_empty() {
-        return false;
-    }
-    // Require at least one artist anchor match regardless of genre entropy so pure track-title
-    // keyword-literalism hits (e.g. novelty food tracks or IT exam songs) cannot slip through.
+    // Require strict multi-anchor artist matching regardless of genre entropy so pure track-title
+    // keyword-literalism hits (e.g. novelty food tracks, IT exam songs) and partial first/last-name
+    // collisions (e.g. "Mark Fisher" -> "Marc Fisher", "Claude Monet" -> "Claude Debussy") cannot leak.
     let artist_hits = artists
         .iter()
-        .filter(|a| {
-            let a_toks = word_tokens(a);
-            a_toks.iter().any(|at| q_anchors.contains(at))
-        })
+        .filter(|a| itunes_artist_matches_query(clean_query, a))
         .count();
     if artist_hits == 0 {
         return false;

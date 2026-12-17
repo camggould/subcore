@@ -141,114 +141,77 @@ impl CuriosityEngine {
         out.trim_matches('-').chars().take(48).collect()
     }
 
+    fn contains_topic_term(haystack_low: &str, term: &str) -> bool {
+        let bytes = haystack_low.as_bytes();
+        let tlen = term.len();
+        if tlen == 0 || tlen > bytes.len() {
+            return false;
+        }
+        let mut start = 0usize;
+        while let Some(rel) = haystack_low[start..].find(term) {
+            let idx = start + rel;
+            let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+            let right_idx = idx + tlen;
+            let right_ok = right_idx == bytes.len() || !bytes[right_idx].is_ascii_alphanumeric();
+            if left_ok && right_ok {
+                return true;
+            }
+            start = idx + 1;
+        }
+        false
+    }
+
     pub fn categorize_topic(topic: &str) -> &'static str {
         let l = topic.to_ascii_lowercase();
-        if [
-            "music",
-            "song",
-            "album",
-            "track",
-            "playlist",
-            "vinyl",
-            "record",
-            "synth",
-            "ambient",
-            "jazz",
-            "techno",
-            "shoegaze",
-            "indie",
-            "bandcamp",
-            "electronic",
-            "soundtrack",
-            "composer",
-            "guitar",
-            "hip hop",
-            "dub",
-            "krautrock",
-            "post-punk",
-            "tape loop",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-        {
+        const MUSIC_TERMS: &[&str] = &[
+            "music", "song", "songs", "album", "albums", "playlist", "vinyl", "record label",
+            "music label", "recordings", "imprint", "tapes", "synth", "synthesizer",
+            "modular synth", "ambient", "jazz", "techno", "shoegaze", "slowcore", "bandcamp",
+            "nts radio", "kexp", "electronic music", "indie rock", "indie pop", "indie music",
+            "soundtrack", "composer", "guitar", "hip hop", "hip-hop", "dub", "dub techno",
+            "krautrock", "kosmische", "kankyo", "kankyo ongaku", "post-punk", "post-rock",
+            "dream pop", "downtempo", "breakbeat", "idm", "afrobeat", "cumbia", "drone", "folk",
+            "psychedelic", "tape loop", "tape loops", "field recording", "field recordings",
+            "soundscape", "electroacoustic",
+        ];
+        const NON_MUSIC_RECORDS_MODIFIERS: &[&str] = &[
+            "dns", "medical", "health", "tax", "public", "court", "criminal", "database",
+            "financial", "fossil", "historical", "world", "patient", "student", "employee",
+        ];
+        let is_music_records_label = Self::contains_topic_term(&l, "records")
+            && !NON_MUSIC_RECORDS_MODIFIERS
+                .iter()
+                .any(|m| Self::contains_topic_term(&l, m));
+        const ART_TERMS: &[&str] = &[
+            "art", "arts", "painting", "painter", "sculpture", "sculptor", "museum",
+            "photography", "photographer", "film", "cinema", "architecture", "architect",
+            "architectural", "brutalism", "brutalist", "design", "typography", "aesthetic",
+            "printmaking", "etching", "charcoal", "lithograph", "baroque", "renaissance",
+        ];
+        const SCIENCE_TERMS: &[&str] = &[
+            "neuroscience", "neural", "brain", "circadian", "sleep", "biology", "biological",
+            "physics", "space", "ocean", "psychology", "memory", "evolution", "math",
+            "mathematics", "synthetic biology", "photosynthesis", "dynamical", "cognitive",
+            "fossil",
+        ];
+        const TECH_TERMS: &[&str] = &[
+            "rust", "code", "software", "model", "llm", "lora", "smart home", "cli", "hardware",
+            "robot", "robotics", "linux", "apple", "agent", "compiler", "local ai", "circuits",
+            "electronics", "algorithms", "dns",
+        ];
+        const CULTURE_TERMS: &[&str] = &[
+            "run", "running", "trail", "marathon", "coffee", "espresso", "cooking", "food",
+            "travel", "book", "books", "history", "city", "chess",
+        ];
+        if is_music_records_label || MUSIC_TERMS.iter().any(|k| Self::contains_topic_term(&l, k)) {
             "music"
-        } else if [
-            "art",
-            "paint",
-            "sculpt",
-            "museum",
-            "photograph",
-            "film",
-            "cinema",
-            "architect",
-            "brutalis",
-            "design",
-            "typography",
-            "aesthetic",
-            "printmaking",
-            "etching",
-            "charcoal",
-            "lithograph",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-        {
+        } else if ART_TERMS.iter().any(|k| Self::contains_topic_term(&l, k)) {
             "art"
-        } else if [
-            "neuro",
-            "brain",
-            "circadian",
-            "sleep",
-            "biolog",
-            "physics",
-            "space",
-            "ocean",
-            "psycholog",
-            "memory",
-            "evolution",
-            "math",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-        {
+        } else if SCIENCE_TERMS.iter().any(|k| Self::contains_topic_term(&l, k)) {
             "science"
-        } else if [
-            "rust",
-            "code",
-            "software",
-            "model",
-            "llm",
-            "lora",
-            "smart home",
-            "cli",
-            "hardware",
-            "robot",
-            "linux",
-            "apple",
-            "agent",
-            "compiler",
-            "local ai",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-        {
+        } else if TECH_TERMS.iter().any(|k| Self::contains_topic_term(&l, k)) {
             "tech"
-        } else if [
-            "run",
-            "trail",
-            "marathon",
-            "coffee",
-            "cook",
-            "food",
-            "travel",
-            "book",
-            "history",
-            "city",
-            "chess",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-        {
+        } else if CULTURE_TERMS.iter().any(|k| Self::contains_topic_term(&l, k)) {
             "culture"
         } else {
             "ideas"
@@ -390,7 +353,7 @@ impl CuriosityEngine {
             ("trail run", "running and endurance training", "culture"),
             ("marathon", "distance running physiology", "culture"),
             ("coffee", "coffee and espresso", "culture"),
-            ("music", "music and production", "music"),
+            ("music", "ambient electronic and experimental music", "music"),
             ("organism", "artificial life and continual learning", "science"),
         ];
         for (needle, topic, cat) in domain_hooks {
@@ -430,8 +393,8 @@ impl CuriosityEngine {
         added
     }
 
-    /// Seed the agent's Interest Graph gently from Apple Music artist listening so music taste
-    /// evolves organically without flooding out explicit research objectives with per-song rows.
+    /// Seed the agent's Interest Graph gently from music listening so music taste evolves
+    /// organically without admitting placeholder artists, internal tags, or spoken-word audio guides.
     pub fn absorb_music_seed(
         &mut self,
         db: &EpisodicDb,
@@ -443,8 +406,16 @@ impl CuriosityEngine {
             return 0;
         }
         let clean_artist = artist.trim();
-        let _ = title;
-        if clean_artist.is_empty() || clean_artist.eq_ignore_ascii_case("unknown") {
+        let low_artist = clean_artist.to_ascii_lowercase();
+        if clean_artist.is_empty()
+            || matches!(
+                low_artist.as_str(),
+                "unknown" | "unknown artist" | "various" | "various artists" | "compilation"
+            )
+            || content_gate::is_internal_action_or_mode_tag(clean_artist)
+            || content_gate::is_non_music_itunes_entry(title, "", "")
+            || content_gate::sanitize_query(clean_artist, true).is_none()
+        {
             return 0;
         }
         let topic = format!("{clean_artist} music");

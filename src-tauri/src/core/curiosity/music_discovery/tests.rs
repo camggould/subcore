@@ -307,49 +307,118 @@ fn bandcamp_tags_map_subgenres_and_reject_shallow_literalism() {
     let _ = std::fs::remove_file(path);
 }
 
+fn itunes_entry(title: &str, artist: &str, album: &str, genre: &str) -> content_gate::ItunesTrackEntry {
+    content_gate::ItunesTrackEntry {
+        title: title.into(),
+        artist: artist.into(),
+        album: album.into(),
+        genre: genre.into(),
+    }
+}
+
 #[test]
 fn itunes_gate_rejects_spoken_word_audio_guides_and_novelty_title_collisions() {
     let audio_guide = vec![
-        content_gate::ItunesTrackEntry {
-            title: "Ecstacy of Saint Theresa".into(),
-            artist: "Anthony Capozzoli & Gian Lorenzo Bernini".into(),
-            album: "Unabellavista: Rome".into(),
-            genre: "Spoken Word".into(),
-        },
-        content_gate::ItunesTrackEntry {
-            title: "David".into(),
-            artist: "Anthony Capozzoli & Gian Lorenzo Bernini".into(),
-            album: "Unabellavista: Rome".into(),
-            genre: "Spoken Word".into(),
-        },
+        itunes_entry("Ecstacy of Saint Theresa", "Anthony Capozzoli & Gian Lorenzo Bernini", "Unabellavista: Rome", "Spoken Word"),
+        itunes_entry("David", "Anthony Capozzoli & Gian Lorenzo Bernini", "Unabellavista: Rome", "Spoken Word"),
     ];
     assert!(!content_gate::gate_itunes_results("Gian Lorenzo Bernini", &audio_guide));
 
     let cheesesteak_literalism = vec![
-        content_gate::ItunesTrackEntry {
-            title: "Philly Cheesesteak".into(),
-            artist: "Robert Morales".into(),
-            album: "Travel Music 2020".into(),
-            genre: "Pop".into(),
-        },
-        content_gate::ItunesTrackEntry {
-            title: "Philly Cheesesteak".into(),
-            artist: "G-Mayne da Wreck".into(),
-            album: "Foodie Freestyles 6".into(),
-            genre: "Hip-Hop/Rap".into(),
-        },
+        itunes_entry("Philly Cheesesteak", "Robert Morales", "Travel Music 2020", "Pop"),
+        itunes_entry("Philly Cheesesteak", "G-Mayne da Wreck", "Foodie Freestyles 6", "Hip-Hop/Rap"),
     ];
     assert!(!content_gate::gate_itunes_results("Philly cheesesteak", &cheesesteak_literalism));
 
-    let cert_exam = vec![
-        content_gate::ItunesTrackEntry {
-            title: "System Security Architecture Concepts".into(),
-            artist: "SecuriTunes".into(),
-            album: "Cissp Domain 3 - Security Architecture and Engineering".into(),
-            genre: "Electronic".into(),
-        },
-    ];
+    let cert_exam = vec![itunes_entry(
+        "System Security Architecture Concepts",
+        "SecuriTunes",
+        "Cissp Domain 3 - Security Architecture and Engineering",
+        "Electronic",
+    )];
     assert!(!content_gate::gate_itunes_results("systems engineering architecture", &cert_exam));
+
+    // Shared first/last-name collisions MUST NOT leak ("Mark Fisher" -> "Marc Fisher", "Claude Monet" -> "Claude Debussy")
+    let shared_surname = vec![
+        itunes_entry("Groovejet (Radio Edit)", "Lissat & Voltaxx & Marc Fisher", "Groovejet", "House"),
+        itunes_entry("Groovejet (Andrey Exx Remix)", "Lissat & Voltaxx & Marc Fisher", "Groovejet", "House"),
+    ];
+    assert!(!content_gate::itunes_artist_matches_query("Mark Fisher", "Lissat & Voltaxx & Marc Fisher"));
+    assert!(!content_gate::gate_itunes_results("Mark Fisher", &shared_surname));
+    assert!(!content_gate::itunes_artist_matches_query("Claude Monet", "Claude Debussy"));
+    assert!(content_gate::itunes_artist_matches_query("Boards of Canada", "Boards of Canada"));
+    assert!(content_gate::itunes_artist_matches_query("Hiroshi Yoshimura", "Hiroshi Yoshimura"));
+}
+
+#[test]
+fn topic_categorizer_avoids_substring_misroutes_and_keeps_music_hops_in_music_dig() {
+    // Non-music topics whose words contain "synth", "record", "track", "dub", "electronic", "indie", "art"
+    assert_eq!(CuriosityEngine::categorize_topic("synthetic biology"), "science");
+    assert_eq!(CuriosityEngine::categorize_topic("photosynthesis"), "science");
+    assert_eq!(CuriosityEngine::categorize_topic("fossil record"), "science");
+    assert_eq!(CuriosityEngine::categorize_topic("DNS records"), "tech");
+    assert_eq!(CuriosityEngine::categorize_topic("backtracking algorithms"), "tech");
+    assert_eq!(CuriosityEngine::categorize_topic("electronic circuits"), "tech");
+    assert_eq!(CuriosityEngine::categorize_topic("Dublin architecture"), "art");
+    assert_eq!(CuriosityEngine::categorize_topic("cartography"), "ideas");
+    assert_eq!(CuriosityEngine::categorize_topic("indie games"), "ideas");
+
+    // Genuine music scenes, labels, and imprints MUST route to "music"
+    assert_eq!(CuriosityEngine::categorize_topic("Warp Records"), "music");
+    assert_eq!(CuriosityEngine::categorize_topic("Temporal Drift imprint"), "music");
+    assert_eq!(CuriosityEngine::categorize_topic("kankyo ongaku"), "music");
+    assert_eq!(CuriosityEngine::categorize_topic("kosmische"), "music");
+    assert_eq!(CuriosityEngine::categorize_topic("field recordings"), "music");
+    assert_eq!(CuriosityEngine::categorize_topic("dub techno"), "music");
+
+    // Multi-hop music_dig leads (e.g. label-mate artist "Takuro Okada") stay in music_dig,
+    // while explicit non-music pivots (science/art) and direct URLs drop out cleanly.
+    assert_eq!(CuriosityEngine::next_hop_mode("music_dig", "ideas", false), Some("music_dig"));
+    assert_eq!(CuriosityEngine::next_hop_mode("music_dig", "music", false), Some("music_dig"));
+    assert_eq!(CuriosityEngine::next_hop_mode("music_dig", "science", false), None);
+    assert_eq!(CuriosityEngine::next_hop_mode("music_dig", "art", false), None);
+    assert_eq!(CuriosityEngine::next_hop_mode("music_dig", "ideas", true), None);
+    assert_eq!(CuriosityEngine::next_hop_mode("essay_critique", "ideas", false), None);
+}
+
+#[test]
+fn absorb_music_seed_rejects_placeholders_internal_tags_and_spoken_word() {
+    let (db, path) = temp_db("music_seed_hygiene");
+    let mut engine = CuriosityEngine::new(None);
+    assert_eq!(engine.absorb_music_seed(&db, "Unknown Artist", "Untitled", false), 0);
+    assert_eq!(engine.absorb_music_seed(&db, "Various Artists", "Compilation", false), 0);
+    assert_eq!(engine.absorb_music_seed(&db, "explore_novelty", "Track", false), 0);
+    assert_eq!(
+        engine.absorb_music_seed(&db, "Anthony Capozzoli", "Rome Audio Guide", false),
+        0
+    );
+    assert_eq!(engine.absorb_music_seed(&db, "Hiroshi Yoshimura", "Green", false), 1);
+    let interests = db.list_interests(10).unwrap();
+    assert_eq!(interests.len(), 1);
+    assert_eq!(interests[0].topic, "Hiroshi Yoshimura music");
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn forage_with_mode_rejects_non_music_forced_topic_in_music_dig() {
+    let (db, path) = temp_db("music_dig_forced_reject");
+    let mut settings = crate::config::Settings::for_test_ephemeral();
+    settings.mock_hardware = false;
+    let mut engine = CuriosityEngine::new(None);
+
+    let err = engine
+        .forage_with_mode(&db, &settings, Some("brutalist architecture"), Some("music_dig"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Rejected non-music topic"), "unexpected err: {err}");
+    assert!(
+        db.list_interests(10)
+            .unwrap()
+            .iter()
+            .all(|i| i.slug != "brutalist-architecture"),
+        "rejected non-music forced_topic must not pollute interests table"
+    );
+    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]
@@ -368,6 +437,10 @@ async fn live_music_discovery_benchmark() {
         "explore novelty",
         "revisit_comfort",
         "Gian Lorenzo Bernini",
+        "Claude Monet",
+        "David Hockney",
+        "Paul Klee",
+        "Frank Lloyd Wright",
         "Philly cheesesteak",
         "cheesesteak",
         "systems engineering architecture",
