@@ -447,47 +447,42 @@ impl AppState {
                         let studio_busy = self.studio_status.lock().await.active;
                         if !studio_busy && agency_conns.creative_builds.can_write_autonomous() {
                             let atelier_snap = crate::core::atelier::Atelier::snapshot(&self.db);
-                            let (title, goal) = if let Some(arc) = atelier_snap.active_arcs.first() {
-                                (
-                                    arc.title.clone(),
-                                    format!(
-                                        "Resume your ongoing arc \"{}\" (slug `{}`, session #{}). Next frontier: {}.",
-                                        arc.title,
-                                        arc.slug,
-                                        arc.sessions + 1,
-                                        arc.current_frontier
-                                    ),
-                                )
-                            } else if let Some(ref t) = pull_topic {
-                                (
-                                    format!("Arc: {t}"),
-                                    format!(
-                                        "A real spark pulled you into Studio around \"{t}\". Check your Living Atelier and compound prior work or start a multi-session arc with `<studio_checkpoint>`."
-                                    ),
-                                )
-                            } else {
-                                (
-                                    "Workbench Session".to_string(),
-                                    "An internal pull brought you to the workbench — run an experiment, analyze results, or advance an active multi-session arc in `/workspace` with `<studio_checkpoint>`."
-                                        .to_string(),
-                                )
-                            };
+                            let dmn_snap = self.dmn.lock().await.snapshot(&self.db);
+                            let root_data_dir = crate::core::backchannel::resolve_root_data_dir(
+                                &self.settings.config_path,
+                            );
+                            let agent_name = load_agent_identity(&self.db).name;
+                            let live_work =
+                                crate::core::backchannel_tasks::snapshot_live_studio_work();
+                            let plan = crate::core::proactive_alignment::plan_autonomous_studio_work(
+                                &root_data_dir,
+                                &self.settings.agent_id,
+                                &agent_name,
+                                &atelier_snap,
+                                &dmn_snap,
+                                pull_topic.as_deref(),
+                                &live_work,
+                                Utc::now(),
+                            );
                             self.emit_activation(
                                 "cortex",
                                 0.90,
                                 0.65,
                                 "Closed-loop handoff → Studio",
-                                title.clone(),
+                                plan.title.clone(),
                             )
                             .await;
                             let _ = self
-                                .spawn_creative_studio_loop(
-                                    goal,
-                                    Some(title),
-                                    "Sparked from closed-loop agency".to_string(),
+                                .spawn_creative_studio_loop_with_origin(
+                                    plan.goal,
+                                    Some(plan.title),
+                                    plan.phase,
                                     Some(0.05),
                                     String::new(),
                                     Vec::new(),
+                                    plan.origin,
+                                    plan.linked_task_id,
+                                    None,
                                 )
                                 .await;
                             let mut ins = self.insula.lock().await;

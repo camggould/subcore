@@ -393,7 +393,7 @@ fn keyword_tokens(text: &str) -> HashSet<String> {
         .collect()
 }
 
-fn extract_task_id_hint(text: &str) -> Option<u64> {
+pub fn extract_task_id_hint(text: &str) -> Option<u64> {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut i = 0;
@@ -610,4 +610,171 @@ pub fn reconcile_studio_run_end(
     let updated = task.clone();
     let _ = store::save_store_unlocked(root_data_dir, &store);
     Some(updated)
+}
+
+pub const CHECKPOINT_RESUME_COOLDOWN_MINS: i64 = 20;
+pub const STALE_RESCUE_THRESHOLD_MINS: i64 = 30;
+
+fn task_overlaps_live_peer_work(
+    task: &BackchannelTask,
+    self_agent_id: &str,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+) -> bool {
+    let task_tokens = keyword_tokens(&task.title);
+    for work in live_studio_work.values() {
+        if work.agent_id.eq_ignore_ascii_case(self_agent_id) {
+            continue;
+        }
+        if work.linked_task_id == Some(task.id) {
+            return true;
+        }
+        if !task_tokens.is_empty() {
+            let peer_text = format!(
+                "{} {}",
+                work.title.as_deref().unwrap_or(""),
+                work.phase.as_deref().unwrap_or("")
+            );
+            let peer_tokens = keyword_tokens(&peer_text);
+            if task_tokens.intersection(&peer_tokens).count() >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn sort_task_indices(tasks: &[BackchannelTask], indices: &mut [usize]) {
+    indices.sort_by(|&a, &b| {
+        tasks[a]
+            .priority
+            .sort_rank()
+            .cmp(&tasks[b].priority.sort_rank())
+            .then_with(|| tasks[a].created_at.cmp(&tasks[b].created_at))
+            .then_with(|| tasks[a].id.cmp(&tasks[b].id))
+    });
+}
+
+/// Atomically select and claim (or resume) the highest-priority open shared Backchannel task
+/// for an idle autonomous Studio cycle, guarded by `task_io_lock()` so concurrent agents never
+/// double-claim the same task and never collide with live peer Studio work.
+///
+/// Order: (1) own checkpointed Active task past cooldown, (2) unclaimed Triage task,
+/// (3) stale non-human Active task past `STALE_RESCUE_THRESHOLD_MINS`.
+pub fn claim_next_autonomous_task(
+    root_data_dir: &Path,
+    agent_id: &str,
+    agent_name: &str,
+    live_studio_work: &HashMap<String, LiveStudioWork>,
+    now: DateTime<Utc>,
+) -> Option<(BackchannelTask, &'static str)> {
+    let id_clean = agent_id.trim();
+    if id_clean.is_empty() {
+        return None;
+    }
+    let _guard = task_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = store::load_store_unlocked(root_data_dir);
+
+    // Do not hoard a second task if this agent already owns a running or unstarted Active task.
+    let owns_pending_or_running = store.tasks.iter().any(|t| {
+        t.status == TaskStatus::Active
+            && t.pr_url.is_none()
+            && t.assignee_id.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(id_clean))
+            && matches!(t.execution.as_ref().map(|e| e.state.as_str()), None | Some("running"))
+    });
+    if owns_pending_or_running {
+        return None;
+    }
+
+    let eff_name: String = if agent_name.trim().is_empty() {
+        id_clean.to_string()
+    } else {
+        agent_name.trim().chars().take(64).collect()
+    };
+    let now_iso = now.to_rfc3339();
+
+    // 1. Own checkpointed Active task ready to resume after cooldown.
+    let mut own_cp: Vec<usize> = store
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            t.status == TaskStatus::Active
+                && t.pr_url.is_none()
+                && t.assignee_id.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(id_clean))
+                && t.execution.as_ref().is_some_and(|e| {
+                    e.state == "checkpointed"
+                        && parse_rfc3339(e.ended_at.as_deref().or(Some(e.started_at.as_str())))
+                            .is_some_and(|dt| (now - dt).num_minutes() >= CHECKPOINT_RESUME_COOLDOWN_MINS)
+                })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    sort_task_indices(&store.tasks, &mut own_cp);
+    if let Some(&idx) = own_cp.first() {
+        store.tasks[idx].updated_at = now_iso;
+        let out = store.tasks[idx].clone();
+        let _ = store::save_store_unlocked(root_data_dir, &store);
+        return Some((out, "resumed_task"));
+    }
+
+    // 2. Unclaimed Triage task (skipping overlaps with peers' live Studio work).
+    let mut triage: Vec<usize> = store
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            t.status == TaskStatus::Triage
+                && t.assignee_id.is_none()
+                && t.pr_url.is_none()
+                && !task_overlaps_live_peer_work(t, id_clean, live_studio_work)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    sort_task_indices(&store.tasks, &mut triage);
+    if let Some(&idx) = triage.first() {
+        let task = &mut store.tasks[idx];
+        task.status = TaskStatus::Active;
+        task.assignee_id = Some(id_clean.to_string());
+        task.assignee_name = Some(eff_name);
+        task.claimed_at = Some(now_iso.clone());
+        task.completed_at = None;
+        task.updated_at = now_iso;
+        let out = task.clone();
+        let _ = store::save_store_unlocked(root_data_dir, &store);
+        return Some((out, "claimed_triage"));
+    }
+
+    // 3. Stale non-human Active task abandoned by another agent past STALE_RESCUE_THRESHOLD_MINS.
+    let mut stale: Vec<usize> = store
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            t.status == TaskStatus::Active
+                && t.pr_url.is_none()
+                && t.assignee_id.as_deref().is_some_and(|owner| {
+                    !owner.eq_ignore_ascii_case("user") && !owner.eq_ignore_ascii_case(id_clean)
+                })
+                && !task_overlaps_live_peer_work(t, id_clean, live_studio_work)
+                && {
+                    let h = evaluate_task_health_with_work(t, live_studio_work, now);
+                    h.is_stale_claim && h.stale_minutes.is_some_and(|m| m >= STALE_RESCUE_THRESHOLD_MINS)
+                }
+        })
+        .map(|(i, _)| i)
+        .collect();
+    sort_task_indices(&store.tasks, &mut stale);
+    if let Some(&idx) = stale.first() {
+        let task = &mut store.tasks[idx];
+        task.assignee_id = Some(id_clean.to_string());
+        task.assignee_name = Some(eff_name);
+        task.claimed_at = Some(now_iso.clone());
+        task.execution = None;
+        task.updated_at = now_iso;
+        let out = task.clone();
+        let _ = store::save_store_unlocked(root_data_dir, &store);
+        return Some((out, "rescued_stale_task"));
+    }
+
+    None
 }

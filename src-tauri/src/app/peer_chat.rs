@@ -858,7 +858,14 @@ impl AppState {
         let assoc_snap = AssociativeMemory::snapshot(&self.db);
         let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
 
-        let (fabric_mind_context, fabric_stance, appraisal_stance, appraisal_anchor_ids, top_labels) = {
+        let (
+            fabric_mind_context,
+            fabric_stance,
+            appraisal_stance,
+            appraisal_anchor_ids,
+            top_labels,
+            triggered_intentions,
+        ) = {
             let locked = self.plasticity_gate.is_locked();
             let (e_level, strain_level, drive_level, dom_level) = {
                 let ins = self.insula.lock().await;
@@ -885,6 +892,7 @@ impl AppState {
                 appraisal.stance,
                 appraisal.anchor_cell_ids,
                 res.top_labels,
+                res.triggered_intentions,
             )
         };
 
@@ -907,7 +915,12 @@ impl AppState {
         } else {
             String::new()
         };
-        let stance_block = fabric_stance.as_deref().map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}")).unwrap_or_default();
+        let mut stance_block = fabric_stance.as_deref().map(|s| format!("\n\n=== IMMEDIATE GUT STANCE ===\n{s}")).unwrap_or_default();
+        if let Some(intent_block) =
+            crate::core::proactive_alignment::format_triggered_intentions_block(&triggered_intentions)
+        {
+            stance_block.push_str(&intent_block);
+        }
 
         let mind_ctx = if fabric_mind_context.is_empty() {
             format!("Active cells: {}", top_labels.join(" | "))
