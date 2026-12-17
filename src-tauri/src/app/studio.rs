@@ -143,9 +143,9 @@ impl AppState {
     pub async fn stop_creative_studio_loop(&self) -> bool {
         let mut st = self.studio_status.lock().await;
         let was_active = st.active;
+        self.studio_cancel.store(true, Ordering::SeqCst);
+        self.studio_cancel_notify.notify_waiters();
         if was_active {
-            self.studio_cancel.store(true, Ordering::SeqCst);
-            self.studio_cancel_notify.notify_waiters();
             st.phase = Some("Stopping studio…".to_string());
             st.last_note = Some("Stopping studio…".to_string());
             crate::core::backchannel_tasks::publish_studio_loop_status(
@@ -1160,6 +1160,16 @@ impl AppState {
                     }
                 }
 
+                if let Some(ref del) = parsed_studio.delegate {
+                    if let Some((cid, title)) =
+                        super::commitment_loop::enqueue_followup_delegate_from_studio(&db, del, &origin)
+                    {
+                        history_log.push(format!(
+                            "QUEUED FOLLOW-UP PROSPECT #{cid}: {title} (will chain after clean <studio_finish>)"
+                        ));
+                    }
+                }
+
                 // Multi-session checkpoint: pause an ambitious arc cleanly for future sittings!
                 if let Some(cp) = parsed_studio.checkpoint {
                     checkpointed_cleanly = true;
@@ -1314,33 +1324,18 @@ impl AppState {
                 return;
             }
 
+            // Snapshot final metadata first; keep `st.active = true` until post-run Atelier,
+            // Backchannel task, and commitment reconciliation complete so concurrent agency wakes
+            // can never treat this just-finished commitment as an orphaned dispatch.
             let (finished_title, finished_steps, primary_artifact, finished_artifacts) = {
-                let mut st = studio_status.lock().await;
-                let t = st.title.clone().unwrap_or_else(|| "Creative Studio".to_string());
-                let s = st.step;
-                let art = st.artifacts.last().cloned();
-                let all_arts = st.artifacts.clone();
-                st.active = false;
-                st.progress = Some(if halted_by_user || checkpointed_cleanly {
-                    st.progress.unwrap_or(0.5)
-                } else {
-                    1.0
-                });
-                st.phase = Some(
-                    if halted_by_user {
-                        "Halted"
-                    } else if checkpointed_cleanly {
-                        "Checkpointed"
-                    } else {
-                        "Finished"
-                    }
-                    .to_string(),
-                );
-                st.last_note = st.phase.clone();
-                (t, s, art, all_arts)
+                let st = studio_status.lock().await;
+                (
+                    st.title.clone().unwrap_or_else(|| "Creative Studio".to_string()),
+                    st.step,
+                    st.artifacts.last().cloned(),
+                    st.artifacts.clone(),
+                )
             };
-            crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
-            _active_guard.disarm();
 
             // If fatigue or max_steps ended a run before `<studio_finish>`, record a stall-aware
             // checkpoint (NEVER overwriting `vision` with recursive goal wrappers, and auto-pausing
@@ -1528,6 +1523,47 @@ impl AppState {
                 final_summary.as_deref(),
             );
 
+            {
+                let mut st = studio_status.lock().await;
+                st.active = false;
+                st.progress = Some(if halted_by_user || checkpointed_cleanly {
+                    st.progress.unwrap_or(0.5)
+                } else {
+                    1.0
+                });
+                st.phase = Some(
+                    if halted_by_user {
+                        "Halted"
+                    } else if checkpointed_cleanly {
+                        "Checkpointed"
+                    } else {
+                        "Finished"
+                    }
+                    .to_string(),
+                );
+                st.last_note = st.phase.clone();
+            }
+            crate::core::backchannel_tasks::register_live_studio(&settings.agent_id, false);
+            _active_guard.disarm();
+
+            let eff_end = settings.effective();
+            let continuation_outcome = crate::core::studio_continuation::StudioRunOutcome {
+                agent_id: settings.agent_id.clone(),
+                finished_title: finished_title.clone(),
+                goal: goal.clone(),
+                linked_task_id,
+                origin_room_id: origin.room_id().map(str::to_string),
+                completed_cleanly,
+                checkpointed_cleanly,
+                halted_by_user,
+                fatigue_aborted,
+                wrote_any_files,
+                energy_after: studio_insula_snap.energy,
+                autonomous_builds_allowed: eff_end.connections.creative_builds.can_write_autonomous(),
+                mock_hardware: eff_end.mock_hardware,
+            };
+            let continuation_agent_name = load_agent_identity(&db).name;
+
             let studio_sub = super::studio_handoff::resolve_studio_subtitle(
                 final_summary,
                 halted_by_user,
@@ -1566,11 +1602,14 @@ impl AppState {
             )
             .await;
 
-            super::commitment_loop::wake_agency_if_work_pending(
+            let _ = super::commitment_loop::maybe_schedule_studio_continuation(
                 &db,
                 &bc_root_for_tasks,
-                &settings.agent_id,
+                &continuation_agent_name,
+                &continuation_outcome,
+                &studio_cancel,
                 &agency_wake,
+                &brain_tx,
             );
         });
 
