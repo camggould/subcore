@@ -44,7 +44,7 @@ impl PatternFabric {
         let non_person: Vec<&PatternCell> = active
             .iter()
             .copied()
-            .filter(|c| c.kind != "person")
+            .filter(|c| c.kind != "person" && c.kind != "place")
             .collect();
 
         let active_topic = non_person
@@ -122,24 +122,38 @@ impl PatternFabric {
     // WHOLE-BRAIN UNIFIED CONTEXT BLOCK (Black-Box Human Language for Chat & Studio)
     // =========================================================================
 
-    pub fn set_cell_channel_scope(&mut self, cell_id: u64, scope_key: impl Into<String>) {
-        if let Some(cell) = self.state.cells.iter_mut().find(|c| c.id == cell_id) {
-            cell.channel_scope = Some(scope_key.into());
+    /// Activation-weighted 64-D vector of currently alive thoughts visible in `query_scope` (0 tokens).
+    pub fn active_thought_vector(&self, query_scope: Option<&crate::core::channel_memory::MemoryChannelScope>) -> Option<Vec<f32>> {
+        use crate::core::channel_memory::fabric_cell_visible_in_scope;
+        let (mut acc, mut count) = (vec![0.0_f32; CONTEXT_DIM], 0usize);
+        for c in &self.state.cells {
+            if c.activation < 0.22 || c.kind == "person" || c.kind == "place" || c.centroid_q.len() != CONTEXT_DIM || !fabric_cell_visible_in_scope(c, query_scope) { continue; }
+            let w = c.activation * (0.65 + 0.35 * c.vitality);
+            for (slot, &q) in acc.iter_mut().zip(c.centroid_q.iter()) { *slot += (q as f32 / 127.0) * w; }
+            count += 1;
         }
+        if count == 0 { return None; }
+        AssociativeMemory::normalize(&mut acc);
+        Some(acc)
     }
 
-    pub fn build_unified_mind_context(
-        &self,
-        speaker_key: Option<&str>,
-        include_skills: bool,
-    ) -> String {
+    fn render_anchor_cluster(&self, anchor_key: &str, title_prefix: &str, query_scope: Option<&crate::core::channel_memory::MemoryChannelScope>) -> Option<String> {
+        use crate::core::channel_memory::fabric_cell_visible_in_scope;
+        let anchor = self.state.cells.iter().find(|c| c.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(anchor_key)))?;
+        let notes: Vec<String> = anchor.edges.iter().take(4).filter_map(|e| {
+            self.state.cells.iter().find(|c| c.id == e.target_id)
+                .filter(|nb| nb.kind != "person" && nb.kind != "place" && fabric_cell_visible_in_scope(nb, query_scope))
+                .map(|nb| format!("  - {}", nb.label))
+        }).collect();
+        (!notes.is_empty()).then(|| format!("{title_prefix} {}:\n{}", anchor.label, notes.join("\n")))
+    }
+
+    pub fn build_unified_mind_context(&self, speaker_key: Option<&str>, include_skills: bool) -> String {
         self.build_unified_mind_context_for_scope(speaker_key, include_skills, None)
     }
 
     pub fn build_unified_mind_context_for_scope(
-        &self,
-        speaker_key: Option<&str>,
-        include_skills: bool,
+        &self, speaker_key: Option<&str>, include_skills: bool,
         query_scope: Option<&crate::core::channel_memory::MemoryChannelScope>,
     ) -> String {
         use crate::core::channel_memory::fabric_cell_visible_in_scope;
@@ -150,7 +164,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.activation >= 0.26 && fabric_cell_visible_in_scope(c, query_scope))
+            .filter(|c| c.activation >= 0.26 && c.kind != "place" && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         active.sort_by(|a, b| {
             b.activation
@@ -175,29 +189,13 @@ impl PatternFabric {
             sections.push(format!("Currently alive in your head across channels:\n{}", items.join("\n")));
         }
 
-        // 2. Relational Cluster (Theory of Mind for whoever is present)
-        if let Some(sk) = speaker_key {
-            if let Some(person) = self
-                .state
-                .cells
-                .iter()
-                .find(|c| c.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(sk)))
-            {
-                let mut rel_notes = Vec::new();
-                for edge in person.edges.iter().take(4) {
-                    if let Some(nb) = self.state.cells.iter().find(|c| c.id == edge.target_id) {
-                        if nb.kind != "person" && fabric_cell_visible_in_scope(nb, query_scope) {
-                            rel_notes.push(format!("  - {}", nb.label));
-                        }
-                    }
-                }
-                if !rel_notes.is_empty() {
-                    sections.push(format!(
-                        "Shared threads & history with {}:\n{}",
-                        person.label,
-                        rel_notes.join("\n")
-                    ));
-                }
+        // 2. Relational & Room Clusters (who & where, privacy-filtered by query_scope)
+        if let Some(block) = speaker_key.and_then(|sk| self.render_anchor_cluster(sk, "Shared threads & history with", query_scope)) {
+            sections.push(block);
+        }
+        if let Some(rk) = query_scope.and_then(|s| s.room_anchor_key()) {
+            if let Some(block) = self.render_anchor_cluster(&rk, "Shared threads in", query_scope) {
+                sections.push(block);
             }
         }
 
@@ -217,7 +215,7 @@ impl PatternFabric {
             .state
             .cells
             .iter()
-            .filter(|c| c.adaptation >= 0.45 && c.kind != "person" && fabric_cell_visible_in_scope(c, query_scope))
+            .filter(|c| c.adaptation >= 0.45 && c.kind != "person" && c.kind != "place" && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         stale_taste.sort_by(|a, b| {
             b.adaptation
@@ -286,22 +284,16 @@ impl PatternFabric {
             }
         }
 
-        // 6. Latest overnight REM Bridge (#2) — omit in non-DM rooms if bridge references private DM
-        if matches!(query_scope, None | Some(crate::core::channel_memory::MemoryChannelScope::UserDm)) {
-            if let Some(rem) = self.state.rem_bridges.last() {
-                sections.push(format!(
-                    "Lingering overnight dream/bridge thought: {}",
-                    rem.insight
-                ));
-            }
-        }
+        // 6. Latest overnight REM Bridge (#2) — omit in public/peer channels to avoid DM bleed
+        let allow_private = matches!(query_scope, None | Some(crate::core::channel_memory::MemoryChannelScope::UserDm));
+        if allow_private { if let Some(rem) = self.state.rem_bridges.last() { sections.push(format!("Lingering overnight dream/bridge thought: {}", rem.insight)); } }
 
         // 7. Unresolved Multi-Day Tensions & Loose Forward Day Horizon (Zeigarnik Field)
         let mut tensions: Vec<&PatternCell> = self
             .state
             .cells
             .iter()
-            .filter(|c| c.tension >= 0.30 && c.kind != "person" && fabric_cell_visible_in_scope(c, query_scope))
+            .filter(|c| c.tension >= 0.30 && c.kind != "person" && c.kind != "place" && fabric_cell_visible_in_scope(c, query_scope))
             .collect();
         tensions.sort_by(|a, b| {
             b.tension
@@ -317,11 +309,7 @@ impl PatternFabric {
                 .join("\n");
             sections.push(format!("Unresolved multi-day tensions you're orbiting:\n{list}"));
         }
-        if matches!(query_scope, None | Some(crate::core::channel_memory::MemoryChannelScope::UserDm)) {
-            if let Some(ref h) = self.state.day_horizon {
-                sections.push(format!("Loose forward feel for today: {}", h.summary));
-            }
-        }
+        if allow_private { if let Some(ref h) = self.state.day_horizon { sections.push(format!("Loose forward feel for today: {}", h.summary)); } }
 
         sections.join("\n\n")
     }

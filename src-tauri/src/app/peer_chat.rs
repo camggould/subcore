@@ -801,23 +801,13 @@ impl AppState {
 }
 
 pub(super) struct PeerMindContext {
-    pub now_utc: chrono::DateTime<Utc>,
-    pub now_local: chrono::DateTime<Local>,
-    pub policy: crate::schemas::ModulationPolicy,
-    pub ins_snap: crate::schemas::InsulaSnapshot,
-    pub style_policy: crate::schemas::StylePolicySnapshot,
-    pub voice_anchors: Vec<crate::schemas::VoiceAnchor>,
-    pub overused_tics: Vec<String>,
-    pub emo_weight: f64,
-    pub emo_valence: f64,
-    pub mind_ctx: String,
-    pub turn_self_block: String,
-    pub broca_block: String,
-    pub assoc_block: String,
-    pub recent_lines_block: String,
-    pub stance_block: String,
-    pub appraisal_stance: String,
-    pub appraisal_anchor_ids: Vec<u64>,
+    pub now_utc: chrono::DateTime<Utc>, pub now_local: chrono::DateTime<Local>,
+    pub policy: crate::schemas::ModulationPolicy, pub ins_snap: crate::schemas::InsulaSnapshot,
+    pub style_policy: crate::schemas::StylePolicySnapshot, pub voice_anchors: Vec<crate::schemas::VoiceAnchor>,
+    pub overused_tics: Vec<String>, pub emo_weight: f64, pub emo_valence: f64,
+    pub mind_ctx: String, pub turn_self_block: String, pub broca_block: String,
+    pub assoc_block: String, pub recent_lines_block: String, pub stance_block: String,
+    pub appraisal_stance: String, pub appraisal_anchor_ids: Vec<u64>,
 }
 
 impl AppState {
@@ -861,12 +851,6 @@ impl AppState {
         let sensory_vec = AssociativeMemory::encode_sensory_context(&sensory_ctx, now_local);
 
         let locked = self.plasticity_gate.is_locked();
-        if record_trigger_engram {
-            let _ = crate::core::channel_memory::record_utterance_engram(
-                &self.db, speaker_key, speaker_label, trigger_text, scope, &policy.mode,
-                Some(ins_snap.clone()), emo_valence, emo_weight, now_local, now_utc, locked,
-            );
-        }
 
         let (fabric_mind_context, fabric_stance, appraisal_stance, appraisal_anchor_ids, top_labels) = {
             let (e_level, strain_level, drive_level, dom_level) = {
@@ -881,6 +865,10 @@ impl AppState {
             let entropy_seed = now_utc.timestamp_nanos_opt().unwrap_or(0) as u64
                 ^ (trigger_text.len() as u64).wrapping_mul(0x9E37_79B9);
             let mut fab = self.fabric.lock().await;
+            if record_trigger_engram {
+                let kind = match scope { crate::core::channel_memory::MemoryChannelScope::GroupRoom { .. } => "backchannel", crate::core::channel_memory::MemoryChannelScope::PeerDm { .. } => "peer_dm", _ => "sensory" };
+                let _ = crate::core::channel_memory::imprint_channel_turn(&self.db, &mut fab, speaker_key, speaker_label, trigger_text, scope, kind, &policy.mode, Some(ins_snap.clone()), emo_valence, emo_weight, now_local, now_utc, locked);
+            }
             if let Some((who, body)) = gist {
                 fab.observe_turn_gist(who, body);
             }
@@ -901,25 +889,14 @@ impl AppState {
         let turn_self_block = self_model.to_prompt_block_for_turn(trigger_text, &top_labels, self_model.sandbox.studio_active);
         let broca_block = Broca::format_malleable_style_block(&recent_self_msgs, &ins_snap, &dmn_snap);
         let assoc_block = AssociativeMemory::format_prompt_block(&assoc_snap, &assoc_hits);
-        // Never leak private 1-on-1 user DM lines into public rooms or peer DMs:
-        // only sample recent lines from this channel itself (or user DM when inside UserDm).
+        // Never leak private 1-on-1 user DM lines into public rooms or peer DMs.
         let recent_own_lines: Vec<String> = if matches!(scope, crate::core::channel_memory::MemoryChannelScope::UserDm) {
-            self.db
-                .get_recent_messages(18)
-                .unwrap_or_default()
-                .into_iter()
+            self.db.get_recent_messages(18).unwrap_or_default().into_iter()
                 .filter(|m| m.role == "assistant" && !m.content.trim().is_empty() && !m.content.starts_with("[[peer_dm:") && m.content.len() >= 14)
-                .rev()
-                .take(4)
-                .map(|m| m.content.replace('\n', " ").chars().take(180).collect::<String>())
-                .collect()
+                .rev().take(4).map(|m| m.content.replace('\n', " ").chars().take(180).collect()).collect()
         } else {
-            extra_self_msgs
-                .iter()
-                .filter(|m| !m.trim().is_empty() && m.len() >= 14)
-                .take(4)
-                .map(|m| m.replace('\n', " ").chars().take(180).collect::<String>())
-                .collect()
+            extra_self_msgs.iter().filter(|m| !m.trim().is_empty() && m.len() >= 14)
+                .take(4).map(|m| m.replace('\n', " ").chars().take(180).collect()).collect()
         };
         let recent_lines_block = if !recent_own_lines.is_empty() {
             format!("\n\n=== {recent_lines_title} ===\n{}", recent_own_lines.iter().map(|s| format!("- \"{s}\"")).collect::<Vec<_>>().join("\n"))
@@ -961,13 +938,15 @@ impl AppState {
             ..Default::default()
         };
         let reply_vec = AssociativeMemory::encode_sensory_context(&reply_ctx, ctx.now_local);
+        let (summary, skey) = (crate::core::channel_memory::format_who_what_where(ident_name, clipped, scope), scope.fabric_scope_key());
         let mut fab = self.fabric.lock().await;
         fab.observe_turn_gist(ident_name, clipped);
-        let (cell_id, _) = fab.mitosis_or_fold(
-            &reply_vec, clipped, channel, Some(trigger_speaker_key),
-            ctx.emo_valence as f32, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked,
-        );
-        fab.set_cell_channel_scope(cell_id, scope.fabric_scope_key());
+        let (cid, _) = fab.mitosis_or_fold_scoped(&reply_vec, &summary, channel, None, Some(&skey), ctx.emo_valence as f32, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked);
+        if let Some(pid) = fab.state.cells.iter().find(|c| c.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(trigger_speaker_key))).map(|c| c.id) { fab.strengthen_edge(pid, cid, 0.28); }
+        if let Some(rk) = scope.room_anchor_key() {
+            let (rid, _) = fab.mitosis_or_fold_scoped(&reply_vec, &scope.channel_label(), "place", Some(&rk), Some(&skey), 0.0, ctx.emo_weight as f32, None, None, None, ctx.now_utc, locked);
+            fab.strengthen_edge(rid, cid, 0.28);
+        }
         fab.save(&self.db);
     }
 

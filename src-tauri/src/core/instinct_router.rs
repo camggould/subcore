@@ -1,10 +1,6 @@
 //! Pure-Rust outcome-driven cross-channel instinct router (0 LLM tokens).
-//!
-//! Routes autonomous companion instincts generically across ALL conversation surfaces—
-//! human 1-on-1 DMs, sibling peer 1-on-1 DMs, and any group room (`#general` or custom rooms)—
-//! using an online `LinUcbArm` contextual bandit backed by associative memory affinity ("who said
-//! what and where"). Learns when and where to speak from outcomes (replies vs silence vs `QUIET`)
-//! instead of hardcoded per-channel cooldowns or static daily caps.
+//! Routes autonomous companion instincts generically across ALL conversation surfaces—human DMs,
+//! sibling peer DMs, and any group room—via an online `LinUcbArm` contextual bandit (no static cooldowns).
 
 use std::collections::HashMap;
 
@@ -28,15 +24,9 @@ pub enum InstinctChannel {
 
 impl InstinctChannel {
     pub fn channel_key(&self) -> String {
-        match self {
-            Self::UserDm => "user_dm".to_string(),
-            Self::GroupRoom { room_id, .. } => format!("room:{room_id}"),
-            Self::PeerDm { thread_id, .. } => format!("peer_dm:{thread_id}"),
-        }
+        match self { Self::UserDm => "user_dm".into(), Self::GroupRoom { room_id, .. } => format!("room:{room_id}"), Self::PeerDm { thread_id, .. } => format!("peer_dm:{thread_id}") }
     }
-
     pub fn is_dm(&self) -> bool { matches!(self, Self::UserDm | Self::PeerDm { .. }) }
-
     pub fn memory_scope(&self) -> MemoryChannelScope {
         match self {
             Self::UserDm => MemoryChannelScope::user_dm(),
@@ -48,59 +38,38 @@ impl InstinctChannel {
 
 #[derive(Debug, Clone)]
 pub struct ChannelCandidate {
-    pub agent_id: String,
-    pub channel: InstinctChannel,
-    pub energy: f64,
-    pub curiosity_debt: f64,
-    pub creative_itch: f64,
-    pub social_saturation: f64,
-    pub last_message_at: Option<DateTime<Utc>>,
-    pub last_sender_is_self: bool,
-    pub message_count: usize,
-    pub memory_affinity: f64,
-    pub quiet_hours_or_dnd: bool,
+    pub agent_id: String, pub channel: InstinctChannel, pub energy: f64, pub curiosity_debt: f64,
+    pub creative_itch: f64, pub social_saturation: f64, pub last_message_at: Option<DateTime<Utc>>,
+    pub last_sender_is_self: bool, pub message_count: usize, pub memory_affinity: f64, pub quiet_hours_or_dnd: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstinctDispatchOutcome { Posted, Quiet, SkippedOrError }
+
 #[derive(Debug, Clone)]
-pub struct SelectedInstinct {
-    pub agent_id: String,
-    pub channel: InstinctChannel,
-    pub score: f64,
-    pub context: [f64; CTX_DIM],
-}
+pub struct SettledInstinctOutcome { pub channel: InstinctChannel, pub reward: f64, pub replied: bool, pub reply_from_human: bool }
+
+#[derive(Debug, Clone)]
+pub struct SelectedInstinct { pub agent_id: String, pub channel: InstinctChannel, pub score: f64, pub context: [f64; CTX_DIM] }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelStats {
-    pub last_instinct_at: Option<DateTime<Utc>>,
-    pub engagement_ema: f64,
-    pub posts: u64,
-    pub replies: u64,
-    pub ignores: u64,
-    pub quiet_declines: u64,
+    pub last_instinct_at: Option<DateTime<Utc>>, pub engagement_ema: f64,
+    pub posts: u64, pub replies: u64, pub ignores: u64, pub quiet_declines: u64,
 }
-
 impl Default for ChannelStats {
-    fn default() -> Self {
-        Self { last_instinct_at: None, engagement_ema: 0.50, posts: 0, replies: 0, ignores: 0, quiet_declines: 0 }
-    }
+    fn default() -> Self { Self { last_instinct_at: None, engagement_ema: 0.50, posts: 0, replies: 0, ignores: 0, quiet_declines: 0 } }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PendingInstinctOutcome {
-    pub channel: InstinctChannel,
-    pub posted_at: DateTime<Utc>,
-    pub context: Vec<f64>,
-}
+pub struct PendingInstinctOutcome { pub channel: InstinctChannel, pub posted_at: DateTime<Utc>, pub context: Vec<f64> }
 
 /// Per-agent learned cross-channel instinct policy persisted in SQLite KV.
-/// Context (`D = 10`): `[bias, energy, drive, memory_affinity, idle_recency,
-/// last_sender_self, since_own_post, channel_engagement_ema, is_dm, user_dm_quiet_dnd]`.
+/// Context (`D=10`): `[bias, energy, drive, memory_affinity, idle_recency, last_sender_self, since_own_post, channel_ema, is_dm, user_dm_quiet_dnd]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelInstinctPolicy {
-    pub arm: LinUcbArm,
-    pub speak_threshold: f64,
-    pub channels: HashMap<String, ChannelStats>,
-    pub pending: HashMap<String, PendingInstinctOutcome>,
+    pub arm: LinUcbArm, pub speak_threshold: f64,
+    pub channels: HashMap<String, ChannelStats>, pub pending: HashMap<String, PendingInstinctOutcome>,
 }
 
 impl Default for ChannelInstinctPolicy {
@@ -119,18 +88,15 @@ impl ChannelInstinctPolicy {
 
     pub fn encode_context(&self, c: &ChannelCandidate, now: DateTime<Utc>) -> [f64; CTX_DIM] {
         let stats = self.channels.get(&c.channel.channel_key());
-        let drive = (c.curiosity_debt.clamp(0.0, 1.0) * 0.40 + c.creative_itch.clamp(0.0, 1.0) * 0.40
-            + (1.0 - c.social_saturation.clamp(0.0, 1.0)) * 0.20).clamp(0.0, 1.0);
+        let drive = (c.curiosity_debt.clamp(0.0, 1.0) * 0.40 + c.creative_itch.clamp(0.0, 1.0) * 0.40 + (1.0 - c.social_saturation.clamp(0.0, 1.0)) * 0.20).clamp(0.0, 1.0);
         let idle = match c.last_message_at {
             Some(ts) => 1.0 - (-((now - ts).num_minutes().max(0) as f64) / 60.0).exp(),
             None => if c.message_count == 0 { 0.45 } else { 0.70 },
         };
-        let since_own = stats.and_then(|s| s.last_instinct_at)
-            .map(|ts| 1.0 - (-((now - ts).num_minutes().max(0) as f64) / 90.0).exp()).unwrap_or(1.0);
+        let since_own = stats.and_then(|s| s.last_instinct_at).map(|ts| 1.0 - (-((now - ts).num_minutes().max(0) as f64) / 90.0).exp()).unwrap_or(1.0);
         let ema = stats.map(|s| s.engagement_ema).unwrap_or(0.50).clamp(0.0, 1.0);
         let dnd = if matches!(c.channel, InstinctChannel::UserDm) && c.quiet_hours_or_dnd { 1.0 } else { 0.0 };
-        [1.0, c.energy.clamp(0.0, 1.0), drive, c.memory_affinity.clamp(0.0, 1.0), idle,
-         if c.last_sender_is_self { 1.0 } else { 0.0 }, since_own, ema, if c.channel.is_dm() { 1.0 } else { 0.0 }, dnd]
+        [1.0, c.energy.clamp(0.0, 1.0), drive, c.memory_affinity.clamp(0.0, 1.0), idle, if c.last_sender_is_self { 1.0 } else { 0.0 }, since_own, ema, if c.channel.is_dm() { 1.0 } else { 0.0 }, dnd]
     }
 
     pub fn evaluate_candidate(&self, c: &ChannelCandidate, now: DateTime<Utc>) -> Option<(f64, [f64; CTX_DIM])> {
@@ -140,23 +106,32 @@ impl ChannelInstinctPolicy {
         (score >= self.speak_threshold).then_some((score, ctx))
     }
 
-    pub fn record_dispatch(&mut self, channel: &InstinctChannel, context: &[f64; CTX_DIM], now: DateTime<Utc>, posted: bool, locked: bool) {
+    pub fn record_outcome(&mut self, channel: &InstinctChannel, context: &[f64; CTX_DIM], now: DateTime<Utc>, outcome: InstinctDispatchOutcome, locked: bool) {
+        if outcome == InstinctDispatchOutcome::SkippedOrError { return; }
         let key = channel.channel_key();
         let stats = self.channels.entry(key.clone()).or_default();
         stats.last_instinct_at = Some(now);
-        if posted {
-            stats.posts = stats.posts.saturating_add(1);
-            self.pending.insert(key, PendingInstinctOutcome { channel: channel.clone(), posted_at: now, context: context.to_vec() });
-        } else {
-            stats.quiet_declines = stats.quiet_declines.saturating_add(1);
-            self.arm.update(context, -0.25, locked);
+        match outcome {
+            InstinctDispatchOutcome::Posted => {
+                stats.posts = stats.posts.saturating_add(1);
+                self.pending.insert(key, PendingInstinctOutcome { channel: channel.clone(), posted_at: now, context: context.to_vec() });
+            }
+            InstinctDispatchOutcome::Quiet => {
+                stats.quiet_declines = stats.quiet_declines.saturating_add(1);
+                self.arm.update(context, -0.25, locked);
+            }
+            InstinctDispatchOutcome::SkippedOrError => {}
         }
+    }
+
+    pub fn record_dispatch(&mut self, channel: &InstinctChannel, context: &[f64; CTX_DIM], now: DateTime<Utc>, posted: bool, locked: bool) {
+        self.record_outcome(channel, context, now, if posted { InstinctDispatchOutcome::Posted } else { InstinctDispatchOutcome::Quiet }, locked);
     }
 
     pub fn settle_pending(
         &mut self, ch_key: &str, latest_other_reply_at: Option<DateTime<Utc>>, reply_from_human: bool,
         now: DateTime<Utc>, window_mins: i64, locked: bool,
-    ) -> Option<f64> {
+    ) -> Option<SettledInstinctOutcome> {
         let p = self.pending.get(ch_key)?;
         let replied = latest_other_reply_at.is_some_and(|ts| ts > p.posted_at);
         if !replied && (now - p.posted_at).num_minutes() < window_mins.max(1) { return None; }
@@ -171,13 +146,11 @@ impl ChannelInstinctPolicy {
             stats.ignores = stats.ignores.saturating_add(1);
             stats.engagement_ema = (stats.engagement_ema * 0.75).clamp(0.0, 1.0);
         }
-        Some(reward)
+        Some(SettledInstinctOutcome { channel: settled.channel, reward, replied, reply_from_human })
     }
 }
 
-pub fn select_best_across_agents(
-    policies: &HashMap<String, ChannelInstinctPolicy>, candidates: &[ChannelCandidate], now: DateTime<Utc>,
-) -> Option<SelectedInstinct> {
+pub fn select_best_across_agents(policies: &HashMap<String, ChannelInstinctPolicy>, candidates: &[ChannelCandidate], now: DateTime<Utc>) -> Option<SelectedInstinct> {
     let mut best: Option<SelectedInstinct> = None;
     for c in candidates {
         let Some((score, context)) = policies.get(&c.agent_id).and_then(|p| p.evaluate_candidate(c, now)) else { continue; };
@@ -195,9 +168,8 @@ mod tests {
 
     fn cand(agent_id: &str, channel: InstinctChannel, now: DateTime<Utc>) -> ChannelCandidate {
         ChannelCandidate {
-            agent_id: agent_id.into(), channel, energy: 0.80, curiosity_debt: 0.65, creative_itch: 0.60,
-            social_saturation: 0.20, last_message_at: Some(now - ChronoDuration::minutes(35)),
-            last_sender_is_self: false, message_count: 6, memory_affinity: 0.55, quiet_hours_or_dnd: false,
+            agent_id: agent_id.into(), channel, energy: 0.80, curiosity_debt: 0.65, creative_itch: 0.60, social_saturation: 0.20,
+            last_message_at: Some(now - ChronoDuration::minutes(35)), last_sender_is_self: false, message_count: 6, memory_affinity: 0.55, quiet_hours_or_dnd: false,
         }
     }
 
@@ -205,12 +177,12 @@ mod tests {
     fn routes_generically_by_associative_affinity_without_static_cooldowns() {
         let t0 = Utc::now();
         let mut policies = HashMap::from([("alpha".into(), ChannelInstinctPolicy::default())]);
-        let mut c_gen = cand("alpha", InstinctChannel::GroupRoom { room_id: "general".into(), room_name: "General".into() }, t0);
-        c_gen.memory_affinity = 0.10;
-        let mut c_lab = cand("alpha", InstinctChannel::GroupRoom { room_id: "audio-lab".into(), room_name: "Audio Lab".into() }, t0);
-        c_lab.memory_affinity = 0.85;
-        let mut c_peer = cand("alpha", InstinctChannel::PeerDm { thread_id: "alpha__beta".into(), peer_id: "beta".into(), peer_name: "Beta".into() }, t0);
-        c_peer.memory_affinity = 0.70;
+        let (mut c_gen, mut c_lab, mut c_peer) = (
+            cand("alpha", InstinctChannel::GroupRoom { room_id: "general".into(), room_name: "General".into() }, t0),
+            cand("alpha", InstinctChannel::GroupRoom { room_id: "audio-lab".into(), room_name: "Audio Lab".into() }, t0),
+            cand("alpha", InstinctChannel::PeerDm { thread_id: "alpha__beta".into(), peer_id: "beta".into(), peer_name: "Beta".into() }, t0),
+        );
+        (c_gen.memory_affinity, c_lab.memory_affinity, c_peer.memory_affinity) = (0.10, 0.85, 0.70);
 
         let pick1 = select_best_across_agents(&policies, &[c_gen.clone(), c_lab.clone(), c_peer.clone()], t0).unwrap();
         assert_eq!(pick1.channel, c_lab.channel);
@@ -218,8 +190,14 @@ mod tests {
         let pick2 = select_best_across_agents(&policies, &[c_gen, c_lab.clone(), c_peer.clone()], t0 + ChronoDuration::minutes(2)).unwrap();
         assert_eq!(pick2.channel, c_peer.channel);
         let t_reply = t0 + ChronoDuration::minutes(3);
-        assert_eq!(policies.get_mut("alpha").unwrap().settle_pending("room:audio-lab", Some(t_reply), true, t_reply, DEFAULT_OUTCOME_WINDOW_MINS, false), Some(0.95));
+        let settled = policies.get_mut("alpha").unwrap().settle_pending("room:audio-lab", Some(t_reply), true, t_reply, DEFAULT_OUTCOME_WINDOW_MINS, false).unwrap();
+        assert_eq!(settled.reward, 0.95);
+        assert!(settled.replied && settled.reply_from_human);
         assert!(policies["alpha"].evaluate_candidate(&c_lab, t_reply + ChronoDuration::seconds(10)).is_some());
+
+        let before_err = policies["alpha"].arm.score(&pick2.context);
+        policies.get_mut("alpha").unwrap().record_outcome(&pick2.channel, &pick2.context, t_reply, InstinctDispatchOutcome::SkippedOrError, false);
+        assert_eq!(policies["alpha"].arm.score(&pick2.context), before_err);
     }
 
     #[test]

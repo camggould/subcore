@@ -11,23 +11,6 @@ use crate::config::{read_agent_registry, AgentProfile};
 
 const MAX_ACTIVITY_STEPS: usize = 4;
 const ACTIVITY_STALE_MS: i64 = 5 * 60 * 1000;
-pub const AUTONOMOUS_POST_COOLDOWN_MINS: i64 = 45;
-pub const AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS: i64 = 10;
-
-/// Compute the next eligible UTC timestamp for an agent's autonomous Backchannel impulse.
-/// Actual posts keep a calm 45m cooldown, while `QUIET` declines use a brief 10m cooldown
-/// so internal energy (not an overlong decline lockout) governs cadence.
-pub fn autonomous_impulse_cooldown_until(
-    now: chrono::DateTime<Utc>,
-    posted: bool,
-) -> chrono::DateTime<Utc> {
-    let mins = if posted {
-        AUTONOMOUS_POST_COOLDOWN_MINS
-    } else {
-        AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS
-    };
-    now + chrono::Duration::minutes(mins)
-}
 
 /// Score an unaddressed OpenRoom candidate using 0-token topical relevance, recent thread
 /// continuity, and live internal energy so charged agents naturally surface ahead of tired peers.
@@ -891,19 +874,6 @@ mod tests {
         drop(g3);
         let snap_end = snapshot_backchannel_activity();
         assert!(snap_end.iter().all(|e| !e.agent_id.starts_with("multi-")));
-    }
-
-    #[test]
-    fn autonomous_quiet_decline_uses_shorter_cooldown_than_post() {
-        let now = Utc::now();
-        let after_post = autonomous_impulse_cooldown_until(now, true);
-        let after_quiet = autonomous_impulse_cooldown_until(now, false);
-        assert_eq!((after_post - now).num_minutes(), AUTONOMOUS_POST_COOLDOWN_MINS);
-        assert_eq!(
-            (after_quiet - now).num_minutes(),
-            AUTONOMOUS_QUIET_DECLINE_COOLDOWN_MINS
-        );
-        assert!(after_quiet < after_post);
     }
 
     #[test]

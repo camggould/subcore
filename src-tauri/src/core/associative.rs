@@ -800,15 +800,9 @@ impl AssociativeMemory {
             let items = recalled
                 .iter()
                 .map(|h| {
-                    let where_tag = match (h.speaker_label.as_deref(), h.channel_label.as_deref()) {
-                        (Some(who), Some(ch)) => format!("{who} in {ch} · "),
-                        (None, Some(ch)) => format!("{ch} · "),
-                        _ => String::new(),
-                    };
-                    format!(
-                        "  - [{where_tag}cued by {} · {}] {}",
-                        h.cued_by, h.age_label, h.summary
-                    )
+                    let has_hdr = matches!((h.speaker_label.as_deref(), h.channel_label.as_deref()), (Some(w), Some(ch)) if h.summary.starts_with(&format!("{w} ({ch}):")));
+                    let where_tag = if has_hdr { String::new() } else { match (h.speaker_label.as_deref(), h.channel_label.as_deref()) { (Some(w), Some(ch)) => format!("{w} in {ch} · "), (None, Some(ch)) => format!("{ch} · "), _ => String::new() } };
+                    format!("  - [{where_tag}cued by {} · {}] {}", h.cued_by, h.age_label, h.summary)
                 })
                 .collect::<Vec<_>>()
                 .join("\n");

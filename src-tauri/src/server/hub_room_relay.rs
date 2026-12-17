@@ -116,15 +116,21 @@ impl AgentHub {
             return;
         }
 
-        // 0-token associative imprint ("who said what and where") for all room members (including bystanders).
+        // 0-token speaker + room memory imprint ("who said what and where") for all room members (including bystanders).
         let room_scope = crate::core::channel_memory::MemoryChannelScope::group_room(&room.id, &room.name);
         let trig_key = if trigger.sender_id == "user" { "source:primary_user".into() } else { format!("peer:{}", trigger.sender_id) };
         let (now_local, now_utc) = (chrono::Local::now(), chrono::Utc::now());
         for (_, st, _) in &candidates {
-            let _ = crate::core::channel_memory::record_utterance_engram(
-                &st.db, &trig_key, &trigger.sender_name, &trigger.content, &room_scope, "room",
-                None, 0.0, 0.45, now_local, now_utc, st.plasticity_gate.is_locked(),
-            );
+            let ins_snap = st.insula.lock().await.snapshot(now_utc);
+            let (emo_weight, emo_valence, _) = crate::core::amygdala::Amygdala::score_emotion(&trigger.content, Some(&ins_snap));
+            let mut fab = st.fabric.lock().await;
+            if crate::core::channel_memory::imprint_channel_turn(
+                &st.db, &mut fab, &trig_key, &trigger.sender_name, &trigger.content, &room_scope,
+                "backchannel", "room", Some(ins_snap), emo_valence, emo_weight,
+                now_local, now_utc, st.plasticity_gate.is_locked(),
+            ).is_some() {
+                fab.save(&st.db);
+            }
         }
 
         // Stage 1 (0 tokens): detect explicitly addressed agents (via @mention/name or direct reply_to)

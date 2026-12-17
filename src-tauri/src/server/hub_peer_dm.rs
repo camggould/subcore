@@ -90,10 +90,31 @@ impl AgentHub {
         Ok((target_prof, target_state, stored))
     }
 
+    async fn imprint_peer_dm_side(
+        st: &AppState, speaker_key: &str, speaker_label: &str, body: &str,
+        scope: &crate::core::channel_memory::MemoryChannelScope,
+        now_local: chrono::DateTime<chrono::Local>, now_utc: chrono::DateTime<chrono::Utc>,
+    ) {
+        let ins = st.insula.lock().await.snapshot(now_utc);
+        let (aro, val, _) = crate::core::amygdala::Amygdala::score_emotion(body, Some(&ins));
+        let mut fab = st.fabric.lock().await;
+        if crate::core::channel_memory::imprint_channel_turn(
+            &st.db, &mut fab, speaker_key, speaker_label, body, scope,
+            "peer_dm", "peer_dm", Some(ins), val, aro, now_local, now_utc, st.plasticity_gate.is_locked(),
+        ).is_some() { fab.save(&st.db); }
+    }
+
     async fn deliver_peer_dm(self: &Arc<Self>, ev: crate::core::backchannel::PeerDmEvent) -> Result<(), String> {
         let (target_prof, target_state, stored) = self.persist_peer_dm(&ev)?;
         let clean_body = stored.content.as_str();
         let target_ident = crate::load_agent_identity(&target_state.db);
+        let (now_local, now_utc) = (chrono::Local::now(), chrono::Utc::now());
+        let recv_scope = crate::core::channel_memory::MemoryChannelScope::peer_dm(&stored.thread_id, &ev.from_id, &ev.from_name);
+        Self::imprint_peer_dm_side(&target_state, &format!("peer:{}", ev.from_id), &ev.from_name, clean_body, &recv_scope, now_local, now_utc).await;
+        if let Some(sender_state) = self.entries.read().ok().and_then(|m| m.get(&ev.from_id).map(|e| Arc::clone(&e.state))) {
+            let send_scope = crate::core::channel_memory::MemoryChannelScope::peer_dm(&stored.thread_id, &target_prof.id, &target_ident.name);
+            Self::imprint_peer_dm_side(&sender_state, &format!("self:{}", ev.from_id), &ev.from_name, clean_body, &send_scope, now_local, now_utc).await;
+        }
         let recent_thread = load_peer_dm_recent(&self.root_data_dir, &ev.from_id, &target_prof.id, 40);
         let is_echo_loop = ev.hop >= 6 && clean_body.len() < 120
             && recent_thread.iter().rev().take(5).filter(|m| m.content.contains(clean_body)).count() >= 3;
