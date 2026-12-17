@@ -157,6 +157,7 @@ async function resolveRequest(reqId, resolution) {
       if (Array.isArray(data.approvals)) state.approvals = data.approvals;
       state.pendingSig = buildPendingSignature(state.pending);
       setFeedback(resolution === "always_allow" ? "Saved always-allow rule." : resolution === "allow_once" ? "Allowed once." : "Request rejected.");
+      document.dispatchEvent(new CustomEvent("subcore:brief-refresh"));
     } else setFeedback(data.error || "Could not resolve request.", true);
   } catch { setFeedback("Network error resolving request.", true); }
   finally {

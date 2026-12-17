@@ -16,6 +16,7 @@ mod agent_lifecycle;
 mod app_update_api;
 mod backchannel_api;
 mod backchannel_tasks_api;
+mod brief_api;
 mod chat_api;
 mod config_api;
 mod connections_api;
@@ -39,6 +40,7 @@ use agent_lifecycle::*;
 use app_update_api::*;
 use backchannel_api::*;
 use backchannel_tasks_api::*;
+use brief_api::*;
 use chat_api::*;
 use config_api::*;
 use connections_api::*;
@@ -238,6 +240,9 @@ pub fn build_hub_router(hub: Arc<AgentHub>) -> Router {
             patch(api_agents_update).delete(api_agents_delete),
         )
         .route("/api/inbox", get(api_inbox))
+        .route("/api/brief", get(api_hub_get_brief))
+        .route("/api/brief/ack", post(api_hub_ack_brief))
+        .route("/api/brief/dismiss", post(api_hub_dismiss_brief))
         .route("/api/peer-dms", get(api_peer_dms_list))
         .route("/api/peer-dms/{id}", get(api_peer_dms_get))
         .route("/api/peer-dms/{id}/clear", post(api_peer_dms_clear))
