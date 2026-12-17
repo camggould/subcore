@@ -1129,6 +1129,32 @@ impl AppState {
         )
         .map(|b| format!("{b}\n\n"))
         .unwrap_or_default();
+        let active_studio_snap = self.studio_status.lock().await.clone();
+        let active_studio_running = active_studio_snap.active;
+        let room_visible = [
+            tasks_block.as_str(),
+            room_digest_section.as_str(),
+            transcript.as_str(),
+        ];
+        let continuity_section = crate::core::cross_room_continuity::build_cross_room_continuity_block(
+            &crate::core::cross_room_continuity::CrossRoomContinuityInput {
+                root_data_dir: &root_data_dir,
+                db: &self.db,
+                agent_id: &self.settings.agent_id,
+                surface: crate::core::cross_room_continuity::ContinuitySurface::Backchannel {
+                    room_id,
+                },
+                active_studio_title: active_studio_running
+                    .then_some(())
+                    .and(active_studio_snap.title.as_deref()),
+                already_visible_texts: &room_visible,
+                already_visible_task_ids: &[],
+                now: mind.now_utc,
+                max_chars: None,
+            },
+        )
+        .map(|b| format!("{b}\n\n"))
+        .unwrap_or_default();
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Talk in the Backchannel the EXACT same way you talk in your main 1-on-1 chat. Same voice, same edge, same brevity, same casing.\n\
@@ -1154,7 +1180,7 @@ impl AppState {
              - To send a private message directly into your 1-on-1 DM chat with {user}, include `<dm to=\"{user}\">your private message</dm>` (or `<dm_user>your private message</dm_user>`). Only use this when explicitly asked or truly private — do NOT mirror Backchannel sandbox work into 1-on-1 DM.\n\
              - To send a private direct message to another agent's dedicated chat, include `<dm to=\"AgentName\">message</dm>`.\n\n\
              {tasks_block}\n\n\
-             {room_digest_section}RECENT MESSAGES:\n{transcript}\n\n\
+             {continuity_section}{room_digest_section}RECENT MESSAGES:\n{transcript}\n\n\
              INSTRUCTION:\n{directive}\n\
              Output your room reply (no name prefix, no surrounding quotes) plus any tool/reaction/meme/DM tags you want to execute, or QUIET if nothing should be posted to the room.",
             target_words = style_policy.target_words.clamp(12, 48),
@@ -1184,7 +1210,6 @@ impl AppState {
         } else {
             policy.effort.as_str()
         };
-        let active_studio_running = self.studio_status.lock().await.active;
         let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
         let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
         let activity_room_id_cb = activity_room_id.clone();
@@ -1407,6 +1432,32 @@ impl AppState {
             "A sibling agent just sent you a direct 1-on-1 message in your peer DM thread. Reply directly to them in your exact natural 1-on-1 chat voice (1-3 concise sentences). Have personality and wit, no polite AI filler, no em-dash pivots. If no reply is needed, reply QUIET."
         };
 
+        let active_studio_snap = self.studio_status.lock().await.clone();
+        let active_studio_running = active_studio_snap.active;
+        let peer_root_dir =
+            crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
+        let peer_visible = [thread_history_block.as_str(), dm.content.as_str()];
+        let peer_continuity_block =
+            crate::core::cross_room_continuity::build_cross_room_continuity_block(
+                &crate::core::cross_room_continuity::CrossRoomContinuityInput {
+                    root_data_dir: &peer_root_dir,
+                    db: &self.db,
+                    agent_id: &self.settings.agent_id,
+                    surface: crate::core::cross_room_continuity::ContinuitySurface::PeerDm {
+                        peer_id: &dm.from_id,
+                    },
+                    active_studio_title: active_studio_running
+                        .then_some(())
+                        .and(active_studio_snap.title.as_deref()),
+                    already_visible_texts: &peer_visible,
+                    already_visible_task_ids: &[],
+                    now: mind.now_utc,
+                    max_chars: None,
+                },
+            )
+            .map(|b| format!("\n\n{b}"))
+            .unwrap_or_default();
+
         let prompt = format!(
             "ANTI-BLANDNESS CONTRACT (strict):\n\
              - Reply in your exact 1-on-1 chat voice, casing, and brevity.\n\
@@ -1417,7 +1468,7 @@ impl AppState {
              === LIVING MIND STATE ===\n\
              {mind_ctx}{stance_block}\n\n\
              {broca_block}\n\n\
-             {assoc_block}{recent_lines_block}{thread_history_block}\n\n\
+             {assoc_block}{recent_lines_block}{thread_history_block}{peer_continuity_block}\n\n\
              === DIRECT PEER MESSAGE RECEIVED ===\n\
              You are {name} ({tagline}). Human observer: {user}.\n\
              From sibling agent {from_name}:\n\
@@ -1435,6 +1486,7 @@ impl AppState {
             assoc_block = mind.assoc_block,
             recent_lines_block = mind.recent_lines_block,
             thread_history_block = thread_history_block,
+            peer_continuity_block = peer_continuity_block,
             name = ident.name,
             tagline = ident.tagline.as_deref().unwrap_or("companion agent"),
             user = eff.effective_user_name(),
@@ -1447,7 +1499,6 @@ impl AppState {
         } else {
             policy.effort.as_str()
         };
-        let active_studio_running = self.studio_status.lock().await.active;
         let cortex_ran_tools_flag = Arc::new(AtomicBool::new(false));
         let cortex_ran_tools_cb = Arc::clone(&cortex_ran_tools_flag);
         let llm_start = Instant::now();

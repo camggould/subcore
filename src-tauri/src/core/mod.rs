@@ -12,6 +12,7 @@ pub mod commitment;
 pub mod consolidator;
 pub mod contrib_worktree;
 pub mod contribution_guard;
+pub mod cross_room_continuity;
 pub mod curiosity;
 pub mod dmn;
 pub mod energy;
