@@ -174,6 +174,19 @@ impl SocialRhythm {
         state_vec: &StateVector,
         thalamus: &ThalamusSnapshot,
     ) -> Option<SocialInstinctTrigger> {
+        self.evaluate_instinct_with_rhythm(now_local, now_utc, state_vec, thalamus, None)
+    }
+
+    /// Variant of `evaluate_instinct` that consults an optional learned `UserRhythmModel`
+    /// instead of a hardcoded `23:00..06:59` quiet-hours threshold.
+    pub fn evaluate_instinct_with_rhythm(
+        &mut self,
+        now_local: DateTime<Local>,
+        now_utc: DateTime<Utc>,
+        state_vec: &StateVector,
+        thalamus: &ThalamusSnapshot,
+        rhythm: Option<&crate::core::user_rhythm::UserRhythmModel>,
+    ) -> Option<SocialInstinctTrigger> {
         let today = now_local.format("%Y-%m-%d").to_string();
         self.apply_daily_decay_if_needed(&today);
 
@@ -197,8 +210,11 @@ impl SocialRhythm {
         let weekend = Self::is_weekend(&now_local);
         let expectation = self.expectation_for(weekend, hour);
 
-        // Quiet hours guard (23:00..06:59) unless user strongly habitually chats then
-        let in_quiet_hours = !(7..=22).contains(&hour);
+        // Learned quiet-window guard (falling back to 23:00..06:59 when no learned model exists)
+        let in_quiet_hours = rhythm
+            .filter(|m| m.is_learned())
+            .map(|m| m.assess(now_local, Some(thalamus)).in_quiet_window)
+            .unwrap_or(!(7..=22).contains(&hour));
         let threshold = if in_quiet_hours {
             0.85
         } else if state_vec.energy < 0.45 {

@@ -12,6 +12,7 @@ use crate::core::locus_coeruleus::ComputeTier;
 use crate::core::monologue::InternalMonologue;
 use crate::core::predictive::DetectedAnomaly;
 use crate::core::style_learner::StyleLearner;
+use crate::core::user_rhythm::UserRhythmModel;
 use crate::cortex::agy::generate_with_agy;
 use crate::schemas::{
     InsulaSnapshot, ModulationPolicy, ScheduledCheckin, StateVector, TelemetryTick,
@@ -54,7 +55,12 @@ impl AppState {
             let hours_since_chat = last_user_chat_at
                 .map(|t| ((now_utc - t).num_minutes().max(0) as f64) / 60.0)
                 .unwrap_or(6.0);
-            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, thalamus_snap);
+            let user_rhythm = UserRhythmModel::from_db(&self.db, now_local);
+            let allow_ping = !CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(
+                now_local,
+                thalamus_snap,
+                Some(&user_rhythm),
+            );
             let mut cur_work = {
                 let cur = self.curiosity.lock().await;
                 CuriosityEngine::new(Some(cur.state.clone()))
@@ -291,10 +297,20 @@ impl AppState {
             }
         }
 
+        // Learned user active/quiet rhythm from local interaction timestamps (0 tokens).
+        let user_rhythm = UserRhythmModel::from_db(&self.db, now_local);
+        let rhythm_assessment = user_rhythm.assess(now_local, Some(thalamus_snap));
+
         // Learned Circadian Social Rhythm Instinct (0 tokens, no cron jobs!)
         let social_trigger = {
             let mut sr = self.social_rhythm.lock().await;
-            let trig = sr.evaluate_instinct(now_local, now_utc, next_state, thalamus_snap);
+            let trig = sr.evaluate_instinct_with_rhythm(
+                now_local,
+                now_utc,
+                next_state,
+                thalamus_snap,
+                Some(&user_rhythm),
+            );
             if let Ok(json) = serde_json::to_string(&sr.state) {
                 let _ = self.db.set_kv(SOCIAL_RHYTHM_KV_KEY, &json);
             }
@@ -381,8 +397,21 @@ impl AppState {
         for (checkin_id, trigger_kind, proactive_instruction, shared_exp_id, social_summary) in
             due_wakes
         {
-            // Stage 2 (Locus Coeruleus) + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
+            // Stage 2 (Locus Coeruleus) + User Rhythm + Stage 3 (Basal Ganglia) 0-token gate BEFORE waking LLM!
             let gate_start = Instant::now();
+            if !user_rhythm.allows_trigger(&trigger_kind, &rhythm_assessment) {
+                EnergyMeter::record_blocked_wakeup(
+                    &self.db,
+                    &self.settings,
+                    "user_rhythm_quiet_window",
+                    gate_start.elapsed().as_micros() as u64,
+                );
+                info!(
+                    "UserRhythm suppressed proactive wake ({trigger_kind}): {} — 0 LLM tokens spent.",
+                    rhythm_assessment.reason
+                );
+                continue;
+            }
             let lc_tier = {
                 let lc = self.locus_coeruleus.lock().await;
                 lc.route_proactive_trigger(&trigger_kind, false)

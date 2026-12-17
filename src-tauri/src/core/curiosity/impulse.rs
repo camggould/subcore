@@ -361,6 +361,19 @@ impl CuriosityEngine {
     }
 
     pub fn is_quiet_hours_or_dnd(now_local: DateTime<Local>, thalamus: &ThalamusSnapshot) -> bool {
+        Self::is_quiet_hours_or_dnd_with_rhythm(now_local, thalamus, None)
+    }
+
+    /// Quiet-window / Focus gate that uses a learned `UserRhythmModel` when available,
+    /// falling back to default quiet hours (`23:00..07:59`) during cold start.
+    pub fn is_quiet_hours_or_dnd_with_rhythm(
+        now_local: DateTime<Local>,
+        thalamus: &ThalamusSnapshot,
+        rhythm: Option<&crate::core::user_rhythm::UserRhythmModel>,
+    ) -> bool {
+        if let Some(model) = rhythm {
+            return !model.assess(now_local, Some(thalamus)).allow_proactive_nudge;
+        }
         let hour = now_local.hour();
         if !(8..=22).contains(&hour) {
             return true;

@@ -477,6 +477,24 @@ impl EpisodicDb {
             .max(0) as u64
     }
 
+    /// Return recent user-authored chat timestamps (most recent first) for zero-token rhythm learning.
+    pub fn get_user_interaction_timestamps(&self, limit: usize) -> Result<Vec<DateTime<Utc>>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT timestamp FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit.max(1) as i64], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for ts in rows.flatten() {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(&ts) {
+                out.push(dt.with_timezone(&Utc));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn get_latest_experience_timestamp(&self) -> Option<DateTime<Utc>> {
         let conn = self.conn.lock().ok()?;
         let raw: Option<String> = conn

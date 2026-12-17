@@ -40,6 +40,7 @@ pub mod style_learner;
 pub mod substrate;
 pub mod task_trigger;
 pub mod thalamus;
+pub mod user_rhythm;
 pub mod vibe_learner;
 pub mod voice;
 pub mod voice_reflex;

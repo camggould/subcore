@@ -642,7 +642,12 @@ impl AppState {
 
                     // Excitement-triggered proactive outreach (non-cron!): if a find genuinely sparks
                     // high salience during waking hours and social saturation has room, share it!
-                    let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd(now_local, &thalamus_snap);
+                    let user_rhythm = crate::core::user_rhythm::UserRhythmModel::from_db(&self.db, now_local);
+                    let waking_ok = !CuriosityEngine::is_quiet_hours_or_dnd_with_rhythm(
+                        now_local,
+                        &thalamus_snap,
+                        Some(&user_rhythm),
+                    );
                     if waking_ok
                         && !self.settings.mock_hardware
                         && learned_action != "rest"
