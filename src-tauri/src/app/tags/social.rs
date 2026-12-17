@@ -16,7 +16,7 @@ pub(crate) async fn extract_and_apply_bluesky_tags(
 ) -> String {
     let mut current = reply.to_string();
     let mut notes = Vec::new();
-    let bsky_ok = settings.bluesky_configured() && settings.bsky_enabled;
+    let bsky_ok = settings.bluesky_configured();
 
     for tag in extract_xml_tags(&mut current, "bluesky_post", 2, false, UnclosedTag::Break, "") {
         if !tag.body.is_empty() && bsky_ok {
@@ -219,4 +219,119 @@ pub(crate) fn detect_bluesky_scroll_tag(reply: &str) -> Option<Option<String>> {
     let rel_gt = reply[start..].find('>')?;
     let header = &reply[start..start + rel_gt + 1];
     Some(parse_tag_attr(header, "topic"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{
+        clear_runtime_config_cache, save_file_config, AutonomyPermission, ConnectionPolicy,
+        SubcoreFileConfig,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn live_enabled_bluesky_executes_post_tag_and_refreshes_snapshot_without_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "subcore_bsky_live_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = EpisodicDb::open(&dir.join("subcortical.db")).unwrap();
+
+        // Simulate a secondary agent that booted with Bluesky disabled and unconfigured.
+        let mut settings = Settings::for_test(&dir);
+        settings.is_primary_agent = false;
+        settings.bsky_enabled = false;
+        settings.bsky_handle = None;
+        settings.bsky_app_password = None;
+
+        // Spin up a minimal local ATProto mock PDS handling createSession + createRecord.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let login_hits = Arc::new(AtomicUsize::new(0));
+        let record_hits = Arc::new(AtomicUsize::new(0));
+        let login_hits_srv = Arc::clone(&login_hits);
+        let record_hits_srv = Arc::clone(&record_hits);
+
+        let srv = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let body = if req.contains("/xrpc/com.atproto.server.createSession") {
+                    login_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    r#"{"did":"did:plc:testagent","handle":"agent.bsky.social","accessJwt":"jwt-1"}"#
+                } else if req.contains("/xrpc/com.atproto.repo.createRecord") {
+                    record_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    r#"{"uri":"at://did:plc:testagent/app.bsky.feed.post/3ktest","cid":"cid-1"}"#
+                } else {
+                    r#"{}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        // Connect Bluesky live in subcore.config.json (same fields Connections API writes).
+        let mut file_cfg = SubcoreFileConfig::default();
+        file_cfg.bsky_handle = Some("agent.bsky.social".to_string());
+        file_cfg.bsky_app_password = Some("app-pass-1234".to_string());
+        file_cfg.bsky_pds_url = Some(format!("http://{addr}"));
+        file_cfg.bsky_enabled = Some(true);
+        file_cfg.connections.bluesky = ConnectionPolicy::new(true, AutonomyPermission::Autonomous);
+        save_file_config(&settings.config_path, &file_cfg).unwrap();
+
+        // Snapshot and prompt block must immediately reflect the live config without restart.
+        let snap = BlueskyClient::snapshot(&settings, &db);
+        assert!(snap.configured);
+        assert!(snap.enabled);
+        assert_eq!(snap.handle.as_deref(), Some("agent.bsky.social"));
+        assert!(BlueskyClient::format_prompt_block(&settings, &db).contains("@agent.bsky.social"));
+
+        // Executing a <bluesky_post> tag against the stale startup Settings must succeed live.
+        let client = Mutex::new(BlueskyClient::new());
+        let out = extract_and_apply_bluesky_tags(
+            "posting now <bluesky_post>hello live world</bluesky_post>",
+            &client,
+            &settings,
+            &db,
+        )
+        .await;
+
+        assert_eq!(login_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(record_hits.load(Ordering::SeqCst), 1);
+        assert!(out.contains("hello live world"));
+        assert!(!out.contains("<bluesky_post>"));
+        let st = BlueskyClient::load_state(&db);
+        assert!(st.enabled);
+        assert_eq!(st.posts_total, 1);
+
+        // Changing handle live must invalidate the cached session and re-authenticate.
+        file_cfg.bsky_handle = Some("renamed.bsky.social".to_string());
+        save_file_config(&settings.config_path, &file_cfg).unwrap();
+        let _ = extract_and_apply_bluesky_tags(
+            "<bluesky_post>second account post</bluesky_post>",
+            &client,
+            &settings,
+            &db,
+        )
+        .await;
+        assert_eq!(login_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(record_hits.load(Ordering::SeqCst), 2);
+
+        srv.abort();
+        clear_runtime_config_cache();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
