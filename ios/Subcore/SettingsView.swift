@@ -38,6 +38,17 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
+                        ConnectionsSettingsView()
+                    } label: {
+                        settingsRow(
+                            icon: "puzzlepiece.extension.fill",
+                            tint: Color(hex: 0x6366F1),
+                            title: "Connections",
+                            value: connectionsShortStatus
+                        )
+                    }
+
+                    NavigationLink {
                         VoiceSettingsView()
                     } label: {
                         settingsRow(
@@ -136,6 +147,11 @@ struct SettingsView: View {
         .background(SubcoreTheme.canvas)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
+        .task {
+            if hub.isConnected && hub.activeConnections.isEmpty {
+                await hub.refreshConnections()
+            }
+        }
     }
 
     private func settingsIcon(_ systemName: String, tint: Color) -> some View {
@@ -165,6 +181,18 @@ struct SettingsView: View {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
         return "\(short) (\(build))"
+    }
+
+    private var connectionsShortStatus: String {
+        if !hub.activeConnectionItems.isEmpty {
+            let onCount = hub.activeConnectionItems.filter { !$0.isOff }.count
+            return "\(onCount) on"
+        }
+        if !hub.activeConnections.isEmpty {
+            let onCount = hub.activeConnections.values.filter(\.enabled).count
+            return "\(onCount) on"
+        }
+        return ""
     }
 
     private var pushShortStatus: String {

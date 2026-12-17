@@ -100,6 +100,7 @@ final class HubClient: ObservableObject {
     @Published var screenTimeByRange: [ScreenTimeRange: ScreenTimeSnapshot] = [:]
     @Published var sandboxes: [RegisteredSandbox] = []
     @Published var activeConnections: [String: ConnectionRuleState] = [:]
+    @Published var activeConnectionItems: [ConnectionDirectoryItem] = []
     @Published var agents: [AgentProfileItem] = []
     @Published var activeAgentId: String {
         didSet {
@@ -998,9 +999,56 @@ final class HubClient: ObservableObject {
         return rule.enabled
     }
 
+    private func applyConnectionsSnapshot(_ snapshot: ConnectionsSnapshot, for targetAgentId: String) {
+        if targetAgentId == activeAgentId {
+            self.activeConnections = snapshot.connections
+            if let items = snapshot.items {
+                self.activeConnectionItems = items
+            }
+        }
+    }
+
+    func fetchConnections(for agentId: String? = nil) async throws -> ConnectionsSnapshot {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        let decoded = try await requestJSON("/api/connections", as: ConnectionsSnapshot.self, method: "GET", agentId: target)
+        applyConnectionsSnapshot(decoded, for: target)
+        return decoded
+    }
+
+    func configureConnection(
+        _ connId: String,
+        payload: [String: Any],
+        for agentId: String? = nil
+    ) async throws -> ConnectionsSnapshot {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        let encoded = connId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? connId
+        let decoded = try await requestJSON(
+            "/api/connections/\(encoded)/configure",
+            as: ConnectionsSnapshot.self,
+            body: payload,
+            agentId: target
+        )
+        applyConnectionsSnapshot(decoded, for: target)
+        if target == activeAgentId {
+            if connId == "room_lights" {
+                Task { await self.refreshTotem() }
+            } else if connId == "bluesky" || connId == "ambient_vision" {
+                Task { await self.refreshWorldSenses() }
+            }
+        }
+        return decoded
+    }
+
+    func testConnection(_ connId: String, for agentId: String? = nil) async throws -> ConnectionTestResponse {
+        let target = (agentId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? activeAgentId
+        let encoded = connId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? connId
+        return try await requestJSON("/api/connections/\(encoded)/test", as: ConnectionTestResponse.self, agentId: target)
+    }
+
     func refreshConnections() async {
-        if let decoded = await fetchDecoded("/api/connections", as: ConnectionsSnapshot.self) {
-            self.activeConnections = decoded.connections
+        let target = activeAgentId
+        if let decoded = await fetchDecoded("/api/connections", as: ConnectionsSnapshot.self, agentId: target) {
+            applyConnectionsSnapshot(decoded, for: target)
         }
     }
 
