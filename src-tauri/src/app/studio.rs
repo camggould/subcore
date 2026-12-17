@@ -13,6 +13,10 @@ use crate::core::monologue::InternalMonologue;
 use crate::core::sandbox::exec_in_sandbox;
 use crate::core::self_model::HarnessSelfModel;
 use crate::core::studio_context::StudioPromptContextTracker;
+use crate::core::studio_distill::{
+    StudioRunDistillInput, StudioStepObservation, distill_and_record_run_lessons,
+    execution_log_has_failure,
+};
 use crate::core::studio_origin::StudioOrigin;
 use crate::cortex::agy::{
     cleanup_agy_conversation,
@@ -304,6 +308,8 @@ impl AppState {
             let timeout_sec = settings.creative_timeout_sec;
             let mut history_log = Vec::<String>::new();
             let mut step_ledger = Vec::<String>::new();
+            let mut step_observations = Vec::<StudioStepObservation>::new();
+            let mut fatal_error: Option<String> = None;
             let mut pinned_steers = Vec::<String>::new();
             let mut studio_conv_id: Option<String> = None;
             let mut recent_cmd_sigs: VecDeque<String> = VecDeque::with_capacity(8);
@@ -316,6 +322,13 @@ impl AppState {
                 initial_prompt_context,
             );
             if !initial_exec_log.trim().is_empty() {
+                if execution_log_has_failure(&initial_exec_log) {
+                    step_observations.push(StudioStepObservation {
+                        step: 0,
+                        execution_log: initial_exec_log.chars().take(12_000).collect(),
+                        ..Default::default()
+                    });
+                }
                 history_log.push(format!("=== STEP 0 (INITIAL TURN) OUTPUT ===\n{initial_exec_log}"));
             }
             let mut next_note = initial_phase;
@@ -820,6 +833,12 @@ impl AppState {
                     Err(err) => {
                         let is_timeout = is_studio_timeout_error(&err);
                         warn!("Creative studio step {step} failed (timeout={is_timeout}): {err}");
+                        step_observations.push(StudioStepObservation {
+                            step,
+                            step_error: Some(err.chars().take(400).collect()),
+                            timed_out: is_timeout,
+                            ..Default::default()
+                        });
                         if is_timeout && consecutive_timeouts < 2 && step < max_steps {
                             consecutive_timeouts += 1;
                             if let Some(cid) = studio_conv_id.take() {
@@ -837,6 +856,7 @@ impl AppState {
                             next_note = format!("Retrying step {step} in smaller chunks…");
                             continue;
                         }
+                        fatal_error = Some(err.clone());
                         final_message = Some(format!(
                             "Hit a snag in the studio on step {step} ({err}) — everything up to step {} is saved in `/workspace`.",
                             step.saturating_sub(1)
@@ -900,9 +920,15 @@ impl AppState {
                 } else if sb_res.had_actions {
                     consecutive_readonly_steps += 1;
                 }
-                let step_failed = sb_res.execution_log.contains("FAILED")
-                    || sb_res.execution_log.contains("timed_out=true")
-                    || sb_res.execution_log.contains("exit Some(1)");
+                let step_failed = execution_log_has_failure(&sb_res.execution_log);
+                if step_failed {
+                    step_observations.push(StudioStepObservation {
+                        step,
+                        execution_log: sb_res.execution_log.chars().take(12_000).collect(),
+                        step_error: None,
+                        timed_out: sb_res.execution_log.contains("timed_out=true"),
+                    });
+                }
                 let step_outcome_kind = if step_failed {
                     "error"
                 } else if sb_res.wrote_files && !sb_res.captured_screenshots.is_empty() {
@@ -1407,6 +1433,35 @@ impl AppState {
             } else {
                 (0.20, false)
             };
+
+            // Pure-Rust post-run distillation: extract concrete toolchain, test, or repo failure
+            // patterns into deduplicated, capped Atelier lessons so future runs avoid repeating them.
+            let distilled_lessons = distill_and_record_run_lessons(
+                &db,
+                &StudioRunDistillInput {
+                    title: &finished_title,
+                    arc_slug: finished_arc_slug.as_deref(),
+                    completed_cleanly,
+                    checkpointed_cleanly,
+                    halted_by_user,
+                    fatigue_aborted,
+                    final_error: fatal_error.as_deref(),
+                    steps: &step_observations,
+                },
+                Utc::now(),
+            );
+            if !distilled_lessons.is_empty() {
+                let _ = db.insert_episodic_event(
+                    "studio_lessons_distilled",
+                    &serde_json::json!({
+                        "title": finished_title,
+                        "completed_cleanly": completed_cleanly,
+                        "count": distilled_lessons.len(),
+                        "lessons": distilled_lessons.iter().map(|l| &l.summary).collect::<Vec<_>>(),
+                    })
+                    .to_string(),
+                );
+            }
 
             let (studio_outcome_reward, studio_insula_snap) = {
                 let mut ins = insula_arc.lock().await;
