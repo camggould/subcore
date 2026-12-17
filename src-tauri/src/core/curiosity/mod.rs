@@ -524,9 +524,30 @@ impl CuriosityEngine {
     }
 
     pub(super) fn pick_next_interest(&self, db: &EpisodicDb, now_utc: DateTime<Utc>) -> Option<InterestRecord> {
+        self.pick_next_interest_for_mode(db, now_utc, None)
+    }
+
+    pub(super) fn pick_next_interest_for_mode(
+        &self,
+        db: &EpisodicDb,
+        now_utc: DateTime<Utc>,
+        mode: Option<&str>,
+    ) -> Option<InterestRecord> {
         let interests = db.list_interests(24).ok()?;
+        let mode_norm = mode.map(|m| m.trim().to_ascii_lowercase());
         let mut best: Option<(f64, InterestRecord)> = None;
         for item in interests {
+            // Never route non-music topics (e.g. art/food/tech) into an explicit `music_dig`
+            // dive, which previously caused keyword-literalism iTunes hits on non-music nouns.
+            if mode_norm.as_deref() == Some("music_dig") && item.category != "music" {
+                continue;
+            }
+            if mode_norm.as_deref() == Some("visual_art")
+                && item.category != "art"
+                && item.category != "culture"
+            {
+                continue;
+            }
             let is_direct_url = Self::extract_first_url(&item.topic).is_some();
             if !is_direct_url
                 && content_gate::sanitize_query(&item.topic, item.category == "music").is_none()
@@ -885,6 +906,28 @@ mod tests {
                 .all(|i| i.slug != "createtaskinput-default"),
             "ambiguous forced_topic must not pollute interests table"
         );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pick_next_interest_for_mode_filters_music_dig_to_music_interests() {
+        let (db, path) = temp_db("pick_mode_music");
+        let engine = CuriosityEngine::new(None);
+        db.upsert_interest("gian-lorenzo-bernini", "Gian Lorenzo Bernini", "art", 0.95).unwrap();
+        db.upsert_interest("philly-cheesesteak", "Philly cheesesteak", "culture", 0.90).unwrap();
+        assert!(engine.pick_next_interest_for_mode(&db, Utc::now(), Some("music_dig")).is_none());
+
+        db.upsert_interest("tape-loops", "tape loops", "music", 0.35).unwrap();
+        let picked = engine
+            .pick_next_interest_for_mode(&db, Utc::now(), Some("music_dig"))
+            .expect("should pick music interest for music_dig");
+        assert_eq!(picked.category, "music");
+        assert_eq!(picked.topic, "tape loops");
+
+        let picked_art = engine
+            .pick_next_interest_for_mode(&db, Utc::now(), Some("visual_art"))
+            .expect("should pick art interest for visual_art");
+        assert_eq!(picked_art.topic, "Gian Lorenzo Bernini");
         let _ = std::fs::remove_file(path);
     }
 }

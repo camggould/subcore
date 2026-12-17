@@ -533,13 +533,92 @@ fn shannon_entropy(labels: &[String]) -> f64 {
         .sum()
 }
 
-/// Gate an iTunes Search API result set against TV/film soundtrack drift, high-entropy
-/// loose keyword scatter, and missing artist anchors.
+const NON_MUSIC_ITUNES_GENRES: &[&str] = &[
+    "spoken word",
+    "comedy",
+    "standup comedy",
+    "audiobook",
+    "audiobooks",
+    "children's music",
+    "holiday",
+    "christmas",
+    "karaoke",
+    "fitness & workout",
+    "ringtone",
+    "travel",
+    "podcast",
+    "podcasts",
+    "education",
+    "instructional",
+    "self-help",
+    "news",
+    "sports",
+];
+
+const NON_MUSIC_ITUNES_HINTS: &[&str] = &[
+    "audio guide",
+    "walking tour",
+    "tour guide",
+    "travel guide",
+    "museum guide",
+    "radioscopie",
+    "audiobook",
+    "spoken word",
+    "karaoke",
+    "in the style of",
+    "originally performed by",
+    "tribute to",
+    "lullaby versions",
+    "ringtone",
+    "sound effects",
+    "guided meditation",
+    "meditation guide",
+    "sleep sounds",
+    "comedy album",
+    "stand-up comedy",
+    "exam prep",
+    "study guide",
+    "certification",
+];
+
+pub(super) fn is_non_music_itunes_entry(title: &str, album: &str, genre: &str) -> bool {
+    if is_soundtrack_noise_entry(title, album, genre) {
+        return true;
+    }
+    let genre_low = genre.trim().to_ascii_lowercase();
+    if NON_MUSIC_ITUNES_GENRES.iter().any(|g| genre_low == *g) {
+        return true;
+    }
+    let low = format!("{title} {album} {genre_low}").to_ascii_lowercase();
+    NON_MUSIC_ITUNES_HINTS.iter().any(|h| low.contains(h))
+}
+
+fn is_explicit_non_music_query(query: &str) -> bool {
+    let low = query.to_ascii_lowercase();
+    ["spoken word", "comedy", "stand-up", "audiobook", "podcast", "holiday", "christmas"]
+        .iter()
+        .any(|kw| low.contains(kw))
+}
+
+pub(super) fn itunes_artist_matches_query(clean_query: &str, artist: &str) -> bool {
+    let q_anchors: HashSet<String> = word_tokens(clean_query)
+        .into_iter()
+        .filter(|t| !is_itunes_collision(t) && !is_stopword(t))
+        .collect();
+    if q_anchors.is_empty() {
+        return false;
+    }
+    word_tokens(artist).iter().any(|at| q_anchors.contains(at))
+}
+
+/// Gate an iTunes Search API result set against TV/film soundtrack drift, spoken-word/comedy/
+/// audio-guide metadata noise, high-entropy keyword scatter, and missing artist anchors.
 pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry]) -> bool {
     if entries.is_empty() {
         return false;
     }
     let explicit_ost = is_explicit_soundtrack_query(clean_query);
+    let explicit_non_music = is_explicit_non_music_query(clean_query);
 
     let genres: Vec<String> = entries
         .iter()
@@ -559,6 +638,15 @@ pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry
     let soundtrack_ratio = (soundtrack_hits as f64) / (entries.len() as f64);
 
     if !explicit_ost && entries.len() >= 2 && soundtrack_ratio >= 0.40 {
+        return false;
+    }
+
+    let non_music_hits = entries
+        .iter()
+        .filter(|e| is_non_music_itunes_entry(&e.title, &e.album, &e.genre))
+        .count();
+    let non_music_ratio = (non_music_hits as f64) / (entries.len() as f64);
+    if !explicit_ost && !explicit_non_music && non_music_ratio >= 0.35 {
         return false;
     }
 
@@ -585,17 +673,17 @@ pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry
     if q_anchors.is_empty() {
         return false;
     }
-    if entries.len() >= 3 && genre_entropy >= 1.5 {
-        let artist_hits = artists
-            .iter()
-            .filter(|a| {
-                let a_toks = word_tokens(a);
-                a_toks.iter().any(|at| q_anchors.contains(at))
-            })
-            .count();
-        if artist_hits == 0 {
-            return false;
-        }
+    // Require at least one artist anchor match regardless of genre entropy so pure track-title
+    // keyword-literalism hits (e.g. novelty food tracks or IT exam songs) cannot slip through.
+    let artist_hits = artists
+        .iter()
+        .filter(|a| {
+            let a_toks = word_tokens(a);
+            a_toks.iter().any(|at| q_anchors.contains(at))
+        })
+        .count();
+    if artist_hits == 0 {
+        return false;
     }
 
     true

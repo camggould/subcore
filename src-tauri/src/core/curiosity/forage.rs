@@ -303,8 +303,8 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             (slug, raw.to_string(), cat.to_string())
         } else {
             let picked = self
-                .pick_next_interest(db, now_utc)
-                .ok_or_else(|| "No interests available to explore".to_string())?;
+                .pick_next_interest_for_mode(db, now_utc, chosen_mode.as_deref())
+                .ok_or_else(|| "No matching interests available to explore".to_string())?;
             (picked.slug, picked.topic, picked.category)
         };
 
