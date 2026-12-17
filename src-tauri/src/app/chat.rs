@@ -624,20 +624,22 @@ impl AppState {
             prompt.push_str("\n(You can hold a cue-triggered future intention with `<intend cue=\"short cue\">what to do</intend>`, hold a multi-day unresolved obsession that shouldn't close in one sitting with `<open_tension>what won't resolve overnight</open_tension>`, or dig older chat logs as a last-ditch recall with `<search_chat query=\"keywords\" />`.)");
         }
         let bc_root = crate::core::backchannel::resolve_root_data_dir(&self.settings.config_path);
-        if let Some(pinned_tasks) = crate::core::backchannel_tasks::format_pinned_agent_tasks_block(
+        let pinned_tasks_block = crate::core::backchannel_tasks::format_pinned_agent_tasks_block(
             &bc_root,
             &self.settings.agent_id,
-        ) {
+        );
+        if let Some(ref pinned_tasks) = pinned_tasks_block {
             prompt.push_str("\n\n");
-            prompt.push_str(&pinned_tasks);
+            prompt.push_str(pinned_tasks);
         }
-        if let Some(bc_block) = crate::core::backchannel::format_backchannel_prompt_block(
+        let bc_prompt_block = crate::core::backchannel::format_backchannel_prompt_block(
             &bc_root,
             &self.settings.agent_id,
             &agent_name_cur,
-        ) {
+        );
+        if let Some(ref bc_block) = bc_prompt_block {
             prompt.push_str("\n\n=== ");
-            prompt.push_str(&bc_block);
+            prompt.push_str(bc_block);
         }
 
         // Last-Ditch Chat Archive Search (0 tokens when normal Fabric/Associative recall already hit!):
@@ -844,6 +846,43 @@ impl AppState {
                     format_working_notes(&tail_notes),
                 ));
             }
+        }
+
+        // Cross-room continuity bridge (deduplicated against what is already in this DM prompt)
+        let mut dm_visible: Vec<&str> = recent_messages.iter().map(|m| m.content.as_str()).collect();
+        if let Some(ref d) = dm_digest_block {
+            dm_visible.push(d.as_str());
+        }
+        if let Some(ref p) = pinned_tasks_block {
+            dm_visible.push(p.as_str());
+        }
+        if let Some(ref b) = bc_prompt_block {
+            dm_visible.push(b.as_str());
+        }
+        if let Some(ref t) = active_studio.title {
+            if active_studio.active
+                || recent_studio_notes
+                    .last()
+                    .is_some_and(|n| Utc::now().signed_duration_since(n.timestamp).num_minutes() <= 45)
+            {
+                dm_visible.push(t.as_str());
+            }
+        }
+        if let Some(continuity) = crate::core::cross_room_continuity::build_cross_room_continuity_block(
+            &crate::core::cross_room_continuity::CrossRoomContinuityInput {
+                root_data_dir: &bc_root,
+                db: &self.db,
+                agent_id: &self.settings.agent_id,
+                surface: crate::core::cross_room_continuity::ContinuitySurface::Dm,
+                active_studio_title: active_studio.active.then_some(()).and(active_studio.title.as_deref()),
+                already_visible_texts: &dm_visible,
+                already_visible_task_ids: &[],
+                now: now_utc_turn,
+                max_chars: None,
+            },
+        ) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&continuity);
         }
 
         // Inject a short glimpse of Subcore's private inner notebook so it has continuity of its own inner thoughts

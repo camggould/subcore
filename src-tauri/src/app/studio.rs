@@ -620,6 +620,36 @@ impl AppState {
                 let origin_label = origin.describe_for_prompt(&studio_user);
                 let full_spec_block = context_tracker.render_full_spec_block(&goal);
                 let initial_channel_block = context_tracker.initial_channel_block();
+                let studio_root_dir =
+                    crate::core::backchannel::resolve_root_data_dir(&settings.config_path);
+                let studio_visible = [
+                    goal.as_str(),
+                    atelier_block.as_str(),
+                    full_spec_block.as_str(),
+                    initial_channel_block,
+                ];
+                let studio_visible_tasks: Vec<u64> = linked_task_id.into_iter().collect();
+                let continuity_block =
+                    crate::core::cross_room_continuity::build_cross_room_continuity_block(
+                        &crate::core::cross_room_continuity::CrossRoomContinuityInput {
+                            root_data_dir: &studio_root_dir,
+                            db: &db,
+                            agent_id: &settings.agent_id,
+                            surface: crate::core::cross_room_continuity::ContinuitySurface::Studio {
+                                origin_channel: origin.channel(),
+                                origin_room_id: origin.room_id(),
+                                active_title: studio_snap.title.as_deref(),
+                                linked_task_id,
+                            },
+                            active_studio_title: studio_snap.title.as_deref(),
+                            already_visible_texts: &studio_visible,
+                            already_visible_task_ids: &studio_visible_tasks,
+                            now: Utc::now(),
+                            max_chars: None,
+                        },
+                    )
+                    .map(|b| format!("\n{b}\n"))
+                    .unwrap_or_default();
                 let full_step_prompt = format!(
                     "{studio_self_block}\n\n\
                      {atelier_block}{fabric_mind_block}\n\n\
@@ -627,7 +657,7 @@ impl AppState {
                      ORIGINATING CHANNEL: {origin_label} (`<studio_finish>` delivers back here)\n\
                      GOAL: {goal}\n\
                      CURRENT PHASE: {next_note}\n\
-                     {full_spec_block}{initial_channel_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
+                     {full_spec_block}{initial_channel_block}{continuity_block}{live_chat_delta_block}{pinned_steers_block}{brain_feedback_block}{git_block}{sandboxes_block}{vision_block}{anti_spin_nudge}{fatigue_nudge}{ledger_block}\n\
                      STUDIO TOOLS (persistent Linux container `subcore-playground` at `/workspace`):\n\
                      - `<studio_status title=\"Short Project Title\" phase=\"Short human status (<= 8 words)\" progress=\"0.45\" />` — updates the live Studio UI card shown to {studio_user} (never dump shell output into chat!).\n\
                      - `<sandbox_write path=\"...\">...</sandbox_write>` — write multi-file code/assets (keep inline files <= 7 KB and close the tag; for larger files write via python/node in `<sandbox_exec>`).\n\
