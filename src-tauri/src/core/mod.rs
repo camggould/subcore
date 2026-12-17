@@ -22,6 +22,7 @@ pub mod local_rebuild;
 pub mod locus_coeruleus;
 pub mod memory;
 pub mod monologue;
+pub mod morning_brief;
 pub mod peer_dms;
 pub mod permissions;
 pub mod plasticity;
