@@ -50,6 +50,10 @@ pub(super) struct ConfigUpdatePayload {
     #[serde(default)]
     voice_reflex_api_key: Option<String>,
     #[serde(default)]
+    vjepa_enabled: Option<bool>,
+    #[serde(default)]
+    vjepa_url: Option<String>,
+    #[serde(default)]
     mock_hardware: Option<bool>,
     #[serde(default)]
     latitude: Option<f64>,
@@ -186,6 +190,8 @@ async fn build_config_response(state: &AppState) -> serde_json::Value {
         map.insert("voice_reflex_model".into(), serde_json::json!(eff.voice_reflex_model));
         map.insert("has_voice_reflex_api_key".into(), serde_json::json!(eff.voice_reflex_api_key.as_deref().is_some_and(|s| !s.is_empty())));
         map.insert("voice_reflex_backend".into(), serde_json::json!(crate::core::voice_reflex::reflex_backend_label(&eff)));
+        map.insert("vjepa_enabled".into(), serde_json::json!(eff.vjepa_enabled));
+        map.insert("vjepa_url".into(), serde_json::json!(eff.vjepa_url));
     }
     resp
 }
@@ -329,6 +335,13 @@ pub(super) async fn api_set_config(
         if !t.is_empty() {
             cfg.voice_reflex_api_key = Some(t);
         }
+    }
+    if let Some(v) = body.vjepa_enabled {
+        cfg.vjepa_enabled = Some(v);
+    }
+    if let Some(v) = body.vjepa_url {
+        let t = v.trim().to_string();
+        cfg.vjepa_url = if t.is_empty() { None } else { Some(t) };
     }
     if let Some(v) = body.mock_hardware {
         cfg.mock_hardware = Some(v);

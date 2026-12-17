@@ -978,8 +978,16 @@ impl AppState {
         };
         let mut prompt = prompt;
         if let Some(live_path) = ephemeral_live_frame {
+            let spot_hint = self
+                .live_vision
+                .lock()
+                .await
+                .recent_spatial_hotspot(std::time::Duration::from_secs(6), Instant::now())
+                .filter(|s| s != "center")
+                .map(|s| format!(" Recent V-JEPA 2 motion focus: {s}."))
+                .unwrap_or_default();
             prompt.push_str(&format!(
-                "\n\n[LIVE MOBILE CAMERA CALL FRAME]\nYou are on a live FaceTime-style video call with the user. An ephemeral current camera frame is at `{}`. Use `read_file` to look at it directly before replying concisely out loud.",
+                "\n\n[LIVE VIDEO CALL FRAME]\nYou are on a live FaceTime-style video call with the user. An ephemeral current camera frame is at `{}`.{spot_hint} Use `read_file` to look at it directly before replying concisely out loud.",
                 live_path.display()
             ));
         }

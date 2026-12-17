@@ -675,6 +675,11 @@ pub struct SubcoreFileConfig {
     pub voice_reflex_model: Option<String>,
     #[serde(default)]
     pub voice_reflex_api_key: Option<String>,
+    /// Optional local V-JEPA 2 world-model sidecar for live camera surprise scoring
+    #[serde(default)]
+    pub vjepa_enabled: Option<bool>,
+    #[serde(default)]
+    pub vjepa_url: Option<String>,
     #[serde(default)]
     pub mock_hardware: Option<bool>,
     #[serde(default)]
@@ -1030,6 +1035,9 @@ pub struct Settings {
     pub voice_reflex_url: Option<String>,
     pub voice_reflex_model: Option<String>,
     pub voice_reflex_api_key: Option<String>,
+    // Optional local V-JEPA 2 predictive world-model sidecar for live vision (off by default)
+    pub vjepa_enabled: bool,
+    pub vjepa_url: Option<String>,
     // Dedicated Bluesky (AT Protocol) independent social life
     pub bsky_handle: Option<String>,
     pub bsky_app_password: Option<String>,
@@ -1104,6 +1112,8 @@ impl Default for Settings {
             voice_reflex_url: None,
             voice_reflex_model: None,
             voice_reflex_api_key: None,
+            vjepa_enabled: false,
+            vjepa_url: None,
             bsky_handle: None,
             bsky_app_password: None,
             bsky_pds_url: "https://bsky.social".to_string(),
@@ -1378,6 +1388,16 @@ impl Settings {
             clean_opt(&file_cfg.voice_reflex_model).or_else(|| non_empty_env("VOICE_REFLEX_MODEL"));
         let voice_reflex_api_key = clean_opt(&file_cfg.voice_reflex_api_key)
             .or_else(|| non_empty_env("VOICE_REFLEX_API_KEY"));
+        let vjepa_enabled = file_cfg
+            .vjepa_enabled
+            .or_else(|| {
+                env::var("SUBCORE_VJEPA_ENABLED")
+                    .ok()
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            })
+            .unwrap_or(false);
+        let vjepa_url =
+            clean_opt(&file_cfg.vjepa_url).or_else(|| non_empty_env("SUBCORE_VJEPA_URL"));
         let bsky_handle =
             clean_opt(&file_cfg.bsky_handle).or_else(|| non_empty_env("BSKY_HANDLE"));
         let bsky_app_password =
@@ -1448,6 +1468,8 @@ impl Settings {
             voice_reflex_url,
             voice_reflex_model,
             voice_reflex_api_key,
+            vjepa_enabled,
+            vjepa_url,
             bsky_handle,
             bsky_app_password,
             bsky_pds_url,
@@ -1642,6 +1664,14 @@ impl Settings {
         }
         if let Some(v) = clean_opt(&rt.voice_reflex_api_key) {
             s.voice_reflex_api_key = Some(v);
+        }
+        if let Some(v) = rt.vjepa_enabled {
+            s.vjepa_enabled = v;
+        }
+        if let Some(v) = clean_opt(&rt.vjepa_url) {
+            s.vjepa_url = Some(v);
+        } else if env::var("SUBCORE_VJEPA_URL").is_err() {
+            s.vjepa_url = None;
         }
         if let Some(v) = rt.mock_hardware {
             s.mock_hardware = v;

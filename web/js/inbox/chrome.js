@@ -27,7 +27,7 @@ export function mountInboxChrome(actions) {
   document.getElementById("btnContactCardEdit")?.addEventListener("click", () => openManageAgentModal(activeContactId()));
   document.getElementById("btnCcMessage")?.addEventListener("click", () => actions.selectDm(activeContactId(), { focusComposer: true }));
   document.getElementById("btnCcFaceTime")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
-  document.getElementById("btnCcVoice")?.addEventListener("click", () => actions.startFaceTime(activeContactId()));
+  document.getElementById("btnCcVoice")?.addEventListener("click", () => actions.startVoiceCall(activeContactId()));
   document.getElementById("btnCcStory")?.addEventListener("click", () => globalThis.openStoryViewer?.({ refresh: true }));
   document.getElementById("contactCardAvatar")?.addEventListener("click", () => globalThis.openStoryViewer?.({ refresh: true }));
   document.getElementById("contactCardBackdrop")?.addEventListener("click", () => actions.closeContactCard());

@@ -1462,10 +1462,25 @@ struct LiveVisionFrameResponse: Codable {
     let surpriseZ: Float
     let triggered: Bool
     let cooldownRemainingMs: UInt64
+    let surpriseBackend: String?
+    let latentError: Float?
+    let spatialHotspot: String?
+    let vjepaLatencyMs: UInt64?
     let replyText: String?
     let audioBase64: String?
     let audioMime: String?
 
+}
+
+struct LiveVisionSnapshotResponse: Codable {
+    let ok: Bool; let capturedFrom: String?; let surpriseBackend: String?
+    let spatialHotspot: String?; let replyText: String?; let audioBase64: String?; let audioMime: String?
+}
+
+struct VjepaHealthInfo: Codable { let device: String?; let loaded: Bool?; let model: String? }
+
+struct VjepaStatusResponse: Codable {
+    let enabled: Bool; let reachable: Bool; let health: VjepaHealthInfo?; let predictionsServed: UInt64?
 }
 
 struct WorkspaceFileContent: Codable, Equatable {
