@@ -543,7 +543,10 @@ impl Insula {
         self.state
             .cortical_pull
             .insert(norm.to_string(), (cur + s).clamp(0.0, 0.95));
-        if let Some(t) = topic.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+        if let Some(t) = topic
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty() && !crate::core::curiosity::CuriosityEngine::is_internal_tag(x))
+        {
             self.state.pull_topic = Some(t);
         }
         // Slight relief of stale satiation if the user or a vivid spark genuinely rekindled interest

@@ -224,9 +224,9 @@ pub(super) fn experience_junk_reason(
     }
 
     if exp.source.eq_ignore_ascii_case("itunes_music")
-        && content_gate::is_soundtrack_noise_entry(title_t, &exp.excerpt, "")
+        && content_gate::is_non_music_itunes_entry(title_t, &exp.excerpt, "")
     {
-        return Some("itunes_soundtrack_noise");
+        return Some("itunes_non_music_noise");
     }
 
     None

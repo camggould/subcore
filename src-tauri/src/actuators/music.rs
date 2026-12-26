@@ -657,6 +657,11 @@ pub async fn resolve_apple_music_track(query: &str) -> Result<ResolvedAppleMusic
     if clean.is_empty() {
         return Err("Empty track query".to_string());
     }
+    if crate::core::curiosity::CuriosityEngine::is_internal_tag(clean)
+        || clean.eq_ignore_ascii_case("novelty")
+    {
+        return Err(format!("Blocked internal action/novelty query from iTunes search: '{clean}'"));
+    }
     let encoded = percent_encode_query(clean);
     let url = format!(
         "https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=5"
