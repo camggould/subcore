@@ -371,7 +371,9 @@ impl AppState {
         // Build live HarnessSelfModel (proprioceptive source of truth for identity, senses,
         // actuators, sandbox, Studio, playlist, and real boundaries).
         // In live voice mode, use cached now-playing & skip subprocess probes to cut turn latency.
-        let live_music = if voice_mode {
+        let live_music = if !self.settings.effective().connections.apple_music.can_read() {
+            None
+        } else if voice_mode {
             load_now_playing(&self.db)
         } else {
             resolve_live_now_playing(&self.db).await
@@ -742,25 +744,27 @@ impl AppState {
             }
         }
 
-        // Inject the agent's own curated playlist tracklist glimpse so it remembers what's already in rotation
-        let pl_snap = load_playlist_snapshot(&self.db);
-        if !pl_snap.tracks.is_empty() {
-            let pl_preview = pl_snap
-                .tracks
-                .iter()
-                .take(10)
-                .map(|t| match t.note.as_deref() {
-                    Some(n) => format!("  - \"{}\" — {} ({n})", t.title, t.artist),
-                    None => format!("  - \"{}\" — {}", t.title, t.artist),
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            prompt.push_str(&format!(
-                "\n\n=== YOUR PLAYLIST TRACKS: \"{}\" ({} total) ===\n{}",
-                pl_snap.name,
-                pl_snap.tracks.len(),
-                pl_preview
-            ));
+        // Inject the agent's own curated playlist tracklist glimpse only when this turn needs music context
+        if self_model.turn_needs_music(user_text) {
+            let pl_snap = load_playlist_snapshot(&self.db);
+            if !pl_snap.tracks.is_empty() {
+                let pl_preview = pl_snap
+                    .tracks
+                    .iter()
+                    .take(10)
+                    .map(|t| match t.note.as_deref() {
+                        Some(n) => format!("  - \"{}\" — {} ({n})", t.title, t.artist),
+                        None => format!("  - \"{}\" — {}", t.title, t.artist),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                prompt.push_str(&format!(
+                    "\n\n=== YOUR PLAYLIST TRACKS: \"{}\" ({} total) ===\n{}",
+                    pl_snap.name,
+                    pl_snap.tracks.len(),
+                    pl_preview
+                ));
+            }
         }
 
         // Inject unified live Studio working memory so Chat the agent knows in first person

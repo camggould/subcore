@@ -10,6 +10,7 @@ use crate::app::tags::{
     extract_and_apply_music_tags, extract_and_apply_playlist_tags,
     extract_and_apply_private_notes, load_agent_identity,
 };
+use crate::config::Settings;
 use crate::core::associative::{AssociativeMemory, SensoryContextInput};
 use crate::core::curiosity::CuriosityEngine;
 use crate::core::self_model::HarnessSelfModel;
@@ -18,6 +19,11 @@ use crate::cortex::agy::generate_with_agy_custom;
 use crate::db::EpisodicDb;
 use crate::schemas::{NowPlayingState, StudioLoopStatus};
 use crate::{AppState, INSULA_STATE_KV_KEY};
+
+pub(crate) fn apple_music_reaction_permissions(settings: &Settings) -> (bool, bool) {
+    let policy = settings.effective().connections.apple_music;
+    (policy.can_read(), policy.can_write_autonomous())
+}
 
 impl AppState {
     /// Song-change brain signal: whenever a new song starts playing on iPhone or Mac,
@@ -29,7 +35,8 @@ impl AppState {
         prev: Option<&NowPlayingState>,
         current: &NowPlayingState,
     ) {
-        if !current.is_playing || self.settings.mock_hardware {
+        let (can_read_music, can_write_music) = apple_music_reaction_permissions(&self.settings);
+        if !can_read_music || !current.is_playing || self.settings.mock_hardware {
             return;
         }
         let Some(title) = current.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -70,8 +77,8 @@ impl AppState {
             .to_string(),
         );
 
-        // Seed artist into Curiosity Engine's Interest Graph & Living Pattern Fabric (only if Apple Music is enabled)
-        if self.settings.effective().connections.apple_music.can_read() {
+        // Seed artist into Curiosity Engine's Interest Graph & Living Pattern Fabric
+        {
             let locked = self.plasticity_gate.is_locked();
             let mut cur = self.curiosity.lock().await;
             let _ = cur.absorb_music_seed(&self.db, artist, title, locked);
@@ -197,6 +204,19 @@ impl AppState {
 
             let react_user = settings.effective_user_name();
             let react_user_upper = react_user.to_ascii_uppercase();
+            let write_options = if can_write_music {
+                format!(
+                    "\n                 3. HIJACK / QUEUE THE AUX (only if Aux toggle != off AND you know a killer track that fits or playfully swerves off \"{title_owned}\"): emit `<music_play note=\"short cheeky note\">Artist - Song</music_play>` (if Aux toggle is `direct_hijack`) or `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>`.\n\
+                 4. QUIETLY EDIT YOUR PLAYLIST: `<playlist_add note=\"why it hits\">Artist - Song</playlist_add>`."
+                )
+            } else {
+                String::new()
+            };
+            let silent_note_hint = if can_write_music {
+                "optionally with `<private_note>...</private_note>` or `<playlist_add note=\"...\">Artist - Song</playlist_add>` if you want to quietly save something without texting!"
+            } else {
+                "optionally with `<private_note>...</private_note>` if you want to jot a private note without texting!"
+            };
             let react_prompt = format!(
                 "{compact_self}\n\n\
                  LIVE SENSORY SIGNAL — A new song just came on {react_user}'s Apple Music RIGHT NOW:\n\
@@ -205,10 +225,8 @@ impl AppState {
                  Your playlist ({pl_name}, {pl_count} tracks):\n{pl_list}\n\n\
                  {voice_anchor}\n\n\
                  You have complete agency on how to respond to this song change:\n\
-                 1. STAY SILENT (normal heavy default — don't react to every single song!): output `SILENT` (optionally with `<private_note>...</private_note>` or `<playlist_add note=\"...\">Artist - Song</playlist_add>` if you want to quietly save something without texting!).\n\
-                 2. REACT / TEXT {react_user_upper} (only if Interruptions allowed = true AND you have a genuinely sharp, natural take — one brief message in your real texting voice above, zero stock intro).\n\
-                 3. HIJACK / QUEUE THE AUX (only if Aux toggle != off AND you know a killer track that fits or playfully swerves off \"{title_owned}\"): emit `<music_play note=\"short cheeky note\">Artist - Song</music_play>` (if Aux toggle is `direct_hijack`) or `<music_queue note=\"short cheeky note\">Artist - Song</music_queue>`.\n\
-                 4. QUIETLY EDIT YOUR PLAYLIST: `<playlist_add note=\"why it hits\">Artist - Song</playlist_add>`.\n\
+                 1. STAY SILENT (normal heavy default — don't react to every single song!): output `SILENT` ({silent_note_hint}).\n\
+                 2. REACT / TEXT {react_user_upper} (only if Interruptions allowed = true AND you have a genuinely sharp, natural take — one brief message in your real texting voice above, zero stock intro).{write_options}\n\
                  Zero corporate filler, zero sycophancy. Be a friend with real music taste.",
                 voice_anchor = StyleLearner::live_voice_anchor(&db),
                 album_bit = album_owned
@@ -229,8 +247,12 @@ impl AppState {
             };
 
             let after_priv = extract_and_apply_private_notes(&raw, &settings.inner_notebook_path);
-            let after_pl = extract_and_apply_playlist_tags(&after_priv, &settings, &db).await;
-            let after_music = if bg_go && !aux_mode.eq_ignore_ascii_case("off") {
+            let after_pl = if can_write_music {
+                extract_and_apply_playlist_tags(&after_priv, &settings, &db).await
+            } else {
+                after_priv
+            };
+            let after_music = if can_write_music && bg_go && !aux_mode.eq_ignore_ascii_case("off") {
                 extract_and_apply_music_tags(&after_pl, &settings, &db, true).await
             } else {
                 after_pl
@@ -273,5 +295,40 @@ impl AppState {
                 .await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{
+        clear_runtime_config_cache, save_file_config, AutonomyPermission, ConnectionPolicy,
+        SubcoreFileConfig,
+    };
+
+    #[test]
+    fn apple_music_toggle_gates_song_change_reactions_and_writes() {
+        let settings = Settings::for_test_ephemeral();
+
+        // Default is Off -> neither read nor write allowed
+        assert_eq!(apple_music_reaction_permissions(&settings), (false, false));
+
+        let cases = [
+            (ConnectionPolicy::new(false, AutonomyPermission::Autonomous), (false, false)),
+            (ConnectionPolicy::new(true, AutonomyPermission::ReadOnly), (true, false)),
+            (ConnectionPolicy::new(true, AutonomyPermission::Ask), (true, false)),
+            (ConnectionPolicy::new(true, AutonomyPermission::Autonomous), (true, true)),
+        ];
+        for (policy, expected) in cases {
+            let mut cfg = SubcoreFileConfig::default();
+            cfg.connections.apple_music = policy;
+            save_file_config(&settings.config_path, &cfg).expect("save config");
+            assert_eq!(apple_music_reaction_permissions(&settings), expected);
+        }
+
+        clear_runtime_config_cache();
+        if let Some(parent) = settings.config_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 }

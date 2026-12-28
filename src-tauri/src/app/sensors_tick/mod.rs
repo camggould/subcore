@@ -774,25 +774,27 @@ impl AppState {
 
         // Song-change brain signal: check local Mac Apple Music & send gentle periodic silent iOS music polls
         if !self.settings.mock_hardware {
-            if let Some(mac_np) = read_mac_apple_music().await {
-                let prev = load_now_playing(&self.db);
-                let _ = save_now_playing(&self.db, &mac_np);
-                self.on_music_state_updated(prev.as_ref(), &mac_np).await;
-            }
-            let should_silent_poll = {
-                let last_poll = self.last_music_poll_at.lock().await;
-                let elapsed_ok = last_poll
-                    .map(|t| (now_utc - t).num_minutes() >= 12)
-                    .unwrap_or(true);
-                let aux_enabled = load_now_playing(&self.db)
-                    .and_then(|np| np.aux_mode)
-                    .map(|m| !m.eq_ignore_ascii_case("off"))
-                    .unwrap_or(true);
-                elapsed_ok && aux_enabled
-            };
-            if should_silent_poll {
-                *self.last_music_poll_at.lock().await = Some(now_utc);
-                let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
+            if eff_tick_conns.apple_music.can_read() {
+                if let Some(mac_np) = read_mac_apple_music().await {
+                    let prev = load_now_playing(&self.db);
+                    let _ = save_now_playing(&self.db, &mac_np);
+                    self.on_music_state_updated(prev.as_ref(), &mac_np).await;
+                }
+                let should_silent_poll = {
+                    let last_poll = self.last_music_poll_at.lock().await;
+                    let elapsed_ok = last_poll
+                        .map(|t| (now_utc - t).num_minutes() >= 12)
+                        .unwrap_or(true);
+                    let aux_enabled = load_now_playing(&self.db)
+                        .and_then(|np| np.aux_mode)
+                        .map(|m| !m.eq_ignore_ascii_case("off"))
+                        .unwrap_or(true);
+                    elapsed_ok && aux_enabled
+                };
+                if should_silent_poll {
+                    *self.last_music_poll_at.lock().await = Some(now_utc);
+                    let _ = try_send_apns_silent_music_poll(&self.settings, &self.db).await;
+                }
             }
 
             // Opt-in Zero-Word Ambient Soundscape FFT (strictly spectral texture in RAM, zero speech capture)

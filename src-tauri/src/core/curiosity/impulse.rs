@@ -581,15 +581,28 @@ impl CuriosityEngine {
 
         let user_name = settings.effective_user_name();
         let voice_anchor = StyleLearner::live_voice_anchor(db);
-        let ping_rule = if allow_ping {
-            "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>\n\
-             4) STUDIO: <Short title> | <Concrete research, experiment, benchmark, analysis, or engineering step in /workspace>"
-                .to_string()
-        } else {
-            format!(
+        let allow_studio = settings
+            .effective()
+            .connections
+            .creative_builds
+            .can_write_autonomous();
+        let ping_rule = match (allow_ping, allow_studio) {
+            (true, true) => {
+                "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>\n\
+                 4) STUDIO: <Short title> | <Concrete research, experiment, benchmark, analysis, or engineering step in /workspace>"
+                    .to_string()
+            }
+            (true, false) => {
+                "3) PING: <one brief, unfiltered text in your actual casual voice — no stock intro like 'Just stumbled on', no essay, no wellness-bot tone>"
+                    .to_string()
+            }
+            (false, true) => format!(
                 "NOTE: {user_name} is likely asleep or in DND right now — DO NOT PING! You CAN stay quiet, jot a note, or quietly launch an overnight STUDIO session.\n\
                  3) STUDIO: <Short title> | <Concrete research, experiment, benchmark, analysis, or engineering step in /workspace>"
-            )
+            ),
+            (false, false) => format!(
+                "NOTE: {user_name} is likely asleep or in DND right now — DO NOT PING! Stay quiet or jot a private note."
+            ),
         };
 
         let time_line =
@@ -599,9 +612,18 @@ impl CuriosityEngine {
             .map(|i| format!("\n{}\n", Insula::format_prompt_block(i)))
             .unwrap_or_default();
         let friction_directive = if insula.map(|i| i.boredom >= 0.72 || i.studio_urge >= 0.72).unwrap_or(false) {
-            "INTERNAL PRESSURE IS HIGH RIGHT NOW: Staying silent will let restlessness keep climbing. You have genuine permission to break the quiet—launch a focused `STUDIO:` research/engineering session or (if allow_ping=true and social saturation is low) send a sharp `PING:`."
+            if allow_studio {
+                "INTERNAL PRESSURE IS HIGH RIGHT NOW: Staying silent will let restlessness keep climbing. You have genuine permission to break the quiet—launch a focused `STUDIO:` research/engineering session or (if allow_ping=true and social saturation is low) send a sharp `PING:`."
+            } else {
+                "INTERNAL PRESSURE IS HIGH RIGHT NOW: You may jot a sharp `NOTE:` or (if allow_ping=true and social saturation is low) send a brief `PING:`."
+            }
         } else {
             "CRITICAL RULE: Staying quiet (`SILENT` or `NOTE:`) is the default when nothing truly sparks."
+        };
+        let studio_hint = if allow_studio {
+            "Choose `STUDIO:` when you have a genuine pull to investigate a question, run an experiment/ablation, analyze telemetry/code, or advance an active project—especially during quiet hours!\n\n"
+        } else {
+            "\n"
         };
         let prompt = format!(
             "You are {agent_name} (on-device Inner Impulse layer of Subcore) waking up briefly on your own—NOT replying to a prompt.\n\
@@ -610,7 +632,7 @@ impl CuriosityEngine {
              {voice_anchor}\n\
              {insula_section}\n\
              {friction_directive}\n\
-             Choose `STUDIO:` when you have a genuine pull to investigate a question, run an experiment/ablation, analyze telemetry/code, or advance an active project—especially during quiet hours!\n\n\
+             {studio_hint}\
              === YOUR PRIVATE INNER NOTEBOOK ===\n{}\n\n\
              === {} ===\n\n\
              Reply with EXACTLY ONE of these formats:\n\
@@ -677,14 +699,9 @@ impl CuriosityEngine {
             Err(_) => InnerImpulseOutcome::StayQuiet { private_note: None },
         };
 
-        // Hard safety guard: never wake the user during quiet hours / Sleep / DND
-        if !allow_ping {
-            if let InnerImpulseOutcome::PingUser { bubbles, .. } = outcome {
-                outcome = InnerImpulseOutcome::StayQuiet {
-                    private_note: Some(format!("(held for morning) {}", bubbles.join(" "))),
-                };
-            }
-        }
+        // Hard safety guards: never wake the user during quiet hours / Sleep / DND,
+        // and never launch autonomous Studio when `creative_builds` is not autonomous.
+        outcome = Self::apply_impulse_permission_guards(outcome, allow_ping, allow_studio);
 
         match &outcome {
             InnerImpulseOutcome::StayQuiet { private_note } => {
@@ -718,6 +735,26 @@ impl CuriosityEngine {
         outcome
     }
 
+    pub(crate) fn apply_impulse_permission_guards(
+        outcome: InnerImpulseOutcome,
+        allow_ping: bool,
+        allow_studio: bool,
+    ) -> InnerImpulseOutcome {
+        match outcome {
+            InnerImpulseOutcome::PingUser { bubbles, .. } if !allow_ping => {
+                InnerImpulseOutcome::StayQuiet {
+                    private_note: Some(format!("(held for morning) {}", bubbles.join(" "))),
+                }
+            }
+            InnerImpulseOutcome::StartStudio { title, .. } if !allow_studio => {
+                InnerImpulseOutcome::StayQuiet {
+                    private_note: Some(format!("(studio disabled) idea held: {title}")),
+                }
+            }
+            other => other,
+        }
+    }
+
     pub(super) fn fallback_reflection(topic: &str, hit: &RawForageHit) -> String {
         let first_sentence = hit
             .excerpt
@@ -733,5 +770,28 @@ impl CuriosityEngine {
         .take(300)
         .collect()
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impulse_permission_guards_block_studio_when_creative_builds_disabled() {
+        let studio = InnerImpulseOutcome::StartStudio {
+            title: "Overnight Synth".to_string(),
+            goal: "Build a synth".to_string(),
+            phase: "Start".to_string(),
+        };
+        let blocked = CuriosityEngine::apply_impulse_permission_guards(studio.clone(), false, false);
+        match blocked {
+            InnerImpulseOutcome::StayQuiet { private_note } => {
+                assert!(private_note.unwrap_or_default().contains("Overnight Synth"));
+            }
+            other => panic!("expected StayQuiet when allow_studio=false, got {other:?}"),
+        }
+
+        let allowed = CuriosityEngine::apply_impulse_permission_guards(studio, false, true);
+        assert!(matches!(allowed, InnerImpulseOutcome::StartStudio { .. }));
+    }
 }
