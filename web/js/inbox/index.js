@@ -189,6 +189,12 @@ function bootInbox() {
   });
 
   document.addEventListener("subcore:inbox-refresh", () => refreshInbox());
+  document.addEventListener("subcore:select-dm", (e) => {
+    if (e.detail?.agentId) selectDm(e.detail.agentId, { focusComposer: Boolean(e.detail.focusComposer) });
+  });
+  document.addEventListener("subcore:select-room", (e) => {
+    if (e.detail?.roomId) selectRoom(e.detail.roomId);
+  });
   document.addEventListener("subcore:stories-updated", (e) => { if (e.detail?.agentId) setDmStoryState(e.detail.agentId, e.detail.unseenCount); });
   document.addEventListener("subcore:toggle-contact-card", () => actions.toggleContactCard());
   document.addEventListener("subcore:toggle-sidebar", () => actions.toggleSidebar());

@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="./connections.css" />
   <link rel="stylesheet" href="./shortcuts.css" />
   <link rel="stylesheet" href="./permissions.css" />
+  <link rel="stylesheet" href="./brief.css" />
   <link rel="stylesheet" href="./settings.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden flex flex-col bg-[#0a0a0c] text-[#f0f0f2] select-none">
@@ -91,6 +92,10 @@
       <div class="inbox-rail-head" data-tauri-drag-region>
         <span class="inbox-rail-title">Messages</span>
         <div class="relative flex items-center gap-1.5">
+          <button id="btnInboxBrief" type="button" title="Morning Brief (⌘⇧B)" aria-label="Morning Brief" class="inbox-icon-btn inbox-brief-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="m4.93 10.93 2.83 2.83"/><path d="M2 18h20"/><path d="m19.07 10.93-2.83 2.83"/><path d="M16 18a4 4 0 0 0-8 0"/></svg>
+            <span id="inboxBriefBadge" class="hidden inbox-brief-badge"></span>
+          </button>
           <button id="btnInboxCompose" type="button" title="New room or agent" aria-label="New conversation" aria-expanded="false" class="inbox-icon-btn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
@@ -114,6 +119,8 @@
           </button>
         </div>
       </div>
+
+      <div id="inboxBriefBanner" class="hidden"></div>
 
       <div id="inboxThreadList" role="list"></div>
 
@@ -2471,6 +2478,7 @@
   <script type="module" src="./js/inbox/index.js"></script>
   <script type="module" src="./js/ios-deploy.js"></script>
   <script type="module" src="./js/permissions/index.js"></script>
+  <script type="module" src="./js/brief/index.js"></script>
   <script type="module" src="./js/settings/index.js"></script>
   <script type="module" src="./js/voice-stream.js"></script>
   <script type="module" src="./js/composer-stt.js"></script>
