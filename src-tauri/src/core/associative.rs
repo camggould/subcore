@@ -513,7 +513,7 @@ impl AssociativeMemory {
         let starters = [
             ("source:self_empirical", "source", "Self Empirical (Sandbox & Sensors)", 0.25, 0.30, 0.92, 5),
             ("source:primary_user", "source", "Primary User", 0.62, 0.42, 0.80, 10),
-            ("source:curated_editorial", "source", "Curated Art & Music Press", 0.35, 0.35, 0.62, 3),
+            ("source:curated_editorial", "source", "Curated Editorial & Reference", 0.15, 0.25, 0.58, 2),
             ("source:open_web", "source", "Open Web / Strangers", 0.0, 0.25, 0.32, 1),
         ];
         for (key, kind, label, val, aro, trust, fam) in starters {
@@ -991,6 +991,25 @@ mod tests {
             q_after < q_before,
             "delayed Hebbian reconsolidation must lower Q(build_studio): before={q_before:.3}, after={q_after:.3}"
         );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn default_source_prototypes_are_domain_neutral() {
+        let path = std::env::temp_dir().join(format!(
+            "subcore_assoc_seed_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = EpisodicDb::open(&path).unwrap();
+        AssociativeMemory::seed_default_prototypes(&db);
+
+        let editorial = db
+            .get_associative_prototype("source:curated_editorial")
+            .expect("expected curated_editorial default prototype");
+        let lower = editorial.label.to_ascii_lowercase();
+        assert!(!lower.contains("art"), "label={}", editorial.label);
+        assert!(!lower.contains("music"), "label={}", editorial.label);
 
         let _ = std::fs::remove_file(path);
     }

@@ -1141,12 +1141,12 @@ impl Insula {
         let (dominant_drive, felt_texture) = if e <= 0.24 {
             (
                 "fatigue",
-                "winding down — energy is low, desires naturally quieted toward cozy rest, familiar music, or light private thoughts",
+                "winding down — energy is low, desires naturally quieted toward cozy rest, easy routine, or light private thoughts",
             )
         } else if w <= 0.24 && e < 0.60 {
             (
                 "comfort_seeking",
-                "wanting familiar ground — prefers returning to a favorite artist, saved artwork, or easy routine over chasing novelty",
+                "wanting familiar ground — prefers returning to a familiar thread, saved reference, or easy routine over chasing novelty",
             )
         } else if b >= 0.84 {
             (
@@ -1166,7 +1166,7 @@ impl Insula {
         } else if d >= 0.65 && e >= 0.35 {
             (
                 "curiosity_debt",
-                "mentally hungry — ready for an open-web art/music rabbit hole",
+                "mentally hungry — ready for an open-web curiosity dive",
             )
         } else if s >= 0.74 {
             (
@@ -1301,7 +1301,7 @@ impl Insula {
         };
 
         let mood_note = if snap.energy <= 0.24 {
-            "Your energy is genuinely low, so heavy urges have quieted—cozy routine, familiar music, short banter, or quiet rest feel right."
+            "Your energy is genuinely low, so heavy urges have quieted—cozy routine, familiar ground, short banter, or quiet rest feel right."
         } else if snap.dominant_drive == "warm_baseline" {
             "Familiar rhythm feels genuinely good right now—no need to chase drama or shock just to feel awake."
         } else if snap.boredom >= 0.78 {
@@ -1515,5 +1515,38 @@ mod tests {
             chosen, "rest",
             "at 6% energy and 99% studio fatigue, rest MUST beat build_studio (got {chosen})"
         );
+    }
+
+    #[test]
+    fn insula_drive_copy_is_domain_neutral() {
+        let now = Utc::now();
+        let cases = [
+            (0.15, 0.50, 0.10, 0.10, 0.10), // fatigue
+            (0.45, 0.15, 0.10, 0.10, 0.10), // comfort_seeking
+            (0.75, 0.60, 0.20, 0.20, 0.90), // curiosity_debt
+        ];
+        for (energy, comfort, boredom, itch, debt) in cases {
+            let mut ins = Insula::new(None);
+            ins.state.energy = energy;
+            ins.state.comfort_warmth = comfort;
+            ins.state.boredom = boredom;
+            ins.state.creative_itch = itch;
+            ins.state.curiosity_debt = debt;
+            let snap = ins.snapshot(now);
+            let combined = format!(
+                "{} {}",
+                snap.felt_texture.to_ascii_lowercase(),
+                Insula::format_prompt_block(&snap).to_ascii_lowercase()
+            );
+            for banned in ["art/music", "familiar music", "favorite artist", "saved artwork"] {
+                assert!(
+                    !combined.contains(banned),
+                    "insula drive '{}' leaked hardcoded domain phrase '{}': {}",
+                    snap.dominant_drive,
+                    banned,
+                    combined
+                );
+            }
+        }
     }
 }

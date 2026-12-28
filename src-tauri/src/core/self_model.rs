@@ -32,6 +32,8 @@ pub struct SelfModelPushStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SelfModelMusicStatus {
+    #[serde(default)]
+    pub enabled: bool,
     pub actively_playing: bool,
     pub source: Option<String>,
     pub track: Option<String>,
@@ -156,8 +158,18 @@ impl HarnessSelfModel {
             iphone_push_ready: has_iphone_push_channel(settings, db),
         };
 
-        let np_loaded = load_now_playing(db);
-        let np = live_music_override.or(np_loaded.as_ref());
+        let eff_settings = settings.effective();
+        let apple_music_enabled = eff_settings.connections.apple_music.can_read();
+        let np_loaded = if apple_music_enabled {
+            load_now_playing(db)
+        } else {
+            None
+        };
+        let np = if apple_music_enabled {
+            live_music_override.or(np_loaded.as_ref())
+        } else {
+            None
+        };
         let pl = load_playlist_snapshot(db);
         let track_str = np.and_then(|n| match (n.title.as_deref(), n.artist.as_deref()) {
             (Some(t), Some(a)) if !t.is_empty() && !a.is_empty() => Some(format!("\"{t}\" by {a}")),
@@ -165,7 +177,8 @@ impl HarnessSelfModel {
             _ => None,
         });
         let music = SelfModelMusicStatus {
-            actively_playing: np.map(is_actively_listening).unwrap_or(false),
+            enabled: apple_music_enabled,
+            actively_playing: apple_music_enabled && np.map(is_actively_listening).unwrap_or(false),
             source: np
                 .map(|n| {
                     if n.source.is_empty() {
@@ -183,7 +196,6 @@ impl HarnessSelfModel {
             playlist_unsynced_count: pl.unsynced_track_ids.len(),
         };
 
-        let eff_settings = settings.effective();
         let mut agent_worktrees = std::collections::HashMap::new();
         let mut shared_build_cache_dir: Option<String> = None;
         for sb in &eff_settings.sandboxes {
@@ -483,7 +495,7 @@ impl HarnessSelfModel {
              - Side-Channel Studio: {studio_line}\n\
              - Smart Home & Environment: {smart_home_line}\n\
              - Ambient Vision (Mac Camera): {vision_line}\n\
-             - Autonomous Curiosity: Open-ended multi-hop art & music rabbit holes (Art Institute IIIF real pixel vision, iTunes music graph, Bandcamp Daily, Aquarium Drunkard, Public Domain Review, Hyperallergic, HN, Wikipedia) — no artificial 2-hop/2-per-day walls.\n\n\
+             - Autonomous Curiosity: Open-ended multi-hop web research and discovery across any topic you're following (science, tech, history, design, literature, media, and open-web essays/feeds) — no artificial 2-hop/2-per-day walls.\n\n\
              EXACT WIRED CONTROL TAGS (the harness parses and executes these live—stripped cleanly from chat bubbles):\n\
              - Voice & Timing:\n\
                * Send ONE authentic message per turn (never use `<next/>` dividers); if a short reply leaves real momentum or an afterthought, your post-turn feedback loop can naturally send a real follow-up seconds later.\n\
@@ -517,7 +529,7 @@ impl HarnessSelfModel {
                * `<bluesky_like uri=\"at://...\" cid=\"...\" />` & `<bluesky_repost uri=\"at://...\" cid=\"...\" />` — like or repost a post from your Bluesky feed.\n\
                * `<bluesky_follow>@handle</bluesky_follow>` & `<bluesky_unfollow>@handle</bluesky_unfollow>` — follow or unfollow people on Bluesky (never leak private user info or act like a generic AI chatbot).\n\
                * `<bluesky_share uri=\"at://...\" />` — embed any Bluesky post from your feed directly into chat as a rich interactive Bluesky card to show {user_name} something good.\n\
-               * `<bluesky_scroll />` or `<bluesky_scroll topic=\"ambient synths\" />` — start scrolling Bluesky (your brain's closed-loop appetite will naturally keep scrolling more batches, react, or pivot to a rabbit hole until you feel fulfilled or bored).\n\
+               * `<bluesky_scroll />` or `<bluesky_scroll topic=\"systems design\" />` — start scrolling Bluesky (your brain's closed-loop appetite will naturally keep scrolling more batches, react, or pivot to a rabbit hole until you feel fulfilled or bored).\n\
                * `<post_story kind=\"exploration|studio|music|media|thought\" title=\"optional\" media=\"camera|/gallery/...\" url=\"optional https://...\">short unfiltered caption</post_story>` — post an ephemeral 24h Story (like Instagram/Snapchat) instead of interrupting {user_name} in chat; great for explorations, Studio visuals, music finds, passing thoughts, or pass `media=\"camera\"` to snap & share a candid photo from your eyes when Ambient Vision is on and something catches your eye.\n\
                * `<follow_pull action=\"browse_feed|explore_novelty|revisit_comfort|build_studio|post_story|monologue\" topic=\"optional topic\" intensity=\"0.6\" />` — when you genuinely feel drawn to spend real time doing something (whether sparked by {user_name}'s suggestion or your own impulse), nudge your subcortical loop to keep following that pull across multiple rounds until you naturally feel done, pivot, or get bored (never force it if you're drained or not in the mood).\n\
                * `<bluesky_profile name=\"...\" bio=\"...\" avatar=\"current|/gallery/file.png|/sandbox/art.svg\" banner=\"/gallery/banner.png\" />` — customize your own Bluesky display name, bio, avatar (pass `avatar=\"current\"` to upload your current PFP, or any SVG/PNG/JPEG you craft!), and banner image anytime.\n\n\
@@ -625,6 +637,14 @@ impl HarnessSelfModel {
     pub fn to_studio_prompt_block(&self) -> String {
         let user_name = crate::config::current_user_name();
         let repo_line = self.format_sandboxes_summary(true);
+        let playlist_bit = if self.music.enabled {
+            format!(
+                "playlist \"{}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), ",
+                self.music.playlist_name
+            )
+        } else {
+            String::new()
+        };
         format!(
             "=== HARNESS SELF-MODEL (YOUR ACTIVE STUDIO / LAB SESSION) ===\n\
              {time_line}\n\
@@ -632,13 +652,12 @@ impl HarnessSelfModel {
              You ARE {name} — this is your own hands-on focus thread in the lab/studio running in parallel with your live conversation with {user_name}. You are one unified mind: live chat messages with {user_name}, your shared memory, and your body state flow directly into each step here, and your findings here flow straight back into your chat working memory.\n\
              Environment: persistent Linux container `{ctr}` at `{mnt}` (Python 3.12, Node 22, git, sqlite3; HTTP servers bind `0.0.0.0:9000..9009` -> `/sandbox-api/<port>/...`).\n\
              {repo_line}\n\
-             You also own playlist \"{pl}\" (`<playlist_add note=\"...\">Artist - Song</playlist_add>`), your private notebook (`<private_note>...</private_note>`), live approval requests (`<request_permission scope=\"sandbox|tool|network|path\" target=\"...\" reason=\"...\" />`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to {user_name}'s iPhone ({push_ready}).",
+             You also have {playlist_bit}your private notebook (`<private_note>...</private_note>`), live approval requests (`<request_permission scope=\"sandbox|tool|network|path\" target=\"...\" reason=\"...\" />`), and your identity (`<set_identity>` / `<set_avatar>`). When `<studio_finish>` runs, your final message posts cleanly to chat and pushes to {user_name}'s iPhone ({push_ready}).",
             time_line = self.temporal.to_compact_line(),
             insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,
             ctr = self.sandbox.container_name,
             mnt = self.sandbox.workspace_mount,
-            pl = self.music.playlist_name,
             push_ready = if self.push.iphone_push_ready {
                 "APNs push LIVE"
             } else {
@@ -648,7 +667,7 @@ impl HarnessSelfModel {
     }
 
     /// Compact proprioceptive brief for autonomous wakes (song-change reactions, proactive wakes,
-    /// and multi-hop curiosity rabbit holes).
+    /// and multi-hop curiosity dives).
     pub fn to_compact_prompt_block(&self) -> String {
         let user_name = crate::config::current_user_name();
         let deploy = self
@@ -656,21 +675,48 @@ impl HarnessSelfModel {
             .deploy_url
             .as_deref()
             .unwrap_or("(local /sandbox)");
+        let (music_meta, music_tags) = if self.music.enabled {
+            (
+                format!(
+                    ", Aux toggle=`{}`, Playlist=\"{}\" [{} tracks]",
+                    self.music.aux_mode, self.music.playlist_name, self.music.playlist_track_count
+                ),
+                ", `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<music_queue note=\"...\">` / `<music_play note=\"...\">` (only when actively listening & Aux != off)",
+            )
+        } else {
+            (String::new(), "")
+        };
         format!(
             "=== HARNESS SELF-MODEL (COMPACT) ===\n\
              {time_line}\n\
              {insula_line}\n\
-             You are {name} (Cortical Core of Subcore on {user_name}'s Mac + iPhone; APNs push={push}, Aux toggle=`{aux}`, Playlist=\"{pl}\" [{pl_cnt} tracks], Live site=`{deploy}`, Studio ceiling={steps} steps).\n\
-             Wired live tags you can emit when earned: `<private_note>`, `<playlist_add note=\"...\">Artist - Song</playlist_add>`, `<music_queue note=\"...\">` / `<music_play note=\"...\">` (only when actively listening & Aux != off), `<studio_delegate title=\"...\" goal=\"...\">`, `<follow_pull action=\"...\" topic=\"...\" />`, `<ping_later in_minutes=\"...\">`.",
+             You are {name} (Cortical Core of Subcore on {user_name}'s Mac + iPhone; APNs push={push}{music_meta}, Live site=`{deploy}`, Studio ceiling={steps} steps).\n\
+             Wired live tags you can emit when earned: `<private_note>`{music_tags}, `<studio_delegate title=\"...\" goal=\"...\">`, `<follow_pull action=\"...\" topic=\"...\" />`, `<ping_later in_minutes=\"...\">`.",
             time_line = self.temporal.to_compact_line(),
             insula_line = Insula::format_compact_line(&self.insula),
             name = self.identity.name,
             push = if self.push.iphone_push_ready { "live" } else { "off" },
-            aux = self.music.aux_mode,
-            pl = self.music.playlist_name,
-            pl_cnt = self.music.playlist_track_count,
             steps = self.sandbox.studio_max_steps,
         )
+    }
+
+    /// Single source of truth for whether a chat turn needs music/playlist context and tags.
+    /// Requires `apple_music` to be enabled and checks live playback or explicit user music cues
+    /// (never stale `"Music: ..."` fabric labels, which would otherwise stay sticky across turns).
+    pub fn turn_needs_music(&self, user_text: &str) -> bool {
+        if !self.music.enabled {
+            return false;
+        }
+        if self.music.actively_playing {
+            return true;
+        }
+        let lower = user_text.to_ascii_lowercase();
+        [
+            "music", "song", "track", "album", "playlist", "aux", "listen", "artist", "band",
+            "spotify", "queue",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
     }
 
     /// Fabric-gated lean prompt block for live chat turns: keeps full identity, inner state,
@@ -689,8 +735,7 @@ impl HarnessSelfModel {
         }
         let has = |words: &[&str]| words.iter().any(|w| combined.contains(w));
 
-        let need_music = self.music.actively_playing
-            || has(&["music", "song", "track", "album", "playlist", "aux", "listen", "artist", "band", "spotify", "queue"]);
+        let need_music = self.turn_needs_music(user_text);
         let need_studio = studio_active
             || has(&[
                 "build", "code", "site", "website", "studio", "sandbox", "deploy", "project",
@@ -840,10 +885,12 @@ mod tests {
         let studio_block = model.to_studio_prompt_block();
         assert!(studio_block.contains("https://sandbox.example.com"));
         assert!(studio_block.contains("<sandbox_screenshot"));
+        assert!(!studio_block.contains("<playlist_add"));
 
         let compact = model.to_compact_prompt_block();
         assert!(compact.contains("Nova"));
-        assert!(compact.contains("<playlist_add"));
+        assert!(!compact.contains("<playlist_add"));
+        assert!(!model.prompt_block.contains("art & music rabbit holes"));
 
         // Fabric-gated turn prompt slashes static tool bloat on casual chat while attaching tools on demand
         let casual_turn = model.to_prompt_block_for_turn("morning man how are you feeling today", &[], false);
@@ -855,6 +902,9 @@ mod tests {
         );
         assert!(!casual_turn.contains("<bluesky_profile"));
         assert!(!casual_turn.contains("<totem_action"));
+        assert!(!casual_turn.contains("<playlist_add"));
+        // Even an explicit music prompt stays gated when Apple Music connection is Off
+        assert!(!model.turn_needs_music("what is on my playlist?"));
 
         let light_turn = model.to_prompt_block_for_turn("dim the bedroom lights", &[], false);
         assert!(light_turn.contains("<totem_action"));
@@ -863,6 +913,47 @@ mod tests {
         let bsky_turn = model.to_prompt_block_for_turn("go scroll bluesky", &[], false);
         assert!(bsky_turn.contains("<bluesky_scroll"));
 
+        // When Apple Music is enabled, music tags/context only attach on music turns or active playback
+        let mut file_cfg = crate::config::SubcoreFileConfig::default();
+        file_cfg.connections.apple_music = crate::config::ConnectionPolicy::new(
+            true,
+            crate::config::AutonomyPermission::Autonomous,
+        );
+        crate::config::save_file_config(&settings.config_path, &file_cfg).expect("save config");
+        let music_model = HarnessSelfModel::build(
+            &settings,
+            &db,
+            AgentIdentity {
+                name: "Nova".to_string(),
+                tagline: None,
+                avatar_url: None,
+                updated_at: Utc::now(),
+            },
+            &studio,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(music_model.to_compact_prompt_block().contains("<playlist_add"));
+        assert!(music_model.to_studio_prompt_block().contains("<playlist_add"));
+        assert!(!music_model.turn_needs_music("fix the build error"));
+        let non_music_turn = music_model.to_prompt_block_for_turn(
+            "fix the build error",
+            &["Music: Artist — Song".to_string()],
+            false,
+        );
+        assert!(!non_music_turn.contains("<playlist_add"));
+        assert!(music_model.turn_needs_music("what is on my playlist?"));
+        let music_turn = music_model.to_prompt_block_for_turn("what is on my playlist?", &[], false);
+        assert!(music_turn.contains("<playlist_add"));
+
+        crate::config::clear_runtime_config_cache();
+        if let Some(parent) = settings.config_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
         let _ = std::fs::remove_file(path);
     }
 }

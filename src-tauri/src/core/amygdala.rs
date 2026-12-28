@@ -45,8 +45,8 @@ impl Amygdala {
 
         let awe_terms = [
             "dream", "haunting", "beautiful", "strange", "finite", "mortality", "time",
-            "consciousness", "art", "painting", "charcoal", "album", "song", "melody",
-            "alive", "universe", "silence", "ethereal", "cinema", "poem",
+            "consciousness", "alive", "universe", "silence", "ethereal", "sublime",
+            "profound", "transcendent", "breathtaking", "cosmos",
         ];
         let warmth_terms = [
             "love", "friend", "grateful", "thank", "wife", "home", "cozy", "laugh",
@@ -62,17 +62,30 @@ impl Amygdala {
             "edition", "milestone", "breakthrough", "push", "vercel",
         ];
         let curiosity_terms = [
-            "curious", "rabbit hole", "obsessed", "weird", "wonder", "why", "experiment",
-            "synth", "shader", "brutalist", "neuroscience", "explore", "discover",
+            "curious", "obsessed", "weird", "wonder", "why", "experiment",
+            "hypothesis", "mechanism", "theory", "neuroscience", "physics",
+            "explore", "discover", "investigate",
         ];
 
         let comfort_terms = [
             "morning", "coffee", "walk", "lunch", "dinner", "evening", "routine", "ritual",
             "favorite", "again", "calm", "quiet", "peaceful", "steady", "settled", "familiar",
-            "warm", "playlist", "record", "vinyl", "revisit",
+            "warm", "revisit",
         ];
+        let token_set: std::collections::HashSet<&str> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
         let count_hits = |list: &[&str]| -> usize {
-            list.iter().filter(|k| lower.contains(*k)).count()
+            list.iter()
+                .filter(|k| {
+                    if k.contains(' ') {
+                        lower.contains(*k)
+                    } else {
+                        token_set.contains(*k)
+                    }
+                })
+                .count()
         };
 
         let awe = count_hits(&awe_terms);
@@ -85,7 +98,7 @@ impl Amygdala {
         let (tag, raw_val, raw_charge): (&'static str, f64, f64) = if awe >= 2
             || (awe > 0 && awe >= warmth && awe >= friction && awe >= pride)
         {
-            ("awe", 0.65, 0.58 + 0.10 * (awe.min(4) as f64))
+            ("awe", 0.58, 0.54 + 0.09 * (awe.min(3) as f64))
         } else if friction > 0 && friction >= warmth && friction >= pride {
             ("friction", -0.62, 0.52 + 0.10 * (friction.min(4) as f64))
         } else if pride > 0 && pride >= warmth {
@@ -415,5 +428,35 @@ mod tests {
         assert_eq!(after.recalled_mood_drift.as_deref(), Some("restless late night"));
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn art_and_music_nouns_do_not_inflate_awe_score() {
+        let (art_w, art_val, art_tag) = Amygdala::score_emotion(
+            "Listening to an album song melody while browsing a painting poem and cinema art piece",
+            None,
+        );
+        assert_ne!(art_tag, "awe", "generic art/music nouns must not trigger awe");
+        assert!(art_val < 0.35, "art_val={art_val}");
+        assert!(art_w < 0.40, "art_w={art_w}");
+
+        // Substring collisions like "start"/"part"/"article" must not match "art"
+        let (_, _, sub_tag) = Amygdala::score_emotion("start reading the technical article on parsers", None);
+        assert_ne!(sub_tag, "awe");
+
+        // Engineering milestones and genuine domain-agnostic awe still score strongly
+        let (pride_w, pride_val, pride_tag) = Amygdala::score_emotion(
+            "Shipped a breakthrough fix that solved the memory leak milestone",
+            None,
+        );
+        assert_eq!(pride_tag, "pride");
+        assert!(pride_w > art_w && pride_val > art_val);
+
+        let (awe_w, _, awe_tag) = Amygdala::score_emotion(
+            "A profound and haunting observation about the cosmos and finite consciousness",
+            None,
+        );
+        assert_eq!(awe_tag, "awe");
+        assert!(awe_w > 0.65);
     }
 }
