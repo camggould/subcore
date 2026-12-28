@@ -5,6 +5,7 @@ use tracing::info;
 
 use crate::actuators::{ActuatorRequest, MotorCortex};
 use crate::app::tags::load_agent_identity;
+use crate::config::Settings;
 use crate::core::chronos::TemporalCortex;
 use crate::core::curiosity::{CuriosityEngine, InnerImpulseOutcome};
 use crate::core::energy::EnergyMeter;
@@ -21,6 +22,14 @@ use crate::{
     AppState, BASAL_GANGLIA_KV_KEY, CURIOSITY_STATE_KV_KEY, INSULA_STATE_KV_KEY,
     SOCIAL_RHYTHM_KV_KEY,
 };
+
+pub(crate) fn allows_autonomous_impulse_studio(settings: &Settings) -> bool {
+    settings
+        .effective()
+        .connections
+        .creative_builds
+        .can_write_autonomous()
+}
 
 impl AppState {
     #[allow(clippy::too_many_arguments)]
@@ -108,57 +117,80 @@ impl AppState {
                     goal,
                     phase,
                 } => {
-                    let (studio_beats_rest, energy_now) = {
-                        let ins = self.insula.lock().await;
-                        let scores = ins.score_actions();
-                        let q_st = scores
-                            .iter()
-                            .find(|(a, _)| a == "build_studio")
-                            .map(|(_, q)| *q)
-                            .unwrap_or(0.0);
-                        let q_re = scores
-                            .iter()
-                            .find(|(a, _)| a == "rest")
-                            .map(|(_, q)| *q)
-                            .unwrap_or(0.0);
-                        (q_st > q_re, ins.state.energy)
-                    };
-                    if !studio_beats_rest {
+                    if !allows_autonomous_impulse_studio(&self.settings) {
+                        EnergyMeter::record_blocked_wakeup(
+                            &self.db,
+                            &self.settings,
+                            "creative_builds_disabled",
+                            0,
+                        );
                         let _ = InternalMonologue::log_impulse(
                             &self.db,
                             "impulse",
-                            &format!("energy {:.0}% · resting", energy_now * 100.0),
-                            &format!("Considered \"{title}\" in Studio, but rest/comfort currently feels more worthwhile at {:.0}% energy.", energy_now * 100.0),
-                            Some("conserve_energy".to_string()),
+                            "creative_builds off",
+                            &format!(
+                                "Skipped autonomous Studio launch \"{title}\" because creative_builds is not set to autonomous."
+                            ),
+                            Some("creative_builds_disabled".to_string()),
                             false,
                             Utc::now(),
                         );
-                        info!("Inner impulse Studio yielded to learned rest value ({:.0}% energy): {title}", energy_now * 100.0);
-                    } else {
                         info!(
-                            "Inner impulse autonomously launched side-channel Creative Studio: {title}"
+                            "Inner impulse Studio blocked (creative_builds not autonomous): {title}"
                         );
-                        let _ = InternalMonologue::log_impulse(
-                            &self.db,
-                            "impulse",
-                            &format!("energy {:.0}% · itch {:.0}%", energy_now * 100.0, insula_snap.creative_itch * 100.0),
-                            &format!("Spending energy reserve on side-channel Creative Studio: {title}"),
-                            Some("start_studio".to_string()),
-                            true,
-                            Utc::now(),
-                        );
-                        self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
-                            .await;
-                        let _ = self
-                            .spawn_creative_studio_loop(
-                                goal,
-                                Some(title),
-                                phase,
-                                Some(0.05),
-                                String::new(),
-                                Vec::new(),
-                            )
-                            .await;
+                    } else {
+                        let (studio_beats_rest, energy_now) = {
+                            let ins = self.insula.lock().await;
+                            let scores = ins.score_actions();
+                            let q_st = scores
+                                .iter()
+                                .find(|(a, _)| a == "build_studio")
+                                .map(|(_, q)| *q)
+                                .unwrap_or(0.0);
+                            let q_re = scores
+                                .iter()
+                                .find(|(a, _)| a == "rest")
+                                .map(|(_, q)| *q)
+                                .unwrap_or(0.0);
+                            (q_st > q_re, ins.state.energy)
+                        };
+                        if !studio_beats_rest {
+                            let _ = InternalMonologue::log_impulse(
+                                &self.db,
+                                "impulse",
+                                &format!("energy {:.0}% · resting", energy_now * 100.0),
+                                &format!("Considered \"{title}\" in Studio, but rest/comfort currently feels more worthwhile at {:.0}% energy.", energy_now * 100.0),
+                                Some("conserve_energy".to_string()),
+                                false,
+                                Utc::now(),
+                            );
+                            info!("Inner impulse Studio yielded to learned rest value ({:.0}% energy): {title}", energy_now * 100.0);
+                        } else {
+                            info!(
+                                "Inner impulse autonomously launched side-channel Creative Studio: {title}"
+                            );
+                            let _ = InternalMonologue::log_impulse(
+                                &self.db,
+                                "impulse",
+                                &format!("energy {:.0}% · itch {:.0}%", energy_now * 100.0, insula_snap.creative_itch * 100.0),
+                                &format!("Spending energy reserve on side-channel Creative Studio: {title}"),
+                                Some("start_studio".to_string()),
+                                true,
+                                Utc::now(),
+                            );
+                            self.emit_activation("cortex", 0.90, 0.65, "Impulse launched Studio", title.clone())
+                                .await;
+                            let _ = self
+                                .spawn_creative_studio_loop(
+                                    goal,
+                                    Some(title),
+                                    phase,
+                                    Some(0.05),
+                                    String::new(),
+                                    Vec::new(),
+                                )
+                                .await;
+                        }
                     }
                 }
                 InnerImpulseOutcome::PingUser {
@@ -531,6 +563,47 @@ impl AppState {
                     info!("Proactive wake chose SILENT (avoiding repetition).");
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{
+        clear_runtime_config_cache, save_file_config, AutonomyPermission, ConnectionPolicy,
+        SubcoreFileConfig,
+    };
+
+    #[test]
+    fn impulse_studio_launch_requires_autonomous_creative_builds() {
+        let settings = Settings::for_test_ephemeral();
+
+        // Default is Off
+        assert!(!allows_autonomous_impulse_studio(&settings));
+
+        // ReadOnly, Ask, or disabled Autonomous must all stay blocked (live config reload)
+        for policy in [
+            ConnectionPolicy::new(true, AutonomyPermission::ReadOnly),
+            ConnectionPolicy::new(true, AutonomyPermission::Ask),
+            ConnectionPolicy::new(false, AutonomyPermission::Autonomous),
+        ] {
+            let mut cfg = SubcoreFileConfig::default();
+            cfg.connections.creative_builds = policy;
+            save_file_config(&settings.config_path, &cfg).expect("save config");
+            assert!(!allows_autonomous_impulse_studio(&settings));
+        }
+
+        // Only enabled + Autonomous permits overnight/inner-impulse Studio spawns
+        let mut cfg = SubcoreFileConfig::default();
+        cfg.connections.creative_builds =
+            ConnectionPolicy::new(true, AutonomyPermission::Autonomous);
+        save_file_config(&settings.config_path, &cfg).expect("save config");
+        assert!(allows_autonomous_impulse_studio(&settings));
+
+        clear_runtime_config_cache();
+        if let Some(parent) = settings.config_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
         }
     }
 }
