@@ -35,6 +35,7 @@ pub mod self_model;
 pub mod short_term_memory;
 pub mod social_rhythm;
 pub mod studio_context;
+pub mod studio_distill;
 pub mod studio_origin;
 pub mod style_learner;
 pub mod substrate;

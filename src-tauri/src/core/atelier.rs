@@ -52,6 +52,12 @@ pub struct CraftLesson {
     #[serde(default)]
     pub source_arc: Option<String>,
     pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern_key: Option<String>,
+    #[serde(default)]
+    pub occurrences: u32,
 }
 
 /// Historical record of a completed or checkpointed Studio session, used to
@@ -145,7 +151,7 @@ impl Atelier {
         AtelierSnapshot {
             active_arcs,
             shipped_arcs_count,
-            craft_lessons: state.craft_lessons.into_iter().rev().take(10).collect(),
+            craft_lessons: state.craft_lessons.into_iter().rev().take(12).collect(),
             recent_builds: state.recent_builds.into_iter().rev().take(8).collect(),
             recent_novelty_avg,
             habituated_warning,
@@ -608,11 +614,11 @@ impl Atelier {
             summary: clean.chars().take(260).collect(),
             source_arc: source_arc.map(|s| s.to_string()),
             created_at: now,
+            origin: None,
+            pattern_key: None,
+            occurrences: 1,
         });
-        if state.craft_lessons.len() > 24 {
-            let drop_n = state.craft_lessons.len() - 24;
-            state.craft_lessons.drain(0..drop_n);
-        }
+        crate::core::studio_distill::enforce_lesson_caps(&mut state.craft_lessons);
         Self::save(db, &state);
     }
 
@@ -853,11 +859,16 @@ impl Atelier {
             lines.push(format!("Existing `/workspace` artifacts: {inv_str}"));
         }
 
-        // 3. Crystallized Craft Lessons
+        // 3. Crystallized Craft Lessons (balancing manual notes with auto-distilled failure guards)
         if !snap.craft_lessons.is_empty() {
             lines.push("Craft lessons you've already learned:".to_string());
-            for lesson in snap.craft_lessons.iter().take(6) {
-                lines.push(format!("  - {}", lesson.summary));
+            for lesson in
+                crate::core::studio_distill::select_lessons_for_prompt(&snap.craft_lessons, 6, 3)
+            {
+                lines.push(format!(
+                    "  - {}",
+                    crate::core::studio_distill::format_lesson_for_prompt(lesson)
+                ));
             }
         }
 
