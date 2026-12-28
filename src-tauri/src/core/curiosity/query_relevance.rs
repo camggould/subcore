@@ -72,7 +72,7 @@ const AMBIGUOUS_MODIFIER_WORDS: &[&str] = &[
     "write", "writing", "edit", "editing", "copy", "paste", "search", "find", "look",
     "watch", "play", "playing", "retry", "reset", "clear", "flush", "sweep", "popup",
     "hud", "arena", "feature", "setting", "settings", "option", "options", "config",
-    "make", "making",
+    "make", "making", "novelty", "explore", "exploring", "revisit", "comfort",
 ];
 
 #[derive(Debug, Clone)]

@@ -360,6 +360,9 @@ impl CuriosityEngine {
         query: &str,
         db: &EpisodicDb,
     ) -> Option<RawForageHit> {
+        if content_gate::is_bare_novelty_or_action_query(query) {
+            return None;
+        }
         let stripped = query.trim().trim_end_matches(" music").trim();
         let clean_q = content_gate::sanitize_query(stripped, true)?;
         let resp = client
@@ -426,7 +429,10 @@ impl CuriosityEngine {
                 album: album.to_string(),
                 genre: genre.to_string(),
             });
-            if lead_title.is_none() && !content_gate::is_soundtrack_noise_entry(track, album, genre) {
+            if lead_title.is_none()
+                && !content_gate::is_non_music_itunes_entry(track, album, genre)
+                && content_gate::itunes_artist_matches_query(&clean_q, artist)
+            {
                 let candidate_title = format!("{artist} — {track}");
                 let candidate_url = item
                     .get("trackViewUrl")
@@ -856,9 +862,16 @@ impl CuriosityEngine {
             || (mode_hint.is_none() && (category == "tech" || category == "science" || category == "ideas" || category == "docs"));
 
         if prefer_music {
+            // Never pass internal action tags (e.g. `explore_novelty`, `music_dig`) or bare
+            // `"Novelty"` as a literal catalog query; route to a curated open-web music scene crate.
+            let music_topic = if content_gate::is_bare_novelty_or_action_query(trimmed_topic) {
+                music_discovery::curated_scene_seed(forage_count)
+            } else {
+                trimmed_topic
+            };
             if let Some(hit) = music_discovery::discover_music_artifact(
                 &client,
-                trimmed_topic,
+                music_topic,
                 forage_count,
                 apple_music_allowed,
                 db,
@@ -867,7 +880,7 @@ impl CuriosityEngine {
             {
                 return Ok(hit);
             }
-            return Err(format!("No new unseen music match found for '{topic}'"));
+            return Err(format!("No new unseen music match found for '{music_topic}'"));
         }
         if prefer_art {
             if let Some(hit) =

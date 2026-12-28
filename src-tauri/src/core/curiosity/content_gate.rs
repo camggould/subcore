@@ -105,6 +105,7 @@ const ITUNES_COLLISION_WORDS: &[&str] = &[
     "recent", "today", "tonight", "winter", "summer", "spring", "autumn", "fall",
     "year", "years", "week", "month", "hour", "minute", "repeat", "repeating",
     "shadow", "shadows", "death", "dead", "ghost", "dream", "dreams",
+    "novelty", "explore", "exploring", "revisit", "comfort", "monologue", "impulse",
 ];
 
 const STOPWORDS: &[&str] = &[
@@ -253,6 +254,26 @@ pub(super) fn is_internal_action_or_mode_tag(raw: &str) -> bool {
                 .trim_matches(|c: char| !c.is_ascii_alphanumeric())
                 .to_ascii_lowercase();
             lw.is_empty() || is_itunes_collision(&lw) || is_stopword(&lw)
+        })
+}
+
+pub(super) fn is_bare_novelty_or_action_query(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if is_internal_action_or_mode_tag(trimmed) {
+        return true;
+    }
+    let (stripped, _) = strip_internal_action_phrases(trimmed);
+    let toks = word_tokens(&stripped);
+    !toks.is_empty()
+        && toks.iter().all(|t| {
+            matches!(
+                t.as_str(),
+                "novelty" | "explore" | "exploring" | "revisit" | "comfort"
+                    | "music" | "song" | "songs" | "track" | "tracks" | "album" | "albums"
+            ) || is_stopword(t)
         })
 }
 
@@ -533,13 +554,61 @@ fn shannon_entropy(labels: &[String]) -> f64 {
         .sum()
 }
 
-/// Gate an iTunes Search API result set against TV/film soundtrack drift, high-entropy
-/// loose keyword scatter, and missing artist anchors.
+const NON_MUSIC_ITUNES_GENRES: &[&str] = &[
+    "spoken word", "comedy", "novelty", "audiobook", "audiobooks", "podcast", "podcasts",
+    "karaoke", "holiday", "christmas", "education", "travel", "health & fitness",
+    "religion & spirituality", "fitness & workout",
+];
+
+const NON_MUSIC_ITUNES_HINTS: &[&str] = &[
+    "audio guide", "walking tour", "guided tour", "museum guide",
+    "exam prep", "study guide", "certification",
+];
+
+pub(super) fn is_non_music_itunes_entry(title: &str, album: &str, genre: &str) -> bool {
+    if is_soundtrack_noise_entry(title, album, genre) {
+        return true;
+    }
+    let genre_low = genre.trim().to_ascii_lowercase();
+    if NON_MUSIC_ITUNES_GENRES.iter().any(|g| genre_low == *g) {
+        return true;
+    }
+    let low = format!("{title} {album} {genre_low}").to_ascii_lowercase();
+    NON_MUSIC_ITUNES_HINTS.iter().any(|h| low.contains(h))
+}
+
+fn is_explicit_non_music_query(query: &str) -> bool {
+    let low = query.to_ascii_lowercase();
+    ["spoken word", "comedy", "stand-up", "audiobook", "podcast", "holiday", "christmas"]
+        .iter()
+        .any(|kw| low.contains(kw))
+}
+
+pub(super) fn itunes_artist_matches_query(clean_query: &str, artist: &str) -> bool {
+    let q_anchors: HashSet<String> = word_tokens(clean_query)
+        .into_iter()
+        .filter(|t| !is_itunes_collision(t) && !is_stopword(t))
+        .collect();
+    if q_anchors.is_empty() {
+        return false;
+    }
+    let artist_toks: HashSet<String> = word_tokens(artist).into_iter().collect();
+    let hits = q_anchors.iter().filter(|q| artist_toks.contains(*q)).count();
+    if q_anchors.len() <= 2 {
+        hits == q_anchors.len()
+    } else {
+        hits >= 2 && hits * 3 >= q_anchors.len() * 2
+    }
+}
+
+/// Gate an iTunes Search API result set against TV/film soundtrack drift, spoken-word/comedy/
+/// novelty metadata noise, high-entropy keyword scatter, and missing artist anchors.
 pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry]) -> bool {
     if entries.is_empty() {
         return false;
     }
     let explicit_ost = is_explicit_soundtrack_query(clean_query);
+    let explicit_non_music = is_explicit_non_music_query(clean_query);
 
     let genres: Vec<String> = entries
         .iter()
@@ -562,6 +631,15 @@ pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry
         return false;
     }
 
+    let non_music_hits = entries
+        .iter()
+        .filter(|e| is_non_music_itunes_entry(&e.title, &e.album, &e.genre))
+        .count();
+    let non_music_ratio = (non_music_hits as f64) / (entries.len() as f64);
+    if !explicit_ost && !explicit_non_music && non_music_ratio >= 0.35 {
+        return false;
+    }
+
     let genre_entropy = shannon_entropy(&genres);
     let top_artist_share = if artists.is_empty() {
         0.0
@@ -578,24 +656,15 @@ pub(super) fn gate_itunes_results(clean_query: &str, entries: &[ItunesTrackEntry
         return false;
     }
 
-    let q_anchors: HashSet<String> = word_tokens(clean_query)
-        .into_iter()
-        .filter(|t| !is_itunes_collision(t) && !is_stopword(t))
-        .collect();
-    if q_anchors.is_empty() {
+    // Require strict multi-anchor artist matching regardless of genre entropy so pure track-title
+    // keyword-literalism hits (e.g. house songs named "Novelty", comedy novelty tracks) and
+    // partial first/last-name collisions cannot leak through iTunes search.
+    let artist_hits = artists
+        .iter()
+        .filter(|a| itunes_artist_matches_query(clean_query, a))
+        .count();
+    if artist_hits == 0 {
         return false;
-    }
-    if entries.len() >= 3 && genre_entropy >= 1.5 {
-        let artist_hits = artists
-            .iter()
-            .filter(|a| {
-                let a_toks = word_tokens(a);
-                a_toks.iter().any(|at| q_anchors.contains(at))
-            })
-            .count();
-        if artist_hits == 0 {
-            return false;
-        }
     }
 
     true

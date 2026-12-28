@@ -443,8 +443,16 @@ impl CuriosityEngine {
             return 0;
         }
         let clean_artist = artist.trim();
-        let _ = title;
-        if clean_artist.is_empty() || clean_artist.eq_ignore_ascii_case("unknown") {
+        let low_artist = clean_artist.to_ascii_lowercase();
+        if clean_artist.is_empty()
+            || matches!(
+                low_artist.as_str(),
+                "unknown" | "unknown artist" | "various" | "various artists"
+            )
+            || content_gate::is_bare_novelty_or_action_query(clean_artist)
+            || content_gate::is_non_music_itunes_entry(title, "", "")
+            || content_gate::sanitize_query(clean_artist, true).is_none()
+        {
             return 0;
         }
         let topic = format!("{clean_artist} music");
@@ -524,9 +532,27 @@ impl CuriosityEngine {
     }
 
     pub(super) fn pick_next_interest(&self, db: &EpisodicDb, now_utc: DateTime<Utc>) -> Option<InterestRecord> {
-        let interests = db.list_interests(24).ok()?;
+        self.pick_next_interest_for_mode(db, now_utc, None)
+    }
+
+    pub(super) fn pick_next_interest_for_mode(
+        &self,
+        db: &EpisodicDb,
+        now_utc: DateTime<Utc>,
+        mode: Option<&str>,
+    ) -> Option<InterestRecord> {
+        let interests = db.list_interests(32).ok()?;
         let mut best: Option<(f64, InterestRecord)> = None;
         for item in interests {
+            if content_gate::is_bare_novelty_or_action_query(&item.topic) {
+                continue;
+            }
+            if mode == Some("music_dig") && item.category != "music" {
+                continue;
+            }
+            if mode == Some("visual_art") && item.category != "art" {
+                continue;
+            }
             let is_direct_url = Self::extract_first_url(&item.topic).is_some();
             if !is_direct_url
                 && content_gate::sanitize_query(&item.topic, item.category == "music").is_none()

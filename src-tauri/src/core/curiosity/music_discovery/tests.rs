@@ -1,8 +1,11 @@
 use chrono::Utc;
 
+use super::bandcamp_tags::{
+    derive_bandcamp_tag_slugs, format_bandcamp_tag_hit, parse_bandcamp_discover_response,
+};
 use super::radio_label::{
-    format_kexp_label_hit, format_nts_hit, nts_tracklist_find_seed, pick_distinctive_label,
-    KexpPlay, NtsTrack,
+    format_kexp_label_hit, format_kexp_show_hit, format_nts_hit, nts_tracklist_find_seed,
+    pick_distinctive_label, KexpPlay, NtsTrack,
 };
 use super::*;
 
@@ -72,6 +75,7 @@ fn kexp_label_picker_prefers_indie_imprints_and_surfaces_label_mates() {
             year: "1986".into(),
             labels: vec!["Columbia".into(), "Temporal Drift".into()],
             comment: "Reissue".into(),
+            show_id: Some(7701),
         },
         KexpPlay {
             artist: "Hiroshi Yoshimura".into(),
@@ -80,6 +84,7 @@ fn kexp_label_picker_prefers_indie_imprints_and_surfaces_label_mates() {
             year: "1986".into(),
             labels: vec!["Temporal Drift".into()],
             comment: String::new(),
+            show_id: Some(7701),
         },
     ];
     assert_eq!(pick_distinctive_label(&seed_plays).as_deref(), Some("Temporal Drift"));
@@ -92,6 +97,7 @@ fn kexp_label_picker_prefers_indie_imprints_and_surfaces_label_mates() {
             year: "1986".into(),
             labels: vec!["Temporal Drift".into()],
             comment: "Ambient reissue".into(),
+            show_id: Some(7701),
         },
         KexpPlay {
             artist: "Takuro Okada".into(),
@@ -100,6 +106,7 @@ fn kexp_label_picker_prefers_indie_imprints_and_surfaces_label_mates() {
             year: "2024".into(),
             labels: vec!["Temporal Drift".into()],
             comment: "Cosmic jazz explorations from Tokyo".into(),
+            show_id: Some(7702),
         },
         KexpPlay {
             artist: "Les Rallizes Dénudés".into(),
@@ -108,6 +115,7 @@ fn kexp_label_picker_prefers_indie_imprints_and_surfaces_label_mates() {
             year: "1976".into(),
             labels: vec!["Temporal Drift".into()],
             comment: "Archival Japanese psych rock".into(),
+            show_id: Some(7703),
         },
     ];
     let hit = format_kexp_label_hit("Temporal Drift", Some("Hiroshi Yoshimura"), &label_plays, &db)
@@ -165,6 +173,203 @@ fn internal_curiosity_tags_cannot_enter_interests_or_music_discovery() {
         assert!(!CuriosityEngine::is_searchable_topic(bad));
     }
     assert!(db.list_interests(20).unwrap().is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn bare_novelty_and_action_tags_are_blocked_without_breaking_real_topics() {
+    for bad in [
+        "explore_novelty",
+        "explore-novelty",
+        "explore novelty",
+        "explore novelty music",
+        "Novelty",
+        "novelty",
+        "novelty music",
+        "novelty songs",
+        "music_dig",
+        "revisit_comfort",
+    ] {
+        assert!(content_gate::is_bare_novelty_or_action_query(bad), "expected block for {bad}");
+        assert_eq!(content_gate::sanitize_query(bad, true), None, "music sanitize should block {bad}");
+    }
+    assert!(!content_gate::is_bare_novelty_or_action_query("novelty detection in neural networks"));
+    assert!(content_gate::sanitize_query("novelty detection in neural networks", false).is_some());
+
+    let novelty_leak = vec![
+        content_gate::ItunesTrackEntry {
+            title: "Novelty".into(),
+            artist: "Quinn Lars Phillips".into(),
+            album: "Horizon - EP".into(),
+            genre: "House".into(),
+        },
+        content_gate::ItunesTrackEntry {
+            title: "Philly Cheesesteak".into(),
+            artist: "Comedy Guy".into(),
+            album: "Novelty Hits".into(),
+            genre: "Comedy".into(),
+        },
+    ];
+    assert!(!content_gate::gate_itunes_results("Novelty", &novelty_leak));
+    assert!(!content_gate::gate_itunes_results("Cheesesteak", &novelty_leak));
+}
+
+#[test]
+fn explore_novelty_and_bare_novelty_route_to_real_scene_crates_not_itunes() {
+    let (db, path) = temp_db("explore_novelty_routing");
+    let mut engine = CuriosityEngine::new(None);
+    let now = Utc::now();
+
+    // 1. With no music interests in DB, `explore_novelty` or `Novelty` in `music_dig`
+    // must NEVER pollute `interests` or search literally — it must route to a curated open-web
+    // scene seed backed by Bandcamp Discover / NTS / blogroll crates.
+    db.upsert_interest("brutalist-arch", "brutalist concrete architecture", "art", 0.95).unwrap();
+    for bad in ["explore_novelty", "explore-novelty", "explore novelty", "Novelty", "novelty music", "music_dig"] {
+        let (_slug, topic, cat) = engine
+            .resolve_forage_target(&db, now, Some(bad), Some("music_dig"), false)
+            .expect("action tag in music_dig should route to a real scene crate");
+        assert_eq!(cat, "music");
+        assert!(!topic.to_ascii_lowercase().contains("novelty"), "leaked novelty: {topic}");
+        assert!(!topic.to_ascii_lowercase().contains("explore"), "leaked explore: {topic}");
+        assert_eq!(classify_music_query(&topic), MusicQueryKind::SceneOrGenre);
+        assert!(!derive_bandcamp_tag_slugs(&topic).is_empty(), "expected Bandcamp slug for {topic}");
+    }
+    // Verify none of the action tags were persisted into `interests`.
+    for row in db.list_interests(20).unwrap() {
+        assert!(!row.topic.to_ascii_lowercase().contains("novelty"));
+        assert!(!row.topic.to_ascii_lowercase().contains("explore"));
+    }
+
+    // 2. With a real music interest present, `explore_novelty` in `music_dig` picks the real
+    // music interest (ignoring higher-salience `art` interests).
+    db.upsert_interest("temporal-drift-label", "Temporal Drift label", "music", 0.60).unwrap();
+    let (_slug, topic, cat) = engine
+        .resolve_forage_target(&db, now, Some("explore_novelty"), Some("music_dig"), false)
+        .unwrap();
+    assert_eq!(cat, "music");
+    assert_eq!(topic, "Temporal Drift label");
+
+    // 3. Embedded action prefix + real scene strips the action prefix and preserves the scene.
+    let (_slug, topic, cat) = engine
+        .resolve_forage_target(&db, now, Some("explore_novelty: dub techno"), Some("music_dig"), false)
+        .unwrap();
+    assert_eq!(cat, "music");
+    assert_eq!(topic, "dub techno");
+    assert_eq!(classify_music_query(&topic), MusicQueryKind::SceneOrGenre);
+    assert_eq!(derive_bandcamp_tag_slugs(&topic).first().map(String::as_str), Some("dub-techno"));
+
+    // 4. `absorb_music_seed` rejects internal action tags and bare "Novelty".
+    assert_eq!(engine.absorb_music_seed(&db, "explore_novelty", "Novelty", false), 0);
+    assert_eq!(engine.absorb_music_seed(&db, "Novelty", "Novelty", false), 0);
+    assert_eq!(engine.absorb_music_seed(&db, "Various Artists", "Compilation", false), 0);
+
+    // 5. `Insula::nudge_cortical_pull` never stores `explore_novelty` in `pull_topic`.
+    let mut ins = crate::core::insula::Insula::new(None);
+    ins.nudge_cortical_pull("explore_novelty", 0.5, Some("explore_novelty".into()));
+    assert!(ins.state.pull_topic.is_none());
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn direct_music_fetchers_and_track_resolver_block_explore_novelty_without_network() {
+    let (db, path) = temp_db("direct_block");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .unwrap();
+    for bad in ["explore_novelty", "explore-novelty", "explore novelty", "Novelty", "novelty music"] {
+        assert!(discover_music_artifact(&client, bad, 0, true, &db).await.is_none());
+        assert!(CuriosityEngine::fetch_itunes_music_graph(&client, bad, &db).await.is_none());
+    }
+    assert!(crate::actuators::music::resolve_apple_music_track("explore_novelty").await.is_err());
+    assert!(crate::actuators::music::resolve_apple_music_track("Novelty").await.is_err());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn bandcamp_tag_and_kexp_show_crates_enforce_depth_and_show_id_verification() {
+    let (db, path) = temp_db("bc_kexp_crates");
+    assert_eq!(classify_music_query("tape loops"), MusicQueryKind::SceneOrGenre);
+    assert_eq!(derive_bandcamp_tag_slugs("tape loops"), vec!["tape-loops"]);
+
+    let bc_json = serde_json::json!({
+        "resultCount": 420,
+        "results": [
+            {
+                "title": "Tape Loop Study I",
+                "album_artist": "M. Ostermeier",
+                "band_name": "Tench",
+                "band_location": "Chicago, Illinois",
+                "featured_track": { "title": "Loop 01" },
+                "release_date": "12 Mar 2024 00:00:00 GMT",
+                "track_count": 6,
+                "item_url": "https://tench.bandcamp.com/album/tape-loop-study?from=discover",
+                "item_image_id": 123456
+            },
+            {
+                "title": "Feral Loops",
+                "album_artist": "Claire Rousay",
+                "band_name": "Thrill Jockey",
+                "band_location": "Los Angeles",
+                "item_url": "https://clairerousay.bandcamp.com/album/feral-loops"
+            }
+        ]
+    });
+    let (count, releases) = parse_bandcamp_discover_response(&bc_json);
+    assert_eq!(count, 420);
+    // Thin catalog floor (< 25 releases) must reject keyword-literalism flukes.
+    assert!(format_bandcamp_tag_hit("tape-loops", "top", 4, &releases, &db).is_none());
+    let bc_hit = format_bandcamp_tag_hit("tape-loops", "top", count, &releases, &db)
+        .expect("expected Bandcamp tag crate");
+    assert_eq!(bc_hit.source, "bandcamp_tag");
+    assert_eq!(bc_hit.url.as_deref(), Some("https://tench.bandcamp.com/album/tape-loop-study"));
+
+    // KEXP DJ show crate must drop plays from mismatched show_ids (guard against live-broadcast fallback).
+    let show_plays = vec![
+        KexpPlay {
+            artist: "Bill Evans".into(),
+            song: "Peace Piece".into(),
+            album: "Everybody Digs Bill Evans".into(),
+            year: "1959".into(),
+            labels: vec!["Riverside".into()],
+            comment: "Late night solo piano".into(),
+            show_id: Some(9012),
+        },
+        KexpPlay {
+            artist: "Dorothy Ashby".into(),
+            song: "Afro-Harping".into(),
+            album: "Afro-Harping".into(),
+            year: "1968".into(),
+            labels: vec!["Cadet".into()],
+            comment: String::new(),
+            show_id: Some(9012),
+        },
+        KexpPlay {
+            artist: "Alice Coltrane".into(),
+            song: "Turiya and Ramakrishna".into(),
+            album: "Ptah, the El Daoud".into(),
+            year: "1970".into(),
+            labels: vec!["Impulse!".into()],
+            comment: String::new(),
+            show_id: Some(9012),
+        },
+        KexpPlay {
+            artist: "Wrong Live Broadcast Artist".into(),
+            song: "Unrelated Pop Track".into(),
+            album: "Now".into(),
+            year: "2026".into(),
+            labels: vec![],
+            comment: String::new(),
+            show_id: Some(9999),
+        },
+    ];
+    let show_hit = format_kexp_show_hit(9012, "Bill Evans", &show_plays, &db)
+        .expect("expected KEXP show crate");
+    assert_eq!(show_hit.source, "kexp_show");
+    let body = show_hit.full_page_text.unwrap();
+    assert!(body.contains("Dorothy Ashby") && body.contains("Alice Coltrane"));
+    assert!(!body.contains("Wrong Live Broadcast Artist"));
     let _ = std::fs::remove_file(path);
 }
 

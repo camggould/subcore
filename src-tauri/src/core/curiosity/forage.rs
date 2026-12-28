@@ -288,25 +288,13 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
             }
         }
 
-        let (topic_slug, topic_name, category) = if let Some(raw) = forced_topic
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if !settings.mock_hardware && !Self::is_searchable_topic(raw) {
-                return Err(format!(
-                    "Rejected ambiguous or non-topical curiosity query before foraging: '{raw}'"
-                ));
-            }
-            let slug = Self::slugify(raw);
-            let cat = Self::categorize_topic(raw);
-            let _ = db.upsert_interest(&slug, raw, cat, 0.30);
-            (slug, raw.to_string(), cat.to_string())
-        } else {
-            let picked = self
-                .pick_next_interest(db, now_utc)
-                .ok_or_else(|| "No interests available to explore".to_string())?;
-            (picked.slug, picked.topic, picked.category)
-        };
+        let (topic_slug, topic_name, category) = self.resolve_forage_target(
+            db,
+            now_utc,
+            forced_topic,
+            chosen_mode.as_deref(),
+            settings.mock_hardware,
+        )?;
 
         let first_hit = Self::fetch_web_artifact(
             &topic_name,
@@ -408,7 +396,17 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                 let lead_clean = lead.trim();
                 let is_direct_url =
                     lead_clean.starts_with("http://") || lead_clean.starts_with("https://");
-                let lead_is_music = !is_direct_url && Self::categorize_topic(lead_clean) == "music";
+                if !is_direct_url && content_gate::is_bare_novelty_or_action_query(lead_clean) {
+                    break;
+                }
+                let stay_in_music = current_hit.mode == "music_dig"
+                    && !is_direct_url
+                    && !matches!(
+                        Self::categorize_topic(lead_clean),
+                        "art" | "science" | "tech" | "docs" | "culture"
+                    );
+                let lead_is_music =
+                    !is_direct_url && (stay_in_music || Self::categorize_topic(lead_clean) == "music");
                 let lead_sanitized = if is_direct_url {
                     lead_clean.to_string()
                 } else {
@@ -422,13 +420,18 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
                     break;
                 }
                 // Do NOT auto-pollute the durable Interest Graph with every transient hop tangent
-                let lead_cat = Self::categorize_topic(&lead_sanitized);
+                let lead_cat = if stay_in_music {
+                    "music"
+                } else {
+                    Self::categorize_topic(&lead_sanitized)
+                };
+                let hop_mode = if stay_in_music { Some("music_dig") } else { None };
 
                 match Self::fetch_web_artifact(
                     &lead_sanitized,
                     lead_cat,
                     self.state.total_forages + (hop as u64),
-                    None,
+                    hop_mode,
                     db,
                     settings,
                 )
@@ -521,6 +524,67 @@ x.fillStyle='#9ebcff';x.fillRect(p.x-1.5,p.y-1.5,3,3);}}requestAnimationFrame(lo
         self.state.last_forage_topic = Some(topic_name);
 
         Ok(exp)
+    }
+
+    /// Resolve a foraging target `(slug, topic, category)` while ensuring internal action tags
+    /// (e.g. `explore_novelty`, `explore-novelty`, `revisit_comfort`, `music_dig`) and bare
+    /// `"Novelty"` strings NEVER leak as literal search queries or pollute the Interest Graph.
+    /// When an action tag arrives unscoped, routes to a mode-appropriate real interest or—for
+    /// `music_dig`—a curated open-web scene seed (Bandcamp/NTS/KEXP/blogroll).
+    pub(super) fn resolve_forage_target(
+        &self,
+        db: &EpisodicDb,
+        now_utc: DateTime<Utc>,
+        forced_topic: Option<&str>,
+        chosen_mode: Option<&str>,
+        mock_hardware: bool,
+    ) -> Result<(String, String, String), String> {
+        let mut effective_forced: Option<String> = None;
+        if let Some(raw) = forced_topic.map(str::trim).filter(|s| !s.is_empty()) {
+            let (stripped, stripped_cnt) = content_gate::strip_internal_action_phrases(raw);
+            let stripped_clean = stripped
+                .trim_matches(|c: char| matches!(c, ':' | '-' | '—' | '–' | '|' | ','))
+                .trim();
+            if stripped_cnt > 0 && !stripped_clean.is_empty() && !content_gate::is_bare_novelty_or_action_query(stripped_clean) {
+                effective_forced = Some(stripped_clean.to_string());
+            } else if !content_gate::is_bare_novelty_or_action_query(raw) {
+                effective_forced = Some(raw.to_string());
+            }
+            // Otherwise: pure internal action tag or bare "Novelty" — drop it and route to real crates/interests.
+        }
+
+        if let Some(raw) = effective_forced {
+            if !mock_hardware && !Self::is_searchable_topic(&raw) {
+                return Err(format!(
+                    "Rejected ambiguous or non-topical curiosity query before foraging: '{raw}'"
+                ));
+            }
+            let slug = Self::slugify(&raw);
+            let cat = Self::categorize_topic(&raw);
+            let is_direct_url = Self::extract_first_url(&raw).is_some();
+            if !mock_hardware
+                && chosen_mode == Some("music_dig")
+                && !is_direct_url
+                && matches!(cat, "art" | "science" | "tech" | "docs" | "culture")
+            {
+                return Err(format!(
+                    "Rejected non-music topic ({cat}) for explicit music_dig: '{raw}'"
+                ));
+            }
+            let _ = db.upsert_interest(&slug, &raw, cat, 0.30);
+            return Ok((slug, raw, cat.to_string()));
+        }
+
+        if let Some(picked) = self.pick_next_interest_for_mode(db, now_utc, chosen_mode) {
+            return Ok((picked.slug, picked.topic, picked.category));
+        }
+
+        if chosen_mode == Some("music_dig") {
+            let scene = music_discovery::curated_scene_seed(self.state.total_forages);
+            return Ok((Self::slugify(scene), scene.to_string(), "music".to_string()));
+        }
+
+        Err("No matching interests available to explore".to_string())
     }
 
     fn extract_tag_inner(text: &str, tag: &str) -> Option<String> {
