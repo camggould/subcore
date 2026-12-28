@@ -159,6 +159,16 @@ impl AssociativeMemory {
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
     ) -> Result<i64, String> {
+        Self::record_action_engram_in_scope(db, input, None, summary, source_action, source_state, now_local, now_utc)
+    }
+
+    /// Bind a lived moment with explicit channel provenance ("who said what and where").
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_action_engram_in_scope(
+        db: &EpisodicDb, input: &SensoryContextInput, scope: Option<&crate::core::channel_memory::MemoryChannelScope>,
+        summary: &str, source_action: Option<String>, source_state: Option<Vec<f64>>,
+        now_local: DateTime<Local>, now_utc: DateTime<Utc>,
+    ) -> Result<i64, String> {
         let clean = summary.trim();
         if clean.is_empty() {
             return Err("empty engram summary".to_string());
@@ -174,6 +184,10 @@ impl AssociativeMemory {
             context_vec: ctx_vec,
             summary: clean.chars().take(240).collect(),
             speaker_key: input.speaker_key.clone(),
+            speaker_label: input.speaker_label.clone(),
+            channel_kind: scope.map(|s| s.channel_kind().to_string()),
+            channel_id: scope.map(|s| s.channel_id().to_string()),
+            channel_label: scope.map(|s| s.channel_label()),
             music_cue: input.music_cue.clone(),
             time_cue,
             location_cue: input.location_vibe.clone(),
@@ -199,6 +213,14 @@ impl AssociativeMemory {
         now_local: DateTime<Local>,
         now_utc: DateTime<Utc>,
     ) -> Vec<AssociativeRecallHit> {
+        Self::pattern_complete_in_scope(db, cue, None, limit, now_local, now_utc)
+    }
+
+    /// Channel-scoped pattern-completion recall enforcing DM privacy boundaries.
+    pub fn pattern_complete_in_scope(
+        db: &EpisodicDb, cue: &SensoryContextInput, query_scope: Option<&crate::core::channel_memory::MemoryChannelScope>,
+        limit: usize, now_local: DateTime<Local>, now_utc: DateTime<Utc>,
+    ) -> Vec<AssociativeRecallHit> {
         let engrams = db.list_sensory_engrams(250).unwrap_or_default();
         if engrams.is_empty() {
             return Vec::new();
@@ -208,6 +230,9 @@ impl AssociativeMemory {
 
         let mut scored: Vec<(f32, Vec<String>, SensoryEngram)> = Vec::new();
         for eng in engrams {
+            if !crate::core::channel_memory::engram_visible_in_scope(&eng, query_scope) {
+                continue;
+            }
             // Don't echo an engram recorded literally seconds ago in the same turn
             if (now_utc - eng.created_at).num_seconds() < 45 {
                 continue;
@@ -233,10 +258,18 @@ impl AssociativeMemory {
             }
             if let (Some(a), Some(b)) = (cue.speaker_key.as_deref(), eng.speaker_key.as_deref()) {
                 if a.eq_ignore_ascii_case(b) {
-                    matched_cues.push(format!("speaker:{b}"));
+                    let who = eng.speaker_label.as_deref().unwrap_or(b);
+                    matched_cues.push(format!("speaker:{who}"));
                 }
             }
-            if let (Some(a), Some(b)) = (cue.location_vibe.as_deref(), eng.location_cue.as_deref()) {
+            if let Some(where_lbl) = eng.channel_label.as_deref() {
+                if query_scope.is_some_and(|qs| {
+                    eng.channel_kind.as_deref() == Some(qs.channel_kind())
+                        && eng.channel_id.as_deref() == Some(qs.channel_id())
+                }) {
+                    matched_cues.push(format!("place:{where_lbl}"));
+                }
+            } else if let (Some(a), Some(b)) = (cue.location_vibe.as_deref(), eng.location_cue.as_deref()) {
                 if a.eq_ignore_ascii_case(b) {
                     matched_cues.push(format!("context:{b}"));
                 }
@@ -301,6 +334,10 @@ impl AssociativeMemory {
                 ),
                 valence: eng.valence,
                 graduated: eng.graduated,
+                speaker_label: eng.speaker_label,
+                channel_kind: eng.channel_kind,
+                channel_id: eng.channel_id,
+                channel_label: eng.channel_label,
                 reconsolidated_action,
             });
         }
@@ -763,10 +800,9 @@ impl AssociativeMemory {
             let items = recalled
                 .iter()
                 .map(|h| {
-                    format!(
-                        "  - [brought to mind by {} · {}] {}",
-                        h.cued_by, h.age_label, h.summary
-                    )
+                    let has_hdr = matches!((h.speaker_label.as_deref(), h.channel_label.as_deref()), (Some(w), Some(ch)) if h.summary.starts_with(&format!("{w} ({ch}):")));
+                    let where_tag = if has_hdr { String::new() } else { match (h.speaker_label.as_deref(), h.channel_label.as_deref()) { (Some(w), Some(ch)) => format!("{w} in {ch} · "), (None, Some(ch)) => format!("{ch} · "), _ => String::new() } };
+                    format!("  - [{where_tag}cued by {} · {}] {}", h.cued_by, h.age_label, h.summary)
                 })
                 .collect::<Vec<_>>()
                 .join("\n");

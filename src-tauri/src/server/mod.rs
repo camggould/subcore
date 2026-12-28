@@ -20,6 +20,7 @@ mod chat_api;
 mod config_api;
 mod connections_api;
 mod hub;
+mod hub_instincts;
 mod hub_peer_dm;
 mod hub_rebuild;
 mod hub_room_relay;

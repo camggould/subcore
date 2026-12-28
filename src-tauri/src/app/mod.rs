@@ -4,6 +4,7 @@ pub mod chat;
 pub mod commands;
 pub mod commitment_loop;
 pub mod peer_chat;
+pub mod peer_instinct;
 pub mod sensors_tick;
 pub mod stories;
 pub mod studio;
