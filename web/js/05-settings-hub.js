@@ -82,6 +82,7 @@ function populateConfigFields(cfg) {
     m.syncAgentVoiceSelection(cfg.tts_voice || null);
     m.syncVoiceReflexSettings(cfg);
   }).catch(() => {});
+  import("./vjepa-settings.js").then((m) => m.syncVjepaSettings(cfg)).catch(() => {});
   setVal("cfgCortexProvider", cfg.cortex_provider || "auto");
   setVal("cfgCortexModel", cfg.cortex_model || cfg.agy_model || "");
   setVal("cfgCortexUrl", cfg.cortex_api_url || "");
@@ -326,6 +327,7 @@ document.getElementById("btnSaveFullConfig")?.addEventListener("click", async ()
       ios_device_id: (document.getElementById("cfgIosDeviceId")?.value || "").trim(),
       auto_deploy_ios_on_rebuild: document.getElementById("cfgAutoDeployIosToggle")?.getAttribute("aria-checked") === "true",
       ...((await import("./js/voice-stream.js").then((m) => m.readVoiceReflexConfigPayload()).catch(() => ({})))),
+      ...((await import("./vjepa-settings.js").then((m) => m.readVjepaConfigPayload()).catch(() => ({})))),
     };
     if (latRaw && !Number.isNaN(Number(latRaw))) payload.latitude = Number(latRaw);
     if (lonRaw && !Number.isNaN(Number(lonRaw))) payload.longitude = Number(lonRaw);

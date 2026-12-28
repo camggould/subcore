@@ -44,6 +44,7 @@ use crate::schemas::{
     StudioLoopStatus, TelemetryTick, ThalamusSnapshot,
 };
 use crate::sensors::live_vision::LiveVisionRingBuffer;
+use crate::sensors::vjepa::VjepaClient;
 use crate::sensors::soundscape::AmbientSoundscape;
 use crate::sensors::vision::AmbientVision;
 
@@ -118,6 +119,7 @@ pub struct AppState {
     pub autonomic: Mutex<AutonomicMotorCortex>,
     pub vision: Mutex<AmbientVision>,
     pub live_vision: Mutex<LiveVisionRingBuffer>,
+    pub vjepa: Mutex<VjepaClient>,
     pub soundscape: Mutex<AmbientSoundscape>,
     pub last_bluesky_poll_at: Mutex<Option<chrono::DateTime<Utc>>>,
     pub last_bluesky_signal_at: Mutex<Option<chrono::DateTime<Utc>>>,
@@ -289,6 +291,7 @@ impl AppState {
             autonomic: Mutex::new(autonomic),
             vision: Mutex::new(vision),
             live_vision: Mutex::new(LiveVisionRingBuffer::default()),
+            vjepa: Mutex::new(VjepaClient::new()),
             soundscape: Mutex::new(soundscape),
             last_bluesky_poll_at: Mutex::new(None),
             last_bluesky_signal_at: Mutex::new(None),
